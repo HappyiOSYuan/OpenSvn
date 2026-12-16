@@ -11,6 +11,8 @@ import { useSvnStore } from "../stores/svn";
 import { useUiStore } from "../stores/ui";
 import { useWcStore } from "../stores/wc";
 import { useWsViewStore } from "../stores/wsView";
+import { useConflictStore } from "../stores/conflict";
+import * as cfd from "./conflictData";
 import * as fx from "./fixtures";
 import { scenarios } from "./scenarios";
 
@@ -65,7 +67,30 @@ function detectionFor(name: string): SvnDetection {
   }
 }
 
+/** Conflicts already resolved when a conflict board starts (the boards run from 0 / 5 to 5 / 5). */
+function resolvedFor(name: string): string[] {
+  const [h, r, d, t] = [cfd.CF_HANDLER, cfd.CF_RATE, cfd.CF_DIR, cfd.CF_TREE];
+  switch (name) {
+    case "conflict-single":
+      return [h];
+    case "conflict-prop":
+      return [h, r];
+    case "conflict-tree":
+    case "conflict-tree-confirm":
+    case "conflict-tree-small":
+      return [h, r, d];
+    case "conflict-binary":
+      return [h, r, d, t];
+    case "conflict-done":
+      return cfd.CF_ALL;
+    default:
+      return [];
+  }
+}
+const isConflictBoard = (name: string) => name.startsWith("conflict-") || name === "commit-conflict-link";
+
 function initialStatus(name: string): SvnStatus[] {
+  if (isConflictBoard(name)) return cfd.conflictStatus(resolvedFor(name));
   const base = [...fx.statusFirst];
   const plain = (path: string, status: string): SvnStatus => ({ path, status, status_code: status, prop_status: "none", locked: false, history: false, switched: false, changelist: null, conflict_files: [] });
   switch (name) {
@@ -79,6 +104,9 @@ function initialStatus(name: string): SvnStatus[] {
       return [...base, plain(fx.F_BIG, "modified")];
     case "ws-delete-confirm":
       return [...base, plain(fx.F_UNTRACKED2, "unversioned")];
+    case "ws-props":
+    case "ws-props-mixed":
+      return [{ ...plain(".", "normal"), prop_status: "modified" }, ...base.map((x) => (x.path === fx.F_MAPPER ? { ...x, prop_status: "modified" } : x))];
     default:
       return base;
   }
@@ -94,8 +122,10 @@ const state = {
   accounts: (baseName === "settings-accounts-empty" || baseName === "settings" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
   detection: detectionFor(scenarioName),
   status: initialStatus(baseName),
-  revision: baseName === "ws-clean" || baseName === "commit-success" ? 4824 : 4821,
-  incoming: baseName === "ws-clean" || baseName === "commit-success" ? 0 : 3,
+  revision: baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 4824 : 4821,
+  incoming: baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 0 : 3,
+  /** The first save of "conflict-save-failed" fails, a retry works. */
+  saveFailures: baseName === "conflict-save-failed" ? 1 : 0,
   frozen: baseName === "ws-loading",
   cleaned: false,
   workspaces: (scenarioName === "welcome" || scenarioName === "welcome-small" || scenarioName.startsWith("setup-")
@@ -140,6 +170,22 @@ async function fakeCheckout(dest: string, url: string) {
 }
 
 function diffFor(file: string, revision: number | null, force: boolean): DiffFile {
+  if (revision == null && (baseName === "ws-props" || baseName === "ws-props-mixed")) {
+    if (file === ".") {
+      return {
+        ...fx.diffBinary,
+        binary: false,
+        path: ".",
+        props: [
+          { name: "svn:ignore", action: "modified", old: "build\n*.log", new: "build\n*.log\n.idea\nnode_modules" },
+          { name: "svn:keywords", action: "deleted", old: "Id", new: null },
+        ],
+      };
+    }
+    if (file === fx.F_MAPPER) {
+      return { ...fx.genDiff(file, 12, 4), props: [{ name: "svn:eol-style", action: "added", old: null, new: "native" }] };
+    }
+  }
   if (revision != null) {
     if (file === fx.F_CLEARING) return fx.diffRevClearing;
     if (file === fx.F_EXPORTER) return fx.diffRevExporter;
@@ -150,6 +196,7 @@ function diffFor(file: string, revision: number | null, force: boolean): DiffFil
   if (file === fx.F_CLEARING) return fx.diffClearingRule;
   if (file === fx.F_RATE) return fx.diffRate;
   if (file === fx.F_CONFLICT) return fx.diffConflict;
+  if (file === cfd.CF_TREE) return fx.genDiff(file, 18, 4);
   if (file === fx.F_PNG) return fx.diffBinary;
   if (file === fx.F_BIG) return force ? fx.genDiff(file, 220, 140) : fx.diffTooLarge;
   if (file === fx.F_REFUND) return fx.genDiff(file, 48, 0, true);
@@ -182,6 +229,18 @@ const CERT = {
   issuer: "Commerce Tech Internal Root Authority",
   failures: ["unknown-ca"],
 };
+
+/** Mark a conflicted item as resolved in the fake working copy. */
+function resolveMock(file: string, treeChoice?: string): null {
+  state.status = state.status.flatMap((x): SvnStatus[] => {
+    if (x.path !== file) return [x];
+    if (treeChoice === "accept_delete") return [];
+    if (x.conflict_kind === "tree") return [{ ...x, status: "added", status_code: "added", history: true, conflict_kind: null, conflict_kinds: [] }];
+    if (x.conflict_kind === "property") return [{ ...x, status: "normal", status_code: "normal", prop_status: "modified", conflict_kind: null, conflict_kinds: [], conflict_files: [] }];
+    return [{ ...x, status: "modified", status_code: "modified", conflict_kind: null, conflict_kinds: [], conflict_files: [] }];
+  });
+  return null;
+}
 
 function handler(cmd: string, payload: unknown): unknown {
   const a = (payload ?? {}) as Record<string, any>;
@@ -240,7 +299,39 @@ function handler(cmd: string, payload: unknown): unknown {
     case "svn_diff":
       return diffFor(String(a.file), a.revision ?? null, a.force === true);
     case "svn_diff_stats":
-      return fx.diffStats.filter((d) => state.status.some((x) => x.path === d.path));
+      return (isConflictBoard(baseName) ? cfd.conflictStats : fx.diffStats).filter((d) => state.status.some((x) => x.path === d.path));
+    case "svn_conflict_detail": {
+      const d = cfd.conflictDetail(a.file);
+      if (!d || !state.status.some((x) => x.path === a.file && (x.conflict_kinds?.length ?? 0) > 0)) throw err("other", `${a.file} 没有冲突`);
+      return d;
+    }
+    case "svn_resolve_blocks":
+      return (async () => {
+        if (baseName === "conflict-saving") return never();
+        await sleep(120);
+        if (state.saveFailures > 0) {
+          state.saveFailures--;
+          throw err("locked", "svn: E155004: Working copy '/Users/lin/work/settlement' locked.\nsvn: E155004: Run 'svn cleanup' to remove locks (type 'svn help cleanup' for details).", { code: "E155004" });
+        }
+        return resolveMock(a.file);
+      })();
+    case "svn_resolve":
+      return (async () => {
+        await sleep(120);
+        for (const f of a.files as string[]) resolveMock(f);
+        return { trashed: a.accept === "theirs-full" || a.accept === "base" };
+      })();
+    case "svn_resolve_prop":
+      return (async () => {
+        await sleep(120);
+        return resolveMock(a.target);
+      })();
+    case "svn_resolve_tree":
+      return (async () => {
+        await sleep(120);
+        resolveMock(a.file, a.choice);
+        return { trashed: a.choice === "accept_delete" || a.choice === "use_theirs" };
+      })();
     case "svn_revert": {
       const gone = new Set<string>(a.files);
       state.status = state.status.filter((x) => !gone.has(x.path));
@@ -284,7 +375,7 @@ function handler(cmd: string, payload: unknown): unknown {
             }
             state.revision = 4824;
             state.incoming = 0;
-            return { revision: 4824, changed: 3, conflicts: baseName === "ws-updated-conflict" ? [fx.F_CONFLICT] : [] };
+            return { revision: 4824, changed: 3, conflicts: baseName === "ws-updated-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
           })();
         case "svn_commit": {
           if (baseName === "commit-submitting" || baseName === "commit-submitting-small") {
@@ -309,6 +400,7 @@ function handler(cmd: string, payload: unknown): unknown {
           return { revision: state.revision };
         }
         case "svn_log":
+          if (isConflictBoard(baseName) && a.target && a.limit === 1) return cfd.serverEntry(a.target);
           if (baseName === "history-loading-more" && a.before) return never();
           return filterLog(a);
         case "svn_incoming_log":
@@ -352,7 +444,7 @@ export function installMock() {
   if (params.get("still") === "1") {
     const css = document.createElement("style");
     // Headless virtual time never fires requestAnimationFrame, so enter transitions would stay at their first frame.
-    css.textContent = "*, *::before, *::after { transition: none !important; } [class*='-enter-from'] { opacity: 1 !important; transform: none !important; }";
+    css.textContent = "*, *::before, *::after { transition: none !important; } .cf-wrap, .cf-reveal, .cf-reveal.anim { animation: none !important; } [class*='-enter-from'] { opacity: 1 !important; transform: none !important; }";
     document.head.appendChild(css);
   }
   localStorage.setItem("opensvn.theme", state.theme);
@@ -396,7 +488,18 @@ async function runPageScenario(router: Router) {
   const view = useWsViewStore();
   const cs = useCommitStore();
   const hs = useHistoryStore();
+  const cf = useConflictStore();
   const loaded = () => waitFor(() => wc.snap(path) || wc.errors[path]);
+  /** Show a conflicted file in the "conflict only" list with its detail read. */
+  const openConflict = async (file: string) => {
+    await loaded();
+    view.filter = "conflict";
+    view.selected = [file];
+    view.focus = file;
+    view.anchor = file;
+    await waitFor(() => cf.get(path, file)?.phase === "ready");
+    await sleep(40);
+  };
   const clickSubmit = async () => {
     await waitFor(() => document.querySelector(".c-foot .btn.primary:not(.dis)"));
     (document.querySelector(".c-foot .btn.primary") as HTMLElement | null)?.click();
@@ -427,6 +530,14 @@ async function runPageScenario(router: Router) {
       view.focus = fx.F_UNTRACKED;
       view.confirm = { kind: "delete", files: [fx.F_UNTRACKED, fx.F_UNTRACKED2], busy: false };
       break;
+    case "ws-props":
+    case "ws-props-mixed": {
+      await loaded();
+      const f = baseName === "ws-props" ? "." : fx.F_MAPPER;
+      view.selected = [f];
+      view.focus = f;
+      break;
+    }
     case "ws-binary":
     case "ws-too-large": {
       await loaded();
@@ -485,6 +596,80 @@ async function runPageScenario(router: Router) {
     case "history-path-long":
       hs.mode = "diff";
       await router.replace({ name: "history", query: { path: fx.F_CONFLICT } });
+      break;
+    case "conflict-entry":
+      await loaded();
+      await wc.runUpdate(path);
+      break;
+    case "conflict-text":
+    case "conflict-base":
+    case "conflict-manual":
+    case "conflict-ready":
+    case "conflict-saving":
+    case "conflict-save-failed":
+    case "conflict-menu":
+    case "conflict-confirm-theirs": {
+      await openConflict(cfd.CF_HANDLER);
+      const st = cf.get(path, cfd.CF_HANDLER)!;
+      const edited = "summary.setRetryable(!ctx.isClosed() && ctx.attemptCount() < maxRetryCount);\nsummary.setRemark(\"渠道对账金额差异超限，待人工复核\");";
+      cf.choose(st, 0, "mine");
+      if (baseName === "conflict-base") cf.toggleBase(st, 1);
+      if (baseName === "conflict-manual") {
+        cf.beginEdit(st, 1);
+        st.editing!.text = edited;
+      }
+      if (["conflict-ready", "conflict-saving", "conflict-save-failed"].includes(baseName)) {
+        cf.beginEdit(st, 1);
+        st.editing!.text = edited;
+        cf.finishEdit(st);
+        if (baseName !== "conflict-ready") void cf.saveBlocks(path, cfd.CF_HANDLER);
+      }
+      if (baseName === "conflict-menu" || baseName === "conflict-confirm-theirs") {
+        await sleep(60);
+        (document.querySelector(".cf-menu-btn") as HTMLElement | null)?.click();
+        if (baseName === "conflict-confirm-theirs") {
+          await sleep(60);
+          const item = [...document.querySelectorAll(".dd-item")].find((e) => e.textContent?.includes("整个文件用服务器的")) as HTMLElement | undefined;
+          item?.click();
+        }
+      }
+      break;
+    }
+    case "conflict-single":
+      await openConflict(cfd.CF_RATE);
+      break;
+    case "conflict-prop": {
+      await openConflict(cfd.CF_DIR);
+      const st = cf.get(path, cfd.CF_DIR)!;
+      st.props["svn:ignore"] = { pick: "manual", value: "build\n*.log\ndist" };
+      break;
+    }
+    case "conflict-tree":
+    case "conflict-tree-confirm":
+    case "conflict-tree-small":
+      await openConflict(cfd.CF_TREE);
+      if (baseName === "conflict-tree-confirm") {
+        const st = cf.get(path, cfd.CF_TREE)!;
+        st.treeChoice = "accept_delete";
+        await sleep(60);
+        (document.querySelector(".cf-tree .r-foot .btn.primary") as HTMLElement | null)?.click();
+      }
+      break;
+    case "conflict-binary": {
+      await openConflict(cfd.CF_BIN);
+      cf.get(path, cfd.CF_BIN)!.binChoice = "mine";
+      break;
+    }
+    case "conflict-done":
+      await loaded();
+      view.selected = [cfd.CF_HANDLER];
+      view.focus = cfd.CF_HANDLER;
+      view.diffMode = "inline";
+      cf.done = { path, total: 5 };
+      break;
+    case "commit-conflict-link":
+      await router.replace("/commit");
+      await loaded();
       break;
     case "ws-context-menu": {
       await loaded();

@@ -1,0 +1,117 @@
+import { platformName } from "../platform";
+import type { ConflictBlock, ConflictDetail, TreeConflict } from "../api/types";
+
+/** "回收站" on Windows and Linux, "废纸篓" on macOS. The only place that decides it. */
+export function trashName(): string {
+  return platformName.value === "macos" ? "废纸篓" : "回收站";
+}
+/** Replace the word 回收站 in a sentence with what this system calls it. */
+export function plat(text: string): string {
+  return text.split("回收站").join(trashName());
+}
+
+export type BlockMode = "pending" | "mine" | "theirs" | "both" | "manual";
+
+/** The lines a block turns into for a choice (manual text is split on newlines). */
+export function resultLines(block: ConflictBlock, mode: BlockMode, text: string): string[] {
+  switch (mode) {
+    case "mine":
+      return block.mine;
+    case "theirs":
+      return block.theirs;
+    case "both":
+      return [...block.mine, ...block.theirs];
+    case "manual":
+      return text === "" ? [] : text.split("\n");
+    default:
+      return [];
+  }
+}
+
+export interface LineBase {
+  mine: number;
+  theirs: number;
+  base: number;
+}
+
+/**
+ * Line numbers (from 1) at which each block's content starts in the user's own file, in the
+ * server's file and in the base file. The conflicted file has marker lines and both versions
+ * stacked, so a block's position there is not the position in any of the three.
+ */
+export function lineBases(blocks: ConflictBlock[]): LineBase[] {
+  let dropMine = 0;
+  let dropTheirs = 0;
+  let dropBase = 0;
+  const out: LineBase[] = [];
+  for (const b of blocks) {
+    const first = b.start_line + 1;
+    out.push({ mine: first - dropMine, theirs: first - dropTheirs, base: first - dropBase });
+    const total = b.end_line - b.start_line + 1;
+    const baseLen = b.base?.length ?? 0;
+    // Everything of the block except the lines that belong to a version stays out of it.
+    dropMine += total - b.mine.length;
+    dropTheirs += total - b.theirs.length;
+    dropBase += total - baseLen;
+  }
+  return out;
+}
+
+/** "165 至 166 行", "165 行" or "第 165 行之前" for an empty side. */
+export function rangeText(start: number, count: number): string {
+  if (count <= 0) return `第 ${start} 行之前`;
+  return count === 1 ? `${start} 行` : `${start} 至 ${start + count - 1} 行`;
+}
+
+/** One decimal: 42.8 KB. */
+export function sizeText(bytes: number | null | undefined): string {
+  if (bytes == null) return "";
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+export type TreeKind = "edit-delete" | "delete-edit" | "add-add" | "other";
+
+export function treeKind(t: TreeConflict | null | undefined): TreeKind {
+  if (!t) return "other";
+  if (t.reason === "edit" && t.action === "delete") return "edit-delete";
+  if (t.reason === "delete" && t.action === "edit") return "delete-edit";
+  if (t.action === "add" && ["add", "unversioned", "obstruction"].includes(t.reason)) return "add-add";
+  return "other";
+}
+
+export const TREE_TITLE: Record<TreeKind, string> = {
+  "edit-delete": "本地修改了文件，服务器删除了它",
+  "delete-edit": "本地删除了文件，服务器修改了它",
+  "add-add": "本地和服务器都新增了同名文件",
+  other: "树冲突（请参考下方 svn 原始说明）",
+};
+
+/** The chip in the file list. */
+export function conflictTag(detail: ConflictDetail | null, statusKinds: string[], chosen: number, phase: "idle" | "saving" | "failed"): { text: string; tone: "err" | "warn" | "ok" | "mine" | "neutral" } {
+  if (phase === "saving") return { text: "保存中", tone: "mine" };
+  if (phase === "failed") return { text: "保存失败", tone: "err" };
+  const kind = detail?.kind ?? (statusKinds[0] === "property" ? "property" : statusKinds[0] === "tree" ? "tree" : "text");
+  if (kind === "tree") return { text: "树冲突", tone: "warn" };
+  if (kind === "property") return { text: "属性", tone: "warn" };
+  if (kind === "binary") return { text: "二进制", tone: "neutral" };
+  const total = detail?.blocks.length;
+  if (!detail || !total) return { text: "文本", tone: "err" };
+  if (chosen >= total) return { text: `待保存 ${total} / ${total}`, tone: "ok" };
+  return { text: `文本 ${chosen} / ${total}`, tone: chosen === 0 ? "err" : "warn" };
+}
+
+/** "a/b/c/d/e/" -> "a/b/…/d/e/": keep the first and last directories when it is long. */
+export function segEllipsis(dir: string, max = 48): string {
+  if (dir.length <= max) return dir;
+  const trailing = dir.endsWith("/");
+  const parts = dir.split("/").filter((p) => p !== "");
+  for (let head = Math.min(3, parts.length - 1); head >= 1; head--) {
+    for (let tail = Math.min(2, parts.length - head - 1); tail >= 1; tail--) {
+      const text = `${parts.slice(0, head).join("/")}/.../${parts.slice(parts.length - tail).join("/")}${trailing ? "/" : ""}`;
+      if (text.length <= max || (head === 1 && tail === 1)) return text;
+    }
+  }
+  return dir;
+}

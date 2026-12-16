@@ -71,6 +71,7 @@ export const diffClearingRule: DiffFile = {
   too_large: null,
   added: 5,
   removed: 3,
+  props: [],
   hunks: [
     {
       header: "@@ -40,16 +40,18 @@ public ClearingRule resolve(SettleContext ctx)",
@@ -208,6 +209,7 @@ function fromRaw(path: string, hunks: readonly RawHunk[]): DiffFile {
     added: lines.filter((l) => l[0] === "add").length,
     removed: lines.filter((l) => l[0] === "del").length,
     hunks: hunks.map(mkHunk),
+    props: [],
   };
 }
 
@@ -230,8 +232,8 @@ export const diffRate: DiffFile = fromRaw(F_RATE, [
     ],
   },
 ]);
-export const diffBinary: DiffFile = { path: F_PNG, binary: true, too_large: null, added: 0, removed: 0, hunks: [] };
-export const diffTooLarge: DiffFile = { path: F_BIG, binary: false, too_large: 4404019, added: 0, removed: 0, hunks: [] };
+export const diffBinary: DiffFile = { path: F_PNG, binary: true, too_large: null, added: 0, removed: 0, hunks: [], props: [] };
+export const diffTooLarge: DiffFile = { path: F_BIG, binary: false, too_large: 4404019, added: 0, removed: 0, hunks: [], props: [] };
 
 /** A plausible diff of `added` new and `removed` old lines (all added when the file is new). */
 export function genDiff(path: string, added: number, removed: number, isNew = false): DiffFile {
@@ -249,6 +251,7 @@ export function genDiff(path: string, added: number, removed: number, isNew = fa
     too_large: null,
     added,
     removed,
+    props: [],
     hunks: [{ header: isNew ? `@@ -0,0 +1,${added} @@` : `@@ -31,${3 + removed + 3} +31,${3 + added + 3} @@`, old_start: 31, old_len: 6 + removed, new_start: 31, new_len: 6 + added, lines }],
   };
 }

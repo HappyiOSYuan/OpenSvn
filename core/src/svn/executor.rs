@@ -36,6 +36,9 @@ pub enum SvnError {
     Binary(String),
     #[error("{0}")]
     DestNotEmpty(String),
+    /// A refusal with a ready-made message for the user (no prefix added).
+    #[error("{0}")]
+    Refused(String),
 }
 
 pub async fn execute_svn(args: &[&str], path: Option<&str>) -> Result<String, SvnError> {

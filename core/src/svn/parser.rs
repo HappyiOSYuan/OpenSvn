@@ -8,6 +8,21 @@ use quick_xml::Reader;
 
 use super::executor::SvnError;
 
+/// Conflict kinds of one status entry, primary first (tree, text, property).
+fn conflict_kinds(text: bool, property: bool, tree: bool) -> Vec<&'static str> {
+    let mut kinds = Vec::new();
+    if tree {
+        kinds.push("tree");
+    }
+    if text {
+        kinds.push("text");
+    }
+    if property {
+        kinds.push("property");
+    }
+    kinds
+}
+
 pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
     let mut statuses = Vec::new();
     let mut reader = Reader::from_str(xml);
@@ -21,6 +36,8 @@ pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
     let mut switched = false;
     let mut history = false;
     let mut changelist: Option<String> = None;
+    let mut text_conflicted = false;
+    let mut tree_conflicted = false;
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -57,11 +74,11 @@ pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
                     }
                 }
                 b"wc-status" if in_entry => {
-                    let mut tree_conflicted = false;
                     for attr in e.attributes().flatten() {
                         match attr.key.as_ref() {
                             b"item" => {
                                 status_code = String::from_utf8_lossy(&attr.value).to_string();
+                                text_conflicted = status_code == "conflicted";
                             }
                             b"props" => {
                                 prop_status = String::from_utf8_lossy(&attr.value).to_string();
@@ -90,6 +107,7 @@ pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
             },
             Ok(Event::End(ref e)) => {
                 if e.name().as_ref() == b"entry" && in_entry {
+                    let kinds = conflict_kinds(text_conflicted, prop_status == "conflicted", tree_conflicted);
                     statuses.push(SvnStatus {
                         path: current_path.clone(),
                         status: status_code.clone(),
@@ -104,8 +122,12 @@ pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
                         history,
                         changelist: changelist.clone(),
                         conflict_files: Vec::new(),
+                        conflict_kind: kinds.first().map(|k| k.to_string()),
+                        conflict_kinds: kinds.iter().map(|k| k.to_string()).collect(),
                     });
                     in_entry = false;
+                    text_conflicted = false;
+                    tree_conflicted = false;
                     current_path.clear();
                     status_code.clear();
                     prop_status.clear();

@@ -35,8 +35,10 @@ export function splitPath(path: string): { name: string; dir: string } {
   return i < 0 ? { name: path, dir: "" } : { name: path.slice(i + 1), dir: path.slice(0, i + 1) };
 }
 
-export function badgeKind(s: SvnStatus): "conflict" | "modified" | "added" | "untracked" | "missing" | "deleted" {
+export function badgeKind(s: SvnStatus): "conflict" | "prop" | "modified" | "added" | "untracked" | "missing" | "deleted" {
   const cat = categoryOf(s) ?? "modified";
+  // Only the properties conflict: svn status shows C in the property column, not the first.
+  if (cat === "conflict" && s.status_code !== "conflicted") return "prop";
   if (cat === "modified" && (s.status_code === "deleted")) return "deleted";
   return cat;
 }

@@ -12,6 +12,7 @@ use tokio::process::Command;
 
 use crate::rpc::Ctx;
 use crate::svn::auth_cache::{self, SavedAccount};
+use crate::svn::conflict::{self, ConflictDetail, ResolveChoice, ResolveResult, TreeResolveResult};
 use crate::svn::diff::{DiffFile, DiffStat};
 use crate::svn::error::CommandError;
 use crate::svn::executor::{cancel_op, configure_svn_executable, register_cancel};
@@ -307,6 +308,49 @@ pub async fn svn_delete_unversioned(path: String, files: Vec<String>) -> Result<
     Ok(operations::delete_unversioned(&path, &files).await?)
 }
 
+/// What svn left for a conflicted item: kind, revisions, and the blocks / properties /
+/// tree conflict to show.
+pub async fn svn_conflict_detail(path: String, file: String) -> Result<ConflictDetail, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(conflict::conflict_detail(&path, &file).await?)
+}
+
+/// Resolve every block of a text conflict with `choices`, write the file, then
+/// `svn resolve --accept working`. `fingerprint` comes from `svn_conflict_detail`.
+pub async fn svn_resolve_blocks(
+    path: String,
+    file: String,
+    fingerprint: String,
+    choices: Vec<ResolveChoice>,
+) -> Result<(), CommandError> {
+    validate_wc_path(&path)?;
+    Ok(conflict::resolve_blocks(&path, &file, &fingerprint, &choices).await?)
+}
+
+/// `svn resolve --accept <accept>` for text and property conflicts. `theirs-full` and
+/// `base` first move a copy of the local version to the system trash.
+pub async fn svn_resolve(path: String, files: Vec<String>, accept: String) -> Result<ResolveResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(conflict::resolve(&path, &files, &accept).await?)
+}
+
+/// Set a property to `value` (multi-line kept) and mark its conflict resolved.
+pub async fn svn_resolve_prop(path: String, target: String, name: String, value: String) -> Result<(), CommandError> {
+    validate_wc_path(&path)?;
+    Ok(conflict::resolve_prop(&path, &target, &name, &value).await?)
+}
+
+/// `choice` is `keep` or `accept_delete`; accepting the delete first moves a copy
+/// of the local item to the system trash.
+pub async fn svn_resolve_tree(
+    path: String,
+    file: String,
+    choice: String,
+) -> Result<TreeResolveResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(conflict::resolve_tree(&path, &file, &choice).await?)
+}
+
 #[derive(Serialize, Clone)]
 struct SvnProgress {
     op: &'static str,
@@ -411,11 +455,12 @@ pub async fn svn_log(
 pub async fn svn_incoming_log(
     ctx: &Ctx,
     path: String,
+    target: Option<String>,
     credentials: Option<Credentials>,
 ) -> Result<Vec<SvnLogEntry>, CommandError> {
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
-    call.finish(operations::incoming_log(&path, &call.session).await).await
+    call.finish(operations::incoming_log(&path, target.as_deref(), &call.session).await).await
 }
 
 pub async fn svn_revision_files(

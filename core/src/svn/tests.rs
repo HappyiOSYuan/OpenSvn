@@ -455,7 +455,7 @@ async fn incoming_log_and_revision_files() {
     let a = a.to_str().unwrap().to_string();
     commit_as(&a, "alice", "one.txt", "1\n", "加 one");
     svn(&["update"], Path::new(&a));
-    assert!(ops::incoming_log(&a, &none()).await.unwrap().is_empty());
+    assert!(ops::incoming_log(&a, None, &none()).await.unwrap().is_empty());
 
     // Another working copy commits twice; one change is outside `proj`.
     let b = fx.root.join("b");
@@ -468,7 +468,7 @@ async fn incoming_log_and_revision_files() {
     svn(&["commit", "--username", "bob", "-m", "子目录和改 one"], Path::new(&b));
     svn(&["mkdir", &format!("{}/branches", fx.url), "-m", "outside"], &fx.root);
 
-    let incoming = ops::incoming_log(&a, &none()).await.unwrap();
+    let incoming = ops::incoming_log(&a, None, &none()).await.unwrap();
     // Revision 4 only touched /branches, which is not part of this working copy.
     assert_eq!(incoming.iter().map(|e| e.revision).collect::<Vec<_>>(), [3]);
     assert_eq!(incoming[0].author, "bob");
@@ -732,13 +732,13 @@ async fn incoming_ignores_revisions_already_in_a_mixed_revision_working_copy() {
 
     let count = ops::incoming_count(&a, &none()).await.unwrap();
     assert_eq!(count.count, 2, "{count:?}");
-    let log = ops::incoming_log(&a, &none()).await.unwrap();
+    let log = ops::incoming_log(&a, None, &none()).await.unwrap();
     assert_eq!(log.iter().map(|e| e.author.as_str()).collect::<Vec<_>>(), ["bob", "bob"]);
     assert_eq!(log.len(), 2);
 
     svn(&["update"], Path::new(&a));
     assert_eq!(ops::incoming_count(&a, &none()).await.unwrap().count, 0);
-    assert!(ops::incoming_log(&a, &none()).await.unwrap().is_empty());
+    assert!(ops::incoming_log(&a, None, &none()).await.unwrap().is_empty());
 }
 
 #[test]
@@ -754,4 +754,631 @@ fn commit_tracker_follows_svn_output() {
     assert_eq!(t.feed("Committing transaction...", true).map(|p| p.phase), Some("finalize"));
     assert!(t.feed("Committed revision 9.", true).is_none());
     assert!(t.feed("Sending", false).is_none());
+}
+
+#[tokio::test]
+async fn incoming_log_filters_by_target() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let a = fx.seeded("a", &[("a.txt", "0\n"), ("b.txt", "0\n")]);
+    let b = fx.checkout("b");
+    std::fs::write(Path::new(&b).join("a.txt"), "1\n").unwrap();
+    svn(&["commit", "--username", "bob", "-m", "改 a"], Path::new(&b));
+    std::fs::write(Path::new(&b).join("b.txt"), "1\n").unwrap();
+    svn(&["commit", "--username", "bob", "-m", "改 b"], Path::new(&b));
+
+    let all = ops::incoming_log(&a, None, &none()).await.unwrap();
+    assert_eq!(all.len(), 2);
+    let only_b = ops::incoming_log(&a, Some("b.txt"), &none()).await.unwrap();
+    assert_eq!(only_b.len(), 1);
+    assert_eq!(only_b[0].message.trim(), "改 b");
+    assert_eq!(ops::incoming_log(&a, Some("."), &none()).await.unwrap().len(), 2);
+    assert!(ops::incoming_log(&a, Some("../x"), &none()).await.is_err());
+    assert!(ops::incoming_log(&a, Some("/etc"), &none()).await.is_err());
+}
+
+#[tokio::test]
+async fn log_rejects_unsafe_target() {
+    let query = ops::LogQuery { limit: 10, target: Some("../x".into()), ..Default::default() };
+    assert!(ops::log("/nonexistent", &query, &none()).await.is_err());
+    let query = ops::LogQuery { limit: 10, target: Some("/abs".into()), ..Default::default() };
+    assert!(ops::log("/nonexistent", &query, &none()).await.is_err());
+}
+
+#[tokio::test]
+async fn diff_reports_property_change_on_root() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let a = fx.seeded("a", &[("a.txt", "0\n")]);
+    svn(&["propset", "svn:ignore", "build\n*.log", "."], Path::new(&a));
+    let d = ops::diff(&a, ".", None, false).await.unwrap();
+    assert!(d.hunks.is_empty());
+    assert_eq!(d.props.len(), 1, "{d:?}");
+    assert_eq!(d.props[0].name, "svn:ignore");
+    assert_eq!(d.props[0].action, "added");
+    assert_eq!(d.props[0].new.as_deref(), Some("build\n*.log"));
+}
+
+#[tokio::test]
+async fn incoming_works_when_wc_url_has_chinese() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let seed = fx.checkout("seed");
+    std::fs::create_dir_all(Path::new(&seed).join("结算中心")).unwrap();
+    std::fs::write(Path::new(&seed).join("结算中心").join("a.txt"), "0\n").unwrap();
+    svn(&["add", "结算中心"], Path::new(&seed));
+    svn(&["commit", "-m", "init"], Path::new(&seed));
+    // Two checkouts of the Chinese-named folder: its URL is percent-encoded.
+    let sub_url = format!("{}/结算中心", fx.url);
+    let a = fx.root.join("a");
+    let b = fx.root.join("b");
+    svn(&["checkout", &sub_url, a.to_str().unwrap()], &fx.root);
+    svn(&["checkout", &sub_url, b.to_str().unwrap()], &fx.root);
+    std::fs::write(b.join("a.txt"), "1\n").unwrap();
+    svn(&["commit", "-m", "改 a"], &b);
+
+    let a = a.to_str().unwrap();
+    let count = ops::incoming_count(a, &none()).await.unwrap();
+    assert_eq!(count.count, 1);
+    let only_a = ops::incoming_log(a, Some("a.txt"), &none()).await.unwrap();
+    assert_eq!(only_a.len(), 1);
+}
+
+// ---- conflicts -------------------------------------------------------------
+
+use super::conflict as cf;
+
+/// Two working copies of one repository. In `a` every file is committed with its
+/// `theirs` content; in `b` (checked out before that) the file gets its `mine`
+/// content, then `b` is updated with `--accept postpone`. Returns `(a, b)`.
+/// `(name, base, theirs, mine)`.
+type ConflictFile<'a> = (&'a str, &'a [u8], &'a [u8], &'a [u8]);
+
+fn conflict_pair(fx: &Fixture, files: &[ConflictFile]) -> (String, String) {
+    let a = fx.checkout("a");
+    let a_path = Path::new(&a);
+    for (name, base, _, _) in files {
+        std::fs::write(a_path.join(name), base).unwrap();
+        svn(&["add", name], a_path);
+    }
+    svn(&["commit", "-m", "base"], a_path);
+    let b = fx.checkout("b");
+    let b_path = Path::new(&b);
+    for (name, _, theirs, mine) in files {
+        std::fs::write(a_path.join(name), theirs).unwrap();
+        std::fs::write(b_path.join(name), mine).unwrap();
+    }
+    svn(&["commit", "-m", "theirs"], a_path);
+    svn(&["update", "--accept", "postpone"], b_path);
+    (a, b)
+}
+
+fn choice(index: usize, choice: &str, text: Option<&str>) -> cf::ResolveChoice {
+    cf::ResolveChoice { index, choice: choice.into(), text: text.map(String::from) }
+}
+
+const TWO_BLOCK_BASE: &[u8] = b"h1\nline2\nm1\nm2\nm3\nm4\nm5\nline8\nt1\n";
+const TWO_BLOCK_THEIRS: &[u8] = b"h1\nTHEIRS2\nm1\nm2\nm3\nm4\nm5\nTHEIRS8\nt1\n";
+const TWO_BLOCK_MINE: &[u8] = b"h1\nMINE2\nm1\nm2\nm3\nm4\nm5\nMINE8\nt1\n";
+
+#[tokio::test]
+async fn text_conflict_detail_and_block_resolution() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_a, b) = conflict_pair(&fx, &[("f.txt", TWO_BLOCK_BASE, TWO_BLOCK_THEIRS, TWO_BLOCK_MINE)]);
+
+    let detail = cf::conflict_detail(&b, "f.txt").await.unwrap();
+    assert_eq!((detail.kind.as_str(), detail.operation.as_str()), ("text", "update"));
+    assert_eq!((detail.left_revision, detail.right_revision), (Some(1), Some(2)));
+    assert!(detail.editable);
+    assert_eq!(detail.line_ending, "lf");
+    assert_eq!(detail.fingerprint.len(), 64);
+    assert_eq!(detail.blocks.len(), 2);
+    let (b0, b1) = (&detail.blocks[0], &detail.blocks[1]);
+    assert_eq!((b0.index, b0.start_line, b0.end_line), (0, 2, 8));
+    assert_eq!(b0.mine, ["MINE2"]);
+    assert_eq!(b0.base.as_deref(), Some(&["line2".to_string()][..]));
+    assert_eq!(b0.theirs, ["THEIRS2"]);
+    assert_eq!(b0.before, ["h1"]);
+    assert_eq!(b0.after, ["m1", "m2", "m3"]);
+    assert_eq!((b1.index, b1.start_line), (1, 14));
+    assert_eq!(b1.mine, ["MINE8"]);
+    assert_eq!(b1.before, ["m3", "m4", "m5"]);
+    assert_eq!(b1.after, ["t1"]);
+
+    // Wrong fingerprint and incomplete choices: refused, file untouched.
+    let before = std::fs::read(Path::new(&b).join("f.txt")).unwrap();
+    let both_choices = [choice(0, "mine", None), choice(1, "theirs", None)];
+    let err = cf::resolve_blocks(&b, "f.txt", "0000", &both_choices).await.unwrap_err();
+    assert_eq!(CommandErrorOf::message(err), "文件在外部被修改过，请重新打开");
+    let err = cf::resolve_blocks(&b, "f.txt", &detail.fingerprint, &[choice(0, "mine", None)]).await;
+    assert!(err.is_err());
+    assert_eq!(std::fs::read(Path::new(&b).join("f.txt")).unwrap(), before);
+    assert_eq!(ops::status(&b).await.unwrap()[0].status_code, "conflicted");
+
+    // Mixed choices.
+    let choices = [choice(0, "both", None), choice(1, "manual", Some("X\nY"))];
+    cf::resolve_blocks(&b, "f.txt", &detail.fingerprint, &choices).await.unwrap();
+    let content = std::fs::read(Path::new(&b).join("f.txt")).unwrap();
+    assert_eq!(content, b"h1\nMINE2\nTHEIRS2\nm1\nm2\nm3\nm4\nm5\nX\nY\nt1\n");
+    let entries = ops::status(&b).await.unwrap();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!((entries[0].path.as_str(), entries[0].status_code.as_str()), ("f.txt", "modified"));
+    assert!(entries[0].conflict_files.is_empty());
+    for helper in ["f.txt.mine", "f.txt.r1", "f.txt.r2"] {
+        assert!(!Path::new(&b).join(helper).exists(), "{helper} should be gone");
+    }
+}
+
+/// `CommandError` message of an `SvnError`, as the frontend sees it.
+struct CommandErrorOf;
+impl CommandErrorOf {
+    fn message(error: super::SvnError) -> String {
+        super::error::CommandError::from(error).message
+    }
+}
+
+#[tokio::test]
+async fn text_conflict_without_base_section_and_mine_theirs_choices() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_a, b) = conflict_pair(&fx, &[("f.txt", b"one\ntwo\n", b"one\nT\n", b"one\nM\n")]);
+    // Rewrite the conflict markers the way merge-style (no base) output looks.
+    let file = Path::new(&b).join("f.txt");
+    std::fs::write(&file, "top\n<<<<<<< .mine\nM1\nM2\n=======\nT1\n>>>>>>> .r2\nbottom\n").unwrap();
+    let detail = cf::conflict_detail(&b, "f.txt").await.unwrap();
+    assert_eq!(detail.blocks.len(), 1);
+    assert_eq!(detail.blocks[0].base, None);
+    assert_eq!(detail.blocks[0].mine, ["M1", "M2"]);
+    assert_eq!(detail.blocks[0].start_line, 2);
+    cf::resolve_blocks(&b, "f.txt", &detail.fingerprint, &[choice(0, "theirs", None)]).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "top\nT1\nbottom\n");
+    assert_eq!(ops::status(&b).await.unwrap()[0].status_code, "modified");
+}
+
+#[tokio::test]
+async fn crlf_chinese_conflict_keeps_line_endings() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_a, b) = conflict_pair(
+        &fx,
+        &[(
+            "说明.txt",
+            "头\r\n中文行\r\n尾\r\n".as_bytes(),
+            "头\r\n他们的\r\n尾\r\n".as_bytes(),
+            "头\r\n我的\r\n尾\r\n".as_bytes(),
+        )],
+    );
+    let detail = cf::conflict_detail(&b, "说明.txt").await.unwrap();
+    assert_eq!(detail.kind, "text");
+    assert_eq!(detail.line_ending, "crlf");
+    assert_eq!(detail.blocks.len(), 1);
+    assert_eq!(detail.blocks[0].mine, ["我的"]);
+    assert_eq!(detail.blocks[0].theirs, ["他们的"]);
+    assert_eq!(detail.blocks[0].before, ["头"]);
+    assert_eq!(detail.blocks[0].after, ["尾"]);
+    cf::resolve_blocks(&b, "说明.txt", &detail.fingerprint, &[choice(0, "manual", Some("合并\n两行"))])
+        .await
+        .unwrap();
+    let content = std::fs::read(Path::new(&b).join("说明.txt")).unwrap();
+    assert_eq!(content, "头\r\n合并\r\n两行\r\n尾\r\n".as_bytes());
+}
+
+#[tokio::test]
+async fn conflict_at_end_of_file_without_trailing_newline() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_a, b) = conflict_pair(&fx, &[("f.txt", b"top\nend", b"top\nTHEIRS", b"top\nMINE")]);
+    let detail = cf::conflict_detail(&b, "f.txt").await.unwrap();
+    assert_eq!(detail.blocks.len(), 1);
+    assert_eq!(detail.blocks[0].mine, ["MINE"]);
+    assert_eq!(detail.blocks[0].theirs, ["THEIRS"]);
+    cf::resolve_blocks(&b, "f.txt", &detail.fingerprint, &[choice(0, "both", None)]).await.unwrap();
+    assert_eq!(std::fs::read(Path::new(&b).join("f.txt")).unwrap(), b"top\nMINE\nTHEIRS");
+}
+
+#[tokio::test]
+async fn binary_and_non_utf8_conflicts_are_not_editable() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_a, b) = conflict_pair(
+        &fx,
+        &[
+            ("data.bin", b"\0\x01\x02", b"\0\x09", b"\0\x07"),
+            ("t.txt", b"a\nb\n", b"a\nT\n", b"a\nM\n"),
+        ],
+    );
+    let detail = cf::conflict_detail(&b, "data.bin").await.unwrap();
+    assert_eq!(detail.kind, "binary");
+    assert!(!detail.editable && detail.blocks.is_empty());
+    let entries = ops::status(&b).await.unwrap();
+    assert_eq!(entries.iter().find(|e| e.path == "data.bin").unwrap().conflict_kind.as_deref(), Some("text"));
+
+    // Text with markers but invalid UTF-8: only whole-file choices.
+    std::fs::write(
+        Path::new(&b).join("t.txt"),
+        b"a\n<<<<<<< .mine\n\xe9\xe8\n=======\nT\n>>>>>>> .r2\n",
+    )
+    .unwrap();
+    let detail = cf::conflict_detail(&b, "t.txt").await.unwrap();
+    assert_eq!(detail.kind, "text");
+    assert!(!detail.editable && detail.blocks.is_empty());
+    assert!(cf::resolve_blocks(&b, "t.txt", &detail.fingerprint, &[choice(0, "mine", None)]).await.is_err());
+
+    // A text conflict whose file has no markers at all is binary.
+    std::fs::write(Path::new(&b).join("t.txt"), "plain\n").unwrap();
+    assert_eq!(cf::conflict_detail(&b, "t.txt").await.unwrap().kind, "binary");
+    // Not conflicted at all.
+    let err = cf::conflict_detail(&b, ".").await.unwrap_err();
+    assert!(CommandErrorOf::message(err).contains("没有冲突"));
+}
+
+#[tokio::test]
+async fn resolve_accepts_for_text_conflicts() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let base: &[u8] = b"top\nf1\nf2\nf3\nc1\nm1\nm2\nm3\nbottom\n";
+    let theirs: &[u8] = b"top\nf1\nf2\nf3\nc1-T\nm1\nm2\nm3\nbottom-T\n";
+    let mine: &[u8] = b"top-M\nf1\nf2\nf3\nc1-M\nm1\nm2\nm3\nbottom\n";
+    let names = ["f-working", "f-base", "f-mine-full", "f-theirs-full", "f-mine-conflict", "f-theirs-conflict"];
+    let files: Vec<ConflictFile> = names.iter().map(|n| (*n, base, theirs, mine)).collect();
+    let (_a, b) = conflict_pair(&fx, &files);
+    let marked = std::fs::read_to_string(Path::new(&b).join("f-working")).unwrap();
+    assert!(marked.contains("<<<<<<<"));
+
+    let expected: [(&str, &str); 6] = [
+        ("working", &marked),
+        ("base", "top\nf1\nf2\nf3\nc1\nm1\nm2\nm3\nbottom\n"),
+        ("mine-full", "top-M\nf1\nf2\nf3\nc1-M\nm1\nm2\nm3\nbottom\n"),
+        ("theirs-full", "top\nf1\nf2\nf3\nc1-T\nm1\nm2\nm3\nbottom-T\n"),
+        ("mine-conflict", "top-M\nf1\nf2\nf3\nc1-M\nm1\nm2\nm3\nbottom-T\n"),
+        ("theirs-conflict", "top-M\nf1\nf2\nf3\nc1-T\nm1\nm2\nm3\nbottom-T\n"),
+    ];
+    for (accept, content) in expected {
+        let file = format!("f-{accept}");
+        cf::resolve_with(&b, &s(&[&file]), accept, |_| Ok(())).await.unwrap_or_else(|e| panic!("{accept}: {e}"));
+        assert_eq!(std::fs::read_to_string(Path::new(&b).join(&file)).unwrap(), content, "{accept}");
+    }
+    let entries = ops::status(&b).await.unwrap();
+    assert!(entries.iter().all(|e| e.status_code != "conflicted" && e.status_code != "unversioned"), "{entries:?}");
+
+    // Bad input.
+    assert!(cf::resolve_with(&b, &s(&["working"]), "nonsense", |_| Ok(())).await.is_err());
+    assert!(cf::resolve_with(&b, &[], "working", |_| Ok(())).await.is_err());
+    assert!(cf::resolve_with(&b, &s(&["../x"]), "working", |_| Ok(())).await.is_err());
+}
+
+/// Working copies where `b`'s `svn:ignore` on each directory conflicts with `a`'s.
+fn property_conflict_pair(fx: &Fixture, dirs: &[&str]) -> (String, String) {
+    let a = fx.checkout("a");
+    let a_path = Path::new(&a);
+    for d in dirs {
+        std::fs::create_dir(a_path.join(d)).unwrap();
+        svn(&["add", d], a_path);
+        svn(&["propset", "svn:ignore", "base", d], a_path);
+    }
+    svn(&["commit", "-m", "base"], a_path);
+    let b = fx.checkout("b");
+    for d in dirs {
+        svn(&["propset", "svn:ignore", "theirs", d], a_path);
+        svn(&["propset", "svn:ignore", "mine", d], Path::new(&b));
+    }
+    svn(&["commit", "-m", "theirs"], a_path);
+    svn(&["update", "--accept", "postpone"], Path::new(&b));
+    (a, b)
+}
+
+#[tokio::test]
+async fn property_conflict_detail_and_resolve_accepts() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_a, b) = property_conflict_pair(&fx, &["d1", "d2", "d3"]);
+    let detail = cf::conflict_detail(&b, "d1").await.unwrap();
+    assert_eq!((detail.kind.as_str(), detail.operation.as_str()), ("property", "update"));
+    assert!(detail.is_dir);
+    assert!(!detail.editable && detail.blocks.is_empty() && detail.tree.is_none());
+    assert_eq!(detail.props.len(), 1);
+    let p = &detail.props[0];
+    assert_eq!(p.name, "svn:ignore");
+    assert_eq!(p.mine.as_deref(), Some("mine"));
+    assert_eq!(p.base.as_deref(), Some("base"));
+    assert_eq!(p.theirs.as_deref(), Some("theirs"));
+
+    let entries = ops::status(&b).await.unwrap();
+    let d1 = entries.iter().find(|e| e.path == "d1").unwrap();
+    assert_eq!(d1.conflict_kind.as_deref(), Some("property"));
+    assert_eq!(d1.conflict_kinds, ["property"]);
+
+    for (dir, accept, value) in [("d1", "mine-full", "mine"), ("d2", "theirs-full", "theirs"), ("d3", "base", "base")] {
+        cf::resolve_with(&b, &s(&[dir]), accept, |_| Ok(())).await.unwrap();
+        let got = svn(&["propget", "svn:ignore", dir], Path::new(&b));
+        assert_eq!(got.trim(), value, "{dir} {accept}");
+    }
+    assert!(ops::status(&b).await.unwrap().iter().all(|e| e.status_code != "conflicted" && e.prop_status != "conflicted"));
+}
+
+#[tokio::test]
+async fn text_and_property_conflict_on_one_file_lists_both_kinds() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let a = fx.checkout("a");
+    let a_path = Path::new(&a);
+    std::fs::write(a_path.join("f.txt"), "one\n").unwrap();
+    svn(&["add", "f.txt"], a_path);
+    svn(&["commit", "-m", "base"], a_path);
+    let b = fx.checkout("b");
+    std::fs::write(a_path.join("f.txt"), "theirs\n").unwrap();
+    svn(&["propset", "foo", "theirs", "f.txt"], a_path);
+    svn(&["commit", "-m", "theirs"], a_path);
+    std::fs::write(Path::new(&b).join("f.txt"), "mine\n").unwrap();
+    svn(&["propset", "foo", "mine", "f.txt"], Path::new(&b));
+    svn(&["update", "--accept", "postpone"], Path::new(&b));
+
+    let entries = ops::status(&b).await.unwrap();
+    let e = entries.iter().find(|e| e.path == "f.txt").unwrap();
+    assert_eq!(e.conflict_kind.as_deref(), Some("text"));
+    assert_eq!(e.conflict_kinds, ["text", "property"]);
+    let detail = cf::conflict_detail(&b, "f.txt").await.unwrap();
+    assert_eq!(detail.kind, "text");
+    assert_eq!(detail.kinds, ["text", "property"]);
+    assert_eq!(detail.blocks.len(), 1);
+    assert_eq!(detail.props[0].name, "foo");
+    assert_eq!(detail.props[0].theirs.as_deref(), Some("theirs"));
+}
+
+/// `b` has a local edit of `f.txt` (and `g.txt`) that the update deletes.
+fn tree_conflict_pair(fx: &Fixture) -> (String, String) {
+    let a = fx.seeded("a", &[("f.txt", "one\n"), ("g.txt", "g\n"), ("keep.txt", "k\n")]);
+    let b = fx.checkout("b");
+    let (a_path, b_path) = (Path::new(&a), Path::new(&b));
+    svn(&["update"], b_path);
+    svn(&["rm", "f.txt", "g.txt"], a_path);
+    svn(&["commit", "-m", "remove"], a_path);
+    std::fs::write(b_path.join("f.txt"), "local edit\n").unwrap();
+    std::fs::write(b_path.join("g.txt"), "local edit g\n").unwrap();
+    svn(&["update", "--accept", "postpone"], b_path);
+    (a, b)
+}
+
+#[tokio::test]
+async fn tree_conflict_detail_keep_and_accept_delete() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_a, b) = tree_conflict_pair(&fx);
+
+    let detail = cf::conflict_detail(&b, "f.txt").await.unwrap();
+    assert_eq!(detail.kind, "tree");
+    assert_eq!(detail.operation, "update");
+    assert!(detail.can_accept_delete && !detail.editable && detail.blocks.is_empty());
+    let tree = detail.tree.unwrap();
+    assert_eq!((tree.reason.as_str(), tree.action.as_str()), ("edit", "delete"));
+    assert_eq!((tree.victim_kind.as_str(), tree.incoming_kind.as_str()), ("file", "none"));
+    assert_eq!(tree.description, "local file edit, incoming file delete or move upon update");
+    let entries = ops::status(&b).await.unwrap();
+    let e = entries.iter().find(|e| e.path == "f.txt").unwrap();
+    assert_eq!(e.conflict_kind.as_deref(), Some("tree"));
+    assert_eq!(e.conflict_kinds, ["tree"]);
+
+    // Other accept options do not apply to tree conflicts.
+    let err = cf::resolve_with(&b, &s(&["f.txt"]), "theirs-full", |_| Ok(())).await.unwrap_err();
+    let err = super::error::CommandError::from(err);
+    assert_eq!(err.message, "这个冲突不支持该处理方式");
+    assert_eq!(format!("{:?}", err.kind), "Other");
+
+    // keep: the file stays, scheduled as an addition with history.
+    let kept = cf::resolve_tree_with(&b, "f.txt", "keep", |_| panic!("keep must not trash")).await.unwrap();
+    assert!(!kept.trashed);
+    let status = svn(&["status", "f.txt"], Path::new(&b));
+    assert!(status.starts_with("A  +"), "{status}");
+    assert_eq!(std::fs::read_to_string(Path::new(&b).join("f.txt")).unwrap(), "local edit\n");
+
+    // accept_delete: a copy goes to the trash first, then the file is gone.
+    let trashed = std::sync::Mutex::new(Vec::<(String, String)>::new());
+    let result = cf::resolve_tree_with(&b, "g.txt", "accept_delete", |p| {
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        trashed.lock().unwrap().push((name, std::fs::read_to_string(p).map_err(|e| e.to_string())?));
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(result.trashed);
+    assert_eq!(*trashed.lock().unwrap(), vec![("g.txt".to_string(), "local edit g\n".to_string())]);
+    assert!(!Path::new(&b).join("g.txt").exists());
+    let entries = ops::status(&b).await.unwrap();
+    assert!(entries.iter().all(|e| e.path != "g.txt"), "{entries:?}");
+
+    // A failing trash stops everything: nothing is resolved.
+    let (fx2, _) = (Fixture::new(), ());
+    let (_a2, b2) = tree_conflict_pair(&fx2);
+    let err = cf::resolve_tree_with(&b2, "f.txt", "accept_delete", |_| Err("no trash".into())).await.unwrap_err();
+    assert!(CommandErrorOf::message(err).contains("回收站"));
+    assert!(Path::new(&b2).join("f.txt").exists());
+    assert_eq!(cf::conflict_detail(&b2, "f.txt").await.unwrap().kind, "tree");
+}
+
+#[tokio::test]
+async fn accept_delete_is_refused_for_other_tree_conflicts() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let a = fx.seeded("a", &[("f.txt", "one\n")]);
+    let b = fx.checkout("b");
+    let (a_path, b_path) = (Path::new(&a), Path::new(&b));
+    svn(&["update"], b_path);
+    std::fs::write(a_path.join("f.txt"), "theirs\n").unwrap();
+    svn(&["commit", "-m", "edit"], a_path);
+    svn(&["rm", "f.txt"], b_path);
+    svn(&["update", "--accept", "postpone"], b_path);
+
+    let detail = cf::conflict_detail(&b, "f.txt").await.unwrap();
+    assert_eq!(detail.kind, "tree");
+    assert!(!detail.can_accept_delete);
+    let tree = detail.tree.unwrap();
+    assert_eq!((tree.reason.as_str(), tree.action.as_str()), ("delete", "edit"));
+    let err = cf::resolve_tree_with(&b, "f.txt", "accept_delete", |_| panic!("must not trash")).await.unwrap_err();
+    assert!(CommandErrorOf::message(err).contains("不能用"));
+    assert!(cf::resolve_tree_with(&b, "f.txt", "other", |_| Ok(())).await.is_err());
+    assert_eq!(cf::conflict_detail(&b, "f.txt").await.unwrap().kind, "tree");
+}
+
+type Trashed = std::sync::Mutex<Vec<(String, String)>>;
+
+fn recording(log: &Trashed) -> impl Fn(&Path) -> Result<(), String> + '_ {
+    move |p| {
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        log.lock().unwrap().push((name, std::fs::read_to_string(p).map_err(|e| e.to_string())?));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn full_replacements_trash_the_local_version_first() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let base: &[u8] = b"top\nc\nbottom\n";
+    let (_a, b) = conflict_pair(
+        &fx,
+        &[
+            ("t.txt", base, b"top\nc-T\nbottom\n", b"top\nc-M\nbottom\n"),
+            ("u.txt", base, b"top\nc-T\nbottom\n", b"top\nc-M\nbottom\n"),
+            ("m.txt", base, b"top\nc-T\nbottom\n", b"top\nc-M\nbottom\n"),
+        ],
+    );
+    // theirs-full: the .mine file goes to the trash under the original name.
+    let log = Trashed::default();
+    let r = cf::resolve_with(&b, &s(&["t.txt"]), "theirs-full", recording(&log)).await.unwrap();
+    assert!(r.trashed);
+    assert_eq!(*log.lock().unwrap(), vec![("t.txt".to_string(), "top\nc-M\nbottom\n".to_string())]);
+    assert_eq!(std::fs::read_to_string(Path::new(&b).join("t.txt")).unwrap(), "top\nc-T\nbottom\n");
+    // base too.
+    let log = Trashed::default();
+    assert!(cf::resolve_with(&b, &s(&["u.txt"]), "base", recording(&log)).await.unwrap().trashed);
+    assert_eq!(log.lock().unwrap()[0].0, "u.txt");
+    // mine-full never touches the trash.
+    let r = cf::resolve_with(&b, &s(&["m.txt"]), "mine-full", |_| panic!("must not trash")).await.unwrap();
+    assert!(!r.trashed);
+
+    // A failing trash changes nothing.
+    let fx2 = Fixture::new();
+    let (_a2, b2) = conflict_pair(&fx2, &[("t.txt", base, b"top\nc-T\nbottom\n", b"top\nc-M\nbottom\n")]);
+    let err = cf::resolve_with(&b2, &s(&["t.txt"]), "theirs-full", |_| Err("no trash".into())).await.unwrap_err();
+    assert!(CommandErrorOf::message(err).contains("回收站"));
+    assert_eq!(cf::conflict_detail(&b2, "t.txt").await.unwrap().kind, "text");
+    assert!(Path::new(&b2).join("t.txt.mine").exists());
+}
+
+#[tokio::test]
+async fn property_theirs_full_trashes_the_current_value_in_a_named_file() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_a, b) = property_conflict_pair(&fx, &["settlement"]);
+    let log = Trashed::default();
+    let r = cf::resolve_with(&b, &s(&["settlement"]), "theirs-full", recording(&log)).await.unwrap();
+    assert!(r.trashed);
+    let got = log.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, "settlement-svn_ignore.txt");
+    assert_eq!(got[0].1.trim(), "mine");
+    assert_eq!(svn(&["propget", "svn:ignore", "settlement"], Path::new(&b)).trim(), "theirs");
+}
+
+#[tokio::test]
+async fn binary_conflict_sizes_and_prop_resolve_with_a_manual_value() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_a, b) = conflict_pair(&fx, &[("data.bin", b"\0\x01\x02", b"\0\x09\x09\x09", b"\0\x07")]);
+    let d = cf::conflict_detail(&b, "data.bin").await.unwrap();
+    assert_eq!(d.kind, "binary");
+    assert_eq!(d.mine_size, Some(2));
+    assert_eq!(d.theirs_size, Some(4));
+
+    let fx2 = Fixture::new();
+    let (_a2, b2) = property_conflict_pair(&fx2, &["d1"]);
+    cf::resolve_prop(&b2, "d1", "svn:ignore", "build\n*.log\ndist\n").await.unwrap();
+    assert_eq!(svn(&["propget", "svn:ignore", "d1"], Path::new(&b2)).trim_end(), "build\n*.log\ndist");
+    assert!(ops::status(&b2).await.unwrap().iter().all(|e| e.prop_status != "conflicted"));
+    assert!(cf::resolve_prop(&b2, "d1", "--bad", "x").await.is_err());
+    assert!(cf::resolve_prop(&b2, "../x", "svn:ignore", "x").await.is_err());
+}
+
+#[tokio::test]
+async fn tree_conflict_restore_and_both_added() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let a = fx.seeded("a", &[("f.txt", "one\n"), ("keep.txt", "k\n")]);
+    let b = fx.checkout("b");
+    let (a_path, b_path) = (Path::new(&a), Path::new(&b));
+    svn(&["update"], b_path);
+    // Local delete, incoming edit.
+    std::fs::write(a_path.join("f.txt"), "theirs\n").unwrap();
+    svn(&["commit", "-m", "edit"], a_path);
+    svn(&["rm", "f.txt"], b_path);
+    // Both sides add the same name (one of them unversioned locally, one added).
+    std::fs::write(a_path.join("n.txt"), "SRV\n").unwrap();
+    std::fs::write(a_path.join("m.txt"), "SRV-M\n").unwrap();
+    svn(&["add", "n.txt", "m.txt"], a_path);
+    svn(&["commit", "-m", "add"], a_path);
+    std::fs::write(b_path.join("n.txt"), "LOCAL\n").unwrap();
+    std::fs::write(b_path.join("m.txt"), "LOCAL-M\n").unwrap();
+    svn(&["add", "m.txt"], b_path);
+    svn(&["update", "--accept", "postpone"], b_path);
+
+    let d = cf::conflict_detail(&b, "f.txt").await.unwrap();
+    let t = d.tree.unwrap();
+    assert_eq!((t.reason.as_str(), t.action.as_str()), ("delete", "edit"));
+    assert!(!d.can_accept_delete);
+    assert!(cf::resolve_tree_with(&b, "f.txt", "use_theirs", |_| panic!("no trash")).await.is_err());
+    let r = cf::resolve_tree_with(&b, "f.txt", "restore", |_| panic!("restore must not trash")).await.unwrap();
+    assert!(!r.trashed);
+    assert_eq!(std::fs::read_to_string(b_path.join("f.txt")).unwrap(), "theirs\n");
+
+    // unversioned + incoming add: keep makes it a replacement carrying the local content.
+    let t = cf::conflict_detail(&b, "n.txt").await.unwrap().tree.unwrap();
+    assert_eq!(t.action, "add");
+    assert!(cf::resolve_tree_with(&b, "n.txt", "restore", |_| Ok(())).await.is_err());
+    cf::resolve_tree_with(&b, "n.txt", "keep", |_| panic!("keep must not trash")).await.unwrap();
+    let st = svn(&["status", "n.txt"], b_path);
+    assert!(st.starts_with('R'), "{st}");
+    assert_eq!(std::fs::read_to_string(b_path.join("n.txt")).unwrap(), "LOCAL\n");
+
+    // added + incoming add: take the server's, the local content goes to the trash first.
+    let log = Trashed::default();
+    let r = cf::resolve_tree_with(&b, "m.txt", "use_theirs", recording(&log)).await.unwrap();
+    assert!(r.trashed);
+    assert_eq!(*log.lock().unwrap(), vec![("m.txt".to_string(), "LOCAL-M\n".to_string())]);
+    assert_eq!(std::fs::read_to_string(b_path.join("m.txt")).unwrap(), "SRV-M\n");
+    assert!(ops::status(&b).await.unwrap().iter().all(|e| e.status_code != "conflicted"));
 }

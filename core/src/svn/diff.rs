@@ -22,6 +22,15 @@ pub struct Hunk {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PropChange {
+    pub name: String,
+    /// "added" | "modified" | "deleted"
+    pub action: &'static str,
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct DiffFile {
     pub path: String,
     pub binary: bool,
@@ -29,6 +38,7 @@ pub struct DiffFile {
     pub added: u32,
     pub removed: u32,
     pub hunks: Vec<Hunk>,
+    pub props: Vec<PropChange>,
 }
 
 impl DiffFile {
@@ -40,6 +50,7 @@ impl DiffFile {
             added: 0,
             removed: 0,
             hunks: Vec::new(),
+            props: Vec::new(),
         }
     }
 }
@@ -77,9 +88,55 @@ pub fn parse_unified_diff(text: &str) -> Vec<DiffFile> {
     // every line belongs to the hunk, even when it looks like a header.
     let (mut old_left, mut new_left) = (0u32, 0u32);
     let (mut old_no, mut new_no) = (0u32, 0u32);
+    // Remaining old / new value lines of the property hunk being read.
+    let (mut prop_old_left, mut prop_new_left) = (0u32, 0u32);
 
     for raw in text.split('\n') {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
+
+        if prop_old_left > 0 || prop_new_left > 0 {
+            let Some(prop) = files.last_mut().and_then(|f| f.props.last_mut()) else { continue };
+            if line.starts_with('\\') {
+                continue;
+            }
+            let (kind, body) = match line.chars().next() {
+                Some('-') => ('-', &line[1..]),
+                Some('+') => ('+', &line[1..]),
+                Some(' ') => (' ', &line[1..]),
+                None => (' ', ""),
+                _ => continue,
+            };
+            if kind != '+' {
+                prop_old_left = prop_old_left.saturating_sub(1);
+                push_value(&mut prop.old, body);
+            }
+            if kind != '-' {
+                prop_new_left = prop_new_left.saturating_sub(1);
+                push_value(&mut prop.new, body);
+            }
+            continue;
+        }
+        if in_props && line.starts_with('\\') {
+            continue;
+        }
+        if in_props {
+            let action = [("Added: ", "added"), ("Modified: ", "modified"), ("Deleted: ", "deleted")]
+                .into_iter()
+                .find_map(|(prefix, action)| line.strip_prefix(prefix).map(|name| (name, action)));
+            if let (Some((name, action)), Some(file)) = (action, files.last_mut()) {
+                file.props.push(PropChange { name: name.to_string(), action, old: None, new: None });
+                continue;
+            }
+            if let Some(inner) = line.strip_prefix("## ").and_then(|l| l.strip_suffix(" ##")) {
+                if let Some((old, new)) = inner.split_once(' ') {
+                    if let (Some((_, ol)), Some((_, nl))) = (parse_range(old), parse_range(new)) {
+                        prop_old_left = ol;
+                        prop_new_left = nl;
+                    }
+                }
+                continue;
+            }
+        }
         let in_hunk = old_left > 0 || new_left > 0;
 
         if in_hunk || (line.starts_with('\\') && !files.is_empty()) {
@@ -162,6 +219,16 @@ pub fn parse_unified_diff(text: &str) -> Vec<DiffFile> {
         }
     }
     files
+}
+
+fn push_value(slot: &mut Option<String>, body: &str) {
+    match slot {
+        Some(value) => {
+            value.push('\n');
+            value.push_str(body);
+        }
+        None => *slot = Some(body.to_string()),
+    }
 }
 
 /// Parse `svn diff --force` output. A section holding a NUL byte or bytes that
@@ -288,5 +355,80 @@ mod tests {
         let files = parse_unified_diff(&text);
         assert_eq!(files.len(), 2);
         assert_eq!(stats(&files)[1], DiffStat { path: "b.txt".into(), added: 1, removed: 1 });
+    }
+
+    fn prop(name: &str, action: &'static str, old: Option<&str>, new: Option<&str>) -> PropChange {
+        PropChange {
+            name: name.into(),
+            action,
+            old: old.map(String::from),
+            new: new.map(String::from),
+        }
+    }
+
+    const PROPS_ONLY: &str = "Index: .\n\
+===================================================================\n\
+--- .\t(revision 3)\n\
++++ .\t(working copy)\n\
+\n\
+Property changes on: .\n\
+___________________________________________________________________\n\
+Added: svn:ignore\n\
+## -0,0 +1,2 ##\n\
++build\n\
++*.log\n";
+
+    #[test]
+    fn property_only_change() {
+        let files = parse_unified_diff(PROPS_ONLY);
+        assert_eq!(files.len(), 1);
+        let f = &files[0];
+        assert_eq!(f.path, ".");
+        assert!(f.hunks.is_empty());
+        assert_eq!((f.added, f.removed), (0, 0));
+        assert_eq!(f.props, vec![prop("svn:ignore", "added", None, Some("build\n*.log"))]);
+    }
+
+    #[test]
+    fn text_then_properties_added_modified_deleted() {
+        let text = format!(
+            "{MODIFIED}\nProperty changes on: a.txt\n_____\n\
+Added: svn:ignore\n## -0,0 +1 ##\n+x\n\\ No newline at end of property\n\
+Modified: svn:eol-style\n## -1 +1 ##\n-CRLF\n+native\n\
+Deleted: svn:keywords\n## -1 +0,0 ##\n-Id\n"
+        );
+        let f = &parse_unified_diff(&text)[0];
+        assert_eq!((f.added, f.removed, f.hunks.len()), (2, 1, 2));
+        assert_eq!(f.hunks[1].lines.len(), 3);
+        assert_eq!(
+            f.props,
+            vec![
+                prop("svn:ignore", "added", None, Some("x")),
+                prop("svn:eol-style", "modified", Some("CRLF"), Some("native")),
+                prop("svn:keywords", "deleted", Some("Id"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn multiline_and_chinese_values_with_header_lookalikes() {
+        let text = "Index: .\n=====\n--- .\t(revision 3)\n+++ .\t(working copy)\n\nProperty changes on: .\n_____\n\
+Modified: svn:ignore\n## -1,2 +1,3 ##\n 旧目录\n-临时\n+Index: x\n+构建 产物\n";
+        let f = &parse_unified_diff(text)[0];
+        assert_eq!(f.props.len(), 1);
+        assert_eq!(f.props[0].old.as_deref(), Some("旧目录\n临时"));
+        assert_eq!(f.props[0].new.as_deref(), Some("旧目录\nIndex: x\n构建 产物"));
+        assert_eq!(parse_unified_diff(text).len(), 1);
+    }
+
+    #[test]
+    fn history_diff_property_change() {
+        // `svn diff -c N` has the same layout, with revision labels.
+        let text = "Index: sub\n=====\n--- sub\t(revision 4)\n+++ sub\t(revision 5)\n\nProperty changes on: sub\n_____\nModified: svn:ignore\n## -1 +1 ##\n-a\n+b\n\nIndex: f.txt\n=====\n--- f.txt\t(revision 4)\n+++ f.txt\t(revision 5)\n@@ -1 +1 @@\n-1\n+2\n";
+        let files = parse_unified_diff(text);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].props, vec![prop("svn:ignore", "modified", Some("a"), Some("b"))]);
+        assert!(files[1].props.is_empty());
+        assert_eq!((files[1].added, files[1].removed), (1, 1));
     }
 }

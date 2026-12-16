@@ -18,7 +18,7 @@ pub const DIFF_SIZE_LIMIT: u64 = 2 * 1024 * 1024;
 
 /// A path containing `@` would be read by svn as a peg revision; a trailing
 /// `@` disambiguates it.
-fn normalize_diff_target(file: &str) -> String {
+pub(crate) fn normalize_diff_target(file: &str) -> String {
     if file.contains("://") || !file.contains('@') || file.ends_with('@') {
         file.to_string()
     } else {
@@ -117,7 +117,7 @@ pub async fn info_at(path: &str, revision: &str) -> Result<SvnInfo, SvnError> {
     parse_info_xml(&output)
 }
 
-fn check_targets(files: &[String]) -> Result<(), SvnError> {
+pub(crate) fn check_targets(files: &[String]) -> Result<(), SvnError> {
     if files.is_empty() {
         return Err(SvnError::InvalidArguments("没有选中任何文件".into()));
     }
@@ -371,7 +371,11 @@ async fn head_revision(path: &str, net: &NetSession) -> Result<u64, SvnError> {
 
 /// Revisions newer than the working copy that actually touch something the
 /// working copy does not have yet (mixed-revision aware), newest first.
-async fn incoming_entries(path: &str, net: &NetSession) -> Result<(u64, u64, Vec<SvnLogEntry>), SvnError> {
+async fn incoming_entries(
+    path: &str,
+    target: Option<&str>,
+    net: &NetSession,
+) -> Result<(u64, u64, Vec<SvnLogEntry>), SvnError> {
     let base = info(path).await?;
     let head = head_revision(path, net).await?;
     if head <= base.revision {
@@ -386,7 +390,8 @@ async fn incoming_entries(path: &str, net: &NetSession) -> Result<(u64, u64, Vec
     let range = format!("HEAD:{}", low + 1);
     let args = net.build(&["log", "--xml", "-v", "-r", &range], &[]);
     let log = parse_log_xml(&net.run(&args, Some(path)).await?)?;
-    let wc_repo_path = base.url.strip_prefix(base.repository_root.as_str()).unwrap_or("").to_string();
+    // The URL is percent-encoded; log paths are not (Chinese directory names).
+    let wc_repo_path = percent_decode(base.url.strip_prefix(base.repository_root.as_str()).unwrap_or(""));
     let touches = |a: &str, b: &str| {
         a == b
             || a.strip_prefix(b).is_some_and(|r| r.starts_with('/'))
@@ -397,6 +402,9 @@ async fn incoming_entries(path: &str, net: &NetSession) -> Result<(u64, u64, Vec
         .filter(|entry| {
             entry.changed_paths.iter().any(|cp| {
                 let rel = relative_to_wc(&cp.path, &wc_repo_path);
+                if target.is_some_and(|t| !touches(&rel, t)) {
+                    return false;
+                }
                 updates
                     .out_of_date
                     .iter()
@@ -408,7 +416,7 @@ async fn incoming_entries(path: &str, net: &NetSession) -> Result<(u64, u64, Vec
 }
 
 pub async fn incoming_count(path: &str, net: &NetSession) -> Result<IncomingCount, SvnError> {
-    let (base, head, entries) = incoming_entries(path, net).await?;
+    let (base, head, entries) = incoming_entries(path, None, net).await?;
     Ok(IncomingCount { base, head, count: entries.len() as u64 })
 }
 
@@ -470,6 +478,16 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
+/// An optional path relative to the working copy root: blank and "." mean the
+/// whole working copy; absolute paths and ".." are rejected.
+fn clean_target(target: Option<&str>) -> Result<Option<String>, SvnError> {
+    let Some(t) = target.map(str::trim).filter(|t| !t.is_empty() && *t != ".") else {
+        return Ok(None);
+    };
+    check_targets(&[t.to_string()])?;
+    Ok(Some(t.to_string()))
+}
+
 pub async fn log(
     path: &str,
     query: &LogQuery,
@@ -482,12 +500,7 @@ pub async fn log(
     let filtered = author.is_some() || cutoff.is_some();
     // Filters run here, so fetch bigger batches and keep going until the page is full.
     let batch = if filtered { limit.max(LOG_FILTER_BATCH as usize) } else { limit };
-    let target = query
-        .target
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty() && *t != ".")
-        .map(normalize_diff_target);
+    let target = clean_target(query.target.as_deref())?.map(|t| normalize_diff_target(&t));
     let targets: Vec<&str> = target.iter().map(String::as_str).collect();
     let mut before = query.before;
     let mut page: Vec<SvnLogEntry> = Vec::new();
@@ -535,8 +548,15 @@ pub async fn log(
 }
 
 /// Revisions on the server the working copy does not have yet, newest first.
-pub async fn incoming_log(path: &str, net: &NetSession) -> Result<Vec<SvnLogEntry>, SvnError> {
-    Ok(incoming_entries(path, net).await?.2)
+/// With `target` (relative to the working copy root) only revisions touching
+/// that path are listed.
+pub async fn incoming_log(
+    path: &str,
+    target: Option<&str>,
+    net: &NetSession,
+) -> Result<Vec<SvnLogEntry>, SvnError> {
+    let target = clean_target(target)?;
+    Ok(incoming_entries(path, target.as_deref(), net).await?.2)
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
