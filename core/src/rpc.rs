@@ -1,0 +1,295 @@
+// opensvn-core RPC: line-delimited JSON over standard input / output.
+//
+// Start: `opensvn-core --config-dir <dir>`. Electron passes `app.getPath('userData')`;
+// settings, workspaces, commit-message history and trusted certificates live there.
+//
+// Standard input, one request per line:
+//   {"id": 7, "method": "svn_status", "params": {"path": "/work/wc"}}
+// `params` keys are the camelCase names the frontend sends (`sinceDays`, ...).
+//
+// Standard output, one message per line (nothing else is ever written there):
+//   {"id": 7, "ok": <result>}                  success (`null` for unit results)
+//   {"id": 7, "err": <CommandError>}           failure: `{kind, code, message, realm?, cert?}`
+//   {"event": "svn-progress", "payload": {…}}  event; also `svn-install-log`, `svn-install-finished`
+// An unknown method fails with `{kind: "other", message: "unknown method …"}`.
+//
+// Every request runs in its own task, so a long `svn_update` / `svn_checkout` does not
+// block others and `svn_cancel` takes effect while it runs. Replies and events go
+// through one writer task, which keeps each message on its own line.
+// Logs go to standard error. When standard input closes (the parent is gone) running
+// cancellable operations are cancelled and the process exits.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+use crate::commands;
+use crate::svn::error::CommandError;
+use crate::svn::executor::cancel_op;
+
+/// What a command needs from its host: the config directory and an event sink.
+#[derive(Clone)]
+pub struct Ctx {
+    pub config_dir: PathBuf,
+    out: UnboundedSender<String>,
+}
+
+impl Ctx {
+    /// Queue an event line. Returns false when the writer is gone.
+    pub fn emit<T: Serialize>(&self, event: &str, payload: T) -> bool {
+        let line = json!({ "event": event, "payload": payload }).to_string();
+        self.out.send(line).is_ok()
+    }
+
+    fn reply(&self, id: u64, result: Result<Value, CommandError>) {
+        let message = match result {
+            Ok(ok) => json!({ "id": id, "ok": ok }),
+            Err(err) => json!({ "id": id, "err": err }),
+        };
+        let _ = self.out.send(message.to_string());
+    }
+}
+
+#[derive(Deserialize)]
+struct Request {
+    id: u64,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+fn bad_params(e: serde_json::Error) -> CommandError {
+    CommandError::other(format!("参数无效：{e}"))
+}
+
+fn decode<T: DeserializeOwned>(params: Value) -> Result<T, CommandError> {
+    // A missing `params` arrives as null; treat it as an empty object.
+    let params = if params.is_null() { json!({}) } else { params };
+    serde_json::from_value(params).map_err(bad_params)
+}
+
+fn encode<T: Serialize>(result: Result<T, CommandError>) -> Result<Value, CommandError> {
+    result.and_then(|v| serde_json::to_value(v).map_err(|e| CommandError::other(e.to_string())))
+}
+
+/// Decode `params` into an anonymous camelCase struct with the listed fields.
+macro_rules! args {
+    ($params:expr, { $($field:ident : $ty:ty),* $(,)? }) => {{
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Args { $($field: $ty),* }
+        decode::<Args>($params)?
+    }};
+}
+
+async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
+    match method {
+        "svn_detect" => encode(commands::svn_detect(ctx).await),
+        "svn_set_custom_path" => {
+            let a = args!(p, { path: String });
+            encode(commands::svn_set_custom_path(ctx, a.path).await)
+        }
+        "svn_install_brew" => encode(commands::svn_install_brew(ctx).await),
+        "svn_status" => {
+            let a = args!(p, { path: String });
+            encode(commands::svn_status(a.path).await)
+        }
+        "svn_info" => {
+            let a = args!(p, { path: String });
+            encode(commands::svn_info(a.path).await)
+        }
+        "svn_diff" => {
+            let a = args!(p, { path: String, file: String, revision: Option<u64>, force: bool });
+            encode(commands::svn_diff(a.path, a.file, a.revision, a.force).await)
+        }
+        "svn_diff_stats" => {
+            let a = args!(p, { path: String });
+            encode(commands::svn_diff_stats(a.path).await)
+        }
+        "svn_revert" => {
+            let a = args!(p, { path: String, files: Vec<String> });
+            encode(commands::svn_revert(a.path, a.files).await)
+        }
+        "svn_add" => {
+            let a = args!(p, { path: String, files: Vec<String> });
+            encode(commands::svn_add(a.path, a.files).await)
+        }
+        "svn_cleanup" => {
+            let a = args!(p, { path: String });
+            encode(commands::svn_cleanup(a.path).await)
+        }
+        "svn_delete_unversioned" => {
+            let a = args!(p, { path: String, files: Vec<String> });
+            encode(commands::svn_delete_unversioned(a.path, a.files).await)
+        }
+        "svn_update" => {
+            let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::svn_update(ctx, a.path, a.credentials).await)
+        }
+        "svn_incoming_count" => {
+            let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::svn_incoming_count(ctx, a.path, a.credentials).await)
+        }
+        "svn_commit" => {
+            let a = args!(p, {
+                path: String,
+                files: Vec<String>,
+                message: String,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_commit(ctx, a.path, a.files, a.message, a.credentials).await)
+        }
+        "svn_message_history" => encode(commands::svn_message_history(ctx)),
+        "svn_log" => {
+            let a = args!(p, {
+                path: String,
+                limit: u32,
+                before: Option<u64>,
+                search: Option<String>,
+                author: Option<String>,
+                since_days: Option<u32>,
+                target: Option<String>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(
+                commands::svn_log(
+                    ctx, a.path, a.limit, a.before, a.search, a.author, a.since_days, a.target,
+                    a.credentials,
+                )
+                .await,
+            )
+        }
+        "svn_incoming_log" => {
+            let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::svn_incoming_log(ctx, a.path, a.credentials).await)
+        }
+        "svn_revision_files" => {
+            let a = args!(p, {
+                path: String,
+                revision: u64,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_revision_files(ctx, a.path, a.revision, a.credentials).await)
+        }
+        "svn_blame" => {
+            let a = args!(p, {
+                path: String,
+                file: String,
+                revision: Option<u64>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_blame(ctx, a.path, a.file, a.revision, a.credentials).await)
+        }
+        "svn_checkout" => {
+            let a = args!(p, {
+                url: String,
+                dest: String,
+                revision: Option<u64>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_checkout(ctx, a.url, a.dest, a.revision, a.credentials).await)
+        }
+        "svn_cancel" => {
+            let a = args!(p, { op: String });
+            encode(commands::svn_cancel(a.op))
+        }
+        "svn_trust_cert" => {
+            let a = args!(p, { host: String, fingerprint: String, permanent: bool });
+            encode(commands::svn_trust_cert(ctx, a.host, a.fingerprint, a.permanent))
+        }
+        "svn_auth_list" => encode(commands::svn_auth_list().await),
+        "svn_auth_remove" => {
+            let a = args!(p, { realm: String, username: String });
+            encode(commands::svn_auth_remove(a.realm, a.username).await)
+        }
+        "settings_get" => encode(commands::settings_get(ctx)),
+        "settings_set" => {
+            let a = args!(p, { patch: Value });
+            encode(commands::settings_set(ctx, a.patch).await)
+        }
+        "app_info" => encode(commands::app_info(ctx).await),
+        "workspace_list" => encode(commands::workspace_list(ctx).await),
+        "workspace_add" => {
+            let a = args!(p, { path: String });
+            encode(commands::workspace_add(ctx, a.path).await)
+        }
+        "workspace_remove" => {
+            let a = args!(p, { path: String });
+            encode(commands::workspace_remove(ctx, a.path))
+        }
+        other => Err(CommandError::other(format!("unknown method {other}"))),
+    }
+}
+
+fn parse_config_dir() -> Option<PathBuf> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--config-dir" {
+            return args.next().map(PathBuf::from);
+        }
+        if let Some(value) = arg.strip_prefix("--config-dir=") {
+            return Some(PathBuf::from(value));
+        }
+    }
+    None
+}
+
+/// Serve requests until standard input closes. Returns the process exit code.
+pub async fn run() -> i32 {
+    let Some(config_dir) = parse_config_dir() else {
+        eprintln!("usage: opensvn-core --config-dir <dir>");
+        return 2;
+    };
+    let (tx, mut rx) = unbounded_channel::<String>();
+    let ctx = Ctx { config_dir, out: tx };
+
+    tokio::spawn(async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(line) = rx.recv().await {
+            if stdout.write_all(line.as_bytes()).await.is_err()
+                || stdout.write_all(b"\n").await.is_err()
+                || stdout.flush().await.is_err()
+            {
+                break;
+            }
+        }
+    });
+
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    loop {
+        match lines.next_line().await {
+            Ok(Some(line)) => {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                match serde_json::from_str::<Request>(&line) {
+                    Ok(request) => {
+                        let ctx = ctx.clone();
+                        tokio::spawn(async move {
+                            let result = dispatch(&ctx, &request.method, request.params).await;
+                            ctx.reply(request.id, result);
+                        });
+                    }
+                    Err(e) => eprintln!("opensvn-core: ignoring malformed request: {e}"),
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                eprintln!("opensvn-core: stdin error: {e}");
+                break;
+            }
+        }
+    }
+
+    // The parent is gone: stop running svn operations (their children are killed on drop).
+    for op in ["checkout", "update"] {
+        cancel_op(op);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    0
+}

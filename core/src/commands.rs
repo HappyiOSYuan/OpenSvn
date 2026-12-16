@@ -1,0 +1,533 @@
+// Command implementations: argument validation and forwarding only.
+// `rpc.rs` decodes the request parameters and calls these.
+
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
+
+use crate::rpc::Ctx;
+use crate::svn::auth_cache::{self, SavedAccount};
+use crate::svn::diff::{DiffFile, DiffStat};
+use crate::svn::error::CommandError;
+use crate::svn::executor::{cancel_op, configure_svn_executable, register_cancel};
+use crate::svn::locate::{self, SvnDetection};
+use crate::svn::net::{self, Credentials, NetCall};
+use crate::svn::operations::{
+    BlameLine, CheckoutResult, CommitResult, IncomingCount, LogQuery, RevisionFile, UpdateResult,
+};
+use crate::svn::store::{self, Settings, WorkspaceEntry};
+use crate::svn::types::{SvnInfo, SvnLogEntry, SvnStatus};
+use crate::svn::{operations, SvnError};
+
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+fn config_dir_opt(ctx: &Ctx) -> Option<PathBuf> {
+    Some(ctx.config_dir.clone())
+}
+
+fn read_custom_path(ctx: &Ctx) -> Option<String> {
+    store::load_settings(&config_dir_opt(ctx)?).svn_path
+}
+
+/// Detect svn and, when usable, make it the executable for all later calls.
+async fn detect_and_apply(ctx: &Ctx) -> Result<SvnDetection, CommandError> {
+    let custom = read_custom_path(ctx);
+    let detection = locate::detect(custom.as_deref()).await;
+    if let SvnDetection::Found { path, .. } = &detection {
+        configure_svn_executable(Some(path))
+            .await
+            .map_err(|e: SvnError| CommandError::from(e))?;
+    }
+    Ok(detection)
+}
+
+/// Check that `path` is a usable svn (1.8 or newer).
+async fn validate_svn_path(path: &str) -> Result<(), CommandError> {
+    let version = crate::svn::executor::probe_version(std::path::Path::new(path))
+        .await
+        .map_err(|e| CommandError::other(format!("该文件不是可用的 svn：{e}")))?;
+    match locate::parse_version(&version) {
+        Some(v) if locate::version_is_supported(v) => Ok(()),
+        Some(_) => Err(format!("svn 版本 {version} 过旧，需要 1.8 或更高").into()),
+        None => Err(format!("无法识别 svn 版本：{version}").into()),
+    }
+}
+
+pub async fn svn_detect(ctx: &Ctx) -> Result<SvnDetection, CommandError> {
+    detect_and_apply(ctx).await
+}
+
+pub async fn svn_set_custom_path(
+    ctx: &Ctx,
+    path: String,
+) -> Result<SvnDetection, CommandError> {
+    let path = path.trim().to_string();
+    if path.is_empty() {
+        return Err("路径不能为空".into());
+    }
+    validate_svn_path(&path).await?;
+    let dir = config_dir(ctx)?;
+    let mut settings = store::load_settings(&dir);
+    settings.svn_path = Some(path);
+    store::save_settings(&dir, &settings)?;
+    detect_and_apply(ctx).await
+}
+
+/// Saved `svn.simple` logins from svn's authentication cache.
+pub async fn svn_auth_list() -> Result<Vec<SavedAccount>, CommandError> {
+    Ok(auth_cache::list().await?)
+}
+
+/// Forget one saved login (cache file, plus the macOS keychain item).
+pub async fn svn_auth_remove(realm: String, username: String) -> Result<(), CommandError> {
+    Ok(auth_cache::remove(&realm, &username).await?)
+}
+
+pub fn settings_get(ctx: &Ctx) -> Result<Settings, CommandError> {
+    Ok(store::load_settings(&config_dir(ctx)?))
+}
+
+/// `patch` may hold `theme` ("system" | "light" | "dark") and `svn_path` (string,
+/// or null to clear). A new `svn_path` is checked and applied at once.
+pub async fn settings_set(
+    ctx: &Ctx,
+    patch: serde_json::Value,
+) -> Result<Settings, CommandError> {
+    let dir = config_dir(ctx)?;
+    let current = store::load_settings(&dir);
+    let next = store::apply_settings_patch(&current, &patch)?;
+    let path_changed = next.svn_path != current.svn_path;
+    if path_changed {
+        if let Some(path) = next.svn_path.as_deref() {
+            validate_svn_path(path).await?;
+        }
+    }
+    store::save_settings(&dir, &next)?;
+    if path_changed {
+        detect_and_apply(ctx).await?;
+    }
+    Ok(next)
+}
+
+#[derive(Serialize)]
+pub struct AppInfo {
+    pub version: String,
+    pub svn: SvnDetection,
+    /// `macos`, `windows` or `linux`.
+    pub platform: String,
+    /// Whether the window has a system material (macOS vibrancy, Windows 11 Mica).
+    /// When false the frontend paints solid sidebar and window colors.
+    pub vibrancy: bool,
+}
+
+fn platform_name(os: &str) -> &'static str {
+    match os {
+        "macos" => "macos",
+        "windows" => "windows",
+        _ => "linux",
+    }
+}
+
+/// Windows 11 starts at build 22000; Mica needs it.
+const WINDOWS_MICA_MIN_BUILD: u32 = 22000;
+
+/// Build number out of `cmd /c ver` output, e.g. `Microsoft Windows [Version 10.0.22631.4037]`.
+fn parse_windows_build(ver: &str) -> Option<u32> {
+    let start = ver.find("Version")? + "Version".len();
+    let version = ver[start..].trim_start().split(|c: char| c == ']' || c.is_whitespace()).next()?;
+    version.split('.').nth(2)?.parse().ok()
+}
+
+fn has_vibrancy(os: &str, windows_build: Option<u32>) -> bool {
+    match os {
+        "macos" => true,
+        "windows" => windows_build.is_some_and(|b| b >= WINDOWS_MICA_MIN_BUILD),
+        _ => false,
+    }
+}
+
+async fn windows_build() -> Option<u32> {
+    let output = Command::new("cmd")
+        .args(["/C", "ver"])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
+    parse_windows_build(&String::from_utf8_lossy(&output.stdout))
+}
+
+pub async fn app_info(ctx: &Ctx) -> Result<AppInfo, CommandError> {
+    let os = std::env::consts::OS;
+    let build = if os == "windows" { windows_build().await } else { None };
+    Ok(AppInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        svn: detect_and_apply(ctx).await?,
+        platform: platform_name(os).to_string(),
+        vibrancy: has_vibrancy(os, build),
+    })
+}
+
+#[derive(Serialize, Clone)]
+struct InstallLog {
+    stream: &'static str,
+    line: String,
+}
+
+#[derive(Serialize, Clone)]
+struct InstallFinished {
+    code: Option<i32>,
+}
+
+struct InstallGuard;
+impl Drop for InstallGuard {
+    fn drop(&mut self) {
+        INSTALLING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// macOS only, and only when Homebrew exists: `brew install subversion`.
+/// Streams "svn-install-log" events, then emits "svn-install-finished".
+/// Never elevates privileges.
+pub async fn svn_install_brew(ctx: &Ctx) -> Result<Option<i32>, CommandError> {
+    if !cfg!(target_os = "macos") {
+        return Err("一键安装仅支持 macOS 上的 Homebrew".into());
+    }
+    let brew = locate::brew_path().ok_or("未检测到 Homebrew")?;
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("安装正在进行中".into());
+    }
+    let _guard = InstallGuard;
+
+    let brew_dir = brew.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut cmd = Command::new(&brew);
+    cmd.args(["install", "subversion"]);
+    cmd.env("PATH", format!("{brew_dir}:/usr/bin:/bin:/usr/sbin:/sbin"));
+    cmd.env("HOMEBREW_NO_ENV_HINTS", "1");
+    cmd.env("HOMEBREW_NO_COLOR", "1");
+    cmd.env("NONINTERACTIVE", "1");
+    cmd.stdin(Stdio::null());
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+    cmd.kill_on_drop(true);
+
+    let mut child = cmd.spawn().map_err(|e| CommandError::other(format!("无法启动 brew：{e}")))?;
+    let stdout = child.stdout.take().ok_or("无法读取 brew 输出")?;
+    let stderr = child.stderr.take().ok_or("无法读取 brew 输出")?;
+
+    let pump = |ctx: Ctx, stream: &'static str, reader: Box<dyn tokio::io::AsyncRead + Unpin + Send>| {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(reader).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = ctx.emit("svn-install-log", InstallLog { stream, line });
+            }
+        })
+    };
+    let out_task = pump(ctx.clone(), "stdout", Box::new(stdout));
+    let err_task = pump(ctx.clone(), "stderr", Box::new(stderr));
+
+    let code = match tokio::time::timeout(INSTALL_TIMEOUT, child.wait()).await {
+        Ok(Ok(status)) => status.code(),
+        Ok(Err(e)) => return Err(format!("等待 brew 失败：{e}").into()),
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = ctx.emit("svn-install-finished", InstallFinished { code: None });
+            return Err("安装超时（30 分钟）".into());
+        }
+    };
+    let _ = out_task.await;
+    let _ = err_task.await;
+    let _ = ctx.emit("svn-install-finished", InstallFinished { code });
+    Ok(code)
+}
+
+fn validate_wc_path(path: &str) -> Result<(), CommandError> {
+    if path.trim().is_empty() {
+        return Err("工作副本路径不能为空".into());
+    }
+    if !std::path::Path::new(path).is_dir() {
+        return Err(format!("目录不存在：{path}").into());
+    }
+    Ok(())
+}
+
+fn config_dir(ctx: &Ctx) -> Result<PathBuf, CommandError> {
+    Ok(ctx.config_dir.clone())
+}
+
+pub async fn svn_status(path: String) -> Result<Vec<SvnStatus>, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(operations::status(&path).await?)
+}
+
+pub async fn svn_info(path: String) -> Result<SvnInfo, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(operations::info(&path).await?)
+}
+
+pub async fn svn_diff(
+    path: String,
+    file: String,
+    revision: Option<u64>,
+    force: bool,
+) -> Result<DiffFile, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(operations::diff(&path, &file, revision, force).await?)
+}
+
+pub async fn svn_diff_stats(path: String) -> Result<Vec<DiffStat>, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(operations::diff_stats(&path).await?)
+}
+
+pub async fn svn_revert(path: String, files: Vec<String>) -> Result<(), CommandError> {
+    validate_wc_path(&path)?;
+    Ok(operations::revert(&path, &files).await?)
+}
+
+pub async fn svn_add(path: String, files: Vec<String>) -> Result<(), CommandError> {
+    validate_wc_path(&path)?;
+    Ok(operations::add(&path, &files).await?)
+}
+
+pub async fn svn_cleanup(path: String) -> Result<(), CommandError> {
+    validate_wc_path(&path)?;
+    Ok(operations::cleanup(&path).await?)
+}
+
+/// Moves untracked files to the system trash; refuses anything svn tracks.
+pub async fn svn_delete_unversioned(path: String, files: Vec<String>) -> Result<(), CommandError> {
+    validate_wc_path(&path)?;
+    Ok(operations::delete_unversioned(&path, &files).await?)
+}
+
+#[derive(Serialize, Clone)]
+struct SvnProgress {
+    op: &'static str,
+    line: String,
+    files_done: u32,
+    /// Commit only: "prepare" / "transmit" / "finalize".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase: Option<&'static str>,
+    /// Commit only: how many steps the current phase has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files_total: Option<u32>,
+}
+
+/// Streams each output line as an `svn-progress` event
+/// `{ op: "update", line, files_done }`; `svn_cancel("update")` stops it.
+pub async fn svn_update(
+    ctx: &Ctx,
+    path: String,
+    credentials: Option<Credentials>,
+) -> Result<UpdateResult, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let cancel = register_cancel("update");
+    let mut files_done = 0u32;
+    let result = operations::update(&path, &call.session, Some(&cancel), |line| {
+        if operations::is_status_line(line) {
+            files_done += 1;
+        }
+        let _ = ctx.emit(
+            "svn-progress",
+            SvnProgress { op: "update", line: line.to_string(), files_done, phase: None, files_total: None },
+        );
+    })
+    .await;
+    call.finish(result).await
+}
+
+pub async fn svn_incoming_count(
+    ctx: &Ctx,
+    path: String,
+    credentials: Option<Credentials>,
+) -> Result<IncomingCount, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(operations::incoming_count(&path, &call.session).await).await
+}
+
+pub async fn svn_commit(
+    ctx: &Ctx,
+    path: String,
+    files: Vec<String>,
+    message: String,
+    credentials: Option<Credentials>,
+) -> Result<CommitResult, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let result = call
+        .finish(
+            operations::commit(&path, &files, &message, &call.session, |p| {
+                ctx.emit(
+                    "svn-progress",
+                    SvnProgress {
+                        op: "commit",
+                        line: p.line,
+                        files_done: p.done,
+                        phase: Some(p.phase),
+                        files_total: Some(p.total),
+                    },
+                );
+            })
+            .await,
+        )
+        .await?;
+    // The commit succeeded; failing to remember the message must not fail it.
+    if let Ok(dir) = config_dir(ctx) {
+        let _ = store::push_message(&dir, &message);
+    }
+    Ok(result)
+}
+
+/// One page of history, newest first. `before` is the last revision of the
+/// previous page.
+#[allow(clippy::too_many_arguments)]
+pub async fn svn_log(
+    ctx: &Ctx,
+    path: String,
+    limit: u32,
+    before: Option<u64>,
+    search: Option<String>,
+    author: Option<String>,
+    since_days: Option<u32>,
+    target: Option<String>,
+    credentials: Option<Credentials>,
+) -> Result<Vec<SvnLogEntry>, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let query = LogQuery { limit, before, search, author, since_days, target };
+    call.finish(operations::log(&path, &query, &call.session).await).await
+}
+
+/// Server revisions newer than the working copy; empty when up to date.
+pub async fn svn_incoming_log(
+    ctx: &Ctx,
+    path: String,
+    credentials: Option<Credentials>,
+) -> Result<Vec<SvnLogEntry>, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(operations::incoming_log(&path, &call.session).await).await
+}
+
+pub async fn svn_revision_files(
+    ctx: &Ctx,
+    path: String,
+    revision: u64,
+    credentials: Option<Credentials>,
+) -> Result<Vec<RevisionFile>, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(operations::revision_files(&path, revision, &call.session).await).await
+}
+
+pub async fn svn_blame(
+    ctx: &Ctx,
+    path: String,
+    file: String,
+    revision: Option<u64>,
+    credentials: Option<Credentials>,
+) -> Result<Vec<BlameLine>, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(operations::blame(&path, &file, revision, &call.session).await).await
+}
+
+/// Checks out `url` into `dest` (absent or empty), streams `svn-progress` events
+/// `{ op: "checkout", line, files_done }` and adds the new working copy to the
+/// workspace list. `svn_cancel("checkout")` stops it.
+pub async fn svn_checkout(
+    ctx: &Ctx,
+    url: String,
+    dest: String,
+    revision: Option<u64>,
+    credentials: Option<Credentials>,
+) -> Result<CheckoutResult, CommandError> {
+    // Fail on a non-empty destination before any network work.
+    operations::check_checkout_dest(&dest)?;
+    let dir = config_dir_opt(ctx);
+    let call = NetCall::for_url(dir.as_deref(), &url, credentials.as_ref()).await;
+    let cancel = register_cancel("checkout");
+    let result = operations::checkout(&url, &dest, revision, &call.session, Some(&cancel), |line, files_done| {
+        let _ = ctx.emit(
+            "svn-progress",
+            SvnProgress { op: "checkout", line: line.to_string(), files_done, phase: None, files_total: None },
+        );
+    })
+    .await;
+    let result = call.finish(result).await?;
+    if let Some(dir) = dir {
+        // The checkout succeeded; failing to remember it must not fail it.
+        let _ = store::add_workspace(&dir, &dest).await;
+    }
+    Ok(result)
+}
+
+/// Stops the running `"checkout"` or `"update"`. Returns whether one was running.
+pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
+    if !matches!(op.as_str(), "checkout" | "update") {
+        return Err(format!("未知的操作：{op}").into());
+    }
+    Ok(cancel_op(&op) > 0)
+}
+
+/// Trust the certificate `fingerprint` of `host` (the `cert.host` of a
+/// `cert_untrusted` error): for this run only, or for good (`trusted_certs.json`).
+/// A changed fingerprint is not trusted.
+pub fn svn_trust_cert(
+    ctx: &Ctx,
+    host: String,
+    fingerprint: String,
+    permanent: bool,
+) -> Result<(), CommandError> {
+    Ok(net::trust_cert(config_dir_opt(ctx).as_deref(), &host, &fingerprint, permanent)?)
+}
+
+pub fn svn_message_history(ctx: &Ctx) -> Result<Vec<String>, CommandError> {
+    Ok(store::message_history(&config_dir(ctx)?))
+}
+
+pub async fn workspace_list(ctx: &Ctx) -> Result<Vec<WorkspaceEntry>, CommandError> {
+    Ok(store::list_workspaces(&config_dir(ctx)?).await)
+}
+
+pub async fn workspace_add(ctx: &Ctx, path: String) -> Result<WorkspaceEntry, CommandError> {
+    let dir = config_dir(ctx)?;
+    let workspace = store::add_workspace(&dir, &path).await?;
+    Ok(store::describe(workspace).await)
+}
+
+pub fn workspace_remove(ctx: &Ctx, path: String) -> Result<(), CommandError> {
+    Ok(store::remove_workspace(&config_dir(ctx)?, &path)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_build_is_read_from_ver_output() {
+        assert_eq!(parse_windows_build("\r\nMicrosoft Windows [Version 10.0.22631.4037]\r\n"), Some(22631));
+        assert_eq!(parse_windows_build("Microsoft Windows [Version 10.0.19045.3803]"), Some(19045));
+        assert_eq!(parse_windows_build("something else"), None);
+    }
+
+    #[test]
+    fn vibrancy_follows_platform_and_windows_build() {
+        assert!(has_vibrancy("macos", None));
+        assert!(has_vibrancy("windows", Some(22000)));
+        assert!(has_vibrancy("windows", Some(26100)));
+        assert!(!has_vibrancy("windows", Some(19045)));
+        assert!(!has_vibrancy("windows", None));
+        assert!(!has_vibrancy("linux", None));
+        assert_eq!(platform_name("freebsd"), "linux");
+    }
+}

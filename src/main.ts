@@ -1,0 +1,23 @@
+import { createApp } from "vue";
+import { createPinia } from "pinia";
+import App from "./App.vue";
+import router from "./router";
+import { boot } from "./boot";
+import "./styles/tokens.css";
+import "./styles/base.css";
+import "./styles/extra.css";
+import "./styles/global.css";
+import "./styles/pages.css";
+
+async function start() {
+  const pinia = createPinia();
+  const app = createApp(App).use(pinia).use(router);
+  // Demo mode (npm run dev:mock): stripped from production builds by the constant condition below.
+  const mock = import.meta.env.MODE === "mock" ? await import("./mock") : null;
+  mock?.installMock();
+  app.mount("#app");
+  if (mock) await mock.runScenario(router);
+  else await boot(router);
+}
+
+void start();

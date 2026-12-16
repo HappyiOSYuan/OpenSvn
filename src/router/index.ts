@@ -1,0 +1,32 @@
+import { createRouter, createWebHashHistory } from "vue-router";
+import SetupView from "../views/SetupView.vue";
+import WelcomeView from "../views/WelcomeView.vue";
+import WorkspaceView from "../views/WorkspaceView.vue";
+import CommitView from "../views/CommitView.vue";
+import HistoryView from "../views/HistoryView.vue";
+import SettingsView from "../views/SettingsView.vue";
+import { useWorkspaceStore } from "../stores/workspace";
+
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    { path: "/", redirect: "/setup" },
+    { path: "/setup", name: "setup", component: SetupView, meta: { bare: true } },
+    { path: "/welcome", name: "welcome", component: WelcomeView },
+    { path: "/workspace", name: "workspace", component: WorkspaceView },
+    { path: "/commit", name: "commit", component: CommitView },
+    { path: "/history", name: "history", component: HistoryView },
+    { path: "/settings", name: "settings", component: SettingsView },
+  ],
+});
+
+// The three work views need a working copy; without one the welcome page takes over.
+router.beforeEach((to) => {
+  const ws = useWorkspaceStore();
+  if (ws.loaded && ws.list.length === 0 && ["workspace", "commit", "history"].includes(String(to.name))) {
+    return { name: "welcome" };
+  }
+  return true;
+});
+
+export default router;
