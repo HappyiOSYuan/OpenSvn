@@ -71,7 +71,7 @@ async function loadFirst() {
   error.value = null;
   try {
     const list = incoming.value
-      ? await runWithAuth((c) => svnIncomingLog(path.value, c))
+      ? await runWithAuth((c) => svnIncomingLog(path.value, target.value || null, c))
       : await runWithAuth((c) =>
           svnLog(
             path.value,
@@ -235,6 +235,7 @@ watch(
 );
 
 function onFileMenu(e: MouseEvent, file: string, action?: string) {
+  if (hs.file !== file && files.value.some((f) => f.path === file)) hs.file = file;
   // Paths outside the working copy and files deleted in this revision have no history to show here.
   if (file.startsWith("/") || file === "." || action === "D") return;
   openContextMenu(e, [

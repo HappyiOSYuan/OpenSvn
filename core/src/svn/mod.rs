@@ -1,4 +1,5 @@
 pub mod auth_cache;
+pub mod conflict;
 pub mod diff;
 pub mod error;
 pub mod executor;

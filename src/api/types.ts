@@ -70,7 +70,103 @@ export interface SvnStatus {
   changelist: string | null;
   /** Helper files svn left next to a conflicted item (.mine / .rN / .prej). */
   conflict_files: string[];
+  /** Primary kind of conflict (tree, then text, then property); null / absent when not conflicted. */
+  conflict_kind?: ConflictStatusKind | null;
+  /** Every kind of conflict on the item, primary first. */
+  conflict_kinds?: ConflictStatusKind[];
 }
+
+export type ConflictStatusKind = "text" | "property" | "tree";
+
+// ---- conflicts ----
+/** `binary` = a text-conflicted item whose file has no conflict markers or holds binary data. */
+export type ConflictKind = "text" | "binary" | "property" | "tree";
+
+export interface ConflictBlock {
+  index: number;
+  /** Line (from 1) of the `<<<<<<<` marker in the current file. */
+  start_line: number;
+  /** Line (from 1) of the `>>>>>>>` marker. */
+  end_line: number;
+  mine: string[];
+  /** null when svn wrote no base section. */
+  base: string[] | null;
+  theirs: string[];
+  /** Up to 3 lines before / after the block, never reaching into a neighbouring block. */
+  before: string[];
+  after: string[];
+}
+
+export interface PropConflict {
+  name: string;
+  mine: string | null;
+  base: string | null;
+  theirs: string | null;
+}
+
+export interface TreeConflict {
+  /** svn's reason: edit, delete, missing, obstruction, add, moved-away ... */
+  reason: string;
+  /** svn's action: edit, delete, add, replace ... */
+  action: string;
+  /** "file" | "dir" */
+  victim_kind: string;
+  /** "file" | "dir" | "none" (the incoming change deletes it) */
+  incoming_kind: string;
+  /** The English sentence `svn status` prints; empty when svn gave none. */
+  description: string;
+}
+
+export interface ConflictDetail {
+  kind: ConflictKind;
+  /** Every kind found on the item, primary first. */
+  kinds: ConflictKind[];
+  /** "update" | "switch" | "merge" (empty when svn did not say). */
+  operation: string;
+  left_revision: number | null;
+  right_revision: number | null;
+  /** Text only: blocks can be resolved one by one (UTF-8 text, intact markers). */
+  editable: boolean;
+  /** SHA-256 of the file as read; pass it to svnResolveBlocks. Empty for tree / property only. */
+  fingerprint: string;
+  line_ending: "lf" | "crlf";
+  blocks: ConflictBlock[];
+  props: PropConflict[];
+  tree: TreeConflict | null;
+  /** Tree conflict: local edit vs incoming delete, so "accept the delete" is possible. */
+  can_accept_delete: boolean;
+  /** A directory (property conflicts on one). */
+  is_dir: boolean;
+  /** Bytes of the local version (`.mine`, or the file itself for a binary); null when unknown. */
+  mine_size: number | null;
+  /** Bytes of the server's version (`.rNEW`); null when unknown. */
+  theirs_size: number | null;
+}
+
+export type BlockChoiceKind = "mine" | "theirs" | "both" | "manual";
+
+export interface BlockChoice {
+  index: number;
+  choice: BlockChoiceKind;
+  /** Required for "manual": the replacement text, lines separated by \n. */
+  text?: string;
+}
+
+export type ResolveAccept = "working" | "base" | "mine-full" | "theirs-full" | "mine-conflict" | "theirs-conflict";
+
+/**
+ * keep: mark resolved as it stands. accept_delete (local edit / incoming delete), restore
+ * (local delete / incoming edit) and use_theirs (both added the same name) go with their reasons.
+ */
+export type TreeChoice = "keep" | "accept_delete" | "restore" | "use_theirs";
+
+export interface TreeResolveResult {
+  /** Whether a copy of the local item was moved to the system trash. */
+  trashed: boolean;
+}
+
+/** svnResolve reports the same: with theirs-full / base the local version goes to the trash first. */
+export type ResolveResult = TreeResolveResult;
 
 export interface SvnInfo {
   path: string;
@@ -95,6 +191,12 @@ export interface Hunk {
   new_len: number;
   lines: DiffLine[];
 }
+export interface PropChange {
+  name: string;
+  action: "added" | "modified" | "deleted";
+  old: string | null;
+  new: string | null;
+}
 export interface DiffFile {
   path: string;
   binary: boolean;
@@ -102,6 +204,7 @@ export interface DiffFile {
   added: number;
   removed: number;
   hunks: Hunk[];
+  props: PropChange[];
 }
 export interface DiffStat {
   path: string;

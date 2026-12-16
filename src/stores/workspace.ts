@@ -18,7 +18,7 @@ export function summarize(list: SvnStatus[]): Pick<WcMeta, "changed" | "commitab
   let conflicts = 0;
   let commitable = 0;
   for (const s of list) {
-    if (s.status === "conflicted") conflicts++;
+    if (s.status === "conflicted" || s.prop_status === "conflicted" || (s.conflict_kinds?.length ?? 0) > 0) conflicts++;
     if (COMMITABLE.has(s.status)) commitable++;
   }
   return { changed: list.length, commitable, conflicts };

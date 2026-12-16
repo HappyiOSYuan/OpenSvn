@@ -127,6 +127,31 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             let a = args!(p, { path: String, files: Vec<String> });
             encode(commands::svn_delete_unversioned(a.path, a.files).await)
         }
+        "svn_conflict_detail" => {
+            let a = args!(p, { path: String, file: String });
+            encode(commands::svn_conflict_detail(a.path, a.file).await)
+        }
+        "svn_resolve_blocks" => {
+            let a = args!(p, {
+                path: String,
+                file: String,
+                fingerprint: String,
+                choices: Vec<crate::svn::conflict::ResolveChoice>
+            });
+            encode(commands::svn_resolve_blocks(a.path, a.file, a.fingerprint, a.choices).await)
+        }
+        "svn_resolve" => {
+            let a = args!(p, { path: String, files: Vec<String>, accept: String });
+            encode(commands::svn_resolve(a.path, a.files, a.accept).await)
+        }
+        "svn_resolve_prop" => {
+            let a = args!(p, { path: String, target: String, name: String, value: String });
+            encode(commands::svn_resolve_prop(a.path, a.target, a.name, a.value).await)
+        }
+        "svn_resolve_tree" => {
+            let a = args!(p, { path: String, file: String, choice: String });
+            encode(commands::svn_resolve_tree(a.path, a.file, a.choice).await)
+        }
         "svn_update" => {
             let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
             encode(commands::svn_update(ctx, a.path, a.credentials).await)
@@ -165,8 +190,12 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             )
         }
         "svn_incoming_log" => {
-            let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
-            encode(commands::svn_incoming_log(ctx, a.path, a.credentials).await)
+            let a = args!(p, {
+                path: String,
+                target: Option<String>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_incoming_log(ctx, a.path, a.target, a.credentials).await)
         }
         "svn_revision_files" => {
             let a = args!(p, {

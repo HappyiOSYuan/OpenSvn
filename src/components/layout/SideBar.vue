@@ -15,7 +15,9 @@ import {
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import appIcon from "../../assets/app-icon.png";
+import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import { openWorkspaceDialog } from "../../actions";
+import { useConflictStore } from "../../stores/conflict";
 import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import { useWorkspaceStore } from "../../stores/workspace";
@@ -44,7 +46,26 @@ function viewOn(name: string) {
   return route.name === name;
 }
 
+const cf = useConflictStore();
+/** Leaving a working copy with unsaved conflict choices asks first. */
+const leaving = ref<{ to: string; files: number } | null>(null);
 function selectWc(path: string) {
+  const from = ws.currentPath;
+  const unsaved = from && from !== path ? cf.unsavedOf(from).length : 0;
+  if (unsaved) {
+    leaving.value = { to: path, files: unsaved };
+    return;
+  }
+  go(path);
+}
+function confirmLeave() {
+  const l = leaving.value;
+  leaving.value = null;
+  if (!l) return;
+  if (ws.currentPath) cf.discard(ws.currentPath);
+  go(l.to);
+}
+function go(path: string) {
   ws.select(path);
   if (!["workspace", "commit", "history"].includes(String(route.name))) void router.push("/workspace");
 }
@@ -159,4 +180,13 @@ function pickCheckout() {
       </button>
     </div>
   </aside>
+  <ConfirmDialog
+    :open="leaving !== null"
+    title="放弃未保存的选择？"
+    :desc="leaving && leaving.files > 1 ? `切换工作副本会放弃 ${leaving.files} 个文件里未保存的冲突选择。` : '切换工作副本会放弃这个文件里未保存的冲突选择。'"
+    :icon="TriangleAlert"
+    confirm-label="放弃选择"
+    @confirm="confirmLeave"
+    @close="leaving = null"
+  />
 </template>

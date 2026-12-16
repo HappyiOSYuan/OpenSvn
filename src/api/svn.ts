@@ -3,13 +3,17 @@ import type {
   AppInfo,
   AppSettings,
   BlameLine,
+  BlockChoice,
   CommandError,
   CommitResult,
+  ConflictDetail,
   Credentials,
   DiffFile,
   DiffStat,
   IncomingCount,
   InstallLogLine,
+  ResolveAccept,
+  ResolveResult,
   RevisionFile,
   SavedAccount,
   SvnDetection,
@@ -17,6 +21,8 @@ import type {
   SvnLogEntry,
   SvnProgress,
   SvnStatus,
+  TreeChoice,
+  TreeResolveResult,
   UpdateResult,
   WorkspaceEntry,
 } from "./types";
@@ -61,6 +67,21 @@ export const svnAdd = (path: string, files: string[]) => call<void>("svn_add", {
 export const svnCleanup = (path: string) => call<void>("svn_cleanup", { path });
 export const svnDeleteUnversioned = (path: string, files: string[]) =>
   call<void>("svn_delete_unversioned", { path, files });
+
+// ---- conflicts ----
+export const svnConflictDetail = (path: string, file: string) =>
+  call<ConflictDetail>("svn_conflict_detail", { path, file });
+/** Every block needs a choice. Rejects with kind "other" when the file changed since svnConflictDetail. */
+export const svnResolveBlocks = (path: string, file: string, fingerprint: string, choices: BlockChoice[]) =>
+  call<void>("svn_resolve_blocks", { path, file, fingerprint, choices });
+/** With `theirs-full` or `base` a copy of the local version is moved to the system trash first. */
+export const svnResolve = (path: string, files: string[], accept: ResolveAccept) =>
+  call<ResolveResult>("svn_resolve", { path, files, accept });
+/** `svn propset` (multi-line value kept) then `resolve --accept working`. */
+export const svnResolveProp = (path: string, target: string, name: string, value: string) =>
+  call<void>("svn_resolve_prop", { path, target, name, value });
+export const svnResolveTree = (path: string, file: string, choice: TreeChoice) =>
+  call<TreeResolveResult>("svn_resolve_tree", { path, file, choice });
 export const svnMessageHistory = () => call<string[]>("svn_message_history");
 
 // ---- network commands (all accept optional credentials) ----
@@ -91,8 +112,8 @@ export const svnLog = (path: string, q: LogQuery, credentials?: Credentials) =>
     target: q.target ?? null,
     credentials: credentials ?? null,
   });
-export const svnIncomingLog = (path: string, credentials?: Credentials) =>
-  call<SvnLogEntry[]>("svn_incoming_log", { path, credentials: credentials ?? null });
+export const svnIncomingLog = (path: string, target?: string | null, credentials?: Credentials) =>
+  call<SvnLogEntry[]>("svn_incoming_log", { path, target: target ?? null, credentials: credentials ?? null });
 export const svnRevisionFiles = (path: string, revision: number, credentials?: Credentials) =>
   call<RevisionFile[]>("svn_revision_files", { path, revision, credentials: credentials ?? null });
 export const svnBlame = (path: string, file: string, revision?: number | null, credentials?: Credentials) =>

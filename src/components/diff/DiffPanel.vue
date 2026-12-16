@@ -25,6 +25,9 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ loaded: [diff: DiffFile | null] }>();
 
+const ACTION_LABEL = { added: "新增", modified: "修改", deleted: "删除" } as const;
+const ACTION_CLASS = { added: "st-added", modified: "st-modified", deleted: "st-deleted" } as const;
+
 const diff = ref<DiffFile | null>(null);
 const error = ref<CommandError | null>(null);
 const loading = ref(false);
@@ -110,11 +113,24 @@ watch(
       <p class="state-desc">直接渲染大文件差异可能导致短暂卡顿，已暂停自动加载。</p>
       <div class="state-acts"><Btn :loading="loading" @click="load(true)"><Eye v-if="!loading" class="ic sm" />仍要显示</Btn></div>
     </div>
-    <div v-else-if="diff && diff.hunks.length === 0" class="state-box compact">
+    <div v-else-if="diff && diff.hunks.length === 0 && !diff.props.length" class="state-box compact">
       <div class="state-ic"><FileIcon class="ic lg" /></div>
       <div class="state-title">没有可显示的文本差异</div>
       <p class="state-desc">这个文件的内容没有变化，可能只改了属性。</p>
     </div>
-    <DiffView v-else-if="diff" :diff="diff" :mode="mode" :compact="compact" :base-label="baseLabel" />
+    <template v-else-if="diff">
+      <section v-if="diff.props.length" :class="['pchanges', { solo: diff.hunks.length === 0 }]" aria-label="属性改动">
+        <div class="pc-title">属性改动</div>
+        <div v-for="p in diff.props" :key="p.name" class="pc-item">
+          <div class="pc-head">
+            <span class="pc-name mono selectable">{{ p.name }}</span>
+            <span :class="['ptag', ACTION_CLASS[p.action]]">{{ ACTION_LABEL[p.action] }}</span>
+          </div>
+          <pre v-if="p.old != null" class="pc-val del mono selectable">{{ p.old }}</pre>
+          <pre v-if="p.new != null" class="pc-val add mono selectable">{{ p.new }}</pre>
+        </div>
+      </section>
+      <DiffView v-if="diff.hunks.length" :diff="diff" :mode="mode" :compact="compact" :base-label="baseLabel" />
+    </template>
   </div>
 </template>

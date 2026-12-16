@@ -16,6 +16,8 @@ import ProgressBar from "../components/ui/ProgressBar.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
 import StatusBadge from "../components/ui/StatusBadge.vue";
 import { useCommitStore } from "../stores/commit";
+import { useConflictStore } from "../stores/conflict";
+import { useWsViewStore } from "../stores/wsView";
 import { useToastStore } from "../stores/toast";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
@@ -26,6 +28,8 @@ const router = useRouter();
 const ws = useWorkspaceStore();
 const wc = useWcStore();
 const cs = useCommitStore();
+const cf = useConflictStore();
+const wsView = useWsViewStore();
 const toast = useToastStore();
 
 const path = computed(() => ws.currentPath ?? "");
@@ -180,7 +184,8 @@ const scope = computed(() => {
   }
   const parts = [mod && `修改 ${mod}`, add && `新增 ${add}`, del && `删除 ${del}`].filter(Boolean) as string[];
   if (branch.value) parts.push(`提交到 ${branch.value}`);
-  return parts.join("，");
+  const text = parts.join("，");
+  return conflictCount.value ? `${text}；${conflictCount.value} 个冲突文件须先解决后才能提交` : text;
 });
 
 async function submit() {
@@ -315,6 +320,27 @@ const subText = computed(() => {
   return narrow.value ? u.split("/").slice(-2).join("/") : u;
 });
 const updatingText = computed(() => `正在更新到最新版本，已接收 ${wc.updating?.filesDone ?? 0} 个文件`);
+const conflictCount = computed(() => blocked.value.filter((b) => b.cat === "conflict").length);
+watch(
+  () => blocked.value.filter((b) => b.cat === "conflict").map((b) => b.s.path),
+  (list) => {
+    if (path.value && list.length) cf.prefetch(path.value, list);
+  },
+  { immediate: true },
+);
+/** "文本冲突" / "属性冲突" / "树冲突" / "二进制冲突" for a blocked conflict row. */
+function conflictReason(s: SvnStatus): string {
+  const kind = cf.get(path.value, s.path)?.detail?.kind ?? s.conflict_kind ?? "text";
+  return kind === "tree" ? "树冲突" : kind === "property" ? "属性冲突" : kind === "binary" ? "二进制冲突" : "文本冲突";
+}
+function goResolve(file: string) {
+  wsView.filter = "conflict";
+  wsView.search = "";
+  wsView.selected = [file];
+  wsView.focus = file;
+  wsView.anchor = file;
+  void router.push("/workspace");
+}
 const reasonOf = (cat: Cat) =>
   cat === "conflict" ? ["有冲突，解决后才能提交", "有冲突"] : cat === "untracked" ? ["未加入版本控制", "未加入"] : ["文件已缺失", "已缺失"];
 </script>
@@ -393,13 +419,15 @@ const reasonOf = (cat: Cat) =>
           </template>
         </div>
         <template v-if="blocked.length">
-          <div class="pane-h sub"><span>不能提交</span><span class="muted">{{ blocked.length }}</span></div>
+          <div class="pane-h sub"><span>不能提交</span><span class="muted">{{ conflictCount ? `${blocked.length}（其中 ${conflictCount} 个有冲突）` : blocked.length }}</span></div>
           <div class="tree">
-            <div v-for="b in blocked" :key="b.s.path" class="trow off" :title="b.s.path">
+            <div v-for="b in blocked" :key="b.s.path" :class="['trow off', { 'conflict-row': b.cat === 'conflict' }]" :title="b.s.path">
               <span class="cb dis" />
               <StatusBadge :kind="badgeKind(b.s)" />
-              <span class="t-name trunc">{{ b.name }}</span>
-              <span class="reason"><span class="r-full">{{ reasonOf(b.cat)[0] }}</span><span class="r-short">{{ reasonOf(b.cat)[1] }}</span></span>
+              <span :class="['t-name trunc', { mono: b.s.prop_status === 'conflicted' && b.s.status_code !== 'conflicted' && b.name === b.s.path }]">{{ b.name }}</span>
+              <span v-if="b.cat === 'conflict'" class="reason">{{ conflictReason(b.s) }}</span>
+              <span v-else class="reason"><span class="r-full">{{ reasonOf(b.cat)[0] }}</span><span class="r-short">{{ reasonOf(b.cat)[1] }}</span></span>
+              <button v-if="b.cat === 'conflict' && !locked" type="button" class="link-btn" @click.stop="goResolve(b.s.path)">去解决</button>
               <button v-if="b.cat === 'untracked' && !locked" type="button" class="link-btn" @click.stop="addFile(b.s.path)">加入</button>
             </div>
           </div>

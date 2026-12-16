@@ -2,6 +2,7 @@
 import {
   ArrowDownToLine,
   CircleCheck,
+  Folder,
   History,
   Plus,
   RefreshCw,
@@ -16,6 +17,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { svnAdd, svnDeleteUnversioned, svnRevert, toCommandError } from "../api/svn";
 import type { DiffFile, SvnStatus } from "../api/types";
+import ConflictPanel from "../components/conflict/ConflictPanel.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
 import PageTop from "../components/layout/PageTop.vue";
 import Banner from "../components/ui/Banner.vue";
@@ -33,10 +35,12 @@ import StatusBadge from "../components/ui/StatusBadge.vue";
 import { openContextMenu } from "../composables/useContextMenu";
 import { useNarrow } from "../composables/useNarrow";
 import { useVirtualRows } from "../composables/useVirtualRows";
+import { useConflictStore } from "../stores/conflict";
 import { useToastStore } from "../stores/toast";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
+import { conflictTag, plat, segEllipsis } from "../utils/conflict";
 import { badgeKind, CAT_LABEL, CAT_ORDER, categoryOf, isCommitable, splitPath, type Cat } from "../utils/wc";
 
 const router = useRouter();
@@ -44,6 +48,7 @@ const ws = useWorkspaceStore();
 const wc = useWcStore();
 const view = useWsViewStore();
 const toast = useToastStore();
+const cf = useConflictStore();
 
 const path = computed(() => ws.currentPath ?? "");
 const snap = computed(() => wc.snap(path.value));
@@ -52,7 +57,7 @@ const error = computed(() => wc.errors[path.value] ?? null);
 const updating = computed(() => wc.updating !== null && wc.updating.path === path.value);
 const firstLoad = computed(() => !snap.value && !error.value);
 const refreshing = computed(() => phase.value === "refreshing");
-const locked = computed(() => updating.value || view.confirm?.busy === true);
+const locked = computed(() => updating.value || view.confirm?.busy === true || lockedByConflict.value);
 
 // ---- items ----
 interface Item {
@@ -95,6 +100,33 @@ const rows = computed<Row[]>(() => {
 });
 const fileOrder = computed(() => rows.value.filter((r): r is Extract<Row, { t: "file" }> => r.t === "file").map((r) => r.item.s.path));
 const itemByPath = computed(() => new Map(allItems.value.map((i) => [i.s.path, i])));
+const conflictPaths = computed(() => allItems.value.filter((i) => i.cat === "conflict").map((i) => i.s.path));
+watch(
+  [conflictPaths, path],
+  ([list, p]) => {
+    if (!p || !snap.value) return;
+    cf.observe(p, list);
+    cf.prefetch(p, list);
+  },
+  { immediate: true },
+);
+
+/** What a row shows: a directory with a property conflict reads as its path and the property names. */
+function rowView(item: Item) {
+  const st = item.cat === "conflict" ? cf.get(path.value, item.s.path) : null;
+  const d = st?.detail;
+  const isDir = !!d?.is_dir && d.kind === "property";
+  const dirText = isDir ? d!.props.map((p) => p.name).join("、") : item.s.path === "." || item.s.path === "" ? "根目录" : segEllipsis(item.dir, 64);
+  const tag =
+    item.cat === "conflict"
+      ? conflictTag(d ?? null, item.s.conflict_kinds ?? (item.s.conflict_kind ? [item.s.conflict_kind] : []), cf.chosenCount(st), st?.save ?? "idle")
+      : cf.resolvedTags[`${path.value}\u0000${item.s.path}`]
+        ? { text: cf.resolvedTags[`${path.value}\u0000${item.s.path}`], tone: "ok" as const }
+        : item.cat === "added" && item.s.history
+          ? { text: "新增（带历史）", tone: "mine" as const }
+          : null;
+  return { isDir, name: isDir ? item.s.path : item.name, dir: dirText, tag };
+}
 
 // ---- virtual list ----
 const listEl = ref<HTMLElement | null>(null);
@@ -224,10 +256,10 @@ watch(snap, () => view.stamp++);
 watch(() => view.focus, () => (curDiff.value = null));
 
 // ---- actions ----
-const canRefresh = computed(() => !firstLoad.value && !updating.value);
+const canRefresh = computed(() => !firstLoad.value && !updating.value && !lockedByConflict.value);
 const hasError = computed(() => !!error.value);
 const commitable = computed(() => allItems.value.filter((i) => isCommitable(i.cat)).length);
-const canUpdate = computed(() => !firstLoad.value && !refreshing.value && !updating.value && !hasError.value);
+const canUpdate = computed(() => !firstLoad.value && !refreshing.value && !updating.value && !hasError.value && !lockedByConflict.value);
 const canCommit = computed(() => canUpdate.value && commitable.value > 0);
 
 function refresh() {
@@ -274,7 +306,7 @@ async function confirmRun() {
       toast.success(`已还原 ${c.files.length} 个文件`);
     } else {
       await svnDeleteUnversioned(path.value, c.files);
-      toast.success(`已把 ${c.files.length} 个文件移到回收站`);
+      toast.success(plat(`已把 ${c.files.length} 个文件移到回收站`));
     }
     view.confirm = null;
     view.selected = [];
@@ -288,13 +320,20 @@ async function confirmRun() {
 const confirmItems = computed(() => (view.confirm?.files ?? []).map((p) => itemByPath.value.get(p)).filter((i): i is Item => !!i));
 const confirmDesc = computed(() =>
   view.confirm?.kind === "delete"
-    ? "以下文件尚未加入版本控制，删除后会移到回收站，可以从回收站找回。"
+    ? plat("以下文件尚未加入版本控制，删除后会移到回收站，可以从回收站找回。")
     : `还原后将丢弃以下文件的本地修改并恢复到基准版本${snap.value?.revision != null ? ` r${snap.value.revision}` : ""}，未提交的改动将会丢失。`,
 );
 
 /** Right-click menu: files with history (not untracked, not newly added) open their log. */
 function onRowMenu(e: MouseEvent, item: Item) {
-  if (locked.value || item.cat === "untracked" || item.cat === "added") return;
+  if (locked.value) return;
+  // Right-clicking a row outside the selection selects just that row; inside a multi-selection it keeps it.
+  if (!view.selected.includes(item.s.path)) {
+    view.selected = [item.s.path];
+    view.focus = item.s.path;
+    view.anchor = item.s.path;
+  }
+  if (item.cat === "untracked" || item.cat === "added") return;
   openContextMenu(e, [
     { label: "查看此文件的历史", icon: History, run: () => void router.push({ name: "history", query: { path: item.s.path } }) },
   ]);
@@ -343,8 +382,28 @@ const updatingText = computed(() => {
 const resultText = computed(() => {
   const r = result.value;
   if (!r) return "";
-  return `已更新到 r${r.revision}，${r.changed} 个文件有改动${r.conflicts.length ? `，${r.conflicts.length} 个冲突` : ""}`;
+  if (r.conflicts.length) return narrow.value ? `已更新到 r${r.revision}，有 ${r.conflicts.length} 个冲突，点选冲突项即可在下方解决` : `已更新到 r${r.revision}，有 ${r.conflicts.length} 个冲突，点选冲突项即可在下方直接解决`;
+  return `已更新到 r${r.revision}，${r.changed} 个文件有改动`;
 });
+const conflictCount = computed(() => counts.value.conflict);
+const onlyConflicts = computed(() => view.filter === "conflict");
+function showConflicts() {
+  view.filter = "conflict";
+  view.search = "";
+  const first = allItems.value.find((i) => i.cat === "conflict");
+  if (first && !(view.focus && itemByPath.value.get(view.focus)?.cat === "conflict")) {
+    view.selected = [first.s.path];
+    view.focus = first.s.path;
+    view.anchor = first.s.path;
+  }
+}
+const doneBanner = computed(() => (cf.done && cf.done.path === path.value ? cf.done : null));
+const filterHint = computed(() => {
+  if (focusSaving.value) return "正在写入并标记已解决";
+  return conflictCount.value === 1 ? "剩余最后 1 个冲突项" : "已筛选冲突项，标记已解决后自动移出此列表";
+});
+const focusSaving = computed(() => !!view.focus && cf.get(path.value, view.focus)?.save === "saving");
+const lockedByConflict = computed(() => focusSaving.value);
 
 const subText = computed(() => {
   const u = ws.current?.url ?? "";
@@ -359,11 +418,15 @@ const SK_LINES = [68, 82, 54, 76, 42, 88, 61, 49, 72, 36];
 </script>
 
 <template>
-  <PageTop title="工作区" :sub="subText">
+  <PageTop title="工作区" :sub="narrow && onlyConflicts && conflictCount ? '' : subText">
+    <template v-if="narrow && onlyConflicts && conflictCount" #after>
+      <Chip active tone="conflict" :count="conflictCount" @click="view.filter = 'all'">冲突</Chip>
+    </template>
     <template v-if="multi && !firstLoad && !hasError">
       <Btn :disabled="!revertable.length || locked" dim @click="askRevert(revertable.map((i) => i.s.path))"><Undo2 class="ic sm" />还原所选</Btn>
       <Btn v-if="deletable.length" :disabled="locked" dim @click="askDelete(deletable.map((i) => i.s.path))"><Trash2 class="ic sm" />删除所选未跟踪</Btn>
     </template>
+    <Btn v-if="narrow && onlyConflicts && conflictCount" size="xs" dim @click="view.filter = 'all'">查看全部</Btn>
     <Btn :loading="refreshing" :disabled="!canRefresh" dim title="刷新" @click="refresh">
       <RefreshCw v-if="!refreshing" class="ic sm" /><template v-if="!narrow || refreshing">{{ refreshing ? "刷新中" : "刷新" }}</template>
     </Btn>
@@ -385,9 +448,17 @@ const SK_LINES = [68, 82, 54, 76, 42, 88, 61, 49, 72, 36];
     <Banner v-else-if="result" :kind="result.conflicts.length ? 'err' : 'ok'">
       <TriangleAlert v-if="result.conflicts.length" class="ic sm tint-red" />
       <CircleCheck v-else class="ic sm tint-green" />
-      <span style="font-weight: 600">{{ resultText }}</span>
+      <span class="banner-title trunc">{{ resultText }}</span>
       <span class="grow" />
+      <Btn v-if="result.conflicts.length && !onlyConflicts" variant="default" class="danger-soft" size="xs" @click="showConflicts">仅看冲突（{{ conflictCount || result.conflicts.length }}）</Btn>
       <button type="button" class="banner-close" aria-label="关闭" @click="wc.closeUpdateResult()"><X :class="['ic sm', result.conflicts.length ? 'tint-red' : 'tint-green']" /></button>
+    </Banner>
+    <Banner v-else-if="doneBanner" kind="ok">
+      <CircleCheck class="ic sm tint-green" />
+      <span class="banner-title trunc">全部 {{ doneBanner.total }} 个冲突已解决，当前工作副本有 {{ commitable }} 个改动可以提交</span>
+      <span class="grow" />
+      <Btn variant="primary" size="xs" @click="router.push('/commit')">前往提交</Btn>
+      <button type="button" class="banner-close" aria-label="关闭" @click="cf.closeDone()"><X class="ic sm tint-green" /></button>
     </Banner>
     <div v-else-if="snap?.incoming && !error" class="incoming">
       <ArrowDownToLine class="ic tint-blue sm" /><span>{{ incomingText }}</span><span class="grow" />
@@ -455,17 +526,18 @@ const SK_LINES = [68, 82, 54, 76, 42, 88, 61, 49, 72, 36];
 
     <!-- 列表 + 差异 -->
     <template v-else>
-      <div :class="['filters', { 'dim-lock': updating }]">
+      <div v-if="!(narrow && onlyConflicts && conflictCount)" :class="['filters', { 'dim-lock': updating || lockedByConflict }]">
         <div class="chips">
           <Chip :active="view.filter === 'all'" :count="searched.length" @click="view.filter = 'all'">全部</Chip>
           <Chip v-for="c in CAT_ORDER" :key="c" :active="view.filter === c" :tone="c === 'conflict' ? 'conflict' : undefined" :count="counts[c]" @click="view.filter = view.filter === c ? 'all' : c">{{ CAT_LABEL[c] }}</Chip>
         </div>
-        <SearchField v-model="view.search" placeholder="筛选文件名或路径" />
+        <span v-if="onlyConflicts && conflictCount" class="muted filter-hint">{{ filterHint }}</span>
+        <SearchField v-else v-model="view.search" placeholder="筛选文件名或路径" />
       </div>
       <ProgressBar v-if="refreshing" />
       <div
         ref="listEl"
-        :class="['flist', { 'dim-lock': updating }]"
+        :class="['flist', { 'dim-lock': updating || lockedByConflict }]"
         :style="{ maxHeight: listMax + 'px', borderTop: refreshing ? '0' : undefined }"
         tabindex="0"
         @scroll.passive="onScroll"
@@ -483,11 +555,12 @@ const SK_LINES = [68, 82, 54, 76, 42, 88, 61, 49, 72, 36];
                 @contextmenu="onRowMenu($event, r.item)"
               >
                 <StatusBadge :kind="badgeKind(r.item.s)" />
-                <span class="f-name trunc">{{ r.item.name }}</span>
-                <span class="f-dir mono trunc">{{ r.item.dir }}</span>
-                <span v-if="conflictSet.has(r.item.s.path)" class="conflict-tag">更新产生冲突</span>
+                <Folder v-if="rowView(r.item).isDir" class="ic sm tint-amber" />
+                <span :class="['f-name trunc', { mono: rowView(r.item).isDir }]">{{ rowView(r.item).name }}</span>
+                <span class="f-dir mono trunc" :title="r.item.s.path">{{ rowView(r.item).dir }}</span>
+                <span v-if="rowView(r.item).tag" :class="['tag', 'row-tag', rowView(r.item).tag!.tone]">{{ rowView(r.item).tag!.text }}</span>
                 <FileStat v-else :stat="snap?.stats[r.item.s.path]" />
-                <span v-if="!updating && !conflictSet.has(r.item.s.path) && (r.item.cat === 'untracked' || (view.selected.length === 1 && view.selected[0] === r.item.s.path))" class="row-act">
+                <span v-if="!updating && r.item.cat !== 'conflict' && (r.item.cat === 'untracked' || (view.selected.length === 1 && view.selected[0] === r.item.s.path))" class="row-act">
                   <template v-if="r.item.cat === 'untracked'">
                     <Btn size="xs" variant="ghost" :disabled="refreshing || locked" dim @click.stop="addFile(r.item.s.path)"><Plus class="ic sm" />加入</Btn>
                     <Btn v-if="view.selected.includes(r.item.s.path)" size="xs" variant="ghost" icon :disabled="refreshing || locked" dim title="移到回收站" @click.stop="askDelete([r.item.s.path])"><Trash2 class="ic sm" /></Btn>
@@ -501,7 +574,16 @@ const SK_LINES = [68, 82, 54, 76, 42, 88, 61, 49, 72, 36];
       </div>
       <div :class="['splitter', { drag: dragging }]" role="separator" aria-orientation="horizontal" @pointerdown="startDrag"><span /></div>
       <div :class="['dwrap', { 'dim-lock': updating }]">
-        <template v-if="focusItem">
+        <ConflictPanel
+          v-if="focusItem && focusItem.cat === 'conflict'"
+          :path="path"
+          :file="focusItem.s.path"
+          :name="focusItem.name"
+          :dir="focusItem.dir"
+          :stat="focusStat"
+          :stamp="view.stamp"
+        />
+        <template v-else-if="focusItem">
           <div class="dhead">
             <StatusBadge :kind="badgeKind(focusItem.s)" /><span class="dh-name">{{ focusItem.name }}</span><span class="dh-dir mono trunc">{{ focusItem.dir }}</span>
             <span v-if="curDiff?.too_large != null" class="dh-size">{{ (curDiff.too_large / 1024 / 1024).toFixed(1) }} MB</span>
@@ -528,7 +610,7 @@ const SK_LINES = [68, 82, 54, 76, 42, 88, 61, 49, 72, 36];
     :title="view.confirm?.kind === 'delete' ? `删除 ${view.confirm.files.length} 个未跟踪文件` : `还原 ${view.confirm?.files.length ?? 0} 个文件`"
     :desc="confirmDesc"
     :icon="view.confirm?.kind === 'delete' ? Trash2 : Undo2"
-    :confirm-label="view.confirm?.kind === 'delete' ? '移到回收站' : '还原'"
+    :confirm-label="view.confirm?.kind === 'delete' ? plat('移到回收站') : '还原'"
     :busy="view.confirm?.busy"
     @confirm="confirmRun"
     @close="view.confirm = null"

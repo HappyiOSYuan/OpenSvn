@@ -18,6 +18,13 @@ pub struct SvnStatus {
     /// paths relative to the same root as `path`.
     #[serde(default)]
     pub conflict_files: Vec<String>,
+    /// The primary kind of conflict on this item: `tree`, `text` or `property`
+    /// (that order of priority); None when it is not conflicted.
+    #[serde(default)]
+    pub conflict_kind: Option<String>,
+    /// Every kind of conflict on this item, primary first. Empty when not conflicted.
+    #[serde(default)]
+    pub conflict_kinds: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
