@@ -1,0 +1,198 @@
+// Electron main process: window, native dialogs, and the `opensvn-core` backend process.
+import { app, BrowserWindow, dialog, ipcMain, shell, type BrowserWindowConstructorOptions, type OpenDialogOptions } from "electron";
+import { mkdirSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Core, type CoreReply } from "./core";
+
+const DEV_URL = "http://localhost:1420";
+const isDev = !app.isPackaged;
+const smokeDir = process.env.OPENSVN_SMOKE;
+
+/** The 30 backend commands the page may call (the only methods `core:invoke` forwards). */
+const METHODS = new Set([
+  "svn_detect",
+  "svn_set_custom_path",
+  "svn_install_brew",
+  "svn_status",
+  "svn_info",
+  "svn_diff",
+  "svn_diff_stats",
+  "svn_revert",
+  "svn_add",
+  "svn_cleanup",
+  "svn_delete_unversioned",
+  "svn_update",
+  "svn_incoming_count",
+  "svn_commit",
+  "svn_message_history",
+  "svn_log",
+  "svn_incoming_log",
+  "svn_revision_files",
+  "svn_blame",
+  "svn_checkout",
+  "svn_cancel",
+  "svn_trust_cert",
+  "svn_auth_list",
+  "svn_auth_remove",
+  "settings_get",
+  "settings_set",
+  "app_info",
+  "workspace_list",
+  "workspace_add",
+  "workspace_remove",
+]);
+
+const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished"]);
+
+app.setName("OpenSvn");
+
+let core: Core;
+let mainWindow: BrowserWindow | null = null;
+
+function coreBinary(): string {
+  if (process.env.OPENSVN_CORE) return process.env.OPENSVN_CORE;
+  const exe = process.platform === "win32" ? "opensvn-core.exe" : "opensvn-core";
+  return isDev ? path.join(app.getAppPath(), "core", "target", "debug", exe) : path.join(process.resourcesPath, exe);
+}
+
+/** Windows 11 starts at build 22000; Mica needs it. */
+function windowsHasMica(): boolean {
+  if (process.platform !== "win32") return false;
+  const build = Number(os.release().split(".")[2]);
+  return Number.isFinite(build) && build >= 22000;
+}
+
+function windowOptions(): BrowserWindowConstructorOptions {
+  const options: BrowserWindowConstructorOptions = {
+    title: "OpenSvn",
+    width: 1280,
+    height: 800,
+    minWidth: 960,
+    minHeight: 600,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  };
+  if (process.platform === "darwin") {
+    Object.assign(options, {
+      titleBarStyle: "hidden",
+      vibrancy: "sidebar",
+      visualEffectState: "followWindow",
+      backgroundColor: "#00000000",
+    });
+  } else if (windowsHasMica()) {
+    Object.assign(options, { backgroundMaterial: "mica", backgroundColor: "#00000000" });
+  } else {
+    options.backgroundColor = "#ffffff";
+  }
+  return options;
+}
+
+function createWindow(): BrowserWindow {
+  const win = new BrowserWindow(windowOptions());
+  win.once("ready-to-show", () => win.show());
+
+  // No new windows and no navigation away from the app; http(s) links open in the browser.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    const here = win.webContents.getURL();
+    if (url.split("?")[0] === here.split("?")[0] && (isDev || url.startsWith("file:"))) return;
+    event.preventDefault();
+    openExternal(url);
+  });
+
+  if (isDev) void win.loadURL(process.env.OPENSVN_URL ?? DEV_URL);
+  else void win.loadFile(path.join(app.getAppPath(), "dist", "index.html"));
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+  return win;
+}
+
+function openExternal(url: string): void {
+  try {
+    const { protocol } = new URL(url);
+    if (protocol === "http:" || protocol === "https:") void shell.openExternal(url);
+  } catch {
+    /* not a URL: ignore */
+  }
+}
+
+function registerIpc(): void {
+  ipcMain.handle("core:invoke", (_event, method: unknown, params: unknown): Promise<CoreReply> | CoreReply => {
+    if (typeof method !== "string" || !METHODS.has(method)) {
+      return { err: { kind: "other", code: null, message: `unknown method ${String(method)}` } };
+    }
+    const safeParams = params && typeof params === "object" ? params : {};
+    return core.invoke(method, safeParams);
+  });
+
+  ipcMain.handle("dialog:open", async (event, opts: unknown): Promise<string | string[] | null> => {
+    const o = (opts && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
+    const properties: NonNullable<OpenDialogOptions["properties"]> = [o.directory === true ? "openDirectory" : "openFile"];
+    if (o.multiple === true) properties.push("multiSelections");
+    if (o.directory === true) properties.push("createDirectory");
+    const dialogOptions: OpenDialogOptions = { properties };
+    if (typeof o.title === "string") dialogOptions.title = o.title;
+    if (typeof o.defaultPath === "string") dialogOptions.defaultPath = o.defaultPath;
+    if (Array.isArray(o.filters)) {
+      dialogOptions.filters = o.filters
+        .filter((f): f is { name: string; extensions: string[] } => !!f && typeof f.name === "string" && Array.isArray(f.extensions))
+        .map((f) => ({ name: f.name, extensions: f.extensions.map(String) }));
+    }
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const result = parent ? await dialog.showOpenDialog(parent, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return o.multiple === true ? result.filePaths : result.filePaths[0];
+  });
+}
+
+/** OPENSVN_SMOKE=<dir>: screenshot + app_info / svn_detect, then quit. */
+function runSmoke(win: BrowserWindow, dir: string): void {
+  win.webContents.once("did-finish-load", () => {
+    setTimeout(async () => {
+      mkdirSync(dir, { recursive: true });
+      const image = await win.webContents.capturePage();
+      writeFileSync(path.join(dir, "smoke.png"), image.toPNG());
+      const info = await core.invoke("app_info", {});
+      const detect = await core.invoke("svn_detect", {});
+      writeFileSync(path.join(dir, "smoke.json"), JSON.stringify({ app_info: info, svn_detect: detect }, null, 2));
+      app.quit();
+    }, 2000);
+  });
+}
+
+let quitting = false;
+app.on("before-quit", (event) => {
+  if (quitting) return;
+  event.preventDefault();
+  quitting = true;
+  void core.stop().finally(() => app.quit());
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow();
+});
+
+void app.whenReady().then(() => {
+  core = new Core(coreBinary(), app.getPath("userData"), (event, payload) => {
+    if (!EVENTS.has(event)) return;
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(`core:event:${event}`, payload);
+  });
+  core.start();
+  registerIpc();
+  mainWindow = createWindow();
+  if (smokeDir) runSmoke(mainWindow, smokeDir);
+});

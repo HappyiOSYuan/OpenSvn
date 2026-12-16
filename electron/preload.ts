@@ -1,0 +1,19 @@
+// Preload: the only bridge between the sandboxed page and the main process.
+import { contextBridge, ipcRenderer } from "electron";
+
+/** Backend events the page may subscribe to. */
+const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished"]);
+
+contextBridge.exposeInMainWorld("opensvn", {
+  invoke: (method: string, params?: Record<string, unknown>) => ipcRenderer.invoke("core:invoke", method, params ?? {}),
+  on: (event: string, cb: (payload: unknown) => void) => {
+    if (!EVENTS.has(event)) throw new Error(`unknown event ${event}`);
+    const channel = `core:event:${event}`;
+    const listener = (_e: Electron.IpcRendererEvent, payload: unknown) => cb(payload);
+    ipcRenderer.on(channel, listener);
+    return () => {
+      ipcRenderer.removeListener(channel, listener);
+    };
+  },
+  openDialog: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:open", opts),
+});

@@ -1,0 +1,249 @@
+// Structured errors for the frontend: parse `svn: E######: message` from stderr.
+
+use serde::{Deserialize, Serialize};
+
+use super::executor::SvnError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    Locked,
+    OutOfDate,
+    AuthRequired,
+    CertUntrusted,
+    NotWorkingCopy,
+    Conflict,
+    EmptyOutput,
+    Timeout,
+    NotFound,
+    DestNotEmpty,
+    Binary,
+    Cancelled,
+    Other,
+}
+
+/// What every command returns on failure: `{ kind, code, message }`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct CommandError {
+    pub kind: ErrorKind,
+    pub code: Option<String>,
+    pub message: String,
+    /// Only for `auth_required`: the authentication realm (or the URL host).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub realm: Option<String>,
+    /// Only for `cert_untrusted`: what could be read of the server certificate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cert: Option<Box<CertInfo>>,
+}
+
+/// Server certificate details for an untrusted-certificate error. Fields svn did
+/// not report are empty; nothing is invented.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct CertInfo {
+    pub host: String,
+    pub fingerprint: String,
+    pub valid_from: String,
+    pub valid_until: String,
+    pub issuer: String,
+    pub failures: Vec<String>,
+}
+
+impl CommandError {
+    pub fn other(message: impl Into<String>) -> Self {
+        CommandError {
+            kind: ErrorKind::Other,
+            code: None,
+            message: message.into(),
+            realm: None,
+            cert: None,
+        }
+    }
+
+    fn plain(kind: ErrorKind, code: Option<String>, message: String) -> Self {
+        CommandError { kind, code, message, realm: None, cert: None }
+    }
+}
+
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        CommandError::other(message)
+    }
+}
+
+impl From<&str> for CommandError {
+    fn from(message: &str) -> Self {
+        CommandError::other(message)
+    }
+}
+
+pub fn kind_for_code(code: &str) -> ErrorKind {
+    match code {
+        "E155004" => ErrorKind::Locked,
+        "E155011" | "E160028" | "E170004" => ErrorKind::OutOfDate,
+        "E170001" | "E215004" => ErrorKind::AuthRequired,
+        "E230001" => ErrorKind::CertUntrusted,
+        "E155007" => ErrorKind::NotWorkingCopy,
+        "E155015" => ErrorKind::Conflict,
+        _ => ErrorKind::Other,
+    }
+}
+
+/// All `E######` codes in the text, in order.
+pub fn all_codes(text: &str) -> Vec<String> {
+    text.lines().filter_map(code_in_line).collect()
+}
+
+/// svn reports a connection failure (E170013) first and the real cause (auth,
+/// certificate) on a later line, so look at every code: certificate and
+/// authentication causes win over the first code.
+fn classify(text: &str, first: Option<String>) -> (ErrorKind, Option<String>) {
+    let codes = all_codes(text);
+    for wanted in [ErrorKind::CertUntrusted, ErrorKind::AuthRequired] {
+        if let Some(code) = codes.iter().find(|c| kind_for_code(c) == wanted) {
+            return (wanted, Some(code.clone()));
+        }
+    }
+    let kind = first.as_deref().map(kind_for_code).unwrap_or(ErrorKind::Other);
+    (kind, first)
+}
+
+/// Find the first `svn: E######: ...` line. Returns (code, text from that line on).
+pub fn parse_stderr(text: &str) -> (Option<String>, String) {
+    let trimmed = text.trim();
+    let mut offset = 0;
+    for line in trimmed.split_inclusive('\n') {
+        if let Some(code) = code_in_line(line) {
+            return (Some(code), trimmed[offset..].trim().to_string());
+        }
+        offset += line.len();
+    }
+    (None, trimmed.to_string())
+}
+
+fn code_in_line(line: &str) -> Option<String> {
+    let rest = line.trim_start().strip_prefix("svn: ")?;
+    let rest = rest.strip_prefix('E')?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    (digits.len() == 6).then(|| format!("E{digits}"))
+}
+
+impl From<SvnError> for CommandError {
+    fn from(error: SvnError) -> Self {
+        match error {
+            SvnError::CommandFailed(text) => {
+                let (code, message) = parse_stderr(&text);
+                let (kind, code) = classify(&text, code);
+                CommandError::plain(kind, code, message)
+            }
+            SvnError::SvnNotFound => {
+                CommandError::plain(ErrorKind::NotFound, None, error.to_string())
+            }
+            SvnError::Timeout => CommandError::plain(ErrorKind::Timeout, None, error.to_string()),
+            SvnError::EmptyOutput(message) => {
+                CommandError::plain(ErrorKind::EmptyOutput, None, message)
+            }
+            SvnError::Cancelled => {
+                CommandError::plain(ErrorKind::Cancelled, None, error.to_string())
+            }
+            SvnError::Binary(message) => CommandError::plain(ErrorKind::Binary, None, message),
+            SvnError::DestNotEmpty(message) => {
+                CommandError::plain(ErrorKind::DestNotEmpty, None, message)
+            }
+            other => CommandError::other(other.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_code_and_message() {
+        let text = "\nsvn: E155004: Working copy '/x' locked.\nsvn: E155004: run 'svn cleanup'\n";
+        let error = CommandError::from(SvnError::CommandFailed(text.into()));
+        assert_eq!(error.kind, ErrorKind::Locked);
+        assert_eq!(error.code.as_deref(), Some("E155004"));
+        assert!(error.message.starts_with("svn: E155004: Working copy"));
+    }
+
+    #[test]
+    fn maps_codes_to_kinds() {
+        for (code, kind) in [
+            ("E155011", ErrorKind::OutOfDate),
+            ("E160028", ErrorKind::OutOfDate),
+            ("E170004", ErrorKind::OutOfDate),
+            ("E170001", ErrorKind::AuthRequired),
+            ("E215004", ErrorKind::AuthRequired),
+            ("E230001", ErrorKind::CertUntrusted),
+            ("E155007", ErrorKind::NotWorkingCopy),
+            ("E155015", ErrorKind::Conflict),
+            ("E999999", ErrorKind::Other),
+        ] {
+            assert_eq!(kind_for_code(code), kind);
+        }
+    }
+
+    #[test]
+    fn non_command_errors_have_their_own_kinds() {
+        assert_eq!(CommandError::from(SvnError::Timeout).kind, ErrorKind::Timeout);
+        assert_eq!(CommandError::from(SvnError::SvnNotFound).kind, ErrorKind::NotFound);
+        assert_eq!(
+            CommandError::from(SvnError::EmptyOutput("x".into())).kind,
+            ErrorKind::EmptyOutput
+        );
+    }
+
+    #[test]
+    fn serializes_as_kind_code_message() {
+        let error = CommandError::from(SvnError::CommandFailed("svn: E170001: auth".into()));
+        let json = serde_json::to_value(&error).unwrap();
+        assert_eq!(json["kind"], "auth_required");
+        assert_eq!(json["code"], "E170001");
+        assert_eq!(json["message"], "svn: E170001: auth");
+    }
+
+    #[test]
+    fn cause_codes_win_over_connection_failure() {
+        let cert = "svn: E170013: Unable to connect to a repository at URL 'https://h/r'\nsvn: E230001: Server SSL certificate verification failed: issuer is not trusted\n";
+        let error = CommandError::from(SvnError::CommandFailed(cert.into()));
+        assert_eq!(error.kind, ErrorKind::CertUntrusted);
+        assert_eq!(error.code.as_deref(), Some("E230001"));
+        let auth = "svn: E170013: Unable to connect to a repository at URL 'https://h/r'\nsvn: E215004: No more credentials or we tried too many times.\nAuthentication failed\n";
+        let error = CommandError::from(SvnError::CommandFailed(auth.into()));
+        assert_eq!(error.kind, ErrorKind::AuthRequired);
+        assert_eq!(error.code.as_deref(), Some("E215004"));
+    }
+
+    #[test]
+    fn new_kinds_serialize_snake_case_and_optional_fields_are_omitted() {
+        for (error, kind) in [
+            (SvnError::Cancelled, "cancelled"),
+            (SvnError::Binary("b".into()), "binary"),
+            (SvnError::DestNotEmpty("d".into()), "dest_not_empty"),
+        ] {
+            let json = serde_json::to_value(CommandError::from(error)).unwrap();
+            assert_eq!(json["kind"], kind);
+            assert!(json.get("realm").is_none() && json.get("cert").is_none());
+        }
+        let mut error = CommandError::from("x");
+        error.realm = Some("<https://h:443> Repo".into());
+        error.cert = Some(Box::new(CertInfo { host: "h".into(), ..CertInfo::default() }));
+        let json = serde_json::to_value(&error).unwrap();
+        assert_eq!(json["realm"], "<https://h:443> Repo");
+        assert_eq!(json["cert"]["host"], "h");
+    }
+
+    #[test]
+    fn plain_text_without_code_is_kept() {
+        let (code, message) = parse_stderr("something odd\n");
+        assert!(code.is_none());
+        assert_eq!(message, "something odd");
+    }
+}

@@ -1,0 +1,16 @@
+reference/
+node_modules/
+dist/
+.DS_Store
+DesignMockups/
+dist-electron/
+release/
+core/target/
+
+# Built backend staged for packaging
+build/core-bin/
+
+# Internal agent workflow files (kept local)
+.sop/
+.agents/
+AGENTS.md

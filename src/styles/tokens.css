@@ -1,0 +1,23 @@
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --mono: "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --blue: #0A66D6;
+  --ink: #101828;
+  --ink2: #344054;
+  --muted: #5D6B82;
+  --line: #E6EAF0;
+  --canvas: #FFFFFF;
+  --soft: #F6F8FB;
+  --sel: #EAF2FF;
+  --side-text: #1D2939;
+  --del-bg: #FFF0F0; --del-ln: #FFDCDC; --del-ink: #B42318;
+  --add-bg: #ECF8F0; --add-ln: #CDEFD8; --add-ink: #067647;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-exit: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: light;
+}
+html.dark {
+  --ink: #E6EAF2; --ink2: #C3CBD8; --muted: #98A2B3; --line: #263043; --canvas: #161D2A; --soft: #1B2333; --sel: #1B2B4A; --side-text: #E6EAF2;
+  --del-bg: #33191D; --del-ln: #4A2025; --del-ink: #FDA29B; --add-bg: #14301F; --add-ln: #1C4229; --add-ink: #75E0A7;
+  color-scheme: dark;
+}

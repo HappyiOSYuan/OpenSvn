@@ -1,0 +1,968 @@
+// Adapted from OrcaSVN (MIT) src/svn/operations.rs (status / info only).
+// Copyright (c) 2026 VoidOrca. See THIRD_PARTY_NOTICES.md.
+
+use std::io::Write;
+use std::path::Path;
+
+use serde::Serialize;
+
+use super::diff::{parse_diff_output, stats, DiffFile, DiffStat};
+use super::executor::{execute_svn, CancelHandle, SvnError};
+use super::net::NetSession;
+use super::parser::{parse_blame_xml, parse_info_xml, parse_log_xml, parse_status_updates_xml, parse_status_xml};
+use super::store::percent_decode;
+use super::types::{SvnInfo, SvnLogEntry, SvnStatus};
+
+/// Working-copy files above this size are not diffed unless forced.
+pub const DIFF_SIZE_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// A path containing `@` would be read by svn as a peg revision; a trailing
+/// `@` disambiguates it.
+fn normalize_diff_target(file: &str) -> String {
+    if file.contains("://") || !file.contains('@') || file.ends_with('@') {
+        file.to_string()
+    } else {
+        format!("{}@", file)
+    }
+}
+
+pub async fn status(path: &str) -> Result<Vec<SvnStatus>, SvnError> {
+    let output = execute_svn(&["status", "--xml"], Some(path)).await?;
+    let mut entries = parse_status_xml(&output)?;
+    // Default status collapses deleted directories. Expand only affected
+    // targets, avoiding a second verbose traversal of the whole workspace.
+    let targets: Vec<_> = entries
+        .iter()
+        .filter(|entry| matches!(entry.status_code.as_str(), "deleted" | "replaced"))
+        .map(|entry| normalize_diff_target(&entry.path))
+        .collect();
+    for group in targets.chunks(16) {
+        let mut args: Vec<String> = ["status", "--xml", "--verbose", "--"]
+            .iter()
+            .map(|arg| arg.to_string())
+            .collect();
+        args.extend(group.iter().cloned());
+        let refs: Vec<_> = args.iter().map(String::as_str).collect();
+        let output = execute_svn(&refs, Some(path)).await?;
+        entries.extend(parse_status_xml(&output)?);
+    }
+    let mut changed = std::collections::BTreeMap::new();
+    for entry in entries {
+        if !matches!(entry.status_code.as_str(), "normal" | "none")
+            || matches!(entry.prop_status.as_str(), "modified" | "conflicted")
+        {
+            changed.insert(entry.path.clone(), entry);
+        }
+    }
+    Ok(attach_conflict_files(changed.into_values().collect()))
+}
+
+/// Whether `candidate` is a helper file svn creates for a conflict on `item`.
+fn is_conflict_helper(item: &str, candidate: &str) -> bool {
+    let Some(rest) = candidate.strip_prefix(item).and_then(|r| r.strip_prefix('.')) else {
+        return false;
+    };
+    let rev_suffix = |s: &str| s.strip_prefix('r').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    match rest {
+        "mine" | "working" | "prej" => true,
+        r if rev_suffix(r) => true,
+        r => r
+            .strip_prefix("merge-left.")
+            .or_else(|| r.strip_prefix("merge-right."))
+            .is_some_and(rev_suffix),
+    }
+}
+
+/// Moves conflict helper files out of the untracked list and onto the
+/// conflicted entry they belong to.
+fn attach_conflict_files(entries: Vec<SvnStatus>) -> Vec<SvnStatus> {
+    let conflicted: Vec<String> = entries
+        .iter()
+        .filter(|e| e.status_code == "conflicted" || e.prop_status == "conflicted")
+        .map(|e| e.path.clone())
+        .collect();
+    if conflicted.is_empty() {
+        return entries;
+    }
+    let owner_of = |candidate: &str| -> Option<usize> {
+        conflicted.iter().position(|c| {
+            is_conflict_helper(c, candidate)
+                || candidate
+                    == if c == "." { "dir_conflicts.prej".to_string() } else { format!("{c}/dir_conflicts.prej") }
+        })
+    };
+    let mut helpers: Vec<Vec<String>> = vec![Vec::new(); conflicted.len()];
+    let mut kept = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match (entry.status_code == "unversioned").then(|| owner_of(&entry.path)).flatten() {
+            Some(i) => helpers[i].push(entry.path),
+            None => kept.push(entry),
+        }
+    }
+    for entry in &mut kept {
+        if let Some(i) = conflicted.iter().position(|c| *c == entry.path) {
+            entry.conflict_files = std::mem::take(&mut helpers[i]);
+        }
+    }
+    kept
+}
+
+pub async fn info(path: &str) -> Result<SvnInfo, SvnError> {
+    let output = execute_svn(&["info", "--xml"], Some(path)).await?;
+    parse_info_xml(&output)
+}
+
+pub async fn info_at(path: &str, revision: &str) -> Result<SvnInfo, SvnError> {
+    let output = execute_svn(&["info", "--xml", "-r", revision], Some(path)).await?;
+    parse_info_xml(&output)
+}
+
+fn check_targets(files: &[String]) -> Result<(), SvnError> {
+    if files.is_empty() {
+        return Err(SvnError::InvalidArguments("没有选中任何文件".into()));
+    }
+    for file in files {
+        let p = Path::new(file);
+        if file.trim().is_empty()
+            || p.is_absolute()
+            || p.components().any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(SvnError::InvalidArguments(format!("无效的文件路径：{file}")));
+        }
+    }
+    Ok(())
+}
+
+async fn run_on_files(
+    verb_args: &[&str],
+    path: &str,
+    files: &[String],
+) -> Result<String, SvnError> {
+    check_targets(files)?;
+    let targets: Vec<String> = files.iter().map(|f| normalize_diff_target(f)).collect();
+    let mut args: Vec<&str> = verb_args.to_vec();
+    args.push("--");
+    args.extend(targets.iter().map(String::as_str));
+    execute_svn(&args, Some(path)).await
+}
+
+pub async fn revert(path: &str, files: &[String]) -> Result<(), SvnError> {
+    run_on_files(&["revert", "-R"], path, files).await.map(|_| ())
+}
+
+pub async fn add(path: &str, files: &[String]) -> Result<(), SvnError> {
+    run_on_files(&["add", "--parents"], path, files).await?;
+    clear_false_binary_marks(path, files).await;
+    Ok(())
+}
+
+/// True when the first 8000 bytes of the file hold a NUL byte.
+fn file_looks_binary(full: &Path) -> bool {
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(full) else { return false };
+    let mut buf = Vec::with_capacity(8000);
+    if f.take(8000).read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    buf.contains(&0)
+}
+
+/// svn marks mostly-Chinese UTF-8 text as `application/octet-stream` on add.
+/// Remove that mark from text files so it is not committed.
+async fn clear_false_binary_marks(path: &str, files: &[String]) {
+    let mut candidates: Vec<String> = Vec::new();
+    for file in files {
+        let full = Path::new(path).join(file);
+        if full.is_dir() {
+            candidates.extend(walk_files(&full).into_iter().filter_map(|p| {
+                p.strip_prefix(path).ok().map(|r| r.to_string_lossy().replace('\\', "/"))
+            }));
+        } else {
+            candidates.push(file.clone());
+        }
+    }
+    for file in candidates {
+        let full = Path::new(path).join(&file);
+        if !full.is_file() {
+            continue;
+        }
+        let target = normalize_diff_target(&file);
+        let got = execute_svn(&["propget", "svn:mime-type", "--", target.as_str()], Some(path)).await;
+        let is_octet = matches!(&got, Ok(v) if v.trim() == "application/octet-stream");
+        if is_octet && !file_looks_binary(&full) {
+            let _ = execute_svn(&["propdel", "svn:mime-type", "--", target.as_str()], Some(path)).await;
+        }
+    }
+}
+
+fn walk_files(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if entry.file_name() == ".svn" {
+                continue;
+            }
+            if p.is_dir() {
+                out.extend(walk_files(&p));
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+pub async fn cleanup(path: &str) -> Result<(), SvnError> {
+    execute_svn(&["cleanup"], Some(path)).await.map(|_| ())
+}
+
+/// Delete only files that `svn status` reports as unversioned. `remove` does
+/// the actual deletion (the system trash in production).
+pub async fn delete_unversioned_with(
+    path: &str,
+    files: &[String],
+    remove: impl Fn(&Path) -> Result<(), String>,
+) -> Result<(), SvnError> {
+    check_targets(files)?;
+    let entries = status(path).await?;
+    let normalize = |f: &str| f.trim_start_matches("./").replace('\\', "/");
+    for file in files {
+        let wanted = normalize(file);
+        let untracked = entries
+            .iter()
+            .any(|e| e.status_code == "unversioned" && normalize(&e.path) == wanted);
+        if !untracked {
+            return Err(SvnError::InvalidArguments(format!(
+                "{file} 不是未跟踪文件，已拒绝删除"
+            )));
+        }
+    }
+    for file in files {
+        remove(&Path::new(path).join(file)).map_err(SvnError::CommandFailed)?;
+    }
+    Ok(())
+}
+
+pub async fn delete_unversioned(path: &str, files: &[String]) -> Result<(), SvnError> {
+    delete_unversioned_with(path, files, |p| trash::delete(p).map_err(|e| e.to_string())).await
+}
+
+pub async fn diff(
+    path: &str,
+    file: &str,
+    revision: Option<u64>,
+    force: bool,
+) -> Result<DiffFile, SvnError> {
+    check_targets(&[file.to_string()])?;
+    if !force {
+        if let Ok(meta) = std::fs::metadata(Path::new(path).join(file)) {
+            if meta.is_file() && meta.len() > DIFF_SIZE_LIMIT {
+                let mut result = DiffFile::empty(file);
+                result.too_large = Some(meta.len());
+                return Ok(result);
+            }
+        }
+    }
+    let rev = revision.map(|r| r.to_string());
+    let target = normalize_diff_target(file);
+    if revision.is_none() && file_looks_binary(&Path::new(path).join(file)) {
+        let mut result = DiffFile::empty(file);
+        result.binary = true;
+        return Ok(result);
+    }
+    // --force: svn may mark UTF-8 Chinese text as binary and refuse to diff it.
+    let mut args = vec!["diff", "--internal-diff", "--force"];
+    if let Some(rev) = rev.as_deref() {
+        args.extend(["-c", rev]);
+    }
+    // A directory (e.g. "." with a property change) means that directory only,
+    // not every change below it.
+    if revision.is_none() && Path::new(path).join(file).is_dir() {
+        args.extend(["--depth", "empty"]);
+    }
+    args.extend(["--", target.as_str()]);
+    let output = execute_svn(&args, Some(path)).await?;
+    let mut files = parse_diff_output(&output);
+    let mut result = if files.is_empty() { DiffFile::empty(file) } else { files.swap_remove(0) };
+    result.path = file.to_string();
+    Ok(result)
+}
+
+pub async fn diff_stats(path: &str) -> Result<Vec<DiffStat>, SvnError> {
+    let output = execute_svn(&["diff", "--internal-diff", "--force"], Some(path)).await?;
+    Ok(stats(&parse_diff_output(&output)))
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct UpdateResult {
+    pub revision: u64,
+    pub changed: u32,
+    pub conflicts: Vec<String>,
+}
+
+/// `U    path` style lines: four status columns, a space, then the path.
+pub fn is_status_line(line: &str) -> bool {
+    let chars: Vec<char> = line.chars().take(5).collect();
+    chars.len() == 5
+        && chars[4] == ' '
+        && chars[..4].iter().all(|c| "ADUCGEMR_ B".contains(*c))
+        && chars[..4].iter().any(|c| *c != ' ')
+}
+
+/// Parse `svn update` output lines (`U    path`, `Updated to revision N.` ...).
+pub fn parse_update_output(output: &str) -> UpdateResult {
+    let mut revision = None;
+    let mut changed = 0;
+    let mut conflicts: Vec<String> = Vec::new();
+    for line in output.lines() {
+        let line = line.trim_end();
+        if revision.is_none() {
+            let number = line
+                .strip_prefix("Updated to revision ")
+                .or_else(|| line.strip_prefix("At revision "))
+                .and_then(|r| r.trim_end_matches('.').parse::<u64>().ok());
+            if number.is_some() {
+                revision = number;
+                continue;
+            }
+        }
+        if is_status_line(line) {
+            let chars: Vec<char> = line.chars().take(5).collect();
+            let file: String = line.chars().skip(5).collect::<String>().trim_start().to_string();
+            if file.is_empty() {
+                continue;
+            }
+            changed += 1;
+            if chars[..4].contains(&'C') && !conflicts.contains(&file) {
+                conflicts.push(file);
+            }
+        }
+    }
+    UpdateResult { revision: revision.unwrap_or(0), changed, conflicts }
+}
+
+pub async fn update(
+    path: &str,
+    net: &NetSession,
+    cancel: Option<&CancelHandle>,
+    on_line: impl FnMut(&str),
+) -> Result<UpdateResult, SvnError> {
+    let args = net.build(&["update"], &[]);
+    let output = net.stream(&args, Some(path), cancel, on_line).await?;
+    let mut result = parse_update_output(&output);
+    if result.revision == 0 {
+        result.revision = info(path).await?.revision;
+    }
+    Ok(result)
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct IncomingCount {
+    pub base: u64,
+    pub head: u64,
+    pub count: u64,
+}
+
+async fn head_revision(path: &str, net: &NetSession) -> Result<u64, SvnError> {
+    let args = net.build(&["info", "--xml", "-r", "HEAD"], &[]);
+    parse_info_xml(&net.run(&args, Some(path)).await?).map(|i| i.revision)
+}
+
+/// Revisions newer than the working copy that actually touch something the
+/// working copy does not have yet (mixed-revision aware), newest first.
+async fn incoming_entries(path: &str, net: &NetSession) -> Result<(u64, u64, Vec<SvnLogEntry>), SvnError> {
+    let base = info(path).await?;
+    let head = head_revision(path, net).await?;
+    if head <= base.revision {
+        return Ok((base.revision, head, Vec::new()));
+    }
+    let args = net.build(&["status", "-u", "-v", "--xml"], &[]);
+    let updates = parse_status_updates_xml(&net.run(&args, Some(path)).await?)?;
+    if updates.out_of_date.is_empty() {
+        return Ok((base.revision, head, Vec::new()));
+    }
+    let low = updates.min_revision.unwrap_or(base.revision).min(base.revision);
+    let range = format!("HEAD:{}", low + 1);
+    let args = net.build(&["log", "--xml", "-v", "-r", &range], &[]);
+    let log = parse_log_xml(&net.run(&args, Some(path)).await?)?;
+    let wc_repo_path = base.url.strip_prefix(base.repository_root.as_str()).unwrap_or("").to_string();
+    let touches = |a: &str, b: &str| {
+        a == b
+            || a.strip_prefix(b).is_some_and(|r| r.starts_with('/'))
+            || b.strip_prefix(a).is_some_and(|r| r.starts_with('/'))
+    };
+    let kept = log
+        .into_iter()
+        .filter(|entry| {
+            entry.changed_paths.iter().any(|cp| {
+                let rel = relative_to_wc(&cp.path, &wc_repo_path);
+                updates
+                    .out_of_date
+                    .iter()
+                    .any(|(p, rev)| entry.revision > *rev && touches(&rel, p))
+            })
+        })
+        .collect();
+    Ok((base.revision, head, kept))
+}
+
+pub async fn incoming_count(path: &str, net: &NetSession) -> Result<IncomingCount, SvnError> {
+    let (base, head, entries) = incoming_entries(path, net).await?;
+    Ok(IncomingCount { base, head, count: entries.len() as u64 })
+}
+
+// ---- history ---------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub struct LogQuery {
+    pub limit: u32,
+    /// Revision of the last entry of the previous page; the page starts below it.
+    pub before: Option<u64>,
+    /// Passed to `svn log --search` (message, author and paths).
+    pub search: Option<String>,
+    /// Case-insensitive exact author name, filtered here.
+    pub author: Option<String>,
+    /// Only entries from the last N days, filtered here.
+    pub since_days: Option<u32>,
+    /// A file or directory inside the working copy (relative path); only its history is listed.
+    pub target: Option<String>,
+}
+
+const LOG_MAX_LIMIT: u32 = 1000;
+const LOG_FILTER_BATCH: u32 = 100;
+
+/// Days since 1970-01-01 of a civil date (proleptic Gregorian).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// Unix seconds of an svn date such as `2026-12-15T14:37:09.107618Z`.
+pub fn parse_svn_date(date: &str) -> Option<i64> {
+    let (day, time) = date.trim().split_once('T')?;
+    let mut d = day.split('-');
+    let (y, m, dd) = (
+        d.next()?.parse::<i64>().ok()?,
+        d.next()?.parse::<i64>().ok()?,
+        d.next()?.parse::<i64>().ok()?,
+    );
+    let time = time.trim_end_matches('Z');
+    let time = time.split('.').next()?;
+    let mut t = time.split(':');
+    let (h, mi, sec) = (
+        t.next()?.parse::<i64>().ok()?,
+        t.next()?.parse::<i64>().ok()?,
+        t.next()?.parse::<i64>().ok()?,
+    );
+    Some(days_from_civil(y, m, dd) * 86400 + h * 3600 + mi * 60 + sec)
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub async fn log(
+    path: &str,
+    query: &LogQuery,
+    net: &NetSession,
+) -> Result<Vec<SvnLogEntry>, SvnError> {
+    let limit = query.limit.clamp(1, LOG_MAX_LIMIT) as usize;
+    let author = query.author.as_deref().map(str::trim).filter(|a| !a.is_empty());
+    let search = query.search.as_deref().map(str::trim).filter(|a| !a.is_empty());
+    let cutoff = query.since_days.map(|days| now_unix() - i64::from(days) * 86400);
+    let filtered = author.is_some() || cutoff.is_some();
+    // Filters run here, so fetch bigger batches and keep going until the page is full.
+    let batch = if filtered { limit.max(LOG_FILTER_BATCH as usize) } else { limit };
+    let target = query
+        .target
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && *t != ".")
+        .map(normalize_diff_target);
+    let targets: Vec<&str> = target.iter().map(String::as_str).collect();
+    let mut before = query.before;
+    let mut page: Vec<SvnLogEntry> = Vec::new();
+    loop {
+        let top = match before {
+            Some(0) | Some(1) => break,
+            Some(b) => (b - 1).to_string(),
+            None => "HEAD".to_string(),
+        };
+        let range = format!("{top}:1");
+        let count = batch.to_string();
+        let mut verb = vec!["log", "--xml", "-v", "-l", count.as_str(), "-r", range.as_str()];
+        if let Some(text) = search {
+            verb.extend(["--search", text]);
+        }
+        let args = net.build(&verb, &targets);
+        let entries = parse_log_xml(&net.run(&args, Some(path)).await?)?;
+        let fetched = entries.len();
+        let last_revision = entries.last().map(|e| e.revision);
+        let mut reached_cutoff = false;
+        for entry in entries {
+            if let Some(cutoff) = cutoff {
+                if parse_svn_date(&entry.date).is_some_and(|t| t < cutoff) {
+                    reached_cutoff = true;
+                    break;
+                }
+            }
+            if let Some(author) = author {
+                if !entry.author.eq_ignore_ascii_case(author) {
+                    continue;
+                }
+            }
+            page.push(entry);
+            if page.len() >= limit {
+                break;
+            }
+        }
+        if page.len() >= limit || reached_cutoff || fetched < batch || !filtered {
+            break;
+        }
+        before = last_revision;
+    }
+    page.truncate(limit);
+    Ok(page)
+}
+
+/// Revisions on the server the working copy does not have yet, newest first.
+pub async fn incoming_log(path: &str, net: &NetSession) -> Result<Vec<SvnLogEntry>, SvnError> {
+    Ok(incoming_entries(path, net).await?.2)
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RevisionFile {
+    pub path: String,
+    pub action: String,
+    pub kind: String,
+}
+
+/// A repository path relative to the working copy root, or the repository path
+/// itself when it lies outside the working copy.
+pub fn relative_to_wc(repo_path: &str, wc_repo_path: &str) -> String {
+    let wc = wc_repo_path.trim_end_matches('/');
+    if repo_path == wc {
+        return ".".to_string();
+    }
+    match repo_path.strip_prefix(wc).and_then(|rest| rest.strip_prefix('/')) {
+        Some(rest) => rest.to_string(),
+        None => repo_path.to_string(),
+    }
+}
+
+pub async fn revision_files(
+    path: &str,
+    revision: u64,
+    net: &NetSession,
+) -> Result<Vec<RevisionFile>, SvnError> {
+    let wc = info(path).await?;
+    let root = wc.repository_root.trim_end_matches('/').to_string();
+    let wc_repo_path = percent_decode(wc.url.strip_prefix(&root).unwrap_or(""));
+    let rev = revision.to_string();
+    // Ask the repository root so the paths of the whole revision come back.
+    let args = net.build(&["log", "--xml", "-v", "-r", &rev], &[root.as_str()]);
+    let entries = parse_log_xml(&net.run(&args, Some(path)).await?)?;
+    Ok(entries
+        .into_iter()
+        .flat_map(|e| e.changed_paths)
+        .map(|p| RevisionFile {
+            path: relative_to_wc(&p.path, &wc_repo_path),
+            action: p.action,
+            kind: p.kind,
+        })
+        .collect())
+}
+
+// ---- blame -----------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct BlameLine {
+    pub line: u32,
+    /// None for lines changed locally (not yet committed).
+    pub revision: Option<u64>,
+    /// None for lines without an author (imported, or not committed).
+    pub author: Option<String>,
+    pub date: Option<String>,
+    pub text: String,
+}
+
+/// Split file content into lines: `\n` or `\r\n` ends a line; a final newline
+/// does not start an empty line.
+pub fn split_lines(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+        .collect();
+    if text.is_empty() || text.ends_with('\n') {
+        lines.pop();
+    }
+    lines
+}
+
+fn binary_error(file: &str) -> SvnError {
+    SvnError::Binary(format!("{file} 是二进制文件，无法逐行追溯"))
+}
+
+fn is_svn_binary_complaint(error: &SvnError) -> bool {
+    matches!(error, SvnError::CommandFailed(text) if text.to_ascii_lowercase().contains("binary file"))
+}
+
+pub async fn blame(
+    path: &str,
+    file: &str,
+    revision: Option<u64>,
+    net: &NetSession,
+) -> Result<Vec<BlameLine>, SvnError> {
+    check_targets(&[file.to_string()])?;
+    let target = normalize_diff_target(file);
+    let rev = revision.map(|r| r.to_string());
+    // The text must match what blame annotated: the working file (with local
+    // changes) without a revision, the repository file at that revision with one.
+    let bytes: Vec<u8> = match rev.as_deref() {
+        None => std::fs::read(Path::new(path).join(file))
+            .map_err(|e| SvnError::CommandFailed(format!("无法读取 {file}：{e}")))?,
+        Some(rev) => {
+            let args = net.build(&["cat", "-r", rev], &[target.as_str()]);
+            net.run(&args, Some(path))
+                .await
+                .map_err(|e| if is_svn_binary_complaint(&e) { binary_error(file) } else { e })?
+                .into_bytes()
+        }
+    };
+    if bytes.contains(&0) {
+        return Err(binary_error(file));
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    // svn may label UTF-8 Chinese text as application/octet-stream and then skip
+    // it; real binary content was already refused above, so force text mode.
+    let mut verb = vec!["blame", "--xml", "--force"];
+    if let Some(rev) = rev.as_deref() {
+        verb.extend(["-r", rev]);
+    }
+    let args = net.build(&verb, &[target.as_str()]);
+    let xml = net
+        .run(&args, Some(path))
+        .await
+        .map_err(|e| if is_svn_binary_complaint(&e) { binary_error(file) } else { e })?;
+    let lines = split_lines(&text);
+    Ok(parse_blame_xml(&xml)?
+        .into_iter()
+        .map(|entry| BlameLine {
+            text: lines.get((entry.line as usize).wrapping_sub(1)).cloned().unwrap_or_default(),
+            line: entry.line,
+            revision: entry.revision,
+            author: entry.author,
+            date: entry.date,
+        })
+        .collect())
+}
+
+// ---- checkout --------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct CheckoutResult {
+    pub revision: u64,
+}
+
+/// The destination must not exist, or be an empty directory. Returns whether it
+/// already existed.
+pub fn check_checkout_dest(dest: &str) -> Result<bool, SvnError> {
+    let dest_path = Path::new(dest);
+    if dest.trim().is_empty() {
+        return Err(SvnError::InvalidArguments("目标目录不能为空".into()));
+    }
+    if !dest_path.exists() {
+        return Ok(false);
+    }
+    let empty = dest_path.is_dir()
+        && std::fs::read_dir(dest_path).map(|mut d| d.next().is_none()).unwrap_or(false);
+    if empty {
+        Ok(true)
+    } else {
+        Err(SvnError::DestNotEmpty(format!("目标目录不为空：{dest}")))
+    }
+}
+
+/// `on_progress(line, files_done)` is called for every output line; `files_done`
+/// counts the `A ` lines so far.
+pub async fn checkout(
+    url: &str,
+    dest: &str,
+    revision: Option<u64>,
+    net: &NetSession,
+    cancel: Option<&CancelHandle>,
+    mut on_progress: impl FnMut(&str, u32),
+) -> Result<CheckoutResult, SvnError> {
+    if url.trim().is_empty() {
+        return Err(SvnError::InvalidArguments("仓库地址不能为空".into()));
+    }
+    let existed = check_checkout_dest(dest)?;
+    let rev = revision.map(|r| r.to_string());
+    let mut verb = vec!["checkout"];
+    if let Some(rev) = rev.as_deref() {
+        verb.extend(["-r", rev]);
+    }
+    let args = net.build(&verb, &[url, dest]);
+    let mut files_done = 0u32;
+    let result = net
+        .stream(&args, None, cancel, |line| {
+            if line.starts_with("A ") && is_status_line(line) {
+                files_done += 1;
+            }
+            on_progress(line, files_done);
+        })
+        .await;
+    match result {
+        Ok(output) => {
+            let revision = output
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("Checked out revision "))
+                .and_then(|r| r.trim_end_matches('.').parse::<u64>().ok())
+                .ok_or_else(|| SvnError::ParseError("无法读取检出的版本号".into()))?;
+            Ok(CheckoutResult { revision })
+        }
+        Err(error) => {
+            if matches!(error, SvnError::Cancelled) {
+                // The directory was empty or absent, so everything in it is ours.
+                if existed {
+                    if let Ok(children) = std::fs::read_dir(dest) {
+                        for child in children.flatten() {
+                            let p = child.path();
+                            let _ = if p.is_dir() {
+                                std::fs::remove_dir_all(&p)
+                            } else {
+                                std::fs::remove_file(&p)
+                            };
+                        }
+                    }
+                } else {
+                    let _ = std::fs::remove_dir_all(dest);
+                }
+            }
+            Err(error)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct CommitResult {
+    pub revision: u64,
+}
+
+/// Where a running commit is, parsed from svn's own output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitProgress {
+    /// "prepare" (Sending / Adding lines), "transmit" (one dot per file's
+    /// content) or "finalize" ("Committing transaction...").
+    pub phase: &'static str,
+    pub done: u32,
+    pub total: u32,
+    /// The path svn just reported, when there is one.
+    pub line: String,
+}
+
+/// Turns commit output into [`CommitProgress`]. `is_file` says whether a
+/// reported path is a file, i.e. will get a dot while its content uploads.
+pub struct CommitTracker<F: Fn(&str) -> bool> {
+    targets: u32,
+    prepared: u32,
+    expected_dots: u32,
+    is_file: F,
+}
+
+impl<F: Fn(&str) -> bool> CommitTracker<F> {
+    pub fn new(targets: usize, is_file: F) -> Self {
+        Self { targets: targets as u32, prepared: 0, expected_dots: 0, is_file }
+    }
+
+    pub fn feed(&mut self, text: &str, complete: bool) -> Option<CommitProgress> {
+        let trimmed = text.trim();
+        if let Some(dots) = trimmed.strip_prefix("Transmitting file data") {
+            let done = dots.chars().filter(|&c| c == '.').count() as u32;
+            let total = self.expected_dots.max(done);
+            return Some(CommitProgress { phase: "transmit", done, total, line: String::new() });
+        }
+        if !complete {
+            return None;
+        }
+        if trimmed.starts_with("Committing transaction") {
+            return Some(CommitProgress { phase: "finalize", done: 0, total: 0, line: String::new() });
+        }
+        let mut words = trimmed.splitn(2, char::is_whitespace);
+        let verb = words.next().unwrap_or("");
+        if !matches!(verb, "Sending" | "Adding" | "Deleting" | "Replacing") {
+            return None;
+        }
+        let rest = words.next().unwrap_or("").trim_start();
+        let reported = rest.strip_prefix("(bin)").map(str::trim_start).unwrap_or(rest);
+        self.prepared += 1;
+        if verb != "Deleting" && (self.is_file)(reported) {
+            self.expected_dots += 1;
+        }
+        Some(CommitProgress {
+            phase: "prepare",
+            done: self.prepared,
+            total: self.targets.max(self.prepared),
+            line: reported.to_string(),
+        })
+    }
+}
+
+pub async fn commit(
+    path: &str,
+    files: &[String],
+    message: &str,
+    net: &NetSession,
+    mut on_progress: impl FnMut(CommitProgress),
+) -> Result<CommitResult, SvnError> {
+    check_targets(files)?;
+    if message.trim().is_empty() {
+        return Err(SvnError::InvalidArguments("提交说明不能为空".into()));
+    }
+    let write_temp = |content: &str| -> Result<tempfile::NamedTempFile, SvnError> {
+        let mut file = tempfile::NamedTempFile::new()
+            .map_err(|e| SvnError::CommandFailed(format!("无法创建临时文件：{e}")))?;
+        file.write_all(content.as_bytes())
+            .and_then(|_| file.flush())
+            .map_err(|e| SvnError::CommandFailed(format!("无法写入临时文件：{e}")))?;
+        Ok(file)
+    };
+    let message_file = write_temp(message)?;
+    let targets: Vec<String> = files.iter().map(|f| normalize_diff_target(f)).collect();
+    let targets_file = write_temp(&targets.join("\n"))?;
+    let message_path = message_file.path().to_string_lossy().into_owned();
+    let targets_path = targets_file.path().to_string_lossy().into_owned();
+    // `--depth empty` commits exactly the listed paths, never their children.
+    let args = net.build(
+        &[
+            "commit",
+            "--encoding",
+            "UTF-8",
+            "--depth",
+            "empty",
+            "-F",
+            &message_path,
+            "--targets",
+            &targets_path,
+        ],
+        &[],
+    );
+    let root = Path::new(path).to_path_buf();
+    let mut tracker = CommitTracker::new(files.len(), |p: &str| root.join(p).is_file());
+    let output = net
+        .stream_output(&args, Some(path), None, |text, complete| {
+            if let Some(progress) = tracker.feed(text, complete) {
+                on_progress(progress);
+            }
+        })
+        .await?;
+    let revision = output
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Committed revision "))
+        .and_then(|r| r.trim_end_matches('.').parse::<u64>().ok())
+        .ok_or_else(|| SvnError::CommandFailed("没有可提交的更改".into()))?;
+    Ok(CommitResult { revision })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    fn have(tool: &str) -> bool {
+        Command::new(tool).arg("--version").output().is_ok()
+    }
+
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn svn(args: &[&str], cwd: &Path) {
+        let out = Command::new("svn")
+            .arg("--non-interactive")
+            .args(args)
+            .current_dir(cwd)
+            .env("LC_ALL", "en_US.UTF-8")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "svn {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// End-to-end against a throw-away repository. Skipped when svn is absent.
+    #[tokio::test]
+    async fn status_and_info_against_a_real_working_copy() {
+        if !have("svn") || !have("svnadmin") {
+            eprintln!("skipping: svn / svnadmin not available");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "opensvn-ops-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup = Cleanup(root.clone());
+        let repo = root.join("repo");
+        let created = Command::new("svnadmin").arg("create").arg(&repo).output().unwrap();
+        assert!(created.status.success());
+        let url = format!("file://{}", repo.to_str().unwrap());
+        let wc = root.join("工作副本");
+        svn(&["checkout", &url, wc.to_str().unwrap()], &root);
+
+        // Seed three tracked files and commit.
+        std::fs::write(wc.join("modified.txt"), "one\n").unwrap();
+        std::fs::write(wc.join("deleted.txt"), "gone\n").unwrap();
+        std::fs::write(wc.join("missing.txt"), "lost\n").unwrap();
+        svn(&["add", "modified.txt", "deleted.txt", "missing.txt"], &wc);
+        svn(&["commit", "-m", "初始提交"], &wc);
+
+        // Commits do not move the WC root's base revision; update brings it to r1.
+        svn(&["update"], &wc);
+
+        // Working-copy changes.
+        std::fs::write(wc.join("modified.txt"), "two\n").unwrap();
+        std::fs::write(wc.join("新增文件.txt"), "new\n").unwrap();
+        svn(&["add", "新增文件.txt"], &wc);
+        svn(&["rm", "deleted.txt"], &wc);
+        std::fs::remove_file(wc.join("missing.txt")).unwrap();
+        std::fs::write(wc.join("untracked.txt"), "?\n").unwrap();
+
+        let wc_str = wc.to_str().unwrap();
+        let entries = status(wc_str).await.unwrap();
+        let code = |p: &str| {
+            entries
+                .iter()
+                .find(|e| e.path == p)
+                .unwrap_or_else(|| panic!("no entry for {p}: {entries:?}"))
+                .status_code
+                .clone()
+        };
+        assert_eq!(code("modified.txt"), "modified");
+        assert_eq!(code("新增文件.txt"), "added");
+        assert_eq!(code("deleted.txt"), "deleted");
+        assert_eq!(code("missing.txt"), "missing");
+        assert_eq!(code("untracked.txt"), "unversioned");
+        assert_eq!(entries.len(), 5);
+
+        let info = info(wc_str).await.unwrap();
+        assert_eq!(info.url, url);
+        assert_eq!(info.revision, 1);
+        assert_eq!(info.node_kind, "dir");
+    }
+}

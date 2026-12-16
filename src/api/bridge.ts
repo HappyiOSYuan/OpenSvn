@@ -1,0 +1,33 @@
+// The only place the frontend talks to the Electron preload bridge (`window.opensvn`).
+
+export type UnlistenFn = () => void;
+
+export interface OpenDialogOptions {
+  directory?: boolean;
+  multiple?: boolean;
+  title?: string;
+  defaultPath?: string;
+  filters?: { name: string; extensions: string[] }[];
+}
+
+function bridge() {
+  if (!window.opensvn) throw new Error("OpenSvn 桥接层不可用");
+  return window.opensvn;
+}
+
+/** Call a backend method; a backend failure rejects with the CommandError object. */
+export async function invoke<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+  const reply = await bridge().invoke(method, params);
+  if ("err" in reply) throw reply.err;
+  return reply.ok as T;
+}
+
+/** Subscribe to a backend event; resolves to the unsubscribe function. */
+export async function listen<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {
+  return bridge().on(event, (payload) => cb(payload as T));
+}
+
+/** Native open dialog: the picked path, an array when `multiple`, or null when cancelled. */
+export function openDialog(opts: OpenDialogOptions): Promise<string | string[] | null> {
+  return bridge().openDialog(opts);
+}

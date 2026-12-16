@@ -1,0 +1,113 @@
+# Push a tag like v1.0.0: run the checks, build the installers on macOS and Windows,
+# then publish a GitHub Release with the notes from docs/releases/<tag>.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build, e.g. v1.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - run: brew install subversion
+      - run: npm ci
+      - run: npm run build
+      - run: npm run build:electron
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: core
+      - run: cargo test
+        working-directory: core
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            builder: --mac dmg --arm64
+            files: release/*.dmg
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            builder: --mac dmg --x64
+            files: release/*.dmg
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            builder: --win nsis --x64
+            files: release/*.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: ${{ matrix.target }}
+      - run: npm ci
+      - run: node scripts/stage-core.mjs --target ${{ matrix.target }}
+      - run: npm run build
+      - run: npm run build:electron
+      - run: npx electron-builder ${{ matrix.builder }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.target }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-installers
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist-installers
+          notes="docs/releases/${TAG}.md"
+          [ -f "$notes" ] || { echo "missing $notes"; exit 1; }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-installers/* --clobber
+          else
+            gh release create "$TAG" dist-installers/* --title "OpenSvn ${TAG#v}" --notes-file "$notes"
+          fi
