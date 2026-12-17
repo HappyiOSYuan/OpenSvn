@@ -71,7 +71,12 @@ OpenSvn 是 macOS 和 Windows 上的 SVN 桌面客户端，覆盖日常的「看
 OpenSvn 使用本机的 svn 命令行（1.8 及以上）：
 
 - **macOS**：`brew install subversion`。装了 Homebrew 的话，OpenSvn 首次启动时可以直接帮你安装。
-- **Windows**：安装 [TortoiseSVN](https://tortoisesvn.net/)，安装时勾选「command line client tools」；装好后在 OpenSvn 里点「重新检测」。也可以在设置里手动指定 `svn.exe` 的位置。
+- **Windows**：安装任意 svn 命令行工具（svn.exe）即可，不一定要装 TortoiseSVN：
+  - 推荐 [SlikSVN](https://sliksvn.com/download/)：免费的纯命令行版，按默认位置安装后自动找到
+  - 已装 TortoiseSVN：重新运行它的安装程序，勾选「command line client tools」
+  - VisualSVN、Scoop、Chocolatey 等装的 svn，只要在 PATH 里也能找到；否则在 OpenSvn 里手动指定 `svn.exe` 的位置
+
+  装好后在 OpenSvn 里点「重新检测」。
 
 ## 从源码构建
 

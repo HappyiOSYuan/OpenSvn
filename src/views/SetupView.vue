@@ -73,6 +73,10 @@ async function redetect() {
   await proceed(router);
 }
 
+function openDownload() {
+  window.open(notFound.value?.install_hint.url ?? "https://sliksvn.com/download/", "_blank");
+}
+
 async function pickPath() {
   pathError.value = "";
   const picked = await open({ multiple: false, directory: false, title: "选择 svn 可执行文件" });
@@ -311,29 +315,32 @@ function isErrLine(i: number, stream: string) {
         </div>
       </div>
 
-      <!-- Windows 内置运行时异常 -->
+      <!-- Windows：未找到 svn -->
       <div v-else-if="screen === 'windows'" key="windows" class="wiz-card">
         <div class="wiz-body">
           <div class="wiz-head">
             <div class="status-badge red"><CircleAlert class="ic tint-red" /></div>
             <div>
-              <div class="wiz-title">内置 svn 运行时异常</div>
-              <div class="wiz-desc">Windows 版 OpenSvn 已自带 svn，正常情况下无需单独安装。</div>
+              <div class="wiz-title">未找到 svn 命令行工具</div>
+              <div class="wiz-desc">OpenSvn 需要 svn 1.8 及以上的命令行工具（svn.exe）。任意来源的都可以。</div>
             </div>
           </div>
-          <div class="kv-box">
-            <div class="kv-row"><span class="kv-k">异常原因</span><span class="kv-v">内置运行时校验失败，文件可能已损坏或被安全软件移除。</span></div>
-            <div v-if="notFound?.install_hint.command" class="kv-row"><span class="kv-k">预期路径</span><span class="kv-v mono">{{ notFound.install_hint.command }}</span></div>
+          <div class="panel-box">
+            <div class="panel-title">推荐：安装 SlikSVN</div>
+            <div class="panel-note">免费的纯命令行版，只有几 MB，不会往资源管理器里加右键菜单。按默认位置安装后，回来点「重新检测」。</div>
           </div>
           <div class="panel-box">
-            <div class="panel-title">恢复方式</div>
-            <div class="panel-note">建议重新安装 OpenSvn 以恢复内置运行时。如果本机已安装其他 svn 命令行工具，也可以手动指定 svn.exe 路径。</div>
+            <div class="panel-title">其他方式</div>
+            <div class="panel-note">已经装了 TortoiseSVN：重新运行它的安装程序，勾选「command line client tools」。也可以用 VisualSVN、Scoop、Chocolatey 等安装的 svn：只要 svn 在 PATH 里就能自动找到，否则点「手动指定 svn 路径」选择 svn.exe。</div>
           </div>
           <div v-if="pathError" class="wiz-err"><CircleAlert class="ic sm tint-red" />{{ pathError }}</div>
         </div>
         <div class="wiz-foot">
           <Btn @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn>
-          <Btn variant="primary" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn>
+          <span style="display: flex; gap: 8px">
+            <Btn @click="openDownload"><Download class="ic sm" />打开 SlikSVN 下载页</Btn>
+            <Btn variant="primary" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn>
+          </span>
         </div>
       </div>
 
