@@ -20,7 +20,7 @@ export const scenarios: ScenarioInfo[] = [
   { name: "setup-no-brew", board: "安装向导：macOS 未装 Homebrew（浅色）" },
   { name: "setup-linux", board: "安装向导：Linux（浅色）" },
   { name: "setup-too-old", board: "安装向导：版本过低（浅色）" },
-  { name: "setup-windows", board: "安装向导：Windows 内置运行时异常（浅色）" },
+  { name: "setup-windows", board: "安装向导：Windows 未找到 svn（浅色）" },
   { name: "checkout", board: "检出仓库对话框（浅色）" },
   { name: "checkout-progress", board: "检出中对话框（浅色）" },
   { name: "login", board: "登录对话框（浅色）" },

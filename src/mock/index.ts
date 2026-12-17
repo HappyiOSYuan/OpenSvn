@@ -58,7 +58,7 @@ function detectionFor(name: string): SvnDetection {
       return notFound({
         os: "windows",
         // The backend gives no expected path for Windows, so the screen shows no path row.
-        install_hint: { method: "windows_tortoise", command: null, url: "https://tortoisesvn.net/downloads.html", note: "" },
+        install_hint: { method: "windows_tortoise", command: null, url: "https://sliksvn.com/download/", note: "" },
       });
     case "setup-too-old":
       return { kind: "too_old", path: "/usr/bin/svn", version: "1.7.22" };

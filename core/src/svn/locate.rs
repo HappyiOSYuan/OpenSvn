@@ -171,8 +171,8 @@ fn build_install_hint(os: &str, has_brew: bool, distro: Option<&(String, Vec<Str
         "windows" => InstallHint {
             method: "windows_tortoise".into(),
             command: None,
-            url: Some("https://tortoisesvn.net/downloads.html".into()),
-            note: "Windows 版本后续会内置 svn。目前请先安装 TortoiseSVN，安装时勾选「command line client tools」，装好后点「重新检测」。".into(),
+            url: Some("https://sliksvn.com/download/".into()),
+            note: "需要 svn 1.8 及以上的命令行工具，任意来源都可以。推荐安装 SlikSVN（免费、纯命令行）；已装 TortoiseSVN 的，重新运行安装程序并勾选「command line client tools」。装好后点「重新检测」，或手动指定 svn.exe。".into(),
         },
         "linux" => {
             let command = distro.and_then(|(id, like)| linux_install_command(id, like));
