@@ -117,4 +117,4 @@ core/       Rust 后端 opensvn-core：调用 svn、解析 XML、登录与证书
 
 ## 许可
 
-[MIT](LICENSE)。`core/src/svn/` 中的部分代码改编自 [OrcaSVN](https://github.com/wustites/OrcaSVN)（MIT），见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[AGPL-3.0](LICENSE)。`core/src/svn/` 中的部分代码改编自 [OrcaSVN](https://github.com/wustites/OrcaSVN)（MIT），见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
