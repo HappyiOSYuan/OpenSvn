@@ -14,7 +14,8 @@
     "electron:dev": "npm run core:build && npm run build:electron && concurrently -k -n vite,electron \"npm run dev\" \"wait-on tcp:1420 && electron .\"",
     "dist": "node scripts/stage-core.mjs && npm run build && npm run build:electron && electron-builder --dir",
     "install-app": "node scripts/install-app.mjs",
-    "dist:installer": "node scripts/stage-core.mjs && npm run build && npm run build:electron && electron-builder"
+    "dist:installer": "node scripts/stage-core.mjs && npm run build && npm run build:electron && electron-builder",
+    "dist:mac-universal": "node scripts/stage-core.mjs --universal && npm run build && npm run build:electron && electron-builder --mac dmg --universal"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
@@ -63,7 +64,9 @@
         "dmg"
       ],
       "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "13.0",
+      "x64ArchFiles": "Contents/Resources/opensvn-core"
     },
     "win": {
       "icon": "build/icons/icon.ico",
@@ -86,6 +89,6 @@
     "publish": null
   },
   "author": "HappyiOSYuan",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "homepage": "https://github.com/HappyiOSYuan/OpenSvn"
 }
