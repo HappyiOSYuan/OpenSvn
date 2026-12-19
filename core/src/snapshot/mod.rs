@@ -1,0 +1,344 @@
+// Local snapshots ("time machine"): before an operation that throws local content away
+// (revert, delete untracked, whole-file conflict replacement, accepting a tree-conflict
+// delete, update) the content that would be lost is stored under
+//   <config_dir>/snapshots/<first 16 hex of sha256(working copy path)>/<id>/
+//     manifest.json
+//     files/<n>
+// so that it can be written back later. OpenSvn original code.
+//
+// svn stays the authority: restoring only writes files and runs ordinary svn commands
+// (`add`, `delete`, `propset`, `propdel`, `update -r`); nothing here touches wc.db.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
+
+use crate::svn::conflict::sha256_hex;
+use crate::svn::executor::SvnError;
+
+pub mod capture;
+pub mod protect;
+pub mod query;
+pub mod restore;
+#[cfg(test)]
+mod tests;
+
+/// A single file larger than this is not stored, only its name and size are recorded.
+pub const DEFAULT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+/// `sha_after` of a file that was not on disk after the operation.
+pub const ABSENT: &str = "absent";
+
+/// What snapshot code needs from its host. The size limit is a field so tests can use a small one.
+#[derive(Debug, Clone)]
+pub struct Env {
+    pub config_dir: PathBuf,
+    pub max_file_bytes: u64,
+}
+
+impl Env {
+    pub fn new(config_dir: PathBuf) -> Self {
+        Env { config_dir, max_file_bytes: DEFAULT_MAX_FILE_BYTES }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileEntry {
+    /// Relative to the working copy, `/` separated.
+    pub path: String,
+    /// `file` or `dir`.
+    pub node: String,
+    /// `modified`, `added`, `deleted`, `replaced`, `unversioned`, `conflicted` or `normal`
+    /// (only properties changed, or a file captured as it was).
+    pub status_before: String,
+    /// `A+` (added with history); restored as a plain add.
+    #[serde(default)]
+    pub history: bool,
+    pub size: u64,
+    /// False when the content was too big to store. Entries without content (deleted items,
+    /// directories) count as stored.
+    pub stored: bool,
+    /// Number of the file under `files/`; None when there is no content.
+    #[serde(default)]
+    pub index: Option<u32>,
+    #[serde(default)]
+    pub sha_before: Option<String>,
+    /// Content digest after the operation (hex, or `absent`); None when not recorded.
+    #[serde(default)]
+    pub sha_after: Option<String>,
+    #[serde(default)]
+    pub size_after: Option<u64>,
+    /// All properties of the item when they were part of the change.
+    #[serde(default)]
+    pub props: Option<BTreeMap<String, String>>,
+    /// The stored content is svn's `.mine` file (the local version of a conflict).
+    #[serde(default)]
+    pub mine: bool,
+    #[serde(default)]
+    pub conflict_kind: Option<String>,
+    /// The revision this file was at (its base); None for new files.
+    #[serde(default)]
+    pub base_rev: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdateInfo {
+    pub from_rev: u64,
+    pub to_rev: u64,
+    pub targets: Vec<String>,
+    /// How many files had local changes before the update.
+    pub local_changed: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Manifest {
+    pub id: String,
+    /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update` or `restore`.
+    pub kind: String,
+    pub title: String,
+    /// Unix time in milliseconds.
+    pub created_at: u64,
+    pub wc_path: String,
+    pub base_rev: u64,
+    pub files: Vec<FileEntry>,
+    #[serde(default)]
+    pub update: Option<UpdateInfo>,
+    /// Bytes of stored content.
+    pub bytes: u64,
+    /// The update of this snapshot was undone.
+    #[serde(default)]
+    pub undone: bool,
+}
+
+static SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub(crate) fn new_id() -> String {
+    format!("{:013}-{:03}", now_ms(), SEQ.fetch_add(1, Ordering::SeqCst) % 1000)
+}
+
+pub(crate) fn snapshot_failed(what: &str, error: &dyn std::fmt::Display) -> SvnError {
+    SvnError::SnapshotFailed(format!("{what}：{error}"))
+}
+
+// ---- layout ------------------------------------------------------------------
+
+pub fn root_dir(config_dir: &Path) -> PathBuf {
+    config_dir.join("snapshots")
+}
+
+fn clean_wc(wc: &str) -> &str {
+    let trimmed = wc.trim();
+    if trimmed.len() > 1 {
+        trimmed.trim_end_matches(['/', '\\'])
+    } else {
+        trimmed
+    }
+}
+
+pub fn wc_key(wc: &str) -> String {
+    sha256_hex(clean_wc(wc).as_bytes())[..16].to_string()
+}
+
+pub fn wc_dir(config_dir: &Path, wc: &str) -> PathBuf {
+    root_dir(config_dir).join(wc_key(wc))
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+pub fn snapshot_dir(config_dir: &Path, wc: &str, id: &str) -> Result<PathBuf, SvnError> {
+    if !valid_id(id) {
+        return Err(SvnError::InvalidArguments(format!("无效的快照编号：{id}")));
+    }
+    Ok(wc_dir(config_dir, wc).join(id))
+}
+
+pub fn read_manifest(dir: &Path) -> Option<Manifest> {
+    let text = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), SvnError> {
+    let text = serde_json::to_string_pretty(manifest).map_err(|e| snapshot_failed("无法写入快照清单", &e))?;
+    let tmp = dir.join("manifest.json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| snapshot_failed("无法写入快照清单", &e))?;
+    std::fs::rename(&tmp, dir.join("manifest.json")).map_err(|e| snapshot_failed("无法写入快照清单", &e))
+}
+
+/// Load one snapshot of the working copy `wc`.
+pub fn load(config_dir: &Path, wc: &str, id: &str) -> Result<(PathBuf, Manifest), SvnError> {
+    let dir = snapshot_dir(config_dir, wc, id)?;
+    match read_manifest(&dir) {
+        Some(m) => Ok((dir, m)),
+        None => Err(SvnError::Refused("找不到这条快照，可能已经被清理".into())),
+    }
+}
+
+/// Every snapshot below `wc_dir` as (directory, manifest), newest first.
+pub fn manifests_in(wc_dir: &Path) -> Vec<(PathBuf, Manifest)> {
+    let mut list: Vec<(PathBuf, Manifest)> = std::fs::read_dir(wc_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            read_manifest(&dir).map(|m| (dir, m))
+        })
+        .collect();
+    list.sort_by(|a, b| (b.1.created_at, &b.1.id).cmp(&(a.1.created_at, &a.1.id)));
+    list
+}
+
+pub fn list_manifests(config_dir: &Path, wc: &str) -> Vec<(PathBuf, Manifest)> {
+    manifests_in(&wc_dir(config_dir, wc))
+}
+
+fn wc_dirs(config_dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(root_dir(config_dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
+// ---- cleanup -----------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct CleanupReport {
+    pub removed: u32,
+    pub freed_bytes: u64,
+}
+
+/// Remove snapshots older than `retention_days`, then the oldest ones until the working copy's
+/// snapshots fit `quota_bytes`. The newest snapshot always stays when only the quota is exceeded.
+pub fn cleanup_wc_dir(wc_dir: &Path, retention_days: u32, quota_bytes: u64, now: u64) -> CleanupReport {
+    let mut report = CleanupReport::default();
+    let cutoff = now.saturating_sub(u64::from(retention_days) * 24 * 3600 * 1000);
+    let mut kept_total = 0u64;
+    let mut kept_any = false;
+    for (dir, manifest) in manifests_in(wc_dir) {
+        let too_old = manifest.created_at < cutoff;
+        let over_quota = kept_any && kept_total.saturating_add(manifest.bytes) > quota_bytes;
+        if too_old || over_quota {
+            if std::fs::remove_dir_all(&dir).is_ok() {
+                report.removed += 1;
+                report.freed_bytes += manifest.bytes;
+            }
+        } else {
+            kept_any = true;
+            kept_total += manifest.bytes;
+        }
+    }
+    // Half-written snapshots (no manifest) older than an hour.
+    for entry in std::fs::read_dir(wc_dir).into_iter().flatten().flatten() {
+        let dir = entry.path();
+        if dir.is_dir() && !dir.join("manifest.json").exists() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > 3600);
+            if old {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+    report
+}
+
+/// Clean one working copy with the limits from the settings.
+pub fn cleanup_for(config_dir: &Path, wc: &str) -> CleanupReport {
+    let settings = crate::svn::store::load_settings(config_dir);
+    cleanup_wc_dir(
+        &wc_dir(config_dir, wc),
+        settings.snapshot_retention_days,
+        settings.snapshot_quota_mb * 1024 * 1024,
+        now_ms(),
+    )
+}
+
+/// Clean every working copy (application start).
+pub fn cleanup_all(config_dir: &Path) -> CleanupReport {
+    let settings = crate::svn::store::load_settings(config_dir);
+    let mut total = CleanupReport::default();
+    for dir in wc_dirs(config_dir) {
+        let r = cleanup_wc_dir(
+            &dir,
+            settings.snapshot_retention_days,
+            settings.snapshot_quota_mb * 1024 * 1024,
+            now_ms(),
+        );
+        total.removed += r.removed;
+        total.freed_bytes += r.freed_bytes;
+    }
+    total
+}
+
+// ---- usage -------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct WorkspaceUsage {
+    pub path: String,
+    pub count: u32,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Usage {
+    pub total_bytes: u64,
+    pub total_count: u32,
+    pub workspaces: Vec<WorkspaceUsage>,
+}
+
+pub fn usage(config_dir: &Path) -> Usage {
+    let mut workspaces = Vec::new();
+    for dir in wc_dirs(config_dir) {
+        let list = manifests_in(&dir);
+        let Some((_, first)) = list.first() else { continue };
+        workspaces.push(WorkspaceUsage {
+            path: first.wc_path.clone(),
+            count: list.len() as u32,
+            bytes: list.iter().map(|(_, m)| m.bytes).sum(),
+        });
+    }
+    workspaces.sort_by(|a, b| a.path.cmp(&b.path));
+    Usage {
+        total_bytes: workspaces.iter().map(|w| w.bytes).sum(),
+        total_count: workspaces.iter().map(|w| w.count).sum(),
+        workspaces,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ClearReport {
+    pub removed: u32,
+    pub freed_bytes: u64,
+}
+
+/// Delete every snapshot of every working copy.
+pub fn clear_all(config_dir: &Path) -> Result<ClearReport, SvnError> {
+    let usage = usage(config_dir);
+    let root = root_dir(config_dir);
+    if root.exists() {
+        std::fs::remove_dir_all(&root)
+            .map_err(|e| SvnError::CommandFailed(format!("无法清理快照：{e}")))?;
+    }
+    Ok(ClearReport { removed: usage.total_count, freed_bytes: usage.total_bytes })
+}
+
+pub fn delete_snapshot(config_dir: &Path, wc: &str, id: &str) -> Result<(), SvnError> {
+    let (dir, _) = load(config_dir, wc, id)?;
+    std::fs::remove_dir_all(&dir).map_err(|e| SvnError::CommandFailed(format!("无法删除快照：{e}")))
+}
