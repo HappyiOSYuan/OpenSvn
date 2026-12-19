@@ -1,0 +1,43 @@
+/* 光场改版：设置页（handoff 4.8）。类名前缀 st-，不和旧样式混用。 */
+.st-bar { height: 52px; flex: none; display: flex; align-items: center; padding: 0 6px 0 8px; position: relative; z-index: 4; -webkit-app-region: drag; }
+.st-bar h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
+.st-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 0 40px; }
+.st-in { width: 640px; max-width: calc(100% - 16px); margin: 0 auto; }
+.app.small .st-in { width: 600px; }
+
+.st-sec { margin-bottom: 18px; }
+.st-h { margin: 0 0 8px 6px; font-size: 13px; font-weight: 650; color: var(--ink-2); }
+.st-card { border-radius: 16px; background: var(--paper); box-shadow: var(--shadow-p), 0 0 0 .5px var(--rim-2); overflow: hidden; }
+.st-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 10px 16px; }
+.st-row + .st-row, .st-row + .st-subrow { border-top: 1px solid var(--line); }
+.st-row.foot { justify-content: flex-end; gap: 8px; background: var(--paper-2); min-height: 48px; }
+.st-l { font-size: 13px; font-weight: 600; color: var(--ink); }
+.st-v { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); min-width: 0; }
+.st-v.mono { font: 12px var(--mono); }
+.st-v .trunc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; line-height: 1.5; }
+
+.st-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font: 600 11px var(--ui); white-space: nowrap; flex: none; }
+.st-tag.add { color: var(--c-add); background: var(--c-add-bg); }
+.st-tag.mod { color: var(--c-mod); background: var(--c-mod-bg); }
+.st-tag.conf { color: var(--c-conf); background: var(--c-conf-bg); }
+
+/* 跟随系统时多出来的一行：高度用 grid 行展开，不用 scale */
+.st-subrow { display: grid; grid-template-rows: 1fr; background: var(--paper-2); }
+.st-subrow-in { overflow: hidden; min-height: 0; padding: 0 16px; display: flex; align-items: center; min-height: 38px; }
+.st-subrow .st-sub { display: flex; align-items: center; gap: 6px; margin: 0; }
+.st-subrow svg { width: 14px; height: 14px; flex: none; color: var(--ink-3); }
+.st-sub-enter-active { transition: grid-template-rows 240ms var(--e-out), opacity 240ms var(--e-out); }
+.st-sub-leave-active { transition: grid-template-rows 160ms var(--e-exit), opacity 160ms var(--e-exit); }
+.st-sub-enter-from, .st-sub-leave-to { grid-template-rows: 0fr; opacity: 0; }
+html.rm .st-sub-enter-active, html.rm .st-sub-leave-active { transition: opacity 120ms linear; }
+html.rm .st-sub-enter-from, html.rm .st-sub-leave-to { grid-template-rows: 1fr; }
+
+.st-acc { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.st-acc-user { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; }
+.st-acc-name { font-weight: 600; color: var(--ink-2); flex-shrink: 0; }
+.st-acc-note { margin-top: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-acc-sk { display: flex; flex-direction: column; gap: 8px; }
+.st-err { margin: 0; flex: 1; min-width: 0; font: 12px/1.5 var(--mono); color: var(--c-conf); white-space: pre-wrap; overflow-wrap: anywhere; }
+.st-about { display: flex; align-items: center; gap: 12px; }
+.st-logo { width: 36px; height: 36px; flex-shrink: 0; border-radius: 11px; }

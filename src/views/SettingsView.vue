@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { FolderOpen, RefreshCw, Trash2 } from "lucide-vue-next";
+import { FolderOpen, Info, LoaderCircle, Monitor, Moon, RefreshCw, Sun, Trash2 } from "lucide-vue-next";
 import { openDialog as open } from "../api/bridge";
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import appIcon from "../assets/app-icon.png";
 import { appInfo, svnAuthList, svnAuthRemove, svnDetect, svnSetCustomPath, toCommandError } from "../api/svn";
 import type { SavedAccount, SvnDetection, ThemeMode } from "../api/types";
-import PageTop from "../components/layout/PageTop.vue";
 import Btn from "../components/ui/Btn.vue";
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
@@ -14,6 +13,7 @@ import Seg from "../components/ui/Seg.vue";
 import { useSettingsStore } from "../stores/settings";
 import { useSvnStore } from "../stores/svn";
 import { useToastStore } from "../stores/toast";
+import "../styles/settings.css";
 
 const router = useRouter();
 const settings = useSettingsStore();
@@ -37,11 +37,18 @@ const sourceLabel = computed(() => {
   return /homebrew|Cellar|\/usr\/local\/bin/i.test(f.path) ? "Homebrew" : "系统";
 });
 
-const themeOptions: { value: ThemeMode; label: string }[] = [
-  { value: "light", label: "浅色" },
-  { value: "dark", label: "深色" },
-  { value: "system", label: "跟随系统" },
+const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
+  { value: "light", label: "浅色", icon: Sun },
+  { value: "dark", label: "深色", icon: Moon },
+  { value: "system", label: "跟随系统", icon: Monitor },
 ];
+
+// 跟随系统时，下面一行说明系统当前的外观；系统外观变了这里立即跟着变。
+const media = window.matchMedia("(prefers-color-scheme: dark)");
+const systemDark = ref(media.matches);
+const onMedia = () => (systemDark.value = media.matches);
+media.addEventListener("change", onMedia);
+onBeforeUnmount(() => media.removeEventListener("change", onMedia));
 
 async function refresh() {
   try {
@@ -135,87 +142,98 @@ async function redetect() {
 </script>
 
 <template>
-  <PageTop title="设置" />
-  <div class="settings-scroll" style="overflow-y: auto">
-    <div class="settings-inner">
-      <div class="set-sec">
-        <div class="set-h">svn 环境</div>
-        <div class="set-card">
-          <div class="set-row">
-            <div class="set-label">svn 路径</div>
-            <div class="set-val mono trunc selectable">{{ shownPath || "未检测到" }}</div>
+  <div class="st-bar"><h1>设置</h1></div>
+  <div class="st-scroll">
+    <div class="st-in">
+      <section class="st-sec">
+        <h2 class="st-h">svn 环境</h2>
+        <div class="st-card">
+          <div class="st-row">
+            <div class="st-l">svn 路径</div>
+            <div class="st-v mono selectable"><span class="trunc">{{ detecting ? "正在检测…" : shownPath || "未检测到" }}</span></div>
           </div>
-          <div class="set-row">
-            <div class="set-label">版本</div>
-            <div class="set-val">
-              <span class="mono">{{ shownVersion || "—" }}</span>
-              <span v-if="found" class="pill green">可用</span>
-              <span v-else-if="old" class="pill amber">版本过低</span>
-              <span v-else class="pill red">不可用</span>
+          <div class="st-row">
+            <div class="st-l">版本</div>
+            <div class="st-v">
+              <template v-if="detecting">正在检测…</template>
+              <template v-else>
+                <span class="mono">{{ shownVersion || "—" }}</span>
+                <span v-if="found" class="st-tag add">可用</span>
+                <span v-else-if="old" class="st-tag mod">版本过低</span>
+                <span v-else class="st-tag conf">不可用</span>
+              </template>
             </div>
           </div>
-          <div class="set-row">
-            <div class="set-label">来源</div>
-            <div class="set-val">{{ sourceLabel }}</div>
+          <div class="st-row">
+            <div class="st-l">来源</div>
+            <div class="st-v">{{ detecting ? "正在检测…" : sourceLabel }}</div>
           </div>
-          <div class="set-row foot">
-            <Btn @click="change"><FolderOpen class="ic sm" />更换</Btn>
-            <Btn :loading="detecting" @click="redetect"><RefreshCw v-if="!detecting" class="ic sm" />重新检测</Btn>
+          <div class="st-row foot">
+            <Btn variant="out" size="sm" @click="change"><FolderOpen class="ic sm" />更换</Btn>
+            <Btn variant="out" size="sm" :disabled="detecting" @click="redetect"><LoaderCircle v-if="detecting" class="ic sm spin" /><RefreshCw v-else class="ic sm" />{{ detecting ? "正在检测…" : "重新检测" }}</Btn>
           </div>
         </div>
-      </div>
-      <div class="set-sec">
-        <div class="set-h">外观</div>
-        <div class="set-card">
-          <div class="set-row">
+      </section>
+
+      <section class="st-sec">
+        <h2 class="st-h">外观</h2>
+        <div class="st-card">
+          <div class="st-row">
             <div>
-              <div class="set-label">主题模式</div>
-              <div class="set-sub">选择界面浅色、深色或跟随系统外观</div>
+              <div class="st-l">主题模式</div>
+              <div class="st-sub">选择界面浅色、深色或跟随系统外观</div>
             </div>
             <Seg :model-value="settings.theme" :options="themeOptions" @update:model-value="settings.setTheme($event)" />
           </div>
+          <Transition name="st-sub">
+            <div v-if="settings.theme === 'system'" class="st-subrow">
+              <div class="st-subrow-in"><div class="st-sub"><Info />系统当前是{{ systemDark ? "深色" : "浅色" }}外观，切换系统外观后这里会立即跟着变</div></div>
+            </div>
+          </Transition>
         </div>
-      </div>
-      <div class="set-sec">
-        <div class="set-h">已保存的账号</div>
-        <div class="set-card">
+      </section>
+
+      <section class="st-sec">
+        <h2 class="st-h">已保存的账号</h2>
+        <div class="st-card">
           <template v-if="accountsLoading">
-            <div v-for="w in [210, 170]" :key="w" class="set-row">
-              <div class="acc-sk"><Skeleton :w="w" /><Skeleton class="soft" :w="96" /></div>
+            <div v-for="w in [210, 170]" :key="w" class="st-row">
+              <div class="st-acc-sk"><Skeleton :w="w" /><Skeleton class="soft" :w="96" /></div>
               <Skeleton class="soft" :w="52" :h="30" />
             </div>
           </template>
-          <div v-else-if="accountsError" class="set-row">
-            <pre class="acc-err selectable">{{ accountsError }}</pre>
-            <Btn @click="loadAccounts"><RefreshCw class="ic sm" />重试</Btn>
+          <div v-else-if="accountsError" class="st-row">
+            <pre class="st-err selectable">{{ accountsError }}</pre>
+            <Btn variant="out" size="sm" @click="loadAccounts"><RefreshCw class="ic sm" />重试</Btn>
           </div>
-          <div v-else-if="accounts.length === 0" class="set-row acc-empty">还没有保存的账号。连接需要登录的服务器时，勾选「记住密码」就会出现在这里。</div>
+          <div v-else-if="accounts.length === 0" class="st-row"><div class="st-sub" style="margin: 0">还没有保存的账号。连接需要登录的服务器时，勾选「记住密码」就会出现在这里。</div></div>
           <template v-else>
-            <div v-for="a in accounts" :key="a.realm + a.username" class="set-row">
-              <div class="acc-info">
-                <div class="set-val mono trunc selectable" :title="a.realm">{{ a.server }}</div>
-                <div class="acc-user"><span class="acc-name selectable">{{ a.username }}</span><span v-if="cacheNote(a)" class="set-sub acc-note">{{ cacheNote(a) }}</span></div>
+            <div v-for="a in accounts" :key="a.realm + a.username" class="st-row">
+              <div class="st-acc">
+                <div class="st-v mono trunc selectable" :title="a.realm">{{ a.server }}</div>
+                <div class="st-acc-user"><span class="st-acc-name selectable">{{ a.username }}</span><span v-if="cacheNote(a)" class="st-sub st-acc-note">{{ cacheNote(a) }}</span></div>
               </div>
-              <Btn class="acc-clear" @click="removing = a">清除</Btn>
+              <Btn class="acc-clear" variant="out" size="sm" @click="removing = a">清除</Btn>
             </div>
           </template>
         </div>
-      </div>
-      <div class="set-sec">
-        <div class="set-h">关于</div>
-        <div class="set-card">
-          <div class="set-row">
-            <div class="about-brand">
-              <img class="about-logo app-icon-img" :src="appIcon" alt="" />
+      </section>
+
+      <section class="st-sec">
+        <h2 class="st-h">关于</h2>
+        <div class="st-card">
+          <div class="st-row">
+            <div class="st-about">
+              <img class="st-logo app-icon-img" :src="appIcon" alt="" />
               <div>
-                <div class="set-label">OpenSvn</div>
-                <div class="set-sub">跨平台 Subversion 桌面客户端</div>
+                <div class="st-l">OpenSvn</div>
+                <div class="st-sub">跨平台 Subversion 桌面客户端</div>
               </div>
             </div>
-            <div v-if="version" class="set-val mono muted">v{{ version }}</div>
+            <div v-if="version" class="st-v mono">v{{ version }}</div>
           </div>
         </div>
-      </div>
+      </section>
     </div>
   </div>
 

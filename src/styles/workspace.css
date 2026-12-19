@@ -1,0 +1,99 @@
+/* 工作区页（handoff 4.3、3.3、3.4）：顶栏、文件列表、差异表头。差异内容本身的样式在 diff.css。 */
+
+/* ---------- 顶栏 ---------- */
+.ws-bar { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 8px; position: relative; z-index: 4; -webkit-app-region: drag; }
+.ws-bar button, .ws-bar label, .ws-bar input { -webkit-app-region: no-drag; }
+html[data-platform="windows"] .ws-bar { padding-right: 146px; }
+.ws-bar h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; flex: none; }
+.ws-sub { font: 12px var(--mono); color: var(--ink-3); min-width: 0; flex: 0 1 auto; }
+.ws-sp { flex: 1; }
+.ws-search { width: 240px; flex: none; }
+.app.small .ws-search { width: 170px; }
+.ws-search:has(input:disabled) { opacity: .5; }
+.ws-clr { width: 22px; height: 22px; margin-right: -4px; border: 0; background: transparent; border-radius: 11px; display: grid; place-items: center; color: var(--ink-3); flex: none; }
+.ws-clr:hover { background: var(--light); }
+.ws-bar .btn.gbtn.loading { color: var(--pri-ink); }
+.spin { animation: spin 800ms linear infinite; }
+html.rm .spin { animation: none; }
+
+/* ---------- 画布 ---------- */
+.ws-canvas { flex: 1; min-height: 0; display: flex; gap: 8px; position: relative; }
+.ws-list { width: 340px; flex: none; }
+.app.small .ws-list { width: 288px; }
+.ws-diff, .ws-full { flex: 1; }
+.paper.locked { pointer-events: none; }
+.paper.locked .ws-scroll, .paper.locked .dpanel { opacity: .55; transition: opacity 200ms var(--e-out); }
+
+/* ---------- 列表头：筛选 chip / 已选条 ---------- */
+.ws-lh { padding: 10px 10px 8px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); flex: none; }
+.ws-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ws-ctx { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 12px; border-radius: 15px; background: var(--pri-c); color: var(--on-pri-c); font-weight: 600; font-size: 12px; animation: scrIn 180ms var(--e-out) both; }
+.ws-ctx .btn { color: var(--on-pri-c); box-shadow: none; }
+.ws-ctx .btn.xs { padding: 0 8px; }
+.ws-ctx .btn.ic { width: 24px; padding: 0; }
+html.rm .ws-ctx { animation: fadeIn 120ms linear both; }
+.ws-thin { position: relative; height: 2px; overflow: hidden; flex: none; margin-top: -1px; }
+.ws-thin i { position: absolute; top: 0; bottom: 0; width: 30%; background: var(--pri); border-radius: 1px; animation: indet 1100ms var(--e-move) infinite; }
+html.rm .ws-thin i { animation: none; width: 100%; opacity: .4; }
+.sk-r8 { border-radius: 8px; }
+
+/* ---------- 列表 ---------- */
+.ws-scroll { flex: 1; min-height: 0; overflow: auto; position: relative; scrollbar-width: thin; outline: none; }
+.ws-vh { position: relative; }
+.ws-vr { position: absolute; left: 0; right: 0; top: 0; }
+.ws-grp { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 8px; font-size: 12px; font-weight: 600; color: var(--ink-2); cursor: default; user-select: none; }
+.ws-grp .chev { width: 14px; height: 14px; color: var(--ink-3); transition: transform 200ms var(--e-move); }
+.ws-grp.fold .chev { transform: rotate(-90deg); }
+.ws-grp .ct { color: var(--ink-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.ws-grp .act { margin-left: auto; font-weight: 600; color: var(--pri-ink); font-size: 12px; padding: 2px 6px; border-radius: 6px; }
+.ws-grp .act:hover { background: var(--state); }
+.ws-row { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 6px; padding: 0 8px 0 6px; border-radius: 8px; cursor: default; transition: background-color 120ms var(--e-move); }
+.ws-row:hover { background: var(--state); }
+.ws-row.sel { background: var(--sel); }
+.ws-scroll:focus-visible .ws-row.focus { box-shadow: inset 0 0 0 2px var(--pri); }
+.ws-row .cb { display: none; width: 15px; height: 15px; }
+.ws-row.multi .cb { display: grid; }
+.ws-row .badge { cursor: default; }
+.ws-row .fo { width: 14px; height: 14px; color: var(--ink-3); flex: none; }
+.ws-row .nm { font-size: 13px; flex: none; max-width: 62%; }
+.ws-row .dir { font: 11px var(--mono); color: var(--ink-3); flex: 1; min-width: 0; direction: rtl; text-align: left; }
+.ws-row .meta { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+.ws-row .meta .stat { margin-left: 0; font: 12px var(--mono); font-variant-numeric: tabular-nums; gap: 6px; }
+.ws-row .meta .stat .plus { color: var(--c-add); }
+.ws-row .meta .stat .minus { color: var(--c-conf); }
+.ws-row.cf .nm { color: var(--c-conf); font-weight: 600; }
+.ws-row .sk { flex: none; }
+.ws-sk-end { margin-left: auto; opacity: .6; }
+.ws-row.gone { animation: wsOut 220ms var(--e-move) forwards; }
+@keyframes wsOut { to { height: 0; opacity: 0; transform: translateX(-12px); margin-top: 0; margin-bottom: 0; } }
+html.rm .ws-row.gone { animation: fadeOut 120ms linear forwards; }
+.app.small .ws-row .dir { display: none; }
+.app.small .ws-row .nm { max-width: none; flex: 1; }
+.ws-more { padding: 10px 14px 70px; font-size: 12px; color: var(--ink-3); }
+.ws-pad { height: 76px; }
+.ws-none { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 40px 18px; }
+.ws-none .state-ic { width: 40px; height: 40px; border-radius: 12px; }
+.ws-none .state-ic .ic { width: 19px; height: 19px; }
+
+/* ---------- 差异表头 ---------- */
+.ws-dh { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--line); min-height: 52px; flex: none; }
+.ws-dt { min-width: 0; flex: 1; }
+.ws-dt .fn { font-size: 14px; font-weight: 650; display: flex; align-items: center; }
+.ws-dt .fp { font: 11px var(--mono); color: var(--ink-3); direction: rtl; text-align: left; }
+.ws-sz { margin-left: 8px; }
+.ws-dh .stat { margin-left: 0; font: 12px var(--mono); font-variant-numeric: tabular-nums; gap: 6px; }
+.ws-dh .stat .plus { color: var(--c-add); }
+.ws-dh .stat .minus { color: var(--c-conf); }
+.ws-sk-sub { display: block; margin-top: 7px; }
+.ws-skcode { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ws-skcode .sk { display: block; }
+.app.small .ws-dh .btn.red-t { display: none; }
+.btn.red-t { color: var(--c-conf); }
+
+/* ---------- 菜单、对话框内的小件 ---------- */
+.ws-menu { min-width: 200px; }
+.ws-menu.right { transform-origin: top right; min-width: 244px; }
+.ws-menu .side-menu-item { align-items: flex-start; }
+.ws-menu .side-menu-item .ic { margin-top: 1px; }
+.ws-menu .side-menu-item.red .m-s { color: inherit; }
+.ws-pathbox { padding: 8px 10px; border-radius: 10px; background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--line); font-size: 11.5px; line-height: 1.5; word-break: break-all; color: var(--ink-2); }
