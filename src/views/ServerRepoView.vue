@@ -29,6 +29,7 @@ const finder = computed(() => (platformName.value === "windows" ? "资源管理�
 
 async function enter() {
   if (!sv.loaded) await sv.load();
+  else void sv.refreshRepos();
   if (!sv.repos.some((r) => r.name === name.value)) {
     void router.replace("/server");
     return;
@@ -53,8 +54,17 @@ function onKey(e: KeyboardEvent) {
   const i = TABS.findIndex((t) => t.value === sv.tab);
   sv.tab = TABS[(i + (e.shiftKey ? -1 : 1) + TABS.length) % TABS.length].value;
 }
-onMounted(() => window.addEventListener("keydown", onKey));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+function onFocus() {
+  if (route.path.startsWith("/server") && sv.loaded) void sv.refreshCurrent();
+}
+onMounted(() => {
+  window.addEventListener("keydown", onKey);
+  window.addEventListener("focus", onFocus);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKey);
+  window.removeEventListener("focus", onFocus);
+});
 
 const moreItems = computed(() => [
   { key: "copy", label: "复制地址", icon: Copy },

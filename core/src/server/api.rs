@@ -90,8 +90,12 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
         }
         "server_tools" => {
             let a = args!(p, { refresh: Option<bool> });
+            let dir = ctx.config_dir.clone();
             out(blocking(move || {
                 let node = super::node::LocalNode::new();
+                if let Ok(cfg) = config::get(&dir, config::LOCAL_ID) {
+                    tools::set_search_dir(&cfg.tools_dir);
+                }
                 Ok(tools::report(&node, a.refresh.unwrap_or(false)))
             })
             .await?)
@@ -116,7 +120,7 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             let env = env_for(ctx, &a.node)?;
             out(blocking(move || {
                 let svnserve = tools::require(env.node.as_ref(), "svnserve")?;
-                Ok(autorun::autostart_here(&svnserve.path, &env.cfg.root, env.cfg.port))
+                Ok(autorun::autostart_here(&svnserve.path, &env.cfg.root, env.cfg.port, env.cfg.listen_host()))
             })
             .await?)
         }
@@ -139,6 +143,11 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             let a = args!(p, { node: String, name: String });
             let env = env_for(ctx, &a.node)?;
             out(blocking(move || repos::info(&env, &a.name)).await?)
+        }
+        "repo_admin_tree" => {
+            let a = args!(p, { node: String, repo: String, path: Option<String> });
+            let env = env_for(ctx, &a.node)?;
+            out(blocking(move || repos::tree(&env, &a.repo, a.path.as_deref().unwrap_or("/"))).await?)
         }
         "repo_admin_create" => {
             let a = args!(p, { node: String, name: String, standard_layout: Option<bool> });
@@ -321,6 +330,15 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             let a = args!(p, { node: String, repo: String });
             let env = env_for(ctx, &a.node)?;
             out(blocking(move || hooks::selftest(&env, &a.repo)).await?)
+        }
+        "hook_fix_permissions" => {
+            let a = args!(p, { node: String, repo: String });
+            let env = env_for(ctx, &a.node)?;
+            out(blocking(move || {
+                hooks::fix_permissions(&env, &a.repo)?;
+                hooks::status(&env, &a.repo)
+            })
+            .await?)
         }
         "hook_uninstall" => {
             let a = args!(p, { node: String, repo: String });

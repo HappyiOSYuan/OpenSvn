@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, CircleAlert, CircleCheck, CircleDot, Eye, FileText, Plus, RefreshCw, ShieldCheck, ShieldHalf, Webhook, X } from "lucide-vue-next";
+import { Check, CircleAlert, CircleCheck, CircleDot, Eye, FileText, Plus, RefreshCw, ShieldCheck, ShieldHalf, Webhook, Wrench, X } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 import { useServerStore } from "../../stores/server";
 import Btn from "../ui/Btn.vue";
@@ -42,6 +42,7 @@ function addPath() {
 }
 const hl = (l: string) => (/^\s*(#|rem\b)/.test(l) ? "cm" : "");
 const caseIcon = (ok: boolean) => (ok ? CircleCheck : CircleAlert);
+const perms = computed(() => sv.hook?.permission_issues ?? []);
 const existing = computed(() => sv.hook?.existing_pre_commit ?? sv.hookPv?.existing_pre_commit ?? sv.hook?.chained_original ?? null);
 </script>
 
@@ -65,8 +66,15 @@ const existing = computed(() => sv.hook?.existing_pre_commit ?? sv.hookPv?.exist
           </div>
         </div>
         <div v-if="sv.hookSelf.notes.length" class="sv-raw" style="margin-top: 8px">{{ sv.hookSelf.notes.join("\n") }}</div>
-        <div v-if="failed" class="note red" style="margin-top: 8px"><CircleAlert class="ic" /><span><b style="display: block">现在所有提交都会被拒绝</b>钩子没有按预期工作。可以先卸载，恢复原来的 pre-commit。</span></div>
+        <div v-if="failed" class="note red" style="margin-top: 8px"><CircleAlert class="ic" /><span><b style="display: block">现在所有提交都会被拒绝</b>钩子没有按预期工作。{{ perms.length ? "下面的文件权限不对，可以直接修正。" : "可以先卸载，恢复原来的 pre-commit。" }}</span></div>
         <p v-else style="margin: 8px 0 0; font-size: 11.5px; color: var(--ink-3)">测试事务都由合并检查自己拒绝，只报告「会拒绝 / 会放行」，不会产生新版本。</p>
+      </div>
+      <div v-if="installed && perms.length" class="hk-sec">
+        <div class="note warn" style="align-items: center">
+          <CircleAlert class="ic" />
+          <span style="flex: 1"><b style="display: block">运行 svnserve 的账号可能用不了这些文件</b><span class="mono">{{ perms.join("、") }}</span>（配置文件别人读不到，或脚本没有执行位）。修正后脚本是 755，配置文件是 644，配置文件里没有密码。</span>
+          <Btn variant="out" size="sm" :loading="sv.hookBusy === 'install'" @click="sv.fixHookPermissions()"><Wrench class="ic sm" />修复权限</Btn>
+        </div>
       </div>
       <div v-if="!installed" class="hk-sec">
         <h4>什么时候用</h4>

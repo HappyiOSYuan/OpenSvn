@@ -26,6 +26,20 @@ import type {
 
 const ROOT = "/Users/linzhiyuan/SvnRepos";
 
+// Every demo time hangs off "now", so the relative dates on screen (今天 11:20, 昨天 18:02) stay true.
+const MB = 1024 ** 2;
+const GB = 1024 ** 3;
+const dayAt = (daysAgo: number, h: number, m: number) => {
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  d.setDate(d.getDate() - daysAgo);
+  return d;
+};
+const unix = (d: Date) => Math.floor(d.getTime() / 1000);
+const iso = (d: Date) => d.toISOString().replace(/\.\d+Z$/, "Z");
+const p2 = (n: number) => String(n).padStart(2, "0");
+const stamp = (d: Date) => `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+
 export const node: ServerNode = {
   id: "local",
   kind: "local",
@@ -33,7 +47,9 @@ export const node: ServerNode = {
   root: ROOT,
   port: 3690,
   backup_dir: "/Users/linzhiyuan/SvnBackups",
-  schedule: { enabled: true, time: "12:30", keep: 7, last_run: "2026-12-19" },
+  schedule: { enabled: true, time: "12:30", keep: 7, weekdays: [], last_run: null },
+  listen: "all",
+  tools_dir: "",
 };
 
 export const tools: ServerToolsReport = {
@@ -53,7 +69,7 @@ export const status: ServerStatus = {
   pid: 48213,
   port: 3690,
   root: ROOT,
-  started_at: 1_797_686_000,
+  started_at: unix(new Date()) - 8040,
   uptime_secs: 8040,
   local_url: "svn://127.0.0.1",
   lan_urls: ["svn://192.168.1.23"],
@@ -61,9 +77,9 @@ export const status: ServerStatus = {
 };
 
 export const repos: AdminRepo[] = [
-  { name: "team-docs", path: `${ROOT}/team-docs`, size_bytes: 86e6, youngest: 412, last_date: "2026-12-19T03:20:00Z", last_author: "lin.zy", last_message: "补充对账差异处理流程的截图", uuid: "6f1c2a90-3b7e-4d55-9c1a-2e8f4b7d0c13" },
-  { name: "settle-sandbox", path: `${ROOT}/settle-sandbox`, size_bytes: 214e6, youngest: 1093, last_date: "2026-12-18T10:02:00Z", last_author: "lin.zy", last_message: "试验阶梯费率的新算法", uuid: "a83d5e12-90c4-4f1b-b6e2-7c4d1a9f5e08" },
-  { name: "design-assets", path: `${ROOT}/design-assets`, size_bytes: 2.4e9, youngest: 287, last_date: "2026-12-16T07:44:00Z", last_author: "xu.jn", last_message: "结算单模板 v3 设计稿", uuid: "0c9b7f34-1d2e-4a6b-8f50-3e1c9d7a2b64" },
+  { name: "team-docs", path: `${ROOT}/team-docs`, size_bytes: 86 * MB, youngest: 412, last_date: iso(dayAt(0, 11, 20)), last_author: "lin.zy", last_message: "补充对账差异处理流程的截图", uuid: "6f1c2a90-3b7e-4d55-9c1a-2e8f4b7d0c13" },
+  { name: "settle-sandbox", path: `${ROOT}/settle-sandbox`, size_bytes: 214 * MB, youngest: 1093, last_date: iso(dayAt(1, 18, 2)), last_author: "lin.zy", last_message: "试验阶梯费率的新算法", uuid: "a83d5e12-90c4-4f1b-b6e2-7c4d1a9f5e08" },
+  { name: "design-assets", path: `${ROOT}/design-assets`, size_bytes: 2.4 * GB, youngest: 287, last_date: iso(dayAt(4, 15, 44)), last_author: "xu.jn", last_message: "结算单模板 v3 设计稿", uuid: "0c9b7f34-1d2e-4a6b-8f50-3e1c9d7a2b64" },
 ];
 
 export const repoInfo = (name: string): AdminRepoInfo => ({
@@ -136,10 +152,11 @@ export const authzParsed: AuthzParsed = {
   errors: [],
 };
 
+const authzBackupTimes = [dayAt(0, 15, 32), dayAt(0, 10, 5), dayAt(3, 17, 48)];
 export const authzBackups: AuthzBackup[] = [
-  { id: "authz.bak-20261219-153204", time: 1_797_723_524, size_bytes: 214 },
-  { id: "authz.bak-20261219-100512", time: 1_797_703_512, size_bytes: 198 },
-  { id: "authz.bak-20261216-174820", time: 1_797_414_500, size_bytes: 180 },
+  { id: `authz.bak-${stamp(authzBackupTimes[0])}`, time: unix(authzBackupTimes[0]), size_bytes: 214 },
+  { id: `authz.bak-${stamp(authzBackupTimes[1])}`, time: unix(authzBackupTimes[1]), size_bytes: 198 },
+  { id: `authz.bak-${stamp(authzBackupTimes[2])}`, time: unix(authzBackupTimes[2]), size_bytes: 180 },
 ];
 
 export const hookConfig: HookConfig = {
@@ -157,13 +174,25 @@ export const hookStatus: HookStatus = {
   existing_pre_commit: null,
   files: [],
   backups: [],
+  permission_issues: [],
 };
 
+const bak = (id: string, d: Date, size: number, revision: number | null, how: BackupEntry["how"], ok = true, error: string | null = null): BackupEntry => ({
+  repo: "team-docs",
+  id,
+  path: `/Users/linzhiyuan/SvnBackups/team-docs/${id}`,
+  time: unix(d),
+  size_bytes: ok ? size : 0,
+  revision,
+  how,
+  ok,
+  error,
+});
 export const backups: BackupEntry[] = [
-  { repo: "team-docs", id: "20261219-090000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261219-090000", time: 1_797_699_600, size_bytes: 86e6, revision: 412, how: "scheduled", ok: true, error: null },
-  { repo: "team-docs", id: "20261218-090000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261218-090000", time: 1_797_613_200, size_bytes: 85e6, revision: 405, how: "scheduled", ok: true, error: null },
-  { repo: "team-docs", id: "20261217-164000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261217-164000", time: 1_797_583_200, size_bytes: 85e6, revision: 399, how: "manual", ok: true, error: null },
-  { repo: "team-docs", id: "20261217-090000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261217-090000", time: 1_797_526_800, size_bytes: 0, revision: null, how: "scheduled", ok: false, error: "磁盘空间不足" },
+  bak(stamp(dayAt(0, 9, 0)), dayAt(0, 9, 0), 86 * MB, 412, "scheduled"),
+  bak(stamp(dayAt(1, 9, 0)), dayAt(1, 9, 0), 85 * MB, 405, "scheduled"),
+  bak(stamp(dayAt(2, 16, 40)), dayAt(2, 16, 40), 85 * MB, 399, "manual"),
+  bak(stamp(dayAt(2, 9, 0)), dayAt(2, 9, 0), 0, null, "scheduled", false, "磁盘空间不足"),
 ];
 
 export function err(kind: CommandError["kind"], message: string): CommandError {
@@ -257,6 +286,7 @@ const live = {
   repos: has("srv-local-setup") ? ([] as AdminRepo[]) : repos.map((r) => ({ ...r })),
   hookCfg: hookConfig,
   seq: 1,
+  permFixed: false,
 };
 const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 const mkHookFiles = (cfg: HookConfig): HookPreview["files"] => [
@@ -282,7 +312,7 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
           } satisfies ServerToolsReport)
         : tools;
     case "server_status":
-      return live.status;
+      return node.listen === "local" ? { ...live.status, lan_urls: [], lan_addresses: [] } : live.status;
     case "server_start":
       if (live.status.state === "port_in_use") throw err("port_in_use", `svnserve: E000048: Can't bind server socket: Address already in use`);
       return wait(500).then(() => (live.status = { ...status, state: "running", port: node.port }));
@@ -312,13 +342,18 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
       return { ...repoInfo(a.name), ...(live.repos.find((r) => r.name === a.name) ?? {}) };
     case "repo_admin_create": {
       if (live.repos.some((r) => r.name === a.name)) throw err("duplicate_name", `已经有叫 ${a.name} 的仓库`);
-      const r: AdminRepo = { name: a.name, path: `${ROOT}/${a.name}`, size_bytes: 24e3, youngest: a.standardLayout ? 1 : 0, last_date: a.standardLayout ? "2026-12-19T07:41:00Z" : null, last_author: a.standardLayout ? "linzhiyuan" : null, last_message: a.standardLayout ? "建立标准目录 trunk、branches、tags" : null, uuid: "9e4b2c71-5a08-4d3f-b61e-2c7a0f8d93b5" };
+      const r: AdminRepo = { name: a.name, path: `${ROOT}/${a.name}`, size_bytes: 24e3, youngest: a.standardLayout ? 1 : 0, last_date: a.standardLayout ? iso(new Date()) : null, last_author: a.standardLayout ? "linzhiyuan" : null, last_message: a.standardLayout ? "建立标准目录 trunk、branches、tags" : null, uuid: "9e4b2c71-5a08-4d3f-b61e-2c7a0f8d93b5" };
       return wait(400).then(() => (live.repos.push(r), r));
     }
     case "repo_admin_delete":
       if (a.confirm !== a.name) throw err("confirm_mismatch", "输入的仓库名和要删除的不一致，没有删除");
       live.repos = live.repos.filter((r) => r.name !== a.name);
       return null;
+    case "repo_admin_tree": {
+      const dirs: Record<string, string[]> = { "/": ["branches", "tags", "trunk"], "/trunk": ["docs", "src", "tests"] };
+      const base: string = a.path === "/" || !a.path ? "/" : String(a.path).replace(/\/+$/, "");
+      return (dirs[base] ?? []).map((name) => ({ name, path: `${base === "/" ? "" : base}/${name}` }));
+    }
     case "repo_admin_url":
       return { local: `svn://127.0.0.1/${a.name}`, lan: [`svn://192.168.1.23/${a.name}`] };
     case "users_list":
@@ -364,7 +399,7 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
         } else if (at >= 0) p.sections[at].rules = e.rules;
         else p.sections.push({ repo: null, path: e.path, rules: e.rules, line: 0 });
       }
-      p.sections.sort((x, y) => (x.path === "/" ? -1 : y.path === "/" ? 1 : x.path.localeCompare(y.path)));
+      // Sections keep their place in the file; new ones go to the end (as the real backend does).
       return writeAuthz(p);
     }
     case "authz_preview": {
@@ -391,7 +426,7 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
       return wait(has("srv-acl-saving") ? 60_000 : 500).then(() => {
         live.authz = text;
         live.seq++;
-        return { sha256: DEMO_SHA + live.seq, backup: "conf/.opensvn-backup/authz.bak-20261219-154102" } satisfies AuthzSaveResult;
+        return { sha256: DEMO_SHA + live.seq, backup: `conf/.opensvn-backup/authz.bak-${stamp(new Date())}` } satisfies AuthzSaveResult;
       });
     }
     case "authz_backups":
@@ -419,7 +454,6 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
       const restricted: string[] = a.restrictedGroups ?? [];
       upsert(target, [rule(`@${a.adminGroup}`, "rw"), ...restricted.map((g) => rule(`@${g}`, "r"))]);
       for (const w of (a.writable ?? []) as string[]) upsert(w.startsWith("/") ? w : `${target}/${w}`, restricted.map((g) => rule(`@${g}`, "rw")));
-      p.sections.sort((x, y) => (x.path === "/" ? -1 : y.path === "/" ? 1 : x.path.localeCompare(y.path)));
       const text = writeAuthz(p);
       return {
         text,
@@ -436,12 +470,13 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
     case "hook_install":
       return wait(900).then(() => {
         live.hookCfg = a.config;
-        live.hook = { ...hookStatus, installed: true, config: a.config, svnlook: "/opt/homebrew/bin/svnlook", files: mkHookFiles(a.config).map((f) => f.name) };
+        live.permFixed = false;
+        live.hook = { ...hookStatus, installed: true, config: a.config, svnlook: "/opt/homebrew/bin/svnlook", files: mkHookFiles(a.config).map((f) => f.name), permission_issues: has("srv-hook-fail") ? ["opensvn-merge-guard.conf"] : [] };
         return live.hook;
       });
     case "hook_selftest":
       return wait(700).then(() => {
-        const fail = has("srv-hook-fail");
+        const fail = has("srv-hook-fail") && !live.permFixed;
         const cases: HookSelftest["cases"] = [
           { name: "测试事务：普通账号把分支合并到 /trunk", user: "lin.zy", expected: "reject", actual: fail ? null : "reject", ok: !fail, detail: fail ? "合并检查：读不到 hooks/opensvn-merge-guard.conf（Permission denied）" : null },
           { name: "测试事务：管理员把分支合并到 /trunk", user: "zhou.mh", expected: "allow", actual: fail ? null : "allow", ok: !fail, detail: null },
@@ -449,6 +484,10 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
         ];
         return { method: "svnmucc", ok: !fail, cases, notes: fail ? ["svn: E165001: Commit blocked by pre-commit hook (exit code 1) with output:", "opensvn-merge-guard.sh: cannot open opensvn-merge-guard.conf: Permission denied"] : [] } satisfies HookSelftest;
       });
+    case "hook_fix_permissions":
+      live.permFixed = true;
+      live.hook = { ...live.hook, permission_issues: [] };
+      return live.hook;
     case "hook_uninstall":
       live.hook = { ...hookStatus };
       return live.hook;
@@ -457,10 +496,10 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
     case "backup_create":
       return wait(has("srv-bak-running") ? 60_000 : 900).then(() => {
         if (has("srv-bak-failed")) {
-          live.backups.unshift({ ...backups[0], id: "20261219-154100", ok: false, size_bytes: 0, revision: null, how: "manual", time: 1_797_725_000, error: `svnadmin: E000028: Can't write to file '${node.backup_dir}/${a.repo}/20261219-154100/db/revs/0/312': No space left on device` });
+          live.backups.unshift({ ...backups[0], id: stamp(new Date()), ok: false, size_bytes: 0, revision: null, how: "manual", time: unix(new Date()), error: `svnadmin: E000028: Can't write to file '${node.backup_dir}/${a.repo}/${stamp(new Date())}/db/revs/0/312': No space left on device` });
           throw err("other", "磁盘空间不足");
         }
-        const e: BackupEntry = { ...backups[0], repo: a.repo, id: "20261219-153900", how: "manual", time: 1_797_725_000 };
+        const e: BackupEntry = { ...backups[0], repo: a.repo, id: stamp(new Date()), how: "manual", time: unix(new Date()) };
         live.backups.unshift(e);
         return e;
       });

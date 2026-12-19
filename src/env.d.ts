@@ -15,6 +15,8 @@ interface Window {
     appVersion(): Promise<string>;
     /** Show a file or folder in Finder / Explorer. */
     revealInFolder(target: string): Promise<void>;
+    /** Save dialog; writes `text` to the chosen file and resolves to its path, or null when cancelled. */
+    saveTextFile(opts: { text: string; defaultName?: string; title?: string }): Promise<string | null>;
     openDialog(opts: {
       directory?: boolean;
       multiple?: boolean;

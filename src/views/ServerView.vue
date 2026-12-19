@@ -3,8 +3,8 @@ import {
   BrickWallFire, Check, CircleAlert, Database, Download, ExternalLink, Folder, FolderOpen, HardDriveUpload, Monitor, Play, Plus, Power,
   RefreshCw, Settings2, Square, Terminal, X,
 } from "lucide-vue-next";
-import { computed, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { openDialog } from "../api/bridge";
 import { backupList } from "../api/server";
 import type { BackupEntry } from "../api/types";
@@ -13,7 +13,7 @@ import Btn from "../components/ui/Btn.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
 import { useServerStore } from "../stores/server";
 import { useSvnStore } from "../stores/svn";
-import { formatSize, fullDateTime, relativeDateTime } from "../utils/format";
+import { formatBytes, relativeDateTime } from "../utils/format";
 import "../styles/setup.css";
 
 const sv = useServerStore();
@@ -34,10 +34,18 @@ async function loadRecent() {
 }
 onMounted(async () => {
   if (!sv.loaded) await sv.load();
+  else void sv.refreshRepos();
   void loadRecent();
   void sv.listenSchedule();
 });
 watch(() => sv.repos.length, loadRecent);
+
+const route = useRoute();
+function onFocus() {
+  if (route.path.startsWith("/server") && sv.loaded) void sv.refreshCurrent();
+}
+onMounted(() => window.addEventListener("focus", onFocus));
+onBeforeUnmount(() => window.removeEventListener("focus", onFocus));
 
 async function refresh() {
   refreshing.value = true;
@@ -105,7 +113,7 @@ const altPort = computed(() => (node.value?.port ?? 3690) + 1);
 const portNote = "svnserve: E000048: Can't bind server socket: Address already in use";
 
 const lastOf = (r: { last_date: string | null; last_author: string | null }) => (r.last_date ? relativeDateTime(r.last_date) : "");
-const bakText = (b: BackupEntry) => `${b.time ? fullDateTime(new Date(b.time * 1000).toISOString()) : ""}${b.ok ? `，${formatSize(b.size_bytes)}` : `，没有完成：${b.error ?? ""}`}`;
+const bakText = (b: BackupEntry) => `${b.time ? relativeDateTime(new Date(b.time * 1000).toISOString()) : ""}${b.ok ? `，${formatBytes(b.size_bytes)}` : `，没有完成：${b.error ?? ""}`}`;
 const openRepo = (n: string) => void router.push(`/server/repo/${encodeURIComponent(n)}`);
 </script>
 
@@ -156,6 +164,7 @@ const openRepo = (n: string) => void router.push(`/server/repo/${encodeURICompon
       <div class="su-acts" style="justify-content: flex-start">
         <Btn v-if="install?.method === 'brew'" variant="primary" size="big" :loading="installing" @click="runInstall"><Download v-if="!installing" class="ic inv" />一键安装</Btn>
         <Btn v-if="install?.url" variant="out" size="big" @click="openUrl(install?.url)"><ExternalLink class="ic" />打开官方 Apache Subversion 二进制包页面</Btn>
+        <Btn variant="out" size="big" @click="sv.dlg = { kind: 'conf' }"><FolderOpen class="ic" />手动指定位置…</Btn>
         <Btn :variant="install?.method === 'brew' || install?.url ? 'out' : 'primary'" size="big" @click="refresh"><RefreshCw class="ic" />重新检测</Btn>
       </div>
       <div class="su-note">刚装完的话，可能要重新打开 OpenSvn 才能读到新的 PATH。</div>
@@ -240,7 +249,7 @@ const openRepo = (n: string) => void router.push(`/server/repo/${encodeURICompon
             <tbody>
               <tr v-for="r in sv.repos" :key="r.name" :class="{ new: sv.newRepoName === r.name }" @click="openRepo(r.name)">
                 <td><div class="rp-n"><span class="rp-ic"><Database /></span><span style="min-width: 0"><b>{{ r.name }}</b><span class="ell">{{ r.path }}</span></span></div></td>
-                <td class="r num">{{ formatSize(r.size_bytes) }}</td>
+                <td class="r num">{{ formatBytes(r.size_bytes) }}</td>
                 <td class="r num">{{ r.youngest != null ? `r${r.youngest}` : "" }}</td>
                 <td class="hide-min"><span>{{ lastOf(r) }}</span> <span class="who mono">{{ r.last_author ?? "" }}</span></td>
               </tr>

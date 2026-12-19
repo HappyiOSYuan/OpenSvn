@@ -358,12 +358,15 @@ pub fn restore(
 
 // ------------------------------------------------------------------ schedule
 
-/// Whether the daily backup should run now: enabled, the time has come, and not yet done today.
+/// Whether the scheduled backup should run now: enabled, today is one of the chosen weekdays (none chosen means every day), the time has come, and not yet done today.
 pub fn is_due(cfg: &NodeConfig, now_secs: i64) -> bool {
     if !cfg.schedule.enabled {
         return false;
     }
     let now = local_civil(now_secs);
+    if !cfg.schedule.weekdays.is_empty() && !cfg.schedule.weekdays.contains(&super::timeutil::weekday_of(&now)) {
+        return false;
+    }
     let Some((h, m)) = cfg.schedule.time.split_once(':') else { return false };
     let (Ok(h), Ok(m)) = (h.parse::<u32>(), m.parse::<u32>()) else { return false };
     (now.hour, now.minute) >= (h, m) && cfg.schedule.last_run.as_deref() != Some(date_local(now_secs).as_str())

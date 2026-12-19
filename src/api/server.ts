@@ -6,6 +6,7 @@ import type {
   AdminRepo,
   AdminRepoInfo,
   AdminRepoUrls,
+  AdminTreeEntry,
   AuthzBackup,
   AuthzEffective,
   AuthzParsed,
@@ -66,6 +67,8 @@ export const repoAdminCreate = (node: string, name: string, standardLayout = fal
 /** Moves the repository to the trash. `confirm` must equal `name` ("confirm_mismatch"). */
 export const repoAdminDelete = (node: string, name: string, confirm: string) =>
   call<void>("repo_admin_delete", { node, name, confirm });
+/** The directories directly under `path` in HEAD (one level, no files); empty when the path does not exist. */
+export const repoAdminTree = (node: string, repo: string, path = "/") => call<AdminTreeEntry[]>("repo_admin_tree", { node, repo, path });
 /** Repository addresses for clients. Pass `local` + a username + the typed password to `svnCheckout`. */
 export const repoAdminUrl = (node: string, name: string) => call<AdminRepoUrls>("repo_admin_url", { node, name });
 
@@ -113,6 +116,8 @@ export const hookPreview = (node: string, repo: string, config: HookConfig) =>
 export const hookInstall = (node: string, repo: string, config: HookConfig) =>
   call<HookStatus>("hook_install", { node, repo, config });
 export const hookSelftest = (node: string, repo: string) => call<HookSelftest>("hook_selftest", { node, repo });
+/** Scripts to 755 and the config to 644 (it holds no passwords); returns the new status. */
+export const hookFixPermissions = (node: string, repo: string) => call<HookStatus>("hook_fix_permissions", { node, repo });
 export const hookUninstall = (node: string, repo: string) => call<HookStatus>("hook_uninstall", { node, repo });
 
 // ---- backups ----
