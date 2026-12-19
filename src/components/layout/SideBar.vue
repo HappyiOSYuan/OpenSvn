@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ArrowDownToLine,
+  ChevronDown,
   Download,
   Files,
   FolderGit2,
@@ -8,6 +9,7 @@ import {
   GitBranch,
   GitMerge,
   History,
+  Merge,
   Plus,
   Settings,
   Tag,
@@ -19,7 +21,9 @@ import { useRoute, useRouter } from "vue-router";
 import Btn from "../ui/Btn.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import { openWorkspaceDialog } from "../../actions";
+import { useBranchStore } from "../../stores/branch";
 import { useConflictStore } from "../../stores/conflict";
+import { useMergeStore } from "../../stores/merge";
 import { usePodStore } from "../../stores/pod";
 import { useSettingsStore } from "../../stores/settings";
 import { useSvnStore } from "../../stores/svn";
@@ -40,6 +44,8 @@ const ui = useUiStore();
 const pod = usePodStore();
 const svn = useSvnStore();
 const settings = useSettingsStore();
+const br = useBranchStore();
+const mg = useMergeStore();
 
 const hasWc = computed(() => ws.list.length > 0);
 
@@ -142,15 +148,34 @@ const envTitle = computed(() => (det.value?.kind === "found" ? det.value.path : 
 
     <div class="wcs">
       <div v-if="!hasWc && !checkingOut" class="side-empty">暂无工作副本</div>
-      <div v-for="w in ws.list" :key="w.path" :class="['wc', { cur: w.path === ws.currentPath }]" :style="hueStyle(w.path)">
+      <div v-for="w in ws.list" :key="w.path" :class="['wc', { cur: w.path === ws.currentPath, lit: br.lit === w.path }]" :style="hueStyle(w.path)">
         <button type="button" class="wc-row" :title="`${w.name}  ${w.branch ?? ''}`" :aria-current="w.path === ws.currentPath" @click="selectWc(w.path)">
           <span :class="['wc-tile', { busy: taskText(w.path) !== undefined }]"><component :is="tileIcon(w.branch)" class="ic" /></span>
           <span class="wc-t">
             <div class="wc-n">{{ w.name }}</div>
             <div v-if="taskText(w.path)" class="wc-b task">{{ taskText(w.path) }}</div>
+            <div v-else-if="w.path === ws.currentPath && w.branch" class="wc-b chip-line">
+              <span
+                :class="['wc-br', { 'open-pop': br.menu.open }]"
+                role="button"
+                tabindex="0"
+                data-br-chip
+                aria-haspopup="menu"
+                :aria-expanded="br.menu.open"
+                :aria-label="`当前分支 ${w.branch}，切换分支或标签`"
+                title="切换分支或标签（⌘B）"
+                @click.stop="br.openMenu($event.currentTarget as Element)"
+                @keydown.enter.stop.prevent="br.openMenu($event.currentTarget as Element)"
+                @keydown.space.stop.prevent="br.openMenu($event.currentTarget as Element)"
+              >
+                <span class="bn"><Transition name="brroll"><span :key="w.branch">{{ w.branch }}</span></Transition></span>
+                <ChevronDown />
+              </span>
+            </div>
             <div v-else class="wc-b">{{ w.branch ?? "" }}</div>
           </span>
           <span class="wc-badges">
+            <span v-if="mg.recordOf(w.path)" class="bdg mg" aria-label="有一次合并还没提交" title="有一次合并还没提交"><Merge class="ic" /></span>
             <span v-if="ws.meta[w.path]?.conflicts || pod.failedPaths.has(w.path)" class="bdg conf" :title="`${ws.meta[w.path]?.conflicts ?? 0} 个冲突`">
               <GitMerge v-if="ws.meta[w.path]?.conflicts" class="ic" /><TriangleAlert v-else class="ic" />{{ ws.meta[w.path]?.conflicts || "" }}
             </span>

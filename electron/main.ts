@@ -67,6 +67,7 @@ const METHODS = new Set([
   "repo_layout",
   "repo_branches",
   "repo_list",
+  "repo_rev_exists",
   "branch_create",
   "svn_switch",
   "switch_undo",

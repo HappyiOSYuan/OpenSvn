@@ -1,0 +1,66 @@
+<script setup lang="ts">
+import { Copy, Lock, ShieldX } from "lucide-vue-next";
+import { computed } from "vue";
+import { useMergeStore } from "../../stores/merge";
+import { useWorkspaceStore } from "../../stores/workspace";
+import { useNarrow } from "../../composables/useNarrow";
+import Btn from "../ui/Btn.vue";
+import PrecommitModal from "../commit/PrecommitModal.vue";
+import "../../styles/branch.css";
+
+/** 提交被服务器拒绝（branches handoff 2.9，540 宽）：目录权限（authz）或 pre-commit 钩子，输出原样显示。 */
+const mg = useMergeStore();
+const ws = useWorkspaceStore();
+const narrow = useNarrow();
+
+const path = computed(() => ws.currentPath ?? "");
+const rj = computed(() => mg.rejectionOf(path.value));
+const rec = computed(() => mg.recordOf(path.value));
+const authz = computed(() => rj.value?.kind === "authz");
+const title = computed(() => (authz.value ? "服务器拒绝了这次提交" : "服务器的提交检查拒绝了这次提交"));
+const sub = computed(() => {
+  const r = rj.value;
+  if (!r) return "";
+  if (!authz.value) return "服务器上的 pre-commit 钩子不允许这次提交。下面是钩子的输出，原样显示。";
+  const who = r.user ? `你的账号 ${r.user}` : "你的账号";
+  return `${who} 没有 ${r.target} 的写权限。${rec.value?.mergeinfo ? "合并要改根目录上的合并信息（svn:mergeinfo），这台服务器只允许管理员这样做。" : ""}`;
+});
+const hookParts = computed(() => {
+  const r = rj.value;
+  if (!r || authz.value) return { prefix: [] as string[], body: "" };
+  const lines = r.message.split("\n");
+  const first = r.hook.split("\n")[0]?.trim();
+  const at = first ? lines.findIndex((l) => l.includes(first)) : -1;
+  return { prefix: at > 0 ? lines.slice(Math.max(0, at - 2), at) : [], body: r.hook || r.message };
+});
+const note = computed(() => mg.adminNote(path.value));
+</script>
+
+<template>
+  <PrecommitModal :open="mg.rejDlg.open && !!rj" :title="title" :sub="sub" tone="err" :width="540" :narrow="narrow" :body-max="narrow ? 380 : 560" closable @close="mg.rejDlg.open = false">
+    <template #icon><Lock v-if="authz" class="ic" /><ShieldX v-else class="ic" /></template>
+    <div v-if="rj" class="rej-dlg" style="display: contents">
+      <div class="pk-body-in" style="display: flex; flex-direction: column; gap: 10px; padding: 2px 8px 4px">
+        <dl class="rej-kv" style="margin: 0">
+          <div><dt>拒绝方式</dt><dd>{{ authz ? "目录权限（authz）" : "提交检查（pre-commit 钩子）" }}</dd></div>
+          <div><dt>提交到</dt><dd class="mono">{{ rj.target }}</dd></div>
+          <div v-if="rec"><dt>合并内容</dt><dd>{{ rec.sourceName }} 的 {{ rec.count }} 个版本</dd></div>
+        </dl>
+        <div class="rej-l">{{ authz ? "svn 原始报错" : "钩子输出" }}</div>
+        <pre class="rej-raw"><template v-if="authz">{{ rj.message }}</template><template v-else><span v-for="(l, i) in hookParts.prefix" :key="i" class="dim">{{ l }}{{ "\n" }}</span>{{ hookParts.body }}</template></pre>
+        <div class="note ok" style="margin: 0"><span><b>{{ rec ? "合并结果还在工作副本里，没有丢。" : "你的改动还在工作副本里，没有丢。" }}</b>{{ rec ? "可以把下面这段发给管理员，请他来合并；也可以撤销这次合并。" : "可以把下面这段发给管理员，请他看一下。" }}</span></div>
+        <div class="rej-l">给管理员的说明</div>
+        <pre class="rej-raw adm">{{ note }}</pre>
+        <div v-if="rec" class="adm-tip">管理员合并并提交之后，撤销你这边的合并再更新，就能拿到同样的结果。</div>
+      </div>
+    </div>
+    <template #footer>
+      <Btn v-if="rec" variant="ghost" class="red-t" @click="mg.rejDlg.open = false; mg.askUndo(rec.snapshotId)">撤销这次合并</Btn>
+      <span v-else />
+      <span class="pk-acts">
+        <Btn variant="out" @click="mg.rejDlg.open = false">关闭</Btn>
+        <Btn variant="primary" data-autofocus @click="mg.copyAdminNote()"><Copy class="ic" />复制给管理员的说明</Btn>
+      </span>
+    </template>
+  </PrecommitModal>
+</template>

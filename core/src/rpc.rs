@@ -128,8 +128,15 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             encode(commands::svn_info(a.path).await)
         }
         "svn_diff" => {
-            let a = args!(p, { path: String, file: String, revision: Option<u64>, force: bool });
-            encode(commands::svn_diff(a.path, a.file, a.revision, a.force).await)
+            let a = args!(p, {
+                path: String,
+                file: String,
+                revision: Option<u64>,
+                force: bool,
+                base_url: Option<String>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_diff(ctx, a.path, a.file, a.revision, a.force, a.base_url, a.credentials).await)
         }
         "svn_diff_stats" => {
             let a = args!(p, { path: String });
@@ -245,18 +252,20 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             let a = args!(p, {
                 path: String,
                 revision: u64,
+                base_url: Option<String>,
                 credentials: Option<crate::svn::net::Credentials>
             });
-            encode(commands::svn_revision_files(ctx, a.path, a.revision, a.credentials).await)
+            encode(commands::svn_revision_files(ctx, a.path, a.revision, a.base_url, a.credentials).await)
         }
         "svn_blame" => {
             let a = args!(p, {
                 path: String,
                 file: String,
                 revision: Option<u64>,
+                base_url: Option<String>,
                 credentials: Option<crate::svn::net::Credentials>
             });
-            encode(commands::svn_blame(ctx, a.path, a.file, a.revision, a.credentials).await)
+            encode(commands::svn_blame(ctx, a.path, a.file, a.revision, a.base_url, a.credentials).await)
         }
         "svn_checkout" => {
             let a = args!(p, {
@@ -390,6 +399,10 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
         "repo_list" => {
             let a = args!(p, { url: String, credentials: Option<crate::svn::net::Credentials> });
             encode(commands::repo_list(ctx, a.url, a.credentials).await)
+        }
+        "repo_rev_exists" => {
+            let a = args!(p, { url: String, revision: u64, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::repo_rev_exists(ctx, a.url, a.revision, a.credentials).await)
         }
         "branch_create" => {
             let a = decode::<commands::BranchCreateParams>(p)?;

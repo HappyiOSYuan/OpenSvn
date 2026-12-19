@@ -14,8 +14,10 @@ const props = defineProps<{
   open: boolean;
   title: string;
   sub?: string;
-  tone: "warn" | "err";
+  tone: "warn" | "err" | "info";
   width: number;
+  /** Extra class on the card (the merge panel adds one for its leave animation). */
+  cardClass?: string;
   /** Max height of the scrolling body; the rest is not clipped. */
   bodyMax?: number;
   narrow?: boolean;
@@ -102,7 +104,7 @@ onBeforeUnmount(() => {
         <div class="dlg-wrap" @mousedown.self="emit('close')">
           <div
             ref="card"
-            :class="['dlg', 'pk-dlg', { narrow }]"
+            :class="['dlg', 'pk-dlg', { narrow }, cardClass]"
             :style="{ width: width + 'px', ...origin }"
             role="alertdialog"
             aria-modal="true"

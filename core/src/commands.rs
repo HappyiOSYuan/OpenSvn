@@ -302,13 +302,22 @@ pub async fn svn_info(path: String) -> Result<SvnInfo, CommandError> {
     Ok(operations::info(&path).await?)
 }
 
+/// With `base_url` (another branch or tag of the repository) and a revision, `file` is relative
+/// to that URL and the change is read from the server.
 pub async fn svn_diff(
+    ctx: &Ctx,
     path: String,
     file: String,
     revision: Option<u64>,
     force: bool,
+    base_url: Option<String>,
+    credentials: Option<Credentials>,
 ) -> Result<DiffFile, CommandError> {
     validate_wc_path(&path)?;
+    if let (Some(base), Some(rev)) = (base_url.as_deref(), revision) {
+        let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+        return call.finish(operations::diff_at_url(&path, base, &file, rev, &call.session).await).await;
+    }
     Ok(operations::diff(&path, &file, revision, force).await?)
 }
 
@@ -577,11 +586,12 @@ pub async fn svn_revision_files(
     ctx: &Ctx,
     path: String,
     revision: u64,
+    base_url: Option<String>,
     credentials: Option<Credentials>,
 ) -> Result<Vec<RevisionFile>, CommandError> {
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
-    call.finish(operations::revision_files(&path, revision, &call.session).await).await
+    call.finish(operations::revision_files_in(&path, revision, base_url.as_deref(), &call.session).await).await
 }
 
 pub async fn svn_blame(
@@ -589,11 +599,12 @@ pub async fn svn_blame(
     path: String,
     file: String,
     revision: Option<u64>,
+    base_url: Option<String>,
     credentials: Option<Credentials>,
 ) -> Result<Vec<BlameLine>, CommandError> {
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
-    call.finish(operations::blame(&path, &file, revision, &call.session).await).await
+    call.finish(operations::blame_in(&path, base_url.as_deref(), &file, revision, &call.session).await).await
 }
 
 /// Checks out `url` into `dest` (absent or empty), streams `svn-progress` events
@@ -908,6 +919,15 @@ pub async fn repo_list(ctx: &Ctx, url: String, credentials: Option<Credentials>)
     }
     let call = NetCall::for_url(config_dir_opt(ctx).as_deref(), &url, credentials.as_ref()).await;
     call.finish(branches::list(&url, &call.session).await).await
+}
+
+/// Does `url` exist at `revision` on the server (checked before switching or copying "at a revision")?
+pub async fn repo_rev_exists(ctx: &Ctx, url: String, revision: u64, credentials: Option<Credentials>) -> Result<bool, CommandError> {
+    if url.trim().is_empty() {
+        return Err("地址不能为空".into());
+    }
+    let call = NetCall::for_url(config_dir_opt(ctx).as_deref(), &url, credentials.as_ref()).await;
+    call.finish(branches::rev_exists(&url, revision, &call.session).await).await
 }
 
 #[derive(serde::Deserialize)]

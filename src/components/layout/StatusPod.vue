@@ -14,6 +14,7 @@ import {
 } from "lucide-vue-next";
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useBranchStore } from "../../stores/branch";
 import { usePodStore, type PodButton, type PodEntry } from "../../stores/pod";
 import { useTmStore } from "../../stores/timemachine";
 import { useCommitStore } from "../../stores/commit";
@@ -30,6 +31,7 @@ import { categoryOf, checkoutPodName, isCommitable } from "../../utils/wc";
  * 设置、欢迎、向导页不显示空闲形态。
  */
 const pod = usePodStore();
+const br = useBranchStore();
 const ws = useWorkspaceStore();
 const wc = useWcStore();
 const ui = useUiStore();
@@ -305,7 +307,7 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
           <!-- 空闲：安静 -->
           <div v-else-if="quietForm" :key="key" class="pod-in q">
             <span class="wcdot" />
-            <span class="pt mono">{{ branchShort }}{{ rev ? `  r${rev}` : "" }}</span>
+            <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
             <span v-if="incoming" class="qn" :title="`服务器有 ${incoming} 个新版本`"><ArrowDownToLine class="ic" />{{ incoming }}</span>
           </div>
 
@@ -320,7 +322,7 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
           <!-- 空闲：展开（工作区、历史） -->
           <div v-else :key="key" class="pod-in">
             <span class="wcdot" />
-            <span class="pt mono">{{ branchShort }}{{ rev ? `  r${rev}` : "" }}</span>
+            <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
             <span class="sep" />
             <button v-if="incoming" type="button" class="btn lk" @click="go('/history')">服务器有 {{ incoming }} 个新版本</button>
             <span v-else class="ps" style="padding-right: 6px">已是最新</span>

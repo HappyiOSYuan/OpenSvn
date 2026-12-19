@@ -7,8 +7,12 @@ import {
   Ellipsis,
   FileSearch,
   FolderOpen,
+  GitBranch,
+  GitBranchPlus,
   GitMerge,
   History,
+  Info,
+  Merge,
   Layers,
   LayersPlus,
   Package,
@@ -51,6 +55,9 @@ import Seg from "../components/ui/Seg.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
 import { useNarrow } from "../composables/useNarrow";
 import { useVirtualRows } from "../composables/useVirtualRows";
+import MergeRibbon from "../components/branch/MergeRibbon.vue";
+import { useBranchStore } from "../stores/branch";
+import { useMergeStore } from "../stores/merge";
 import { useClStore } from "../stores/changelist";
 import { useCommitStore } from "../stores/commit";
 import { useConflictStore } from "../stores/conflict";
@@ -78,6 +85,8 @@ const pod = usePodStore();
 const cf = useConflictStore();
 const tm = useTmStore();
 const cl = useClStore();
+const br = useBranchStore();
+const mg = useMergeStore();
 const st = useStashStore();
 const cs = useCommitStore();
 const narrow = useNarrow();
@@ -92,7 +101,7 @@ const firstLoad = computed(() => !snap.value && !error.value);
 const refreshing = computed(() => phase.value === "refreshing");
 /** A write operation of this page is running (revert, delete, add, cleanup). */
 const working = ref<"" | "revert" | "delete" | "add" | "cleanup">("");
-const locked = computed(() => updating.value || working.value !== "" || view.confirm?.busy === true || tm.busy !== "");
+const locked = computed(() => updating.value || working.value !== "" || view.confirm?.busy === true || tm.busy !== "" || !!br.switching);
 
 // ---- items ----
 interface Item {
@@ -691,13 +700,18 @@ function onRowMenu(e: MouseEvent, item: Item) {
   openRowMenu(item, e.clientX, e.clientY);
 }
 function openMore(e: MouseEvent) {
-  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const anchor = e.currentTarget as HTMLElement;
+  const r = anchor.getBoundingClientRect();
   if (menu.value) return closeMenu();
   menu.value = {
     x: r.right - 244,
     y: r.bottom + 6,
     right: true,
     items: [
+      { label: "切换分支或标签…", sub: "⌘B", icon: GitBranch, run: () => br.openMenu(anchor) },
+      { label: "新建分支或标签…", icon: GitBranchPlus, run: () => br.openNew("branch") },
+      { label: `合并到 ${br.cur.name}…`, icon: Merge, run: () => void mg.openPanel() },
+      SEP,
       { label: "贮藏改动…", sub: "先放一放，工作副本回到干净的样子", icon: Package, run: () => st.openDialog() },
       SEP,
       { label: "清理（cleanup）", sub: "解除中断留下的锁", icon: RotateCcw, run: askCleanup },
@@ -969,6 +983,7 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
     <!-- 列表 + 差异 -->
     <template v-else>
       <section :class="['paper', 'ws-list', { locked: working === 'cleanup', dragging: !!drag }]">
+        <MergeRibbon />
         <div class="ws-lh">
           <div v-if="drag && inGroups" :class="['cl-newzone', { over: drag.over === 'new', deny: dragBad }]" data-drop="new">
             <LayersPlus class="ic" /><span>{{ drag.over === "new" && !dragBad ? "松开新建分组，放进这里" : "拖到这里新建分组" }}</span>
@@ -1154,6 +1169,9 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
             </template>
             <Btn v-else variant="out" size="sm" :disabled="locked" @click="askRevert([focusItem.s.path])"><Undo2 class="ic sm" />还原</Btn>
             <Btn variant="out" size="sm" icon :disabled="focusItem.cat === 'untracked' || focusItem.cat === 'added'" title="查看此文件的历史" @click="goHistory(focusItem.s.path)"><History /></Btn>
+          </div>
+          <div v-if="mg.recordOf(path) && (focusItem.s.path === '.' || focusItem.s.path === '')" class="mi-note">
+            <Info class="ic" /><span>这是 svn 记录合并历史用的属性（svn:mergeinfo），下次合并时 svn 靠它知道哪些版本已经合并过。它会随这次合并一起提交，一般不用动。</span>
           </div>
           <DiffPanel
             :path="path"

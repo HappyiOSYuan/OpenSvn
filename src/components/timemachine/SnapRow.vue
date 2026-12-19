@@ -2,6 +2,7 @@
 import { Check, Clock, FileWarning, Trash2, TriangleAlert, Undo2 } from "lucide-vue-next";
 import { computed } from "vue";
 import type { SnapshotFile, SnapshotSummary } from "../../api/types";
+import { useMergeStore } from "../../stores/merge";
 import { useTmStore } from "../../stores/timemachine";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
@@ -12,16 +13,23 @@ import { badgeOf, fileNameOf, hm, kindPrefix, KIND_ICON, sizeText } from "./tmUt
 /** 一条快照：未展开是三行的行，展开后浮成卡（文件行 + 底栏）。 */
 const props = defineProps<{ s: SnapshotSummary }>();
 const tm = useTmStore();
+const mg = useMergeStore();
 const wc = useWcStore();
 const ws = useWorkspaceStore();
 
 const conflictN = computed(() => (wc.snap(ws.currentPath)?.items ?? []).filter((x) => categoryOf(x) === "conflict").length);
 const names = computed(() => {
   const s = props.s;
+  if (s.kind === "switch" && s.switch) return `${s.switch.from_url.split("/").slice(-2).join("/")} r${s.switch.from_rev} 切走前的本地改动`;
   if (s.kind === "update" && s.update) return `更新前 r${s.update.from_rev}，${s.update.local_changed} 个文件有本地改动`;
   return s.paths.map(fileNameOf).join("，");
 });
-const mono = computed(() => !(props.s.kind === "update" && props.s.update));
+const mono = computed(() => !(props.s.kind === "update" && props.s.update) && !(props.s.kind === "switch" && props.s.switch));
+const undoWord = computed(() => (props.s.kind === "switch" ? "撤销切换" : props.s.kind === "merge" ? "撤销合并" : "撤销更新"));
+function doUndo() {
+  if (props.s.kind === "merge") mg.askUndo(props.s.id);
+  else tm.goUndo();
+}
 const checkedN = computed(() => {
   const d = tm.details[props.s.id];
   const sel = new Set(tm.checked[props.s.id] ?? []);
@@ -74,11 +82,11 @@ function fileKey(e: KeyboardEvent, f: SnapshotFile) {
               <span class="muted">{{ sizeText(f.size) }}</span>
             </span>
           </div>
-          <div v-if="s.undoable && conflictN" class="snap-warn"><TriangleAlert class="ic" />有 {{ conflictN }} 个冲突还没解决，解决后才能撤销更新。</div>
+          <div v-if="s.undoable && conflictN" class="snap-warn"><TriangleAlert class="ic" />有 {{ conflictN }} 个冲突还没解决，解决后才能{{ undoWord }}。</div>
           <div class="snap-f">
             <Btn variant="ghost" size="xs" @click="tm.askDelete(s)"><Trash2 />删除</Btn>
             <span class="tm-sp" />
-            <Btn v-if="s.undoable" variant="primary" size="xs" :disabled="conflictN > 0" @click="tm.goUndo()"><Undo2 />撤销更新</Btn>
+            <Btn v-if="s.undoable" variant="primary" size="xs" :disabled="conflictN > 0" @click="doUndo"><Undo2 />{{ undoWord }}</Btn>
             <Btn v-else variant="primary" size="xs" :disabled="checkedN === 0" @click="tm.goConfirm()">恢复所选（{{ checkedN }}）</Btn>
           </div>
         </template>
