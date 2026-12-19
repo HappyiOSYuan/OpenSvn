@@ -27,6 +27,7 @@ pub struct Planned {
     pub source: Option<PathBuf>,
     pub mine: bool,
     pub conflict_kind: Option<String>,
+    pub changelist: Option<String>,
 }
 
 /// A snapshot being written; `finish` or `abandon` it once the operation is over.
@@ -51,7 +52,7 @@ fn props_changed(status: &SvnStatus) -> bool {
     !matches!(status.prop_status.as_str(), "" | "none" | "normal")
 }
 
-fn planned_from_status(root: &Path, entry: &SvnStatus) -> Planned {
+pub(crate) fn planned_from_status(root: &Path, entry: &SvnStatus) -> Planned {
     let path = norm(&entry.path);
     let full = root.join(&path);
     let conflicted = entry.conflict_kind.is_some() || entry.status_code == "conflicted";
@@ -76,6 +77,7 @@ fn planned_from_status(root: &Path, entry: &SvnStatus) -> Planned {
         source,
         mine,
         conflict_kind: entry.conflict_kind.clone(),
+        changelist: entry.changelist.clone(),
     }
 }
 
@@ -141,6 +143,7 @@ pub fn plan_unversioned(wc: &str, files: &[String]) -> Vec<Planned> {
             source: Some(full.to_path_buf()),
             mine: false,
             conflict_kind: None,
+            changelist: None,
         }
     }
     let root = Path::new(wc);
@@ -193,6 +196,7 @@ pub async fn plan_current(wc: &str, files: &[String]) -> Result<Vec<Planned>, Sv
                 source: full.is_file().then(|| full.clone()),
                 mine: false,
                 conflict_kind: None,
+                changelist: None,
             },
         };
         // Whatever the status says, the point is the content on disk right now.
@@ -309,41 +313,61 @@ pub async fn proplist(wc: &str, target: &str, rev: Option<&str>) -> BTreeMap<Str
 /// The revision each tracked path is at (`svn info`); a working copy can be mixed-revision, so
 /// the root's own revision says little about a file.
 pub async fn file_revisions(wc: &str, planned: &[Planned]) -> std::collections::HashMap<String, u64> {
-    let mut out = std::collections::HashMap::new();
     let targets: Vec<String> = planned
         .iter()
         .filter(|p| !matches!(p.status.as_str(), "unversioned" | "added") || p.history)
-        .map(|p| normalize_diff_target(&p.path))
+        .map(|p| p.path.clone())
         .collect();
+    revisions_of(wc, &targets).await
+}
+
+/// The revision of each of `paths` (those svn knows).
+pub async fn revisions_of(wc: &str, paths: &[String]) -> std::collections::HashMap<String, u64> {
+    let mut out = std::collections::HashMap::new();
+    let targets: Vec<String> = paths.iter().map(|p| normalize_diff_target(p)).collect();
     for chunk in targets.chunks(100) {
         let mut args: Vec<&str> = vec!["info", "--xml", "--"];
         args.extend(chunk.iter().map(String::as_str));
-        let Ok(xml) = execute_svn(&args, Some(wc)).await else { continue };
-        let mut reader = Reader::from_str(&xml);
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(ref e)) if e.name().as_ref() == b"entry" => {
-                    let (mut path, mut rev) = (None, None);
-                    for attr in e.attributes().flatten() {
-                        let v = attr.unescape_value().map(|v| v.into_owned()).unwrap_or_default();
-                        match attr.key.as_ref() {
-                            b"path" => path = Some(norm(&v)),
-                            b"revision" => rev = v.parse::<u64>().ok(),
-                            _ => {}
-                        }
-                    }
-                    if let (Some(p), Some(r)) = (path, rev) {
-                        out.insert(p, r);
+        match execute_svn(&args, Some(wc)).await {
+            Ok(xml) => read_info_revisions(&xml, &mut out),
+            // One unknown path fails the whole call: ask again path by path.
+            Err(_) if chunk.len() > 1 => {
+                for one in chunk {
+                    if let Ok(xml) = execute_svn(&["info", "--xml", "--", one.as_str()], Some(wc)).await {
+                        read_info_revisions(&xml, &mut out);
                     }
                 }
-                Ok(Event::Eof) | Err(_) => break,
-                _ => {}
             }
-            buf.clear();
+            Err(_) => {}
         }
     }
     out
+}
+
+fn read_info_revisions(xml: &str, out: &mut std::collections::HashMap<String, u64>) {
+    let mut reader = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == b"entry" => {
+                let (mut path, mut rev) = (None, None);
+                for attr in e.attributes().flatten() {
+                    let v = attr.unescape_value().map(|v| v.into_owned()).unwrap_or_default();
+                    match attr.key.as_ref() {
+                        b"path" => path = Some(norm(&v)),
+                        b"revision" => rev = v.parse::<u64>().ok(),
+                        _ => {}
+                    }
+                }
+                if let (Some(p), Some(r)) = (path, rev) {
+                    out.insert(p, r);
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
 }
 
 // ---- writing and finishing ---------------------------------------------------
@@ -422,6 +446,7 @@ fn write_capture(
             mine: p.mine,
             conflict_kind: p.conflict_kind.clone(),
             base_rev: revisions.get(&p.path).copied(),
+            changelist: p.changelist.clone(),
         };
         if let Some(source) = p.source.as_ref().filter(|s| s.is_file()) {
             let size = std::fs::metadata(source).map_err(|e| snapshot_failed("无法读取文件", &e))?.len();
@@ -453,6 +478,8 @@ fn write_capture(
         update: None,
         bytes,
         undone: false,
+        name: None,
+        include_untracked: false,
     };
     write_manifest(dir, &manifest)?;
     Ok(Capture { dir: dir.to_path_buf(), manifest })

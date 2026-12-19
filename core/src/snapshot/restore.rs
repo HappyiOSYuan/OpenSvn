@@ -58,13 +58,13 @@ fn summarize(files: Vec<RestoreFileResult>, new_snapshot_id: Option<String>) -> 
     }
 }
 
-async fn status_of(wc: &str, path: &str) -> Option<SvnStatus> {
+pub(crate) async fn status_of(wc: &str, path: &str) -> Option<SvnStatus> {
     let target = normalize_diff_target(path);
     let xml = execute_svn(&["status", "--xml", "--depth", "empty", "--", target.as_str()], Some(wc)).await.ok()?;
     parse_status_xml(&xml).ok()?.into_iter().next()
 }
 
-async fn run(wc: &str, args: &[&str], path: &str) -> Result<(), String> {
+pub(crate) async fn run(wc: &str, args: &[&str], path: &str) -> Result<(), String> {
     let target = normalize_diff_target(path);
     let mut all: Vec<&str> = args.to_vec();
     all.push("--");
@@ -106,10 +106,13 @@ fn write_content(wc: &str, snapshot_dir: &Path, entry: &FileEntry) -> Result<(),
     if let Some(parent) = full.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    std::fs::copy(snapshot_dir.join("files").join(index.to_string()), &full).map(|_| ()).map_err(|e| e.to_string())
+    // Read and write instead of copying: a copy can keep the stored file's modification time,
+    // and svn trusts an unchanged time and size without comparing content.
+    let data = std::fs::read(snapshot_dir.join("files").join(index.to_string())).map_err(|e| e.to_string())?;
+    std::fs::write(&full, data).map_err(|e| e.to_string())
 }
 
-async fn restore_one(wc: &str, snapshot_dir: &Path, entry: &FileEntry) -> Result<(), String> {
+pub(crate) async fn restore_one(wc: &str, snapshot_dir: &Path, entry: &FileEntry) -> Result<(), String> {
     let full = Path::new(wc).join(&entry.path);
     match (entry.node.as_str(), entry.status_before.as_str()) {
         (_, "deleted") => {
@@ -158,7 +161,7 @@ fn depth(path: &str) -> usize {
 }
 
 /// Added directories first, then files, then deletions (shallow before deep).
-fn order(entries: &mut [FileEntry]) {
+pub(crate) fn order(entries: &mut [FileEntry]) {
     let class = |e: &FileEntry| match (e.node.as_str(), e.status_before.as_str()) {
         (_, "deleted") => 2,
         ("dir", "added" | "replaced") => 0,
@@ -201,7 +204,7 @@ async fn apply(
     results
 }
 
-fn select(manifest: &Manifest, files: &[String]) -> Result<Vec<FileEntry>, SvnError> {
+pub(crate) fn select(manifest: &Manifest, files: &[String]) -> Result<Vec<FileEntry>, SvnError> {
     if files.is_empty() {
         return Ok(manifest.files.clone());
     }
@@ -217,7 +220,7 @@ fn select(manifest: &Manifest, files: &[String]) -> Result<Vec<FileEntry>, SvnEr
 }
 
 /// Save the current content of `paths` as a `restore` snapshot (before they are overwritten).
-async fn save_current(env: &Env, wc: &str, paths: &[String]) -> Result<Option<String>, SvnError> {
+pub(crate) async fn save_current(env: &Env, wc: &str, paths: &[String]) -> Result<Option<String>, SvnError> {
     if paths.is_empty() {
         return Ok(None);
     }

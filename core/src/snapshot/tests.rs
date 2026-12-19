@@ -16,7 +16,7 @@ use crate::svn::operations as ops;
 
 static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-fn tools_available() -> bool {
+pub(crate) fn tools_available() -> bool {
     let ok = ["svn", "svnadmin"].iter().all(|t| Command::new(t).arg("--version").output().is_ok());
     if !ok {
         eprintln!("skipping: svn / svnadmin not available");
@@ -24,10 +24,10 @@ fn tools_available() -> bool {
     ok
 }
 
-struct Fixture {
-    root: PathBuf,
-    url: String,
-    env: Env,
+pub(crate) struct Fixture {
+    pub(crate) root: PathBuf,
+    pub(crate) url: String,
+    pub(crate) env: Env,
 }
 
 impl Drop for Fixture {
@@ -36,7 +36,7 @@ impl Drop for Fixture {
     }
 }
 
-fn svn(args: &[&str], cwd: &Path) -> String {
+pub(crate) fn svn(args: &[&str], cwd: &Path) -> String {
     let out = Command::new("svn")
         .arg("--non-interactive")
         .args(args)
@@ -49,7 +49,7 @@ fn svn(args: &[&str], cwd: &Path) -> String {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let root = std::env::temp_dir().join(format!(
             "opensvn-snap-{}-{}-{}",
             std::process::id(),
@@ -64,13 +64,13 @@ impl Fixture {
         Fixture { url: format!("file://{}", repo.to_str().unwrap()), root, env }
     }
 
-    fn checkout(&self, name: &str) -> String {
+    pub(crate) fn checkout(&self, name: &str) -> String {
         let wc = self.root.join(name);
         svn(&["checkout", &self.url, wc.to_str().unwrap()], &self.root);
         wc.to_str().unwrap().to_string()
     }
 
-    fn seeded(&self, name: &str, files: &[(&str, &str)]) -> String {
+    pub(crate) fn seeded(&self, name: &str, files: &[(&str, &str)]) -> String {
         let wc = self.checkout(name);
         for (file, content) in files {
             let full = Path::new(&wc).join(file);
@@ -84,25 +84,28 @@ impl Fixture {
     }
 }
 
-fn s(items: &[&str]) -> Vec<String> {
+pub(crate) fn s(items: &[&str]) -> Vec<String> {
     items.iter().map(|i| i.to_string()).collect()
 }
 
-fn read(wc: &str, file: &str) -> String {
+pub(crate) fn read(wc: &str, file: &str) -> String {
     std::fs::read_to_string(Path::new(wc).join(file)).unwrap()
 }
 
-fn write(wc: &str, file: &str, content: &str) {
+pub(crate) fn write(wc: &str, file: &str, content: &str) {
     std::fs::write(Path::new(wc).join(file), content).unwrap();
 }
 
 /// `svn status` code column ("M", "A", "D", "?", "C" ...) of one path, "" when clean.
-fn code(wc: &str, file: &str) -> String {
+pub(crate) fn code(wc: &str, file: &str) -> String {
     let out = svn(&["status", "--", file], Path::new(wc));
-    out.lines().next().map(|l| l.chars().take(1).collect()).unwrap_or_default()
+    out.lines()
+        .find(|l| !l.trim().is_empty() && !l.starts_with("---"))
+        .map(|l| l.chars().take(1).collect::<String>().trim().to_string())
+        .unwrap_or_default()
 }
 
-fn none() -> NetSession {
+pub(crate) fn none() -> NetSession {
     NetSession::none()
 }
 
@@ -445,6 +448,7 @@ async fn plain_snapshot(env: &Env, wc: &str, age_days: u64, bytes: u64) -> Strin
         source: Some(Path::new(wc).join("f.txt")),
         mine: false,
         conflict_kind: None,
+        changelist: None,
     }];
     let cap = capture::begin(env, wc, "revert", format!("还原 {age_days}"), planned).await.unwrap();
     let (dir, mut manifest) = (cap.dir.clone(), cap.manifest.clone());
