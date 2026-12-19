@@ -4,7 +4,7 @@ import type { Router } from "vue-router";
 import { boot } from "../boot";
 import { runWithAuth } from "../api/runWithAuth";
 import { svnUpdate } from "../api/svn";
-import type { AppSettings, CommandError, DiffFile, SavedAccount, SvnDetection, SvnLogEntry, SvnStatus, ThemeMode, WorkspaceEntry } from "../api/types";
+import type { AppSettings, CommandError, ConflictDetail, DiffFile, SavedAccount, SvnDetection, SvnLogEntry, SvnStatus, ThemeMode, WorkspaceEntry } from "../api/types";
 import { useCommitStore } from "../stores/commit";
 import { usePodStore } from "../stores/pod";
 import { useHistoryStore } from "../stores/history";
@@ -92,7 +92,21 @@ function resolvedFor(name: string): string[] {
       return [];
   }
 }
-const isConflictBoard = (name: string) => name.startsWith("conflict-") || name === "commit-conflict-link";
+const isConflictBoard = (name: string) => name.startsWith("conflict-") || name.startsWith("cf2-") || name === "commit-conflict-link";
+
+/** "cf2-many": the handler file with 11 conflict blocks (the design's progress and collapsed-block states). */
+function manyBlocks(): ConflictDetail {
+  const base = cfd.conflictDetail(cfd.CF_HANDLER)!;
+  const proto = base.blocks;
+  return {
+    ...base,
+    blocks: Array.from({ length: 11 }, (_, i) => {
+      const b = proto[i % proto.length];
+      const start = 40 + i * 18;
+      return { ...b, index: i, start_line: start, end_line: start + 9 };
+    }),
+  };
+}
 
 function initialStatus(name: string): SvnStatus[] {
   if (isConflictBoard(name)) return cfd.conflictStatus(resolvedFor(name));
@@ -101,7 +115,10 @@ function initialStatus(name: string): SvnStatus[] {
   const plain = (path: string, status: string): SvnStatus => ({ path, status, status_code: status, prop_status: "none", locked: false, history: false, switched: false, changelist: null, conflict_files: [] });
   switch (name) {
     case "ws-clean":
+    case "cm2-clean":
       return [];
+    case "cm2-nothing":
+      return base.filter((x) => x.status !== "modified" && x.status !== "added");
     case "commit-success":
       return base.filter((x) => x.status === "modified" || x.status === "added");
     case "ws-binary":
@@ -320,7 +337,7 @@ function handler(cmd: string, payload: unknown): unknown {
     case "svn_diff_stats":
       return (isConflictBoard(baseName) ? cfd.conflictStats : fx.diffStats).filter((d) => state.status.some((x) => x.path === d.path));
     case "svn_conflict_detail": {
-      const d = cfd.conflictDetail(a.file);
+      const d = baseName === "cf2-many" && a.file === cfd.CF_HANDLER ? manyBlocks() : cfd.conflictDetail(a.file);
       if (!d || !state.status.some((x) => x.path === a.file && (x.conflict_kinds?.length ?? 0) > 0)) throw err("other", `${a.file} 没有冲突`);
       return d;
     }
@@ -537,19 +554,16 @@ async function runPageScenario(router: Router) {
   const hs = useHistoryStore();
   const cf = useConflictStore();
   const loaded = () => waitFor(() => wc.snap(path) || wc.errors[path]);
-  /** Show a conflicted file in the "conflict only" list with its detail read. */
+  /** Open the conflict page on a file and wait for its detail. */
   const openConflict = async (file: string) => {
     await loaded();
-    view.filter = "conflict";
-    view.selected = [file];
-    view.focus = file;
-    view.anchor = file;
+    await router.replace({ name: "conflict", query: { file } });
     await waitFor(() => cf.get(path, file)?.phase === "ready");
     await sleep(40);
   };
   const clickSubmit = async () => {
-    await waitFor(() => document.querySelector(".c-foot .btn.primary:not(.dis)"));
-    (document.querySelector(".c-foot .btn.primary") as HTMLElement | null)?.click();
+    await waitFor(() => document.querySelector(".cm-submit:not(.dis)"));
+    (document.querySelector(".cm-submit") as HTMLElement | null)?.click();
   };
   const pod = usePodStore();
   const go = (to: string) => router.replace(to);
@@ -747,6 +761,20 @@ async function runPageScenario(router: Router) {
     case "conflict-single":
       await openConflict(cfd.CF_RATE);
       break;
+    case "cf2-many": {
+      // 11 blocks, 7 chosen: the collapsed blocks and the "7 / 11" progress of the status pod.
+      await openConflict(cfd.CF_HANDLER);
+      const st = cf.get(path, cfd.CF_HANDLER)!;
+      (["mine", "theirs", "both", "mine", "mine", "theirs", "mine"] as const).forEach((m, i) => cf.choose(st, i, m));
+      st.current = 7;
+      break;
+    }
+    case "cf2-solved":
+      // Resolve the first file through the page itself: it stays in the list, struck through, and the page moves on.
+      await openConflict(cfd.CF_HANDLER);
+      await cf.resolveWhole(path, cfd.CF_HANDLER, "theirs-full");
+      await waitFor(() => cf.get(path, cfd.CF_RATE)?.phase === "ready");
+      break;
     case "conflict-prop": {
       await openConflict(cfd.CF_DIR);
       const st = cf.get(path, cfd.CF_DIR)!;
@@ -761,7 +789,7 @@ async function runPageScenario(router: Router) {
         const st = cf.get(path, cfd.CF_TREE)!;
         st.treeChoice = "accept_delete";
         await sleep(60);
-        (document.querySelector(".cf-tree .r-foot .btn.primary") as HTMLElement | null)?.click();
+        (document.querySelector(".cf-tree .cf-foot .btn.pri") as HTMLElement | null)?.click();
       }
       break;
     case "conflict-binary": {
@@ -771,12 +799,13 @@ async function runPageScenario(router: Router) {
     }
     case "conflict-done":
       await loaded();
-      view.selected = [cfd.CF_HANDLER];
-      view.focus = cfd.CF_HANDLER;
-      view.diffMode = "inline";
+      for (const f of cfd.CF_ALL) cf.resolvedTags[`${path}\u0000${f}`] = "已解决";
       cf.done = { path, total: 5 };
+      await router.replace({ name: "conflict" });
       break;
     case "commit-conflict-link":
+    case "cm2-nothing":
+    case "cm2-clean":
       await router.replace("/commit");
       await loaded();
       break;

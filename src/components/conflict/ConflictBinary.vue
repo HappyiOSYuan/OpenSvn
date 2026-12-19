@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { Check, CircleAlert, File as FileIcon, RefreshCw, RotateCcw, X } from "lucide-vue-next";
+import { Check, File as FileIcon, GitCommitHorizontal, Info } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import { useConflictStore } from "../../stores/conflict";
 import { plat, segEllipsis, sizeText } from "../../utils/conflict";
 import Btn from "../ui/Btn.vue";
-import ProgressBar from "../ui/ProgressBar.vue";
-import StatusBadge from "../ui/StatusBadge.vue";
+import CfFail from "./CfFail.vue";
 import ConflictConfirm from "./ConflictConfirm.vue";
 
 const props = defineProps<{ path: string; file: string; name: string; dir: string }>();
@@ -20,16 +19,8 @@ const failed = computed(() => st.value.save === "failed");
 const R = computed(() => (right.value != null ? `r${right.value}` : "服务器版本"));
 const mineSize = computed(() => sizeText(detail.value.mine_size));
 const theirsSize = computed(() => sizeText(detail.value.theirs_size));
-const dirShort = computed(() => segEllipsis(props.dir, 48));
+const dirShort = computed(() => (props.dir ? `\u200E${segEllipsis(props.dir, 48)}\u200E` : ""));
 const confirming = ref(false);
-
-const foot = computed(() =>
-  st.value.binChoice === "mine"
-    ? `已选：整个文件用我的（服务器改动仍保留在 ${R.value} 历史中，点击后确认）`
-    : st.value.binChoice === "theirs"
-      ? plat("已选：整个文件用服务器的（你的版本会先移到回收站，点击后确认）")
-      : "请二选一：整个文件用我的，或整个文件用服务器的",
-);
 
 const text = computed(() => {
   const mine = mineSize.value ? `本地文件（${mineSize.value}）` : "本地文件";
@@ -74,79 +65,53 @@ function reopen() {
 </script>
 
 <template>
-  <div class="cf-panel cf-bin" tabindex="-1">
-    <div class="dhead">
-      <StatusBadge kind="conflict" /><span class="dh-name trunc">{{ name }}</span><span class="dh-dir mono trunc" :title="file">{{ dirShort }}</span>
-      <span class="grow" />
-      <span class="tag neutral">二进制</span>
+  <div class="cf-fill cf-bin" tabindex="-1">
+    <div class="cf-dh">
+      <span class="badge C" aria-label="冲突">C</span>
+      <div class="cf-dt">
+        <div class="fn trunc">{{ name }}</div>
+        <div class="fp trunc" :title="file">{{ dirShort }}</div>
+      </div>
+      <span class="tag conf">二进制</span>
     </div>
 
-    <div v-if="failed" class="inline-err" role="alert">
-      <div class="inline-err-top">
-        <div class="inline-err-l"><CircleAlert class="ic sm tint-red" /><span>标记已解决失败，文件仍处于冲突状态</span></div>
-        <div class="hunk-acts">
-          <button v-if="st.stale" type="button" class="btn danger-soft xs" @click="reopen"><RotateCcw class="ic xs tint-red" />重新打开</button>
-          <button v-else type="button" class="btn danger-soft xs" @click="run"><RotateCcw class="ic xs tint-red" />重试</button>
-          <button type="button" class="banner-close err-x" aria-label="关闭" @click="st.save = 'idle'"><X class="ic sm tint-red" /></button>
-        </div>
-      </div>
-      <pre class="inline-err-raw selectable">{{ st.saveError }}</pre>
-    </div>
+    <CfFail v-if="failed" title="标记已解决失败，文件仍处于冲突状态" :raw="st.saveError" :stale="st.stale" can-retry @retry="run" @reopen="reopen" @close="st.save = 'idle'" />
 
-    <div :class="['bin-inline', { 'dim-lock': saving }]">
-      <div class="bin-info">
-        <div class="bin-info-ic"><FileIcon class="ic" /></div>
-        <div class="grow">
-          <div class="bin-info-title">二进制文件没有冲突标记，无法逐块合并</div>
-          <div class="bin-info-desc">请在下方二选一，决定以本地完整文件还是服务器 {{ R }} 的完整文件作为最终结果。</div>
-        </div>
-      </div>
-
-      <div class="choice-list" role="radiogroup" aria-label="处理方式">
-        <div :class="['choice-card', { on: st.binChoice === 'mine' }]" role="radio" :aria-checked="st.binChoice === 'mine'" :tabindex="st.binChoice !== 'theirs' ? 0 : -1" @click="pick('mine')" @keydown="onCardKey">
-          <span class="radio" />
-          <div class="grow">
-            <div class="choice-title"><span>整个文件用我的</span><span v-if="mineSize" class="tag mine mono">{{ mineSize }}</span></div>
-            <div class="choice-desc">保留本地工作副本里的二进制文件并标记已解决，服务器 {{ R }} 的改动仍保留在服务器历史中，之后可再取回。</div>
+    <div :class="['cf-scroll', { locked: saving }]">
+      <div class="note info" style="margin: 0"><Info class="ic" /><span>二进制文件没有冲突标记，无法逐块合并，只能整个文件选一边。</span></div>
+      <div class="cf-card">
+        <h3>选择处理方式</h3>
+        <div role="radiogroup" aria-label="处理方式">
+          <div :class="['cf-opt', { on: st.binChoice === 'mine' }]" role="radio" :aria-checked="st.binChoice === 'mine'" :tabindex="st.binChoice !== 'theirs' ? 0 : -1" @click="pick('mine')" @keydown="onCardKey">
+            <span :class="['radio', { on: st.binChoice === 'mine' }]" />
+            <div style="flex: 1; min-width: 0">
+              <div class="ot"><b>整个文件用我的</b><span v-if="mineSize" class="tag neu mono">{{ mineSize }}</span></div>
+              <div class="os">保留本地工作副本里的二进制文件并标记已解决，服务器 {{ R }} 的改动仍保留在服务器历史中，之后可再取回。</div>
+            </div>
+          </div>
+          <div :class="['cf-opt', { on: st.binChoice === 'theirs' }]" role="radio" :aria-checked="st.binChoice === 'theirs'" :tabindex="st.binChoice === 'theirs' ? 0 : -1" @click="pick('theirs')" @keydown="onCardKey">
+            <span :class="['radio', { on: st.binChoice === 'theirs' }]" />
+            <div style="flex: 1; min-width: 0">
+              <div class="ot"><b>整个文件用服务器的</b><span v-if="theirsSize" class="tag neu mono">{{ theirsSize }}</span><span class="tag conf">需确认</span></div>
+              <div class="os">{{ plat(`以服务器 ${R}${server?.author ? `（${server.author}）` : ""} 的二进制文件覆盖本地并标记已解决，你的本地版本会先移到回收站，可从中找回。`) }}</div>
+            </div>
           </div>
         </div>
-        <div :class="['choice-card', { on: st.binChoice === 'theirs' }]" role="radio" :aria-checked="st.binChoice === 'theirs'" :tabindex="st.binChoice === 'theirs' ? 0 : -1" @click="pick('theirs')" @keydown="onCardKey">
-          <span class="radio" />
-          <div class="grow">
-            <div class="choice-title"><span>整个文件用服务器的</span><span v-if="theirsSize" class="tag theirs mono">{{ theirsSize }}</span></div>
-            <div class="choice-desc">{{ plat(`以服务器 ${R} 的二进制文件覆盖本地并标记已解决，你的本地版本会先移到回收站，可从中找回。`) }}</div>
-            <div v-if="server?.author" class="bin-meta-grid"><span>提交人：<b>{{ server.author }}</b></span></div>
-          </div>
+        <div class="base-n">
+          <GitCommitHorizontal class="ic" />
+          <span>{{ left != null ? `基础版本 r${left}` : "基础版本" }}</span>
+          <span class="mono muted" :title="file">{{ file }}</span>
+        </div>
+        <div class="cf-foot">
+          <span class="muted">{{ st.binChoice ? "" : "先选一种处理方式" }}</span>
+          <Btn variant="primary" :loading="saving" :disabled="!st.binChoice" @click="submit">
+            <template v-if="saving">正在保存…</template>
+            <template v-else><Check class="ic" />确认并标记已解决</template>
+          </Btn>
         </div>
       </div>
-
-      <div class="bin-base-note">
-        <span class="bin-base-k">参考信息</span>
-        <span class="mono trunc" :title="file">{{ left != null ? `基础版本 r${left}，` : "" }}完整路径：{{ file }}</span>
-      </div>
     </div>
 
-    <ProgressBar v-if="saving" />
-    <div class="r-foot">
-      <div class="r-foot-l">
-        <RefreshCw v-if="saving" class="ic sm tint-blue spin" />
-        <FileIcon v-else class="ic sm tint-blue" />
-        <span class="trunc">{{ saving ? "正在标记已解决，请稍候…" : foot }}</span>
-      </div>
-      <div class="r-foot-r">
-        <Btn v-if="st.stale" variant="primary" class="sm" @click="reopen"><RotateCcw class="ic xs inv" />重新打开</Btn>
-        <Btn v-else variant="primary" class="sm" :loading="saving" :disabled="!st.binChoice" dim @click="submit"><template v-if="saving">正在保存…</template><template v-else><Check class="ic xs inv" />确认并标记已解决</template></Btn>
-      </div>
-    </div>
-
-    <ConflictConfirm
-      :open="confirming"
-      :title="text.title"
-      :desc="text.desc"
-      :confirm-label="text.label"
-      :busy="saving"
-      @confirm="run"
-      @close="confirming = false"
-    />
+    <ConflictConfirm :open="confirming" :icon="FileIcon" :title="text.title" :desc="text.desc" :confirm-label="text.label" :busy="saving" @confirm="run" @close="confirming = false" />
   </div>
 </template>

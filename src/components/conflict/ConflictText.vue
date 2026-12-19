@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { Check, ChevronDown, ChevronUp, CircleAlert, CircleCheck, Pencil, RefreshCw, RotateCcw, X } from "lucide-vue-next";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { Check, ChevronDown, ChevronUp, CircleAlert, CircleCheck, Pencil, RotateCcw } from "lucide-vue-next";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ResolveAccept } from "../../api/types";
 import { useConflictStore } from "../../stores/conflict";
-import { lineBases, plat, rangeText, resultLines, segEllipsis, type BlockMode } from "../../utils/conflict";
+import { usePodStore } from "../../stores/pod";
+import { lineBases, plat, resultLines, segEllipsis, type BlockMode } from "../../utils/conflict";
 import Btn from "../ui/Btn.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
-import ProgressBar from "../ui/ProgressBar.vue";
-import StatusBadge from "../ui/StatusBadge.vue";
+import CfFail from "./CfFail.vue";
+import CfLines from "./CfLines.vue";
 import ConflictConfirm from "./ConflictConfirm.vue";
 
 const props = defineProps<{ path: string; file: string; name: string; dir: string }>();
 
 const cf = useConflictStore();
+const pod = usePodStore();
 const st = computed(() => cf.get(props.path, props.file)!);
 const detail = computed(() => st.value.detail!);
 const blocks = computed(() => detail.value.blocks);
@@ -28,21 +30,20 @@ const editing = computed(() => st.value.editing);
 const ready = computed(() => cf.allChosen(st.value));
 const hasProp = computed(() => detail.value.kinds.includes("property"));
 
-const theirsHead = computed(() => {
-  const r = right.value;
-  if (r == null) return "服务器版本";
-  const who = server.value?.author;
-  return `服务器版本（.r${r}${who ? `，${who}` : ""}）`;
-});
-const baseHead = computed(() => `基础版本（.r${left.value}，更新前共同版本）`);
 const theirsWho = computed(() => {
   const r = right.value;
   const who = server.value?.author;
   return r == null ? "" : who ? `r${r}，${who}` : `r${r}`;
 });
+/** "第 42 行" / "第 57 至 58 行" / "第 42 行之前"。 */
+function loc(start: number, count: number): string {
+  if (count <= 0) return `第 ${start} 行之前`;
+  return count === 1 ? `第 ${start} 行` : `第 ${start} 至 ${start + count - 1} 行`;
+}
+const blockLoc = (i: number) => loc(startOf(i, "mine"), Math.max(blocks.value[i].mine.length, blocks.value[i].theirs.length));
 
 function modeTitle(mode: BlockMode, lines: number, start: number): string {
-  const range = rangeText(start, lines);
+  const range = loc(start, lines);
   switch (mode) {
     case "mine":
       return `用我的（${range}）`;
@@ -55,25 +56,65 @@ function modeTitle(mode: BlockMode, lines: number, start: number): string {
   }
 }
 
-// ---- keeping the current block in view ----
+// ---- 滚动到当前块（300ms，ease-in-out 二次；减弱动态效果时直接跳） ----
 const bodyEl = ref<HTMLElement | null>(null);
+const reduced = () => document.documentElement.classList.contains("rm") || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let raf = 0;
+function scrollTo(box: HTMLElement, to: number) {
+  window.cancelAnimationFrame(raf);
+  if (reduced()) {
+    box.scrollTop = to;
+    return;
+  }
+  const from = box.scrollTop;
+  const t0 = performance.now();
+  const step = (t: number) => {
+    const p = Math.min(1, (t - t0) / 300);
+    const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    box.scrollTop = from + (to - from) * e;
+    if (p < 1) raf = window.requestAnimationFrame(step);
+  };
+  raf = window.requestAnimationFrame(step);
+}
 function reveal(i: number) {
   void nextTick(() => {
-    const el = bodyEl.value?.querySelector(`[data-blk="${i}"]`) as HTMLElement | null;
-    el?.scrollIntoView({ block: "nearest" });
+    const box = bodyEl.value;
+    const el = box?.querySelector<HTMLElement>(`[data-blk="${i}"]`);
+    if (!box || !el) return;
+    const top = el.offsetTop;
+    const bottom = top + el.offsetHeight;
+    const viewBottom = box.scrollTop + box.clientHeight - 70; // 底部让出状态舱
+    if (top - 12 < box.scrollTop) scrollTo(box, Math.max(0, top - 12));
+    else if (bottom > viewBottom) scrollTo(box, Math.max(0, Math.min(top - 12, bottom - box.clientHeight + 90)));
   });
 }
 watch(
   () => st.value.current,
   (i) => reveal(i),
 );
+onBeforeUnmount(() => window.cancelAnimationFrame(raf));
 
 function go(delta: number) {
-  if (editing.value || n.value < 2) return;
-  const next = Math.max(0, Math.min(n.value - 1, st.value.current + delta));
-  st.value.current = next;
-  reveal(next);
+  cf.goBlock(st.value, delta);
 }
+
+// ---- 选择：未选侧先收窄 220ms，再收成结果 ----
+const collapsing = ref<{ i: number; mode: "mine" | "theirs" | "both" } | null>(null);
+let collapseTimer = 0;
+function pick(i: number, mode: "mine" | "theirs" | "both") {
+  if (saving.value || editing.value || collapsing.value) return;
+  const target = st.value;
+  if (reduced()) {
+    cf.choose(target, i, mode);
+    return;
+  }
+  collapsing.value = { i, mode };
+  collapseTimer = window.setTimeout(() => {
+    collapsing.value = null;
+    cf.choose(target, i, mode);
+  }, 220);
+}
+onBeforeUnmount(() => window.clearTimeout(collapseTimer));
 
 // ---- manual editor ----
 const editorEl = ref<HTMLTextAreaElement | null>(null);
@@ -91,12 +132,10 @@ function onEditorKey(e: KeyboardEvent) {
     e.preventDefault();
     e.stopPropagation();
     cf.cancelEdit(st.value);
-    root.value?.focus();
   } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
     e.stopPropagation();
     cf.finishEdit(st.value);
-    root.value?.focus();
   }
 }
 function onEditorInput(e: Event) {
@@ -111,20 +150,16 @@ const menuEl = ref<HTMLElement | null>(null);
 interface MenuItem {
   id: "mine-conflict" | "theirs-conflict" | "mine-full" | "theirs-full" | "base";
   title: string;
-  tag: string;
-  tone: "mine" | "theirs" | "err";
-  desc: string;
+  sub: string;
   danger?: boolean;
   group?: string;
 }
 const menuItems = computed<MenuItem[]>(() => [
-  { id: "mine-conflict", title: "冲突块全用我的", tag: "保留自动合并", tone: "mine", desc: "全部冲突处采用本地代码，冲突块之外的自动合并保留", group: "只动冲突块（保留冲突块外自动合并）" },
-  { id: "theirs-conflict", title: "冲突块全用服务器的", tag: "保留自动合并", tone: "theirs", desc: `全部冲突处采用服务器${right.value != null ? ` r${right.value}` : ""}，冲突块之外的自动合并保留` },
-  { id: "mine-full", title: "整个文件用我的", tag: "需确认", tone: "err", desc: "服务器本次对该文件的所有改动都丢弃，包括未冲突部分", danger: true, group: "整个文件替换（会丢弃改动，执行前需确认）" },
-  { id: "theirs-full", title: "整个文件用服务器的", tag: "需确认", tone: "err", desc: "你在这个文件里的所有本地改动都丢弃，包括未冲突部分", danger: true },
-  ...(left.value != null
-    ? [{ id: "base", title: `回到基础版本 r${left.value}`, tag: "需确认", tone: "err", desc: `两边改动全部丢弃，回到更新前共同的版本 r${left.value}`, danger: true } as MenuItem]
-    : []),
+  { id: "mine-conflict", title: "冲突块全用我的", sub: "块外 svn 已自动合并的改动保留", group: "只动冲突块" },
+  { id: "theirs-conflict", title: "冲突块全用服务器的", sub: "块外 svn 已自动合并的改动保留" },
+  { id: "mine-full", title: "整个文件用我的", sub: "需确认", danger: true, group: "整个文件替换" },
+  { id: "theirs-full", title: "整个文件用服务器的", sub: "需确认", danger: true },
+  ...(left.value != null ? [{ id: "base", title: `回到基础版本 r${left.value}`, sub: "需确认", danger: true } as MenuItem] : []),
 ]);
 const menuDisabled = computed(() => saving.value || !!editing.value);
 function toggleMenu() {
@@ -133,9 +168,8 @@ function toggleMenu() {
   menuIdx.value = 0;
   if (menuOpen.value) void nextTick(() => menuEl.value?.focus());
 }
-function closeMenu(refocus = false) {
+function closeMenu() {
   menuOpen.value = false;
-  if (refocus) root.value?.focus();
 }
 function onMenuKey(e: KeyboardEvent) {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -150,13 +184,13 @@ function onMenuKey(e: KeyboardEvent) {
   } else if (e.key === "Escape") {
     e.preventDefault();
     e.stopPropagation();
-    closeMenu(true);
+    closeMenu();
   }
 }
 function onDocDown(e: MouseEvent) {
   if (!menuOpen.value) return;
   const t = e.target as HTMLElement;
-  if (t.closest(".dropdown-menu") || t.closest(".cf-menu-btn")) return;
+  if (t.closest(".menu-pop") || t.closest(".cf-menu-btn")) return;
   menuOpen.value = false;
 }
 document.addEventListener("mousedown", onDocDown, true);
@@ -167,7 +201,7 @@ const overwrite = ref<null | "mine" | "theirs">(null);
 const whole = ref<null | "mine-full" | "theirs-full" | "base">(null);
 
 function runMenu(item: MenuItem) {
-  closeMenu(true);
+  closeMenu();
   if (item.id === "mine-full" || item.id === "theirs-full" || item.id === "base") {
     whole.value = item.id;
     return;
@@ -241,50 +275,48 @@ function reopen() {
   void cf.load(props.path, props.file, true);
 }
 
-// ---- footer text ----
-const foot = computed<{ icon: "alert" | "ok" | "edit" | "err" | "spin"; text: string }>(() => {
-  if (saving.value) return { icon: "spin", text: "正在将合并结果写入工作副本并执行标记已解决，请稍候…" };
-  if (editing.value) return { icon: "edit", text: `请先点击「完成编辑」或「取消」结束第 ${editing.value.index + 1} 处手动编辑` };
-  if (failed.value) {
-    return { icon: "err", text: st.value.stale ? "文件在外部被修改过，请重新打开后再选择" : "上次保存失败，排查锁定或文件占用后可重试保存" };
-  }
-  if (ready.value) return { icon: "ok", text: `${n.value} 处冲突已全部处理，保存后将写回文件、标记已解决并清理 .mine 等辅助文件` };
-  if (n.value === 1) return { icon: "alert", text: "本文件仅 1 处冲突，选定后即可保存并标记已解决" };
-  const left = st.value.sel.map((s, i) => (s.mode === "pending" ? i + 1 : 0)).filter(Boolean);
-  const tail = left.length === 1 ? `第 ${left[0]} 处` : "全部冲突块";
-  return { icon: "alert", text: `本文件已选 ${chosen.value} / ${n.value} 处，处理完${tail}后即可保存并标记已解决` };
-});
-
-// ---- keyboard ----
+// ---- keyboard（冲突页：J / K 下一处 / 上一处，1 / 2 / 3 选择，E 手动编辑，Cmd/Ctrl+S 保存；输入框聚焦时不响应） ----
 const root = ref<HTMLElement | null>(null);
 function onKey(e: KeyboardEvent) {
-  const t = e.target as HTMLElement;
-  if (t.tagName === "TEXTAREA" || t.tagName === "INPUT") return;
-  if (saving.value) return;
+  if (!root.value?.isConnected || pod.overlays > 0 || saving.value || menuOpen.value) return;
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable)) return;
   const mod = e.metaKey || e.ctrlKey;
-  if ((e.altKey && e.key === "ArrowUp") || (e.key === "F7" && e.shiftKey)) {
-    e.preventDefault();
-    go(-1);
-    return;
-  }
-  if ((e.altKey && e.key === "ArrowDown") || (e.key === "F7" && !e.shiftKey)) {
-    e.preventDefault();
-    go(1);
-    return;
-  }
-  if (mod && e.key.toLowerCase() === "s") {
+  const k = e.key.toLowerCase();
+  if (mod && k === "s") {
     e.preventDefault();
     if (ready.value) save();
     return;
   }
-  if (mod || e.altKey || editing.value || !n.value || menuOpen.value) return;
+  if (mod || e.altKey) {
+    if (e.altKey && !mod && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      go(e.key === "ArrowUp" ? -1 : 1);
+    }
+    return;
+  }
+  if (e.key === "F7") {
+    e.preventDefault();
+    go(e.shiftKey ? -1 : 1);
+    return;
+  }
+  if (editing.value || !n.value || collapsing.value) return;
+  if (k === "j") {
+    e.preventDefault();
+    go(1);
+    return;
+  }
+  if (k === "k") {
+    e.preventDefault();
+    go(-1);
+    return;
+  }
   const i = st.value.current;
   const sel = st.value.sel[i];
   if (!sel) return;
-  const k = e.key.toLowerCase();
   if (sel.mode === "pending" && (k === "1" || k === "2" || k === "3")) {
     e.preventDefault();
-    cf.choose(st.value, i, k === "1" ? "mine" : k === "2" ? "theirs" : "both");
+    pick(i, k === "1" ? "mine" : k === "2" ? "theirs" : "both");
   } else if (k === "e") {
     e.preventDefault();
     startEdit(i);
@@ -293,116 +325,121 @@ function onKey(e: KeyboardEvent) {
     cf.toggleBase(st.value, i);
   }
 }
+onMounted(() => document.addEventListener("keydown", onKey));
+onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 
-defineExpose({ focus: () => root.value?.focus() });
-
-const dirShort = computed(() => segEllipsis(props.dir, 48));
+const dirShort = computed(() => (props.dir ? `\u200E${segEllipsis(props.dir, 48)}\u200E` : "工作副本根目录"));
 
 /** Context lines shown around a block. */
 const ctxBefore = (i: number, k: number) => blocks.value[i].before.slice(-k);
-const ctxAfter = (i: number, k: number) => blocks.value[i].after.slice(0, k);
 const startOf = (i: number, side: "mine" | "theirs" | "base") => bases.value[i][side];
-
+const RES_MAX = 3;
+const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, st.value.sel[i].text);
 </script>
 
 <template>
-  <div ref="root" class="cf-panel cf-text" tabindex="-1" @keydown="onKey">
-    <div class="dhead">
-      <StatusBadge kind="conflict" /><span class="dh-name trunc">{{ name }}</span><span class="dh-dir mono trunc" :title="file">{{ dirShort }}</span>
-      <span class="grow" />
-      <span v-if="ready && n > 1" class="tag ok"><CircleCheck class="ic xs tint-green" />{{ n }} / {{ n }} 处已选</span>
-      <div v-else-if="n > 1" class="hunk-nav">
-        <button type="button" :class="['hunk-nav-btn', { dis: st.current <= 0 || !!editing }]" aria-label="上一处冲突" title="上一处（Alt + ↑）" @click="go(-1)"><ChevronUp class="ic xs" /></button>
-        <span class="hunk-nav-n">第 {{ st.current + 1 }} / {{ n }} 处</span>
-        <button type="button" :class="['hunk-nav-btn', { dis: st.current >= n - 1 || !!editing }]" aria-label="下一处冲突" title="下一处（Alt + ↓）" @click="go(1)"><ChevronDown class="ic xs" /></button>
+  <div ref="root" class="cf-fill cf-text">
+    <div class="cf-dh">
+      <span class="badge C" aria-label="冲突">C</span>
+      <div class="cf-dt">
+        <div class="fn trunc">{{ name }}</div>
+        <div class="fp trunc" :title="file">{{ dirShort }}</div>
       </div>
-      <span v-else-if="n === 1" class="tag neutral">共 1 处冲突</span>
-      <button type="button" :class="['btn xs cf-menu-btn', { active: menuOpen, dis: menuDisabled }]" :disabled="menuDisabled" aria-haspopup="menu" :aria-expanded="menuOpen" @click="toggleMenu">
-        整文件处理<component :is="menuOpen ? ChevronUp : ChevronDown" :class="['ic xs', { 'tint-blue': menuOpen }]" />
-      </button>
+      <div v-if="n > 1" class="cf-hnav">
+        <Btn variant="ghost" size="xs" icon aria-label="上一处冲突" title="上一处（K）" :disabled="st.current <= 0 || !!editing" @click="go(-1)"><ChevronUp /></Btn>
+        <span class="mono">第 {{ st.current + 1 }} / {{ n }} 处</span>
+        <Btn variant="ghost" size="xs" icon aria-label="下一处冲突" title="下一处（J）" :disabled="st.current >= n - 1 || !!editing" @click="go(1)"><ChevronDown /></Btn>
+      </div>
+      <span v-else-if="n === 1" class="tag neu">共 1 处冲突</span>
+      <div v-if="n > 0" class="cf-prog-w">
+        <span>已选 <b>{{ chosen }} / {{ n }}</b></span>
+        <div class="cf-prog"><i :style="{ width: `${(chosen / n) * 100}%` }" /></div>
+      </div>
+      <Btn class="cf-reset" variant="out" size="sm" title="重置选择" :disabled="saving || !!editing || chosen === 0" @click="cf.resetAll(st)"><RotateCcw class="ic" /><span class="lbl">重置选择</span></Btn>
+      <div class="cf-menu-wrap">
+        <Btn class="cf-menu-btn" variant="out" size="sm" :on="menuOpen" :disabled="menuDisabled" aria-haspopup="menu" :aria-expanded="menuOpen" @click="toggleMenu">
+          整文件处理<component :is="menuOpen ? ChevronUp : ChevronDown" class="ic" />
+        </Btn>
+        <Transition name="pop">
+          <div v-if="menuOpen" ref="menuEl" class="menu-pop" role="menu" tabindex="-1" @keydown="onMenuKey">
+            <template v-for="(m, i) in menuItems" :key="m.id">
+              <div v-if="i === 2" class="m-sep" />
+              <div v-if="m.group" class="m-h">{{ m.group }}</div>
+              <button type="button" role="menuitem" :class="['side-menu-item dd-item', { red: m.danger, hl: menuIdx === i }]" @mouseenter="menuIdx = i" @click="runMenu(m)">
+                <span class="m-t"><span class="m-tt">{{ m.title }}</span><span class="m-s">{{ m.sub }}</span></span>
+              </button>
+            </template>
+          </div>
+        </Transition>
+      </div>
     </div>
 
-    <Transition name="cf-err">
-      <div v-if="failed" class="inline-err" role="alert">
-        <div class="inline-err-top">
-          <div class="inline-err-l"><CircleAlert class="ic sm tint-red" /><span>{{ st.stale ? "文件在外部被修改过，你的选择无法写回" : `标记已解决失败，文件仍处于冲突状态，${n ? `下方 ${n} 处选择已完整保留` : "请重试"}` }}</span></div>
-          <div class="hunk-acts">
-            <button v-if="st.stale" type="button" class="btn danger-soft xs" @click="reopen"><RotateCcw class="ic xs tint-red" />重新打开</button>
-            <button v-else-if="ready" type="button" class="btn danger-soft xs" @click="save"><RotateCcw class="ic xs tint-red" />重试</button>
-            <button type="button" class="banner-close err-x" aria-label="关闭" @click="st.save = 'idle'"><X class="ic sm tint-red" /></button>
-          </div>
-        </div>
-        <pre class="inline-err-raw selectable">{{ st.saveError }}</pre>
-      </div>
-    </Transition>
+    <CfFail
+      v-if="failed"
+      :title="st.stale ? '文件在外部被修改过，你的选择无法写回' : `标记已解决失败，文件仍处于冲突状态，${n ? `下方 ${n} 处选择已完整保留` : '请重试'}`"
+      :raw="st.saveError"
+      :stale="st.stale"
+      :can-retry="ready"
+      @retry="save"
+      @reopen="reopen"
+      @close="st.save = 'idle'"
+    />
 
-    <div ref="bodyEl" :class="['inline-body', { 'dim-lock': saving }]">
-      <div v-if="hasProp" class="cf-note"><CircleAlert class="ic sm tint-amber" /><span>这个文件同时有属性冲突，保存并标记已解决时会一并标记，并保留你本地的属性值。</span></div>
-      <div v-if="!detail.editable" class="cf-unsupported">
-        <div class="state-ic warn"><CircleAlert class="ic md tint-amber" /></div>
-        <div class="state-title">这个文件不能逐块处理</div>
+    <div ref="bodyEl" :class="['cf-chunks', { locked: saving }]">
+      <div v-if="hasProp" class="cf-note"><CircleAlert class="ic" /><span>这个文件同时有属性冲突，保存并标记已解决时会一并标记，并保留你本地的属性值。</span></div>
+      <div v-if="!detail.editable" class="state-box compact">
+        <div class="state-ic warn"><CircleAlert class="ic" /></div>
+        <h3 class="state-title">这个文件不能逐块处理</h3>
         <p class="state-desc">文件不是 UTF-8 文本，或冲突标记已被改动。请使用右上角「整文件处理」选择一种处理方式。</p>
       </div>
       <template v-for="(b, i) in blocks" :key="`${b.index}:${st.sel[i].mode}:${editing?.index === i}`">
-        <div :class="['cf-reveal', { cur: st.current === i, anim: st.fx }]" :data-blk="i" @mousedown="st.current = i">
-          <div>
-            <!-- 已选收拢 -->
-            <div v-if="st.sel[i].mode !== 'pending' && editing?.index !== i" class="ic-resolved">
-              <div class="ic-res-head">
-                <span class="ic-res-title"><CircleCheck class="ic xs tint-green" />第 {{ i + 1 }} 处已选：{{ modeTitle(st.sel[i].mode, resultLines(b, st.sel[i].mode, st.sel[i].text).length, startOf(i, "mine")) }}</span>
-                <span class="hunk-acts">
-                  <button type="button" class="btn xs" :disabled="saving || !!editing" @click="cf.reselect(st, i)"><span class="t-full">重新选择</span><span class="t-short">重选</span></button>
-                  <button type="button" class="btn xs" :disabled="saving || !!editing" @click="startEdit(i)"><Pencil class="ic xs" />{{ st.sel[i].mode === "manual" ? "继续编辑" : "微调" }}</button>
-                </span>
+        <div :data-blk="i" @mousedown="st.current = i">
+          <!-- 已选：标题条 + 最多 3 行结果 -->
+          <div v-if="st.sel[i].mode !== 'pending' && editing?.index !== i" class="ck done">
+            <div class="ck-h">
+              <CircleCheck class="ic okc" />
+              <b>第 {{ i + 1 }} 处已选：{{ modeTitle(st.sel[i].mode, resOf(i).length, startOf(i, "mine")) }}</b>
+              <span class="res">
+                <Btn size="xs" :disabled="saving || !!editing" @click="cf.reselect(st, i)">重新选择</Btn>
+                <Btn size="xs" :disabled="saving || !!editing" @click="startEdit(i)"><Pencil class="ic" />{{ st.sel[i].mode === "manual" ? "继续编辑" : "微调" }}</Btn>
+              </span>
+            </div>
+            <div class="ck-res">
+              <CfLines :lines="resOf(i).slice(0, RES_MAX)" :start="startOf(i, 'mine')" :file="file" empty="（这一处没有内容，保存后会删除这些行）" />
+              <div v-if="resOf(i).length > RES_MAX" class="more-r">还有 {{ resOf(i).length - RES_MAX }} 行</div>
+            </div>
+          </div>
+
+          <!-- 原位手动编辑 -->
+          <div v-else-if="editing?.index === i" class="ck editing">
+            <div class="ck-h">
+              <b>第 {{ i + 1 }} 处冲突，手动编辑中</b><span class="loc">{{ blockLoc(i) }}</span>
+              <span class="res">
+                <Btn variant="out" size="xs" @click="cf.fillEdit(st, 'mine')">填入我的</Btn>
+                <Btn variant="out" size="xs" @click="cf.fillEdit(st, 'theirs')">填入服务器</Btn>
+                <Btn size="xs" @click="cf.cancelEdit(st)">取消</Btn>
+                <Btn variant="primary" size="xs" title="完成编辑（Cmd/Ctrl + Enter）" @click="cf.finishEdit(st)"><Check class="ic" />完成编辑</Btn>
+              </span>
+            </div>
+            <div class="ck-ref">
+              <div>
+                <div class="lab">参考：我的修改（.mine）</div>
+                <CfLines :lines="b.mine" :start="startOf(i, 'mine')" :file="file" empty="（没有内容）" />
               </div>
-              <div class="code-pane">
-                <div v-for="(l, k) in ctxBefore(i, 1)" :key="`b${k}`" class="dl"><span class="ln">{{ startOf(i, "mine") - 1 }}</span><span class="code">{{ l }}</span></div>
-                <div v-for="(l, k) in resultLines(b, st.sel[i].mode, st.sel[i].text)" :key="`r${k}`" class="dl ok"><span class="ln">{{ startOf(i, "mine") + k }}</span><span class="code">{{ l }}</span></div>
-                <div v-if="resultLines(b, st.sel[i].mode, st.sel[i].text).length === 0" class="dl ok empty"><span class="ln" /><span class="code">（这一处没有内容，保存后会删除这些行）</span></div>
-                <div v-for="(l, k) in ctxAfter(i, 1)" :key="`a${k}`" class="dl"><span class="ln">{{ startOf(i, "mine") + resultLines(b, st.sel[i].mode, st.sel[i].text).length + k }}</span><span class="code">{{ l }}</span></div>
+              <div>
+                <div class="lab">参考：服务器版本（.r{{ right }}）</div>
+                <CfLines :lines="b.theirs" :start="startOf(i, 'theirs')" :file="file" empty="（没有内容）" />
               </div>
             </div>
-
-            <!-- 原位手动编辑 -->
-            <div v-else-if="editing?.index === i" class="ic-block editing">
-              <div class="ic-block-head">
-                <span class="ic-res-title"><Pencil class="ic xs tint-blue" />第 {{ i + 1 }} 处冲突，手动编辑中（{{ rangeText(startOf(i, "mine"), b.mine.length) }}）</span>
-                <span class="hunk-acts">
-                  <button type="button" class="btn xs mine-soft" @click="cf.fillEdit(st, 'mine')">填入我的</button>
-                  <button type="button" class="btn xs theirs-soft" @click="cf.fillEdit(st, 'theirs')">填入服务器</button>
-                  <button type="button" class="btn xs" @click="cf.cancelEdit(st)">取消</button>
-                  <button type="button" class="btn primary xs" title="完成编辑（Cmd/Ctrl + Enter）" @click="cf.finishEdit(st)"><Check class="ic xs inv" />完成编辑</button>
-                </span>
-              </div>
-              <div class="ic-ref-grid">
-                <div class="ic-ref-col">
-                  <div class="ic-ref-bar mine"><span>参考：我的修改（.mine）</span></div>
-                  <div class="code-pane">
-                    <div v-for="(l, k) in b.mine" :key="k" class="dl mine"><span class="ln">{{ startOf(i, "mine") + k }}</span><span class="code">{{ l }}</span></div>
-                    <div v-if="!b.mine.length" class="dl mine empty"><span class="ln" /><span class="code">（没有内容）</span></div>
-                  </div>
-                </div>
-                <div class="ic-ref-col">
-                  <div class="ic-ref-bar theirs"><span>参考：服务器版本（.r{{ right }}）</span></div>
-                  <div class="code-pane">
-                    <div v-for="(l, k) in b.theirs" :key="k" class="dl theirs"><span class="ln">{{ startOf(i, "theirs") + k }}</span><span class="code">{{ l }}</span></div>
-                    <div v-if="!b.theirs.length" class="dl theirs empty"><span class="ln" /><span class="code">（没有内容）</span></div>
-                  </div>
-                </div>
-              </div>
-              <div class="ic-editor-bar">
-                <span>编辑最终合并代码（仅修改此冲突块，块外代码不受影响）</span>
-                <span class="muted ic-editor-tip">按 Esc 取消编辑</span>
-              </div>
-              <div class="code-pane ctx-soft">
-                <div v-for="(l, k) in ctxBefore(i, 1)" :key="`b${k}`" class="dl"><span class="ln">{{ startOf(i, "mine") - 1 }}</span><span class="code">{{ l }}</span></div>
-              </div>
-              <div class="ic-editor code-pane">
-                <div class="ic-gutter" aria-hidden="true"><span v-for="k in editLines" :key="k" class="ln">{{ startOf(i, "mine") + k - 1 }}</span></div>
+            <div class="ck-hint"><span>编辑最终合并代码（仅修改此冲突块，块外代码不受影响）</span><span class="muted">按 Esc 取消编辑</span></div>
+            <div class="ck-ed">
+              <CfLines :lines="ctxBefore(i, 1)" :start="startOf(i, 'mine') - 1" :file="file" lock />
+              <div class="ck-ed-in">
+                <div class="ck-gut" aria-hidden="true"><span v-for="k in editLines" :key="k">{{ startOf(i, "mine") + k - 1 }}</span></div>
                 <textarea
                   ref="editorEl"
                   :value="editing?.text ?? ''"
-                  class="ic-textarea selectable"
+                  class="ck-ta"
                   :rows="editLines"
                   wrap="off"
                   spellcheck="false"
@@ -411,96 +448,48 @@ const startOf = (i: number, side: "mine" | "theirs" | "base") => bases.value[i][
                   @keydown="onEditorKey"
                 />
               </div>
-              <div class="code-pane ctx-soft ctx-after">
-                <div v-for="(l, k) in ctxAfter(i, 1)" :key="`a${k}`" class="dl"><span class="ln">{{ startOf(i, "mine") + editLines + k }}</span><span class="code">{{ l }}</span></div>
-              </div>
             </div>
+          </div>
 
-            <!-- 待选展开 -->
-            <div v-else class="ic-block">
-              <div class="ic-block-head">
-                <span>第 {{ i + 1 }} 处冲突，待选择（{{ rangeText(startOf(i, "mine"), b.mine.length) }}）</span>
-                <span class="hunk-acts">
-                  <button type="button" class="btn xs mine-soft" title="用我的（1）" :disabled="saving || !!editing" @click="cf.choose(st, i, 'mine')">用我的</button>
-                  <button type="button" class="btn xs theirs-soft" title="用服务器的（2）" :disabled="saving || !!editing" @click="cf.choose(st, i, 'theirs')">用服务器的</button>
-                  <button type="button" class="btn xs" title="两边都留（3）" :disabled="saving || !!editing" @click="cf.choose(st, i, 'both')">两边都留</button>
-                  <button type="button" class="btn xs" title="手动编辑（E）" :disabled="saving || !!editing" @click="startEdit(i)"><Pencil class="ic xs" />手动编辑</button>
-                  <button v-if="b.base" type="button" :class="['btn xs', { active: st.sel[i].baseOpen }]" title="展开或收起基础版本（B）" :disabled="saving" @click="cf.toggleBase(st, i)">
-                    <span class="t-full">{{ st.sel[i].baseOpen ? "收起" : "展开" }}基准 r{{ left }}</span><span class="t-short">{{ st.sel[i].baseOpen ? "收基准" : "看基准" }}</span>
-                  </button>
-                </span>
-              </div>
-              <div v-if="b.before.length" class="code-pane">
-                <div v-for="(l, k) in ctxBefore(i, 1)" :key="`b${k}`" class="dl"><span class="ln">{{ startOf(i, "mine") - 1 }}</span><span class="code">{{ l }}</span></div>
-              </div>
-              <Transition name="cf-fold">
-                <div v-if="st.sel[i].baseOpen && b.base" class="cf-fold">
-                  <div>
-                    <div class="ic-sub-head base first"><span>{{ baseHead }}</span><span class="muted ic-sub-n">{{ b.base.length }} 行</span></div>
-                    <div class="code-pane">
-                      <div v-for="(l, k) in b.base" :key="k" class="dl base"><span class="ln">{{ startOf(i, "base") + k }}</span><span class="code">{{ l }}</span></div>
-                      <div v-if="!b.base.length" class="dl base empty"><span class="ln" /><span class="code">（没有内容）</span></div>
-                    </div>
+          <!-- 待选择 -->
+          <div v-else :class="['ck', { cur: st.current === i, collapsing: collapsing?.i === i }, collapsing?.i === i && `pick-${collapsing.mode}`]">
+            <div class="ck-h">
+              <b>第 {{ i + 1 }} 处冲突，待选择</b><span class="loc">{{ blockLoc(i) }}</span>
+              <span v-if="b.base && left != null" class="res">
+                <Btn size="xs" :variant="st.sel[i].baseOpen ? 'ton' : 'default'" :disabled="saving" title="展开或收起基础版本（B）" @click="cf.toggleBase(st, i)">{{ st.sel[i].baseOpen ? "收起" : "展开" }}基准 r{{ left }}</Btn>
+              </span>
+            </div>
+            <div v-if="b.before.length" class="ck-ctx"><CfLines :lines="ctxBefore(i, 1)" :start="startOf(i, 'mine') - 1" :file="file" dim /></div>
+            <Transition name="ck-fold">
+              <div v-if="st.sel[i].baseOpen && b.base" class="ck-fold">
+                <div>
+                  <div class="ck-side base full">
+                    <div class="lab">基础版本<span class="who">（.r{{ left }}，更新前共同版本）</span></div>
+                    <CfLines :lines="b.base" :start="startOf(i, 'base')" :file="file" empty="（基础版本里没有这几行）" />
                   </div>
                 </div>
-              </Transition>
-              <div :class="['ic-sub-head mine', { first: !b.before.length && !(st.sel[i].baseOpen && b.base) }]"><span>我的修改（.mine）</span><span class="muted ic-sub-n">{{ b.mine.length }} 行</span></div>
-              <div class="code-pane">
-                <div v-for="(l, k) in b.mine" :key="k" class="dl mine"><span class="ln">{{ startOf(i, "mine") + k }}</span><span class="code">{{ l }}</span></div>
-                <div v-if="!b.mine.length" class="dl mine empty"><span class="ln" /><span class="code">（这一侧没有内容）</span></div>
               </div>
-              <div class="ic-sub-head theirs"><span>{{ theirsHead }}</span><span class="muted ic-sub-n">{{ b.theirs.length }} 行</span></div>
-              <div class="code-pane">
-                <div v-for="(l, k) in b.theirs" :key="k" class="dl theirs"><span class="ln">{{ startOf(i, "theirs") + k }}</span><span class="code">{{ l }}</span></div>
-                <div v-if="!b.theirs.length" class="dl theirs empty"><span class="ln" /><span class="code">（这一侧没有内容）</span></div>
+            </Transition>
+            <div class="ck-sides">
+              <div class="ck-side mine">
+                <div class="lab">我的修改<span class="who">.mine</span></div>
+                <CfLines :lines="b.mine" :start="startOf(i, 'mine')" :file="file" empty="（这一侧没有内容）" />
               </div>
-              <div v-if="b.after.length" class="code-pane ctx-top">
-                <div v-for="(l, k) in ctxAfter(i, 2)" :key="`a${k}`" class="dl"><span class="ln">{{ startOf(i, "mine") + b.mine.length + k }}</span><span class="code">{{ l }}</span></div>
+              <div class="ck-side theirs">
+                <div class="lab">服务器版本<span class="who">{{ theirsWho ? `.${theirsWho}` : "" }}</span></div>
+                <CfLines :lines="b.theirs" :start="startOf(i, 'theirs')" :file="file" empty="（这一侧没有内容）" />
               </div>
+            </div>
+            <div class="ck-acts">
+              <Btn variant="ton" size="sm" title="用我的（1）" :disabled="saving || !!editing" @click="pick(i, 'mine')">用我的</Btn>
+              <Btn variant="ton" size="sm" title="用服务器的（2）" :disabled="saving || !!editing" @click="pick(i, 'theirs')">用服务器的</Btn>
+              <Btn variant="out" size="sm" title="两边都留（3）" :disabled="saving || !!editing" @click="pick(i, 'both')">两边都留</Btn>
+              <Btn variant="out" size="sm" title="手动编辑（E）" :disabled="saving || !!editing" @click="startEdit(i)"><Pencil class="ic" />手动编辑</Btn>
             </div>
           </div>
         </div>
       </template>
     </div>
-
-    <ProgressBar v-if="saving" />
-    <div class="r-foot">
-      <div class="r-foot-l">
-        <RefreshCw v-if="foot.icon === 'spin'" class="ic sm tint-blue spin" />
-        <CircleCheck v-else-if="foot.icon === 'ok'" class="ic sm tint-green" />
-        <Pencil v-else-if="foot.icon === 'edit'" class="ic sm tint-blue" />
-        <CircleAlert v-else :class="['ic sm', foot.icon === 'err' ? 'tint-red' : 'tint-amber']" />
-        <span class="trunc">{{ foot.text }}</span>
-      </div>
-      <div class="r-foot-r">
-        <Btn size="md" class="sm" :disabled="saving || !!editing || chosen === 0" dim @click="cf.resetAll(st)">重置选择</Btn>
-        <Btn v-if="st.stale" variant="primary" class="sm" @click="reopen"><RotateCcw class="ic xs inv" />重新打开</Btn>
-        <Btn v-else variant="primary" class="sm" :loading="saving" :disabled="!ready || !detail.editable" dim title="保存并标记已解决（Cmd/Ctrl + S）" @click="save">
-          <template v-if="saving">正在保存…</template>
-          <template v-else-if="failed"><RotateCcw class="ic xs inv" />重试保存并标记已解决</template>
-          <template v-else><Check class="ic xs inv" />保存并标记已解决</template>
-        </Btn>
-      </div>
-    </div>
-
-    <Transition name="pop">
-      <div v-if="menuOpen" ref="menuEl" class="dropdown-menu" role="menu" tabindex="-1" @keydown="onMenuKey">
-        <template v-for="(m, i) in menuItems" :key="m.id">
-          <div v-if="i === 2" class="dd-sep" />
-          <div v-if="m.group" class="dd-group">{{ m.group }}</div>
-          <button
-            type="button"
-            role="menuitem"
-            :class="['dd-item', { hl: menuIdx === i && !m.danger, 'danger-item': m.danger, 'danger-hl': menuIdx === i && m.danger }]"
-            @mouseenter="menuIdx = i"
-            @click="runMenu(m)"
-          >
-            <span class="dd-title"><span>{{ m.title }}</span><span :class="['tag', m.tone]">{{ m.tag }}</span></span>
-            <span class="dd-desc">{{ m.desc }}</span>
-          </button>
-        </template>
-      </div>
-    </Transition>
 
     <ConflictConfirm
       :open="whole !== null"

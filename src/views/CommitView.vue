@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Check, ChevronDown, CircleAlert, CircleCheck, Folder, History, ListChecks, RefreshCw, ScanSearch, ShieldAlert, Upload, X } from "lucide-vue-next";
+import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, FilePlus, FileWarning, Folder, History, KeyRound, RefreshCw, Upload, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -10,23 +10,21 @@ import PrecommitFailed from "../components/commit/PrecommitFailed.vue";
 import PrecommitReview from "../components/commit/PrecommitReview.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
 import type { DiffLocate } from "../components/diff/rows";
-import PageTop from "../components/layout/PageTop.vue";
-import Banner from "../components/ui/Banner.vue";
 import Btn from "../components/ui/Btn.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
 import FileStat from "../components/ui/FileStat.vue";
-import ProgressBar from "../components/ui/ProgressBar.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
-import StatusBadge from "../components/ui/StatusBadge.vue";
 import { useCommitStore, type PcFinding } from "../stores/commit";
 import { useConflictStore } from "../stores/conflict";
 import { useWsViewStore } from "../stores/wsView";
+import { usePodStore } from "../stores/pod";
 import { useToastStore } from "../stores/toast";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useNarrow } from "../composables/useNarrow";
 import { badgeKind, categoryOf, isCommitable, splitPath, type Cat } from "../utils/wc";
+import "../styles/commit.css";
 
 const router = useRouter();
 const ws = useWorkspaceStore();
@@ -35,6 +33,7 @@ const cs = useCommitStore();
 const cf = useConflictStore();
 const wsView = useWsViewStore();
 const toast = useToastStore();
+const pod = usePodStore();
 
 const path = computed(() => ws.currentPath ?? "");
 const snap = computed(() => wc.snap(path.value));
@@ -168,7 +167,6 @@ const curDiff = ref<DiffFile | null>(null);
 const stamp = ref(0);
 watch(snap, () => stamp.value++);
 const focusStat = computed(() => (focusItem.value ? snap.value?.stats[focusItem.value.s.path] ?? null : null));
-const miniH = computed(() => (narrow.value ? 158 : cs.error ? 208 : 250));
 
 // ---- message ----
 const message = computed({
@@ -204,12 +202,28 @@ async function submit() {
   cs.progress = null;
   cs.error = null;
   let off: (() => void) | null = null;
+  const taskId = pod.task({
+    id: POD_TASK,
+    title: `正在提交 ${files.length} 个文件`,
+    sub: branch.value ? `正在向 ${branch.value} 传输变更数据` : "正在连接服务器",
+    progress: null,
+    sideText: "正在提交…",
+  });
   try {
     off = await onSvnProgress((p) => {
-      if (p.op === "commit" && cs.submitting) cs.progress = p;
+      if (p.op === "commit" && cs.submitting) {
+        cs.progress = p;
+        pod.progress(taskId, commitPct.value, commitStep.value);
+      }
     });
     const res = await runWithAuth((c) => svnCommit(path.value, files, message.value.replace(/\s+$/, ""), c));
-    toast.success(`已提交 r${res.revision}`, 3000);
+    pod.result({
+      id: "commit-done",
+      tone: "ok",
+      title: `已提交 r${res.revision}`,
+      sub: `${files.length} 个文件`,
+      buttons: [{ label: "查看历史", kind: "link", run: () => void router.push("/history") }],
+    });
     cs.resetCheck();
     cs.setDraft(path.value, "");
     cs.setUnchecked(path.value, []);
@@ -222,13 +236,13 @@ async function submit() {
     off?.();
     cs.submitting = false;
     cs.progress = null;
+    pod.clear(taskId);
   }
 }
 
 // ---- pre-commit check: local rules run before the real commit ----
 let checkSeq = 0;
 let triggerEl: HTMLElement | null = null;
-const cancelBtn = ref<{ $el: HTMLElement } | null>(null);
 const addedPaths = computed(() => checked.value.filter((i) => i.cat === "added").map((i) => i.s.path));
 const checkedPaths = computed(() => new Set(checked.value.map((i) => i.s.path)));
 const commitablePaths = computed(() => new Set(commitable.value.map((i) => i.s.path)));
@@ -252,7 +266,6 @@ async function startCheck(recheckOnly: boolean) {
   cs.recheckOnly = recheckOnly;
   cs.stage = "checking";
   const seq = ++checkSeq;
-  void nextTick(() => cancelBtn.value?.$el?.focus());
   try {
     const report = await svnPrecommitCheck(path.value, files);
     if (seq !== checkSeq) return;
@@ -339,16 +352,14 @@ function locateFinding(f: PcFinding) {
   const open = new Set(shut.value);
   for (const k of shut.value) if (f.file.startsWith(k + "/")) open.delete(k);
   shut.value = open;
-  void nextTick(() => document.querySelector(".c-left .trow.focus")?.scrollIntoView({ block: "nearest" }));
+  void nextTick(() => document.querySelector(".cm-tree .cm-tr.sel")?.scrollIntoView({ block: "nearest" }));
 }
-const showBanner = computed(() => cs.locate !== null && remaining.value.length > 0);
 const locateProp = computed<DiffLocate | null>(() => {
   const l = cs.locate;
   if (!l || !focusItem.value || l.file !== focusItem.value.s.path) return null;
   const text = l.kind === "secret" ? "疑似密钥：新增行疑似包含写死的密钥或凭证" : `调试代码：新增行包含 ${l.rule ?? "调试输出"}`;
   return { line: l.line, kind: l.kind, text };
 });
-const locateName = computed(() => (cs.locate ? splitPath(cs.locate.file).name : ""));
 
 function toggleGroup(key: string) {
   cs.groupOpen[key] = !cs.groupOpen[key];
@@ -363,7 +374,7 @@ watch(
     triggerEl = null;
     if (cs.submitting || cs.locate) return;
     await nextTick();
-    const target = el?.isConnected && !(el as HTMLButtonElement).disabled ? el : document.querySelector<HTMLElement>(".c-foot .btn.primary");
+    const target = el?.isConnected && !(el as HTMLButtonElement).disabled ? el : document.querySelector<HTMLElement>(".cm-submit");
     target?.focus();
   },
 );
@@ -426,7 +437,7 @@ function fillFrom(text: string) {
   void nextTick(() => area.value?.focus());
 }
 function onDocDown(e: MouseEvent) {
-  if (cs.historyOpen && !(e.target as HTMLElement).closest(".popover, .hist-btn")) cs.historyOpen = false;
+  if (cs.historyOpen && !(e.target as HTMLElement).closest(".cm-hist")) cs.historyOpen = false;
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape" && cs.stage === "checking") {
@@ -481,11 +492,7 @@ watch(
   { immediate: true },
 );
 
-const subText = computed(() => {
-  const u = ws.current?.url ?? "";
-  return narrow.value ? u.split("/").slice(-2).join("/") : u;
-});
-const updatingText = computed(() => `正在更新到最新版本，已接收 ${wc.updating?.filesDone ?? 0} 个文件`);
+const subText = computed(() => (branch.value ? `到 ${branch.value}` : ""));
 const conflictCount = computed(() => blocked.value.filter((b) => b.cat === "conflict").length);
 watch(
   () => blocked.value.filter((b) => b.cat === "conflict").map((b) => b.s.path),
@@ -500,182 +507,268 @@ function conflictReason(s: SvnStatus): string {
   return kind === "tree" ? "树冲突" : kind === "property" ? "属性冲突" : kind === "binary" ? "二进制冲突" : "文本冲突";
 }
 function goResolve(file: string) {
-  wsView.filter = "conflict";
-  wsView.search = "";
   wsView.selected = [file];
   wsView.focus = file;
   wsView.anchor = file;
-  void router.push("/workspace");
+  void router.push({ name: "conflict", query: { file } });
 }
-const reasonOf = (cat: Cat) =>
-  cat === "conflict" ? ["有冲突，解决后才能提交", "有冲突"] : cat === "untracked" ? ["未加入版本控制", "未加入"] : ["文件已缺失", "已缺失"];
+const reasonOf = (cat: Cat) => (cat === "untracked" ? ["未加入版本控制", "未加入"] : ["文件已缺失", "已缺失"]);
+
+// ---- tree helpers ----
+const BADGE = { conflict: "C", prop: "C", modified: "M", added: "A", untracked: "U", missing: "X", deleted: "D" } as const;
+const BADGE_CH = { conflict: "C", prop: "C", modified: "M", added: "A", untracked: "?", missing: "!", deleted: "D" } as const;
+const BADGE_LABEL = { conflict: "冲突", prop: "属性冲突", modified: "已修改", added: "新增", untracked: "未跟踪", missing: "缺失", deleted: "删除" } as const;
+const bk = (s: SvnStatus) => badgeKind(s);
+const isPropOnly = (s: SvnStatus) => s.status_code === "normal" && s.prop_status !== "none";
+const allState = computed<"on" | "half" | "off">(() => {
+  const n = checked.value.length;
+  return n === 0 ? "off" : n === commitable.value.length ? "on" : "half";
+});
+const dirLabel = (d: string) => (d ? `\u200E${d}\u200E` : "工作副本根目录");
+const charCount = computed(() => Array.from(message.value).length);
+const msgHint = computed(() => (checking.value ? "检查期间已锁定" : cs.submitting ? "提交期间已锁定" : cs.error && message.value ? "已保留草稿" : ""));
+const emptyDesc = computed(() => (blocked.value.length ? "剩下的冲突、未跟踪和缺失文件要先处理。" : "当前工作副本没有待提交的改动。"));
+
+// ---- 提交前检查四项的状态（右栏）----
+type RuleKind = "secret" | "debug" | "large" | "unadded";
+const RULES: { kind: RuleKind; label: string; icon: typeof KeyRound }[] = [
+  { kind: "secret", label: "疑似密钥", icon: KeyRound },
+  { kind: "debug", label: "调试代码", icon: Bug },
+  { kind: "large", label: "大文件", icon: FileWarning },
+  { kind: "unadded", label: "可能漏加", icon: FilePlus },
+];
+const ruleRows = computed(() =>
+  RULES.map((r) => {
+    if (checking.value) return { ...r, cls: "run", text: "检查中" };
+    if (cs.findings.length === 0) return { ...r, cls: "", text: "" };
+    const n = remaining.value.filter((f) => f.kind === r.kind).length;
+    if (n === 0) return { ...r, cls: "pass", text: "没有发现" };
+    return { ...r, cls: r.kind === "secret" ? "red" : "hit", text: r.kind === "large" || r.kind === "unadded" ? `${n} 个` : `${n} 处` };
+  }),
+);
+const rulesHint = computed(() => (cs.findings.length === 0 && !checking.value ? "点提交时在本机检查" : ""));
+
+// ---- 状态舱：检查中、查看位置、提交失败（handoff 3.2）----
+const POD_CHECK = "commit-check";
+const POD_LOCATE = "commit-locate";
+const POD_TASK = "commit-task";
+const POD_ERR = "commit-err";
+watch(
+  () => [checking.value, checked.value.length, narrow.value] as const,
+  ([on, n, small]) => {
+    if (!on) {
+      pod.clear(POD_CHECK);
+      return;
+    }
+    pod.check({
+      id: POD_CHECK,
+      tone: "scan",
+      title: `正在本机检查 ${n} 个文件`,
+      sub: small ? "检查新增改动、大文件与同目录未加入文件" : "检查新增改动中的调试代码、疑似密钥、大文件与同目录未加入文件",
+      progress: null,
+      buttons: [{ label: "取消", kind: "secondary", run: cancelCheck }],
+    });
+  },
+  { immediate: true },
+);
+watch(
+  () => [cs.locate, remaining.value.length, cs.stage, narrow.value, locked.value, checked.value.length] as const,
+  ([loc, left, stage, small, lock, n]) => {
+    if (!loc || left === 0 || stage !== "idle") {
+      pod.clear(POD_LOCATE);
+      return;
+    }
+    const name = splitPath(loc.file).name;
+    pod.check({
+      id: POD_LOCATE,
+      tone: "warn",
+      title: small ? `还有 ${left} 处提醒` : `提交前检查还有 ${left} 处提醒`,
+      line2: small ? `${name} 第 ${loc.line} 行` : `当前定位：${name} 第 ${loc.line} 行`,
+      closable: true,
+      onClose: () => {
+        cs.locate = null;
+      },
+      buttons: [
+        { label: "重新检查", kind: "secondary", icon: RefreshCw, disabled: lock || n === 0, run: () => void startCheck(true) },
+        { label: "查看全部提醒", kind: "primary", run: () => (cs.stage = "review") },
+      ],
+    });
+  },
+  { immediate: true },
+);
+watch(
+  () => cs.error,
+  (err) => {
+    if (!err) {
+      pod.clear(POD_ERR);
+      return;
+    }
+    const ood = err.kind === "out_of_date";
+    pod.result({
+      id: POD_ERR,
+      tone: "err",
+      title: ood ? "提交失败，文件版本过旧" : "提交失败",
+      sub: "提交说明和勾选都保留着",
+      buttons: ood ? [{ label: "更新", kind: "primary", icon: ArrowDownToLine, run: () => void updateThenCommit() }] : [],
+    });
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  pod.clear(POD_CHECK);
+  pod.clear(POD_LOCATE);
+  pod.clear(POD_ERR);
+});
 </script>
 
 <template>
-  <PageTop title="提交" :sub="subText">
-    <Btn :disabled="locked || commitable.length === 0" dim @click="setChecked(commitable.map((i) => i.s.path), true)"><Check class="ic sm" />全选可提交项</Btn>
-    <Btn :class="['hist-btn', { active: cs.historyOpen }]" :disabled="locked" dim @click="toggleHistory"><History :class="['ic sm', { 'tint-blue': cs.historyOpen }]" />历史说明</Btn>
-  </PageTop>
-
-  <Transition name="pop">
-    <div v-if="cs.historyOpen" class="popover" role="listbox">
-      <div class="pop-h"><span>最近提交说明</span><span>点击填入</span></div>
-      <div v-if="history.length === 0" class="pop-empty">暂无历史提交说明</div>
-      <button v-for="(h, i) in history" :key="i" type="button" class="pop-item" role="option" @click="fillFrom(h)">
-        <div class="pop-msg">{{ h }}</div>
-      </button>
-    </div>
-  </Transition>
-
-  <!-- 更新中 / 提交失败提示条 -->
-  <template v-if="updating">
-    <Banner kind="info"><RefreshCw class="ic sm tint-blue spin" /><span>{{ updatingText }}</span></Banner>
-    <ProgressBar />
-  </template>
-  <Banner v-else-if="cs.error" kind="err">
-    <CircleAlert class="ic md tint-red" />
-    <div class="banner-col">
-      <div class="banner-title">{{ cs.error.kind === "out_of_date" ? "提交失败，文件版本过旧，请先更新再提交" : "提交失败" }}</div>
-      <div class="banner-code mono trunc">{{ cs.error.message }}</div>
-    </div>
-    <Btn v-if="cs.error.kind === 'out_of_date'" variant="primary" @click="updateThenCommit"><ArrowDownToLine class="ic sm inv" />更新</Btn>
-    <button type="button" class="banner-close" aria-label="关闭" @click="cs.error = null"><X class="ic sm tint-red" /></button>
-  </Banner>
-
-  <!-- 提交前检查：查看位置后的上下文条 -->
-  <Banner v-if="showBanner" kind="warn" class="pk-banner">
-    <ShieldAlert class="ic sm tint-amber" />
-    <span class="banner-title">{{ narrow ? `还有 ${remaining.length} 处提醒` : `提交前检查还有 ${remaining.length} 处提醒` }}</span>
-    <span class="banner-loc trunc">
-      <template v-if="narrow"><span class="mono">{{ locateName }}:{{ cs.locate?.line }}</span></template>
-      <template v-else>当前定位：<span class="mono">{{ locateName }}</span> 第 {{ cs.locate?.line }} 行</template>
+  <header class="cm-bar">
+    <h1>提交</h1>
+    <span v-if="subText && !narrow" class="cm-sub trunc">{{ subText }}</span>
+    <span class="cm-sp" />
+    <span class="cm-hist">
+      <Btn class="hist-btn" variant="glass" :on="cs.historyOpen" :disabled="locked" :title="narrow ? '历史说明' : undefined" aria-haspopup="listbox" :aria-expanded="cs.historyOpen" @click="toggleHistory">
+        <History class="ic sm" />{{ narrow ? "" : "历史说明" }}
+      </Btn>
+      <Transition name="pop">
+        <div v-if="cs.historyOpen" class="menu-pop" role="listbox">
+          <div class="cm-hist-h"><span>最近提交说明</span><span>点击填入</span></div>
+          <div v-if="history.length === 0" class="cm-hist-empty">暂无历史提交说明</div>
+          <button v-for="(h, i) in history" :key="i" type="button" class="side-menu-item" role="option" @click="fillFrom(h)">
+            <span class="m-t">{{ h }}</span>
+          </button>
+        </div>
+      </Transition>
     </span>
-    <span class="grow" />
-    <Btn class="sm" :disabled="locked || checked.length === 0" dim @click="startCheck(true)"><RefreshCw class="ic sm" />重新检查</Btn>
-    <Btn class="sm" @click="cs.stage = 'review'"><ListChecks class="ic sm" />查看全部提醒</Btn>
-    <button type="button" class="banner-close" aria-label="关闭" @click="cs.locate = null"><X class="ic sm" /></button>
-  </Banner>
+  </header>
 
-  <!-- 状态页 -->
-  <template v-if="error">
-    <ErrorState title="读取工作副本状态失败" :detail="error.message">
-      <Btn v-if="error.kind === 'locked'" variant="primary" @click="cleanupThenRefresh">清理（cleanup）</Btn>
-      <Btn :variant="error.kind === 'locked' ? 'default' : 'primary'" @click="wc.refresh(path)"><RefreshCw class="ic sm" />重试</Btn>
-    </ErrorState>
-  </template>
-  <EmptyState v-else-if="!firstLoad && items.length === 0" title="没有可提交的文件" desc="当前工作副本没有待提交的改动。" tone="ok">
-    <template #icon><CircleCheck class="ic lg tint-green" /></template>
-    <div v-if="snap?.revision != null" class="state-rev"><span>当前版本</span><span class="mono" style="font-weight: 700; color: var(--ink)">r{{ snap.revision }}</span></div>
-  </EmptyState>
-  <EmptyState v-else-if="!firstLoad && commitable.length === 0" title="没有可提交的文件" :desc="`有 ${blocked.length} 个文件暂时不能提交，可以先到工作区处理。`">
-    <Btn @click="router.push('/workspace')">去工作区</Btn>
-  </EmptyState>
+  <div class="cm-canvas">
+    <!-- 读取状态失败 -->
+    <section v-if="error" class="paper cm-full">
+      <ErrorState title="读取工作副本状态失败" :detail="error.message">
+        <Btn v-if="error.kind === 'locked'" variant="primary" @click="cleanupThenRefresh">清理（cleanup）</Btn>
+        <Btn :variant="error.kind === 'locked' ? 'default' : 'primary'" @click="wc.refresh(path)"><RefreshCw class="ic sm" />重试</Btn>
+      </ErrorState>
+    </section>
 
-  <div v-else class="commit">
-    <section :class="['c-left', { 'dim-lock': locked }]">
-      <div class="pane-h"><span>要提交的文件</span><span v-if="!firstLoad" class="muted">已选 {{ checked.length }} / {{ commitable.length }}</span></div>
-      <div v-if="firstLoad" class="tree">
-        <div v-for="w in [180, 150, 200, 170]" :key="w" class="trow"><Skeleton shape="sq" /><Skeleton :w="w" /></div>
-      </div>
-      <div v-else class="c-scroll">
-        <div class="tree">
+    <!-- 没有可提交的文件 -->
+    <section v-else-if="!firstLoad && commitable.length === 0" class="paper cm-full">
+      <EmptyState title="没有可提交的文件" :desc="emptyDesc" :tone="blocked.length ? undefined : 'ok'">
+        <template #icon><Upload v-if="blocked.length" /><CircleCheck v-else /></template>
+        <template v-if="snap?.revision != null" #meta><span class="tag neu mono">当前版本 r{{ snap.revision }}</span></template>
+        <Btn v-if="blocked.length" @click="router.push('/workspace')">回到工作区</Btn>
+      </EmptyState>
+    </section>
+
+    <template v-else>
+      <!-- 左：要提交的文件 -->
+      <section :class="['paper', 'cm-tree', { 'cm-lock': locked }]">
+        <div class="cm-sech">
+          <template v-if="firstLoad"><Skeleton shape="sq" /><Skeleton :w="96" /></template>
+          <template v-else>
+            <button type="button" :class="['cb', { on: allState === 'on', half: allState === 'half' }]" role="checkbox" :aria-checked="allState === 'half' ? 'mixed' : allState === 'on'" aria-label="全选可提交项" @click="setChecked(commitable.map((i) => i.s.path), allState !== 'on')">
+              <Check v-if="allState === 'on'" class="ic inv xs" />
+            </button>
+            要提交的文件<span class="ct">{{ checked.length }} / {{ commitable.length }}</span>
+          </template>
+        </div>
+        <div v-if="firstLoad" class="cm-sk">
+          <span v-for="w in [180, 150, 200, 170]" :key="w"><Skeleton shape="sq" /><Skeleton :w="w" /></span>
+        </div>
+        <div v-else class="cm-scroll">
           <template v-for="r in rows" :key="r.kind + ':' + r.key">
-            <div v-if="r.kind === 'dir'" class="tree-dir" :style="{ '--d': r.depth }" :title="r.key">
-              <button type="button" :class="['chev', { shut: shut.has(r.key) }]" :aria-label="shut.has(r.key) ? '展开' : '折叠'" @click="toggleShut(r.key)"><ChevronDown class="ic sm" /></button>
-              <button type="button" :class="['cb', { on: dirState(r) === 'on', half: dirState(r) === 'half' }]" role="checkbox" :aria-checked="dirState(r) === 'half' ? 'mixed' : dirState(r) === 'on'" @click="setChecked(r.paths, dirState(r) !== 'on')">
+            <div v-if="r.kind === 'dir'" class="cm-tr dir" :style="{ '--d': r.depth }" :title="r.key" @click="r.self && (cs.focus = r.self.s.path)">
+              <button type="button" :class="['chev', { shut: shut.has(r.key) }]" :aria-label="shut.has(r.key) ? '展开' : '折叠'" @click.stop="toggleShut(r.key)"><ChevronDown class="ic" /></button>
+              <button type="button" :class="['cb', { on: dirState(r) === 'on', half: dirState(r) === 'half' }]" role="checkbox" :aria-checked="dirState(r) === 'half' ? 'mixed' : dirState(r) === 'on'" @click.stop="setChecked(r.paths, dirState(r) !== 'on')">
                 <Check v-if="dirState(r) === 'on'" class="ic inv xs" />
               </button>
-              <Folder class="ic sm" /><span class="mono trunc d-name" @click="r.self && (cs.focus = r.self.s.path)">{{ r.label }}</span>
-              <StatusBadge v-if="r.self" :kind="badgeKind(r.self.s)" />
+              <Folder class="fo" /><span class="dn trunc">{{ r.label }}</span>
+              <span v-if="r.self" :class="['badge', BADGE[bk(r.self.s)]]" :aria-label="BADGE_LABEL[bk(r.self.s)]">{{ BADGE_CH[bk(r.self.s)] }}</span>
             </div>
-            <div v-else :class="['trow', { focus: cs.focus === r.item.s.path }]" :style="{ '--d': r.depth }" :title="r.root ? '工作副本根目录' : r.item.s.path" @click="cs.focus = r.item.s.path">
+            <div v-else :class="['cm-tr file', { sel: cs.focus === r.item.s.path }]" :style="{ '--d': r.depth }" :title="r.root ? '工作副本根目录' : r.item.s.path" @click="cs.focus = r.item.s.path">
               <button type="button" :class="['cb', { on: isChecked(r.item.s.path) }]" role="checkbox" :aria-checked="isChecked(r.item.s.path)" @click.stop="setChecked([r.item.s.path], !isChecked(r.item.s.path))">
                 <Check v-if="isChecked(r.item.s.path)" class="ic inv xs" />
               </button>
-              <StatusBadge :kind="badgeKind(r.item.s)" />
-              <span class="t-name trunc">{{ r.root ? "." : r.item.name }}</span>
-              <span v-if="r.root" class="mono dim">根目录</span>
+              <span :class="['badge', BADGE[bk(r.item.s)]]" :aria-label="BADGE_LABEL[bk(r.item.s)]">{{ BADGE_CH[bk(r.item.s)] }}</span>
+              <span class="nm trunc">{{ r.root ? "." : r.item.name }}</span>
+              <span v-if="r.root" class="root">根目录</span>
+              <span v-else-if="isPropOnly(r.item.s)" class="tag neu">属性</span>
             </div>
           </template>
-        </div>
-        <template v-if="blocked.length">
-          <div class="pane-h sub"><span>不能提交</span><span class="muted">{{ conflictCount ? `${blocked.length}（其中 ${conflictCount} 个有冲突）` : blocked.length }}</span></div>
-          <div class="tree">
-            <div v-for="b in blocked" :key="b.s.path" :class="['trow off', { 'conflict-row': b.cat === 'conflict' }]" :title="b.s.path">
-              <span class="cb dis" />
-              <StatusBadge :kind="badgeKind(b.s)" />
-              <span :class="['t-name trunc', { mono: b.s.prop_status === 'conflicted' && b.s.status_code !== 'conflicted' && b.name === b.s.path }]">{{ b.name }}</span>
-              <span v-if="b.cat === 'conflict'" class="reason">{{ conflictReason(b.s) }}</span>
-              <span v-else class="reason"><span class="r-full">{{ reasonOf(b.cat)[0] }}</span><span class="r-short">{{ reasonOf(b.cat)[1] }}</span></span>
+          <template v-if="blocked.length">
+            <div class="cm-sepl" />
+            <div class="cm-sech sub"><span>不能提交</span><span class="ct">{{ conflictCount ? `${blocked.length}（其中 ${conflictCount} 个有冲突）` : blocked.length }}</span></div>
+            <div v-for="b in blocked" :key="b.s.path" :class="['cm-tr blocked', { cfrow: b.cat === 'conflict' }]" :title="b.s.path">
+              <span :class="['badge', BADGE[bk(b.s)]]" :aria-label="BADGE_LABEL[bk(b.s)]">{{ BADGE_CH[bk(b.s)] }}</span>
+              <span class="nm trunc">{{ b.name }}</span>
+              <span class="why" :title="b.cat === 'conflict' ? '有冲突，解决后才能提交' : reasonOf(b.cat)[0]">{{ b.cat === "conflict" ? conflictReason(b.s) : reasonOf(b.cat)[1] }}</span>
               <button v-if="b.cat === 'conflict' && !locked" type="button" class="link-btn" @click.stop="goResolve(b.s.path)">去解决</button>
               <button v-if="b.cat === 'untracked' && !locked" type="button" class="link-btn" @click.stop="addFile(b.s.path)">加入</button>
             </div>
+          </template>
+        </div>
+      </section>
+
+      <!-- 中：差异 -->
+      <section class="paper cm-diff">
+        <template v-if="focusItem">
+          <div class="cm-dh">
+            <span :class="['badge', BADGE[bk(focusItem.s)]]" :aria-label="BADGE_LABEL[bk(focusItem.s)]">{{ BADGE_CH[bk(focusItem.s)] }}</span>
+            <div class="cm-dt">
+              <div class="fn trunc">{{ focusItem.name }}</div>
+              <div class="fp trunc" :title="focusItem.s.path">{{ dirLabel(focusItem.dir) }}</div>
+            </div>
+            <FileStat :stat="focusStat" />
           </div>
+          <DiffPanel :path="path" :file="focusItem.s.path" :mode="narrow ? 'inline' : 'split'" :stamp="stamp" :locate="locateProp" @loaded="curDiff = $event" />
         </template>
-      </div>
-    </section>
+        <div v-else class="cm-nofocus">{{ firstLoad ? "" : "选择一个文件查看差异" }}</div>
+      </section>
 
-    <section class="c-right" :style="{ '--mini-h': miniH + 'px' }">
-      <template v-if="focusItem">
-        <div class="dhead">
-          <StatusBadge :kind="badgeKind(focusItem.s)" /><span class="dh-name">{{ focusItem.name }}</span><span class="dh-dir mono trunc">{{ focusItem.dir }}</span><span class="grow" />
-          <FileStat :stat="focusStat" />
-        </div>
-        <DiffPanel :path="path" :file="focusItem.s.path" :mode="narrow ? 'inline' : 'split'" compact :stamp="stamp" :locate="locateProp" @loaded="curDiff = $event" />
-      </template>
-      <div v-else class="no-focus">{{ firstLoad ? "" : "选择一个文件查看差异" }}</div>
-
-      <div class="msg">
-        <div class="pane-h flat">
-          <span>提交说明</span>
-          <span v-if="checking" class="hint">检查期间已锁定</span>
-          <span v-else-if="cs.submitting" class="hint">提交期间已锁定</span>
-          <span v-else-if="cs.error && message" class="hint">已保留草稿</span>
-        </div>
-        <textarea
-          ref="area"
-          v-model="message"
-          class="textarea selectable"
-          placeholder="填写本次提交的原因和改动摘要"
-          spellcheck="false"
-          :disabled="locked"
-          @keydown.meta.enter.prevent="requestSubmit"
-          @keydown.ctrl.enter.prevent="requestSubmit"
-        />
-      </div>
-
-      <div :class="['c-foot-wrap', { 'pk-checking': checking }]">
-        <ProgressBar v-if="checking" />
-        <ProgressBar v-else-if="cs.submitting" :value="commitPct" />
-        <div class="c-foot">
-          <div class="scope">
-            <template v-if="checking">
-              <span class="scope-main"><ScanSearch class="ic sm tint-blue" />正在本机检查 {{ checked.length }} 个文件</span>
-              <span class="muted trunc">{{ narrow ? "检查新增改动、大文件与同目录未加入文件" : "检查新增改动中的调试代码、疑似密钥、大文件与同目录未加入文件" }}</span>
-            </template>
-            <template v-else-if="cs.submitting">
-              <span class="scope-main">正在提交 {{ checked.length }} 个文件<template v-if="commitPct != null">（{{ commitPct }}%）</template></span>
-              <span class="muted trunc" :title="cs.progress?.phase === 'prepare' ? cs.progress.line : undefined">{{ commitStep }}<template v-if="cs.progress?.phase === 'prepare' && cs.progress.line"><span class="r-full">：<span class="mono">{{ cs.progress.line }}</span></span></template></span>
-            </template>
-            <template v-else-if="checked.length">
-              <span class="scope-main">将提交 {{ checked.length }} 个文件</span>
-              <span class="muted">{{ scope }}</span>
-            </template>
-            <template v-else>
-              <span class="scope-main">还没有选择文件</span>
-              <span class="muted">勾选左侧要提交的文件</span>
-            </template>
+      <!-- 右：提交说明、提交前检查、提交 -->
+      <section :class="['paper', 'cm-msg', { 'cm-lock': locked }]">
+        <div class="cm-msg-body">
+          <div class="cm-mh">
+            <b>提交说明</b><span class="grow" />
+            <span v-if="msgHint === '已保留草稿'" class="tag neu">已保留草稿</span>
+            <span v-else-if="msgHint" class="hint">{{ msgHint }}</span>
           </div>
-          <div v-if="checking" class="pk-foot-acts">
-            <Btn ref="cancelBtn" size="lg" @click="cancelCheck">取消</Btn>
-            <Btn variant="primary" size="lg" loading>正在检查…</Btn>
+          <div v-if="cs.error" class="cm-note" role="alert">
+            <CircleAlert class="ic" />
+            <span class="t">
+              <b>{{ cs.error.kind === "out_of_date" ? "提交失败，文件版本过旧，请先更新再提交" : "提交失败" }}</b>
+              <span class="raw">{{ cs.error.message }}</span>
+            </span>
+            <button type="button" class="x" aria-label="关闭" @click="cs.error = null"><X class="ic" /></button>
           </div>
-          <Btn v-else variant="primary" size="lg" :loading="cs.submitting" :disabled="!canSubmit" dim @click="requestSubmit">
-            <Upload v-if="!cs.submitting" class="ic sm inv" />{{ cs.submitting ? "正在提交…" : `提交 ${checked.length} 个文件` }}
+          <textarea
+            ref="area"
+            v-model="message"
+            class="cm-ta selectable"
+            placeholder="这次改了什么，为什么改"
+            spellcheck="false"
+            :disabled="locked"
+            @keydown.meta.enter.prevent="requestSubmit"
+            @keydown.ctrl.enter.prevent="requestSubmit"
+          />
+          <div class="cm-cnt">{{ charCount }} 字</div>
+          <div>
+            <div class="cm-chk-h"><b>提交前检查</b><span class="muted">{{ rulesHint }}</span></div>
+            <div class="cm-chk-list">
+              <div v-for="r in ruleRows" :key="r.kind" :class="['cm-chk', r.cls]">
+                <span class="ci"><RefreshCw v-if="r.cls === 'run'" class="ic spin" /><component :is="r.icon" v-else class="ic" /></span>{{ r.label }}<span class="rs">{{ r.text }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cm-foot">
+          <div class="cm-sum">{{ checked.length ? scope : "还没有选择文件，勾选左侧要提交的文件" }}</div>
+          <Btn class="cm-submit" variant="primary" :loading="cs.submitting || checking" :disabled="!canSubmit" dim @click="requestSubmit">
+            <Upload v-if="!cs.submitting && !checking" class="ic" />{{ cs.submitting ? "正在提交…" : checking ? "正在检查…" : `提交 ${checked.length} 个文件` }}
           </Btn>
         </div>
-      </div>
-    </section>
+      </section>
+    </template>
   </div>
 
   <PrecommitReview
