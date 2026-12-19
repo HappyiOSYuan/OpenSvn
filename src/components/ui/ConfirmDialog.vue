@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch, type Component } from "vue";
+import { usePodStore } from "../../stores/pod";
 import Btn from "./Btn.vue";
+import { originOffset } from "./pointer";
 
+/** 确认类对话框（440）：红色图标块 + 标题 + 说明 + 可选文件清单（默认插槽）+ 取消 / 危险确认。初始焦点在「取消」。 */
 const props = defineProps<{
   open: boolean;
   title: string;
@@ -13,43 +16,83 @@ const props = defineProps<{
 const emit = defineEmits<{ confirm: []; close: [] }>();
 
 const modal = ref<HTMLElement | null>(null);
+const cancel = ref<InstanceType<typeof Btn> | null>(null);
+const pod = usePodStore();
+const origin = ref<Record<string, string>>({});
+let counted = false;
+let lastFocus: HTMLElement | null = null;
 
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape" && !props.busy) {
     e.stopPropagation();
     emit("close");
+    return;
+  }
+  if (e.key !== "Tab" || !modal.value) return;
+  const items = Array.from(modal.value.querySelectorAll<HTMLElement>(FOCUSABLE));
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (e.shiftKey && (active === first || !modal.value.contains(active))) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && (active === last || !modal.value.contains(active))) {
+    e.preventDefault();
+    first.focus();
   }
 }
 watch(
   () => props.open,
   async (o) => {
     if (o) {
+      origin.value = originOffset();
+      lastFocus = document.activeElement as HTMLElement | null;
       document.addEventListener("keydown", onKey, true);
+      if (!counted) {
+        counted = true;
+        pod.pushOverlay();
+      }
       await nextTick();
-      modal.value?.focus();
-    } else document.removeEventListener("keydown", onKey, true);
+      (cancel.value?.$el as HTMLElement | undefined)?.focus();
+    } else {
+      document.removeEventListener("keydown", onKey, true);
+      if (counted) {
+        counted = false;
+        pod.popOverlay();
+      }
+      lastFocus?.focus?.();
+    }
   },
   { immediate: true },
 );
-onBeforeUnmount(() => document.removeEventListener("keydown", onKey, true));
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", onKey, true);
+  if (counted) {
+    counted = false;
+    pod.popOverlay();
+  }
+});
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="dlg" appear>
-      <div v-if="open" class="backdrop" @mousedown.self="!busy && emit('close')">
-        <div ref="modal" class="modal confirm" role="alertdialog" aria-modal="true" :aria-label="title" tabindex="-1">
-          <div class="modal-h confirm-h">
-            <div class="modal-h-ic"><component :is="icon" class="ic md tint-red" /></div>
-            <div class="modal-title">{{ title }}</div>
-          </div>
-          <div class="modal-b confirm-b">
-            <p class="modal-desc">{{ desc }}</p>
-            <div v-if="$slots.default" class="modal-files"><slot /></div>
-          </div>
-          <div class="modal-f">
-            <Btn :disabled="busy" @click="emit('close')">取消</Btn>
-            <Btn variant="danger" :loading="busy" @click="emit('confirm')"><component :is="icon" v-if="!busy" class="ic sm inv" />{{ confirmLabel }}</Btn>
+      <div v-if="open" class="dlg-root">
+        <div class="scrim" />
+        <div class="dlg-wrap" @mousedown.self="!busy && emit('close')">
+          <div ref="modal" class="dlg w440" :style="origin" role="alertdialog" aria-modal="true" :aria-label="title" tabindex="-1">
+            <div class="dlg-b">
+              <div class="dlg-ic red"><component :is="icon" /></div>
+              <h2>{{ title }}</h2>
+              <p class="dlg-desc">{{ desc }}</p>
+              <div v-if="$slots.default" class="dlg-files"><slot /></div>
+            </div>
+            <div class="dlg-f">
+              <Btn ref="cancel" variant="out" :disabled="busy" @click="emit('close')">取消</Btn>
+              <Btn variant="red" :loading="busy" @click="emit('confirm')">{{ confirmLabel }}</Btn>
+            </div>
           </div>
         </div>
       </div>

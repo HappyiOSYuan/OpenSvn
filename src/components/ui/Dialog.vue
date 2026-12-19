@@ -1,17 +1,30 @@
 <script setup lang="ts">
 import { X } from "lucide-vue-next";
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, ref, watch, type Component } from "vue";
+import { usePodStore } from "../../stores/pod";
+import Btn from "./Btn.vue";
+import { originOffset } from "./pointer";
 
+/**
+ * 对话框外壳（handoff 3.9）：圆角 22、玻璃 + 真模糊；40x40 图标块 -> 标题 -> 内容 -> 底部按钮右对齐。
+ * 宽度档：440（还原 / 删除 / 加入 / 清理 / 登录）、484（冲突整文件、树冲突、二进制）、520（检出、证书、确认仍要提交）、540（检查未能完成）。
+ * 图标块来自 `icon` 属性或 #icon 插槽；`danger` 让它变红。登录和证书这类必须选的对话框用 :backdrop-close="false"。
+ */
 const props = withDefaults(
   defineProps<{
     open: boolean;
     title: string;
+    /** sm 440, md 520, lg 540（旧三档）；要 484 用 width。 */
     size?: "md" | "sm" | "lg";
+    width?: 440 | 484 | 520 | 540;
+    icon?: Component;
+    /** 图标块用红底（不可逆操作）。 */
+    danger?: boolean;
     /** Show the x button and allow Esc. */
     closable?: boolean;
     /** Clicking the dimmed backdrop closes the dialog. */
     backdropClose?: boolean;
-    /** Footer buttons: first group left, rest right. */
+    /** Footer buttons: the first one goes left, the rest right. */
     split?: boolean;
   }>(),
   { size: "md", closable: true, backdropClose: true },
@@ -19,7 +32,10 @@ const props = withDefaults(
 const emit = defineEmits<{ close: [] }>();
 
 const modal = ref<HTMLElement | null>(null);
+const pod = usePodStore();
 let lastFocus: HTMLElement | null = null;
+let counted = false;
+const origin = ref<Record<string, string>>({});
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -56,46 +72,61 @@ watch(
   () => props.open,
   async (open) => {
     if (open) {
+      origin.value = originOffset();
       lastFocus = document.activeElement as HTMLElement | null;
       document.addEventListener("keydown", onKey, true);
+      if (!counted) {
+        counted = true;
+        pod.pushOverlay();
+      }
       await nextTick();
-      // Inputs get focus; dialogs without one (confirmations) focus the card so no button looks pre-pressed.
+      // 有输入框先聚焦输入框；没有的（确认类）聚焦对话框本身，避免某个按钮看起来被按下。
       const target = modal.value?.querySelector<HTMLElement>("[data-autofocus]") ?? modal.value?.querySelector<HTMLElement>("input:not([disabled])") ?? modal.value;
       target?.focus();
     } else {
       document.removeEventListener("keydown", onKey, true);
+      if (counted) {
+        counted = false;
+        pod.popOverlay();
+      }
       lastFocus?.focus?.();
     }
   },
   { immediate: true },
 );
-onBeforeUnmount(() => document.removeEventListener("keydown", onKey, true));
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", onKey, true);
+  if (counted) {
+    counted = false;
+    pod.popOverlay();
+  }
+});
 
 function onBackdrop() {
   if (props.backdropClose && props.closable) emit("close");
 }
+const w = () => props.width ?? (props.size === "sm" ? 440 : props.size === "lg" ? 540 : 520);
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="dlg" appear>
-      <div v-if="open" class="backdrop" @mousedown.self="onBackdrop">
-        <div
-          ref="modal"
-          :class="['modal', size !== 'md' && size]"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="title"
-          tabindex="-1"
-        >
-          <div class="modal-h">
-            <div class="modal-title"><slot name="icon" /><span>{{ title }}</span></div>
-            <button v-if="closable" type="button" class="modal-close" aria-label="关闭" @click="emit('close')">
-              <X class="ic sm" />
-            </button>
+      <div v-if="open" class="dlg-root">
+        <div class="scrim" />
+        <div class="dlg-wrap" @mousedown.self="onBackdrop">
+          <div ref="modal" :class="['dlg', `w${w()}`]" :style="origin" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1">
+            <Btn v-if="closable" class="dlg-x" variant="ghost" size="sm" icon aria-label="关闭" @click="emit('close')"><X /></Btn>
+            <div class="dlg-b" style="gap: 14px">
+              <div v-if="icon || $slots.icon" :class="['dlg-ic', { red: danger }]" style="margin-bottom: 0">
+                <component :is="icon" v-if="icon" />
+                <slot name="icon" />
+              </div>
+              <h2 style="margin: 0">{{ title }}</h2>
+              <slot />
+            </div>
+            <div v-if="$slots.footer" :class="['dlg-f', { split }]"><slot name="footer" /></div>
+            <div v-else style="height: 12px" />
           </div>
-          <div class="modal-b"><slot /></div>
-          <div v-if="$slots.footer" :class="['modal-f', { split }]"><slot name="footer" /></div>
         </div>
       </div>
     </Transition>

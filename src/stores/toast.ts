@@ -1,29 +1,21 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { usePodStore } from "./pod";
 
-export interface ToastItem {
-  id: number;
-  kind: "success" | "error" | "info";
-  text: string;
-}
-
+/**
+ * 旧的 toast 接口，现在把消息转给状态舱显示（消息形态，handoff 3.2）：
+ * 成功 / 信息 4 秒后回到空闲；失败要用户看到，不自动消失，带 x。
+ * 调用方不用改。要带按钮、进度或撤销的，直接用 usePodStore()。
+ */
 export const useToastStore = defineStore("toast", () => {
-  const items = ref<ToastItem[]>([]);
-  let seq = 0;
+  const pod = usePodStore();
 
-  function push(kind: ToastItem["kind"], text: string, ms = 2600) {
-    const id = ++seq;
-    items.value.push({ id, kind, text });
-    window.setTimeout(() => dismiss(id), ms);
-  }
-  function dismiss(id: number) {
-    items.value = items.value.filter((t) => t.id !== id);
+  function push(tone: "ok" | "err" | "info", text: string, ttl?: number) {
+    pod.result({ tone, title: text, wcPath: null, persistent: tone === "err", ttl: tone === "err" ? undefined : (ttl ?? 4000) });
   }
   return {
-    items,
-    dismiss,
-    success: (t: string, ms?: number) => push("success", t, ms),
-    error: (t: string) => push("error", t, 4200),
+    dismiss: (id: string) => pod.clear(id),
+    success: (t: string, ms?: number) => push("ok", t, ms),
+    error: (t: string) => push("err", t),
     info: (t: string) => push("info", t),
   };
 });

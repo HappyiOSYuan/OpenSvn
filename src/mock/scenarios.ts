@@ -107,6 +107,17 @@ export const scenarios: ScenarioInfo[] = [
   { name: "precommit-confirm", board: "7a 仍要提交确认框（浅色）" },
   { name: "precommit-confirm-dark", board: "7b 仍要提交确认框（深色）", theme: "dark" },
   { name: "precommit-failed", board: "8 检查未能完成（读取差异报错）" },
+  // ---- 光场改版：外壳与状态舱 ----
+  { name: "pod-quiet", board: "状态舱：安静（工作区空闲 6 秒后）" },
+  { name: "pod-message", board: "状态舱：消息（成功 / 警告 / 失败）" },
+  { name: "pod-task", board: "状态舱：进行中的任务（带进度）" },
+  { name: "pod-undo", board: "状态舱：撤销倒计时（接口预留，本阶段没有撤销逻辑）" },
+  { name: "pod-two", board: "状态舱：两行（查看位置）" },
+  { name: "pod-fail", board: "状态舱：失败结果（不自动消失，带 x）" },
+  { name: "pod-past", board: "状态舱：过去时（整个窗口褪色）" },
+  { name: "pod-bg", board: "侧栏：其他工作副本在后台更新" },
+  { name: "pod-commit", board: "状态舱：提交页空闲（让开提交说明栏）" },
+  { name: "conflict-view", board: "冲突视图（占位，渲染现有的冲突解决组件）" },
 ];
 
 export const scenarioNames = scenarios.map((s) => s.name);

@@ -3,7 +3,6 @@ import AuthDialog from "./AuthDialog.vue";
 import CertDialog from "./CertDialog.vue";
 import CheckoutDialog from "./CheckoutDialog.vue";
 import ContextMenu from "../ui/ContextMenu.vue";
-import Toast from "../ui/Toast.vue";
 </script>
 
 <template>
@@ -11,5 +10,4 @@ import Toast from "../ui/Toast.vue";
   <AuthDialog />
   <CertDialog />
   <ContextMenu />
-  <Toast />
 </template>
