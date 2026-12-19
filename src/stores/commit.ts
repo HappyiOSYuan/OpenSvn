@@ -20,6 +20,8 @@ export const useCommitStore = defineStore("commit", () => {
   const drafts = ref<Record<string, string>>({});
   /** Files the user unchecked, per working copy (everything else commitable is checked). */
   const unchecked = ref<Record<string, string[]>>({});
+  /** 提交范围：每个工作副本一个，分组名；没有 = 全部改动。 */
+  const scope = ref<Record<string, string | null>>({});
   const focus = ref<string | null>(null);
   const submitting = ref(false);
   /** Latest commit progress from svn while submitting; null until svn reports. */
@@ -47,6 +49,12 @@ export const useCommitStore = defineStore("commit", () => {
     drafts.value[path] = text;
     if (text) localStorage.setItem(DRAFT_PREFIX + path, text);
     else localStorage.removeItem(DRAFT_PREFIX + path);
+  }
+  function scopeOf(path: string): string | null {
+    return scope.value[path] ?? null;
+  }
+  function setScope(path: string, name: string | null) {
+    scope.value[path] = name;
   }
   function setUnchecked(path: string, files: string[]) {
     unchecked.value[path] = files;
@@ -92,6 +100,9 @@ export const useCommitStore = defineStore("commit", () => {
   return {
     drafts,
     unchecked,
+    scope,
+    scopeOf,
+    setScope,
     focus,
     submitting,
     progress,

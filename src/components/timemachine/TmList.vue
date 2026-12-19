@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Archive, ArchiveRestore, RefreshCw, Search, Settings, X } from "lucide-vue-next";
+import { Archive, RefreshCw, Search, Settings, X } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import type { SnapshotSummary } from "../../api/types";
 import { useTmStore } from "../../stores/timemachine";
+import DrawerTabs from "../stash/DrawerTabs.vue";
 import Btn from "../ui/Btn.vue";
 import Skeleton from "../ui/Skeleton.vue";
 import SnapRow from "./SnapRow.vue";
@@ -58,13 +59,7 @@ function toSettings() {
 
 <template>
   <div class="tm-step">
-    <div class="tm-h">
-      <ArchiveRestore class="ic tm-hi" aria-hidden="true" />
-      <h3>时光机</h3>
-      <span v-if="tm.list.length" class="tm-ct">{{ tm.list.length }} 条</span>
-      <span class="tm-sp" />
-      <Btn variant="ghost" size="sm" icon title="关闭" @click="tm.close()"><X /></Btn>
-    </div>
+    <DrawerTabs />
 
     <div v-if="tm.list.length" class="tm-search">
       <label :class="['field-in', { filled: tm.query }]">

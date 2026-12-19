@@ -312,17 +312,25 @@ pub async fn proplist(wc: &str, target: &str, rev: Option<&str>) -> BTreeMap<Str
 
 /// The revision each tracked path is at (`svn info`); a working copy can be mixed-revision, so
 /// the root's own revision says little about a file.
-pub async fn file_revisions(wc: &str, planned: &[Planned]) -> std::collections::HashMap<String, u64> {
+pub async fn file_revisions(wc: &str, planned: &[Planned]) -> std::collections::HashMap<String, InfoRevs> {
     let targets: Vec<String> = planned
         .iter()
         .filter(|p| !matches!(p.status.as_str(), "unversioned" | "added") || p.history)
         .map(|p| p.path.clone())
         .collect();
-    revisions_of(wc, &targets).await
+    info_revisions_of(wc, &targets).await
 }
+
+/// `(revision, last changed revision)` of a path as `svn info` reports them.
+pub type InfoRevs = (u64, Option<u64>);
 
 /// The revision of each of `paths` (those svn knows).
 pub async fn revisions_of(wc: &str, paths: &[String]) -> std::collections::HashMap<String, u64> {
+    info_revisions_of(wc, paths).await.into_iter().map(|(k, v)| (k, v.0)).collect()
+}
+
+/// Revision and last changed revision of each of `paths` (those svn knows).
+pub async fn info_revisions_of(wc: &str, paths: &[String]) -> std::collections::HashMap<String, InfoRevs> {
     let mut out = std::collections::HashMap::new();
     let targets: Vec<String> = paths.iter().map(|p| normalize_diff_target(p)).collect();
     for chunk in targets.chunks(100) {
@@ -344,9 +352,10 @@ pub async fn revisions_of(wc: &str, paths: &[String]) -> std::collections::HashM
     out
 }
 
-fn read_info_revisions(xml: &str, out: &mut std::collections::HashMap<String, u64>) {
+fn read_info_revisions(xml: &str, out: &mut std::collections::HashMap<String, InfoRevs>) {
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
+    let mut cur: Option<(String, u64, Option<u64>)> = None;
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) if e.name().as_ref() == b"entry" => {
@@ -359,8 +368,24 @@ fn read_info_revisions(xml: &str, out: &mut std::collections::HashMap<String, u6
                         _ => {}
                     }
                 }
-                if let (Some(p), Some(r)) = (path, rev) {
-                    out.insert(p, r);
+                cur = match (path, rev) {
+                    (Some(p), Some(r)) => Some((p, r, None)),
+                    _ => None,
+                };
+            }
+            // `<commit revision>` inside `<entry>` is the last changed revision.
+            Ok(Event::Start(ref e)) if e.name().as_ref() == b"commit" => {
+                if let Some(c) = cur.as_mut() {
+                    for attr in e.attributes().flatten() {
+                        if attr.key.as_ref() == b"revision" {
+                            c.2 = attr.unescape_value().ok().and_then(|v| v.parse::<u64>().ok());
+                        }
+                    }
+                }
+            }
+            Ok(Event::End(ref e)) if e.name().as_ref() == b"entry" => {
+                if let Some((p, r, l)) = cur.take() {
+                    out.insert(p, (r, l));
                 }
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -396,7 +421,7 @@ pub async fn begin(
 ) -> Result<Capture, SvnError> {
     let mut base_rev = ops::info(wc).await.map(|i| i.revision).unwrap_or(0);
     let revisions = file_revisions(wc, &planned).await;
-    base_rev = base_rev.max(revisions.values().copied().max().unwrap_or(0));
+    base_rev = base_rev.max(revisions.values().map(|v| v.0).max().unwrap_or(0));
     let id = new_id();
     let dir = snapshot_dir(&env.config_dir, wc, &id)?;
     let mut props: Vec<Option<BTreeMap<String, String>>> = Vec::new();
@@ -423,7 +448,7 @@ fn write_capture(
     base_rev: u64,
     planned: Vec<Planned>,
     props: Vec<Option<BTreeMap<String, String>>>,
-    revisions: &std::collections::HashMap<String, u64>,
+    revisions: &std::collections::HashMap<String, InfoRevs>,
 ) -> Result<Capture, SvnError> {
     let files_dir = dir.join("files");
     std::fs::create_dir_all(&files_dir).map_err(|e| snapshot_failed("无法创建快照目录", &e))?;
@@ -445,7 +470,8 @@ fn write_capture(
             props,
             mine: p.mine,
             conflict_kind: p.conflict_kind.clone(),
-            base_rev: revisions.get(&p.path).copied(),
+            base_rev: revisions.get(&p.path).map(|v| v.0),
+            last_changed_rev: revisions.get(&p.path).and_then(|v| v.1),
             changelist: p.changelist.clone(),
         };
         if let Some(source) = p.source.as_ref().filter(|s| s.is_file()) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, FilePlus, FileWarning, Folder, History, KeyRound, RefreshCw, Upload, X } from "lucide-vue-next";
+import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, FilePlus, FileWarning, Folder, History, KeyRound, Layers, RefreshCw, Upload, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -15,6 +15,7 @@ import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
 import FileStat from "../components/ui/FileStat.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
+import { useClStore } from "../stores/changelist";
 import { useCommitStore, type PcFinding } from "../stores/commit";
 import { useConflictStore } from "../stores/conflict";
 import { useWsViewStore } from "../stores/wsView";
@@ -25,11 +26,13 @@ import { useWorkspaceStore } from "../stores/workspace";
 import { useNarrow } from "../composables/useNarrow";
 import { badgeKind, categoryOf, isCommitable, splitPath, type Cat } from "../utils/wc";
 import "../styles/commit.css";
+import "../styles/changelist.css";
 
 const router = useRouter();
 const ws = useWorkspaceStore();
 const wc = useWcStore();
 const cs = useCommitStore();
+const cl = useClStore();
 const cf = useConflictStore();
 const wsView = useWsViewStore();
 const toast = useToastStore();
@@ -52,7 +55,7 @@ interface Item {
   name: string;
   dir: string;
 }
-const items = computed<Item[]>(() => {
+const allItems = computed<Item[]>(() => {
   const out: Item[] = [];
   for (const s of snap.value?.items ?? []) {
     const cat = categoryOf(s);
@@ -60,6 +63,52 @@ const items = computed<Item[]>(() => {
   }
   return out;
 });
+/** 提交范围（handoff 2.7）：null = 全部改动，否则是分组名；分组没了就当全部。 */
+const grp = computed(() => {
+  const g = cs.scopeOf(path.value);
+  return g && (cl.names.includes(g) || allItems.value.some((i) => i.s.changelist === g)) ? g : null;
+});
+const items = computed<Item[]>(() => (grp.value ? allItems.value.filter((i) => i.s.changelist === grp.value) : allItems.value));
+interface ScopeOpt {
+  name: string;
+  commitable: number;
+  conflicts: number;
+}
+const scopeOpts = computed<ScopeOpt[]>(() =>
+  cl.names.map((name) => {
+    const g = allItems.value.filter((i) => i.s.changelist === name);
+    return { name, commitable: g.filter((i) => isCommitable(i.cat)).length, conflicts: g.filter((i) => i.cat === "conflict").length };
+  }),
+);
+const allCommitable = computed(() => allItems.value.filter((i) => isCommitable(i.cat)).length);
+const scopeMenu = ref(false);
+/** 切换范围时要收起的行（路径 → 错开顺序）：先收起 180ms，再换成新范围的列表。 */
+const leavingRows = ref<Map<string, number>>(new Map());
+let scopeTimer = 0;
+function pickScope(name: string | null) {
+  scopeMenu.value = false;
+  if (name === grp.value) return;
+  window.clearTimeout(scopeTimer);
+  const keep = new Set(allItems.value.filter((i) => name === null || i.s.changelist === name).map((i) => i.s.path));
+  const gone = items.value.filter((i) => !keep.has(i.s.path)).map((i) => i.s.path);
+  if (!gone.length || document.documentElement.classList.contains("rm")) {
+    leavingRows.value = new Map();
+    cs.setScope(path.value, name);
+    return;
+  }
+  leavingRows.value = new Map(gone.map((p, n) => [p, Math.min(n, 10)]));
+  scopeTimer = window.setTimeout(() => {
+    leavingRows.value = new Map();
+    cs.setScope(path.value, name);
+  }, 180 + Math.min(gone.length - 1, 10) * 20);
+}
+const leaveStyle = (paths: string[]) => {
+  const orders = paths.map((p) => leavingRows.value.get(p));
+  return paths.length && orders.every((o) => o !== undefined) ? { animationDelay: `${Math.min(...(orders as number[])) * 20}ms` } : undefined;
+};
+const isLeaving = (paths: string[]) => paths.length > 0 && paths.every((p) => leavingRows.value.has(p));
+onBeforeUnmount(() => window.clearTimeout(scopeTimer));
+const scopeSub = (o: ScopeOpt) => (o.commitable && o.conflicts ? `${o.commitable} 个可提交，${o.conflicts} 个有冲突` : o.commitable ? `${o.commitable} 个可提交` : o.conflicts ? `${o.conflicts} 个冲突文件，先解决才能提交` : "分组里没有文件");
 const commitable = computed(() => items.value.filter((i) => isCommitable(i.cat)));
 const blocked = computed(() => items.value.filter((i) => !isCommitable(i.cat)).sort((a, b) => ORDER[a.cat] - ORDER[b.cat]));
 const ORDER: Record<Cat, number> = { conflict: 0, untracked: 1, missing: 2, modified: 3, added: 4 };
@@ -191,8 +240,9 @@ const counts = computed(() => {
 const scope = computed(() => {
   const parts = [counts.value];
   if (branch.value) parts.push(`提交到 ${branch.value}`);
+  if (grp.value) parts.push(`只提交分组「${grp.value}」`);
   const text = parts.filter(Boolean).join("，");
-  return conflictCount.value ? `${text}；${conflictCount.value} 个冲突文件须先解决后才能提交` : text;
+  return conflictCount.value ? `${text}${grp.value ? "；分组里 " : "；"}${conflictCount.value} 个冲突文件${grp.value ? "须先解决" : "须先解决后才能提交"}` : text;
 });
 
 async function submit() {
@@ -216,12 +266,14 @@ async function submit() {
         pod.progress(taskId, commitPct.value, commitStep.value);
       }
     });
-    const res = await runWithAuth((c) => svnCommit(path.value, files, message.value.replace(/\s+$/, ""), c));
+    const g = grp.value;
+    const res = await runWithAuth((c) => svnCommit(path.value, [...files], message.value.replace(/\s+$/, ""), c, g));
+    const left = res.changelist_remaining ?? 0;
     pod.result({
       id: "commit-done",
       tone: "ok",
       title: `已提交 r${res.revision}`,
-      sub: `${files.length} 个文件`,
+      sub: g ? (left ? `${files.length} 个文件，分组「${g}」还剩 ${left} 个文件` : `${files.length} 个文件，分组「${g}」已清空`) : `${files.length} 个文件`,
       buttons: [{ label: "查看历史", kind: "link", run: () => void router.push("/history") }],
     });
     cs.resetCheck();
@@ -229,6 +281,8 @@ async function submit() {
     cs.setUnchecked(path.value, []);
     cs.historyOpen = false;
     await wc.refresh(path.value);
+    await cl.load(path.value);
+    if (g && !left) cs.setScope(path.value, null);
   } catch (e) {
     const err = toCommandError(e);
     if (err.kind !== "auth_required" && err.kind !== "cert_untrusted" && err.kind !== "cancelled") cs.error = err;
@@ -470,6 +524,7 @@ function fillFrom(text: string) {
   void nextTick(() => area.value?.focus());
 }
 function onDocDown(e: MouseEvent) {
+  if (scopeMenu.value && !(e.target as HTMLElement).closest(".cm-scope-w")) scopeMenu.value = false;
   if (cs.historyOpen && !(e.target as HTMLElement).closest(".cm-hist")) cs.historyOpen = false;
 }
 function onKey(e: KeyboardEvent) {
@@ -560,6 +615,7 @@ const allState = computed<"on" | "half" | "off">(() => {
 const dirLabel = (d: string) => (d ? `\u200E${d}\u200E` : "工作副本根目录");
 const charCount = computed(() => Array.from(message.value).length);
 const msgHint = computed(() => (checking.value ? "检查期间已锁定" : cs.submitting ? "提交期间已锁定" : cs.error && message.value ? "已保留草稿" : ""));
+const onlyConflicts = computed(() => !!grp.value && commitable.value.length === 0 && blocked.value.length > 0);
 const emptyDesc = computed(() => (blocked.value.length ? "剩下的冲突、未跟踪和缺失文件要先处理。" : "当前工作副本没有待提交的改动。"));
 
 // ---- 提交前检查四项的状态（右栏）----
@@ -657,6 +713,26 @@ onBeforeUnmount(() => {
 <template>
   <header class="cm-bar">
     <h1>提交</h1>
+    <span class="cm-scope-w">
+      <Btn :class="['cm-scope', { grp }]" variant="glass" :on="!!grp" :disabled="locked" :title="narrow ? '提交范围' : undefined" aria-haspopup="menu" :aria-expanded="scopeMenu" @click="scopeMenu = !scopeMenu">
+        <Layers class="ic sm" /><span class="gn">{{ grp ?? "全部改动" }}</span><ChevronDown class="ic sm" />
+      </Btn>
+      <Transition name="pop">
+        <div v-if="scopeMenu" class="menu-pop" role="menu" aria-label="提交范围">
+          <div class="m-h">提交哪些改动</div>
+          <button type="button" class="side-menu-item" role="menuitemradio" :aria-checked="!grp" @click="pickScope(null)">
+            <Layers class="ic" /><span class="m-t">全部改动<span class="m-s">{{ allCommitable }} 个可提交</span></span><Check v-if="!grp" class="ic menu-check" />
+          </button>
+          <template v-if="scopeOpts.length">
+            <div class="m-sep" />
+            <div class="m-h">改动分组</div>
+            <button v-for="o in scopeOpts" :key="o.name" type="button" class="side-menu-item" role="menuitemradio" :aria-checked="grp === o.name" :disabled="!o.commitable && !o.conflicts" @click="pickScope(o.name)">
+              <Layers class="ic" /><span class="m-t">{{ o.name }}<span class="m-s">{{ scopeSub(o) }}</span></span><Check v-if="grp === o.name" class="ic menu-check" />
+            </button>
+          </template>
+        </div>
+      </Transition>
+    </span>
     <span v-if="subText && !narrow" class="cm-sub trunc">{{ subText }}</span>
     <span class="cm-sp" />
     <span class="cm-hist">
@@ -686,9 +762,10 @@ onBeforeUnmount(() => {
 
     <!-- 没有可提交的文件 -->
     <section v-else-if="!firstLoad && commitable.length === 0" class="paper cm-full">
-      <EmptyState title="没有可提交的文件" :desc="emptyDesc" :tone="blocked.length ? undefined : 'ok'">
+      <EmptyState :title="onlyConflicts ? `分组「${grp}」里没有可提交的文件` : '没有可提交的文件'" :desc="onlyConflicts ? '这组剩下的冲突文件要先解决。' : emptyDesc" :tone="blocked.length ? undefined : 'ok'">
         <template #icon><Upload v-if="blocked.length" /><CircleCheck v-else /></template>
         <template v-if="snap?.revision != null" #meta><span class="tag neu mono">当前版本 r{{ snap.revision }}</span></template>
+        <Btn v-if="onlyConflicts" variant="primary" @click="pickScope(null)">提交全部改动</Btn>
         <Btn v-if="blocked.length" @click="router.push('/workspace')">回到工作区</Btn>
       </EmptyState>
     </section>
@@ -705,12 +782,13 @@ onBeforeUnmount(() => {
             要提交的文件<span class="ct">{{ checked.length }} / {{ commitable.length }}</span>
           </template>
         </div>
+        <div v-if="grp && !firstLoad" class="scope-strip"><Layers class="ic" /><span>只提交分组「<b>{{ grp }}</b>」里的文件。提交成功后，svn 会自动把它们移出这个分组。</span></div>
         <div v-if="firstLoad" class="cm-sk">
           <span v-for="w in [180, 150, 200, 170]" :key="w"><Skeleton shape="sq" /><Skeleton :w="w" /></span>
         </div>
         <div v-else class="cm-scroll">
           <template v-for="r in rows" :key="r.kind + ':' + r.key">
-            <div v-if="r.kind === 'dir'" class="cm-tr dir" :style="{ '--d': r.depth }" :title="r.key" @click="r.self && (cs.focus = r.self.s.path)">
+            <div v-if="r.kind === 'dir'" :class="['cm-tr dir', { leaving: isLeaving(r.paths) }]" :style="{ '--d': r.depth, ...leaveStyle(r.paths) }" :title="r.key" @click="r.self && (cs.focus = r.self.s.path)">
               <button type="button" :class="['chev', { shut: shut.has(r.key) }]" :aria-label="shut.has(r.key) ? '展开' : '折叠'" @click.stop="toggleShut(r.key)"><ChevronDown class="ic" /></button>
               <button type="button" :class="['cb', { on: dirState(r) === 'on', half: dirState(r) === 'half' }]" role="checkbox" :aria-checked="dirState(r) === 'half' ? 'mixed' : dirState(r) === 'on'" @click.stop="setChecked(r.paths, dirState(r) !== 'on')">
                 <Check v-if="dirState(r) === 'on'" class="ic inv xs" />
@@ -718,7 +796,7 @@ onBeforeUnmount(() => {
               <Folder class="fo" /><span class="dn trunc">{{ r.label }}</span>
               <span v-if="r.self" :class="['badge', BADGE[bk(r.self.s)]]" :aria-label="BADGE_LABEL[bk(r.self.s)]">{{ BADGE_CH[bk(r.self.s)] }}</span>
             </div>
-            <div v-else :class="['cm-tr file', { sel: cs.focus === r.item.s.path }]" :style="{ '--d': r.depth }" :title="r.root ? '工作副本根目录' : r.item.s.path" @click="cs.focus = r.item.s.path">
+            <div v-else :class="['cm-tr file', { sel: cs.focus === r.item.s.path, leaving: isLeaving([r.item.s.path]) }]" :style="{ '--d': r.depth, ...leaveStyle([r.item.s.path]) }" :title="r.root ? '工作副本根目录' : r.item.s.path" @click="cs.focus = r.item.s.path">
               <button type="button" :class="['cb', { on: isChecked(r.item.s.path) }]" role="checkbox" :aria-checked="isChecked(r.item.s.path)" @click.stop="setChecked([r.item.s.path], !isChecked(r.item.s.path))">
                 <Check v-if="isChecked(r.item.s.path)" class="ic inv xs" />
               </button>
@@ -731,7 +809,7 @@ onBeforeUnmount(() => {
           <template v-if="blocked.length">
             <div class="cm-sepl" />
             <div class="cm-sech sub"><span>不能提交</span><span class="ct">{{ conflictCount ? `${blocked.length}（其中 ${conflictCount} 个有冲突）` : blocked.length }}</span></div>
-            <div v-for="b in blocked" :key="b.s.path" :class="['cm-tr blocked', { cfrow: b.cat === 'conflict' }]" :title="b.s.path">
+            <div v-for="b in blocked" :key="b.s.path" :class="['cm-tr blocked', { cfrow: b.cat === 'conflict', leaving: isLeaving([b.s.path]) }]" :style="leaveStyle([b.s.path])" :title="b.s.path">
               <span :class="['badge', BADGE[bk(b.s)]]" :aria-label="BADGE_LABEL[bk(b.s)]">{{ BADGE_CH[bk(b.s)] }}</span>
               <span class="nm trunc">{{ b.name }}</span>
               <span class="why" :title="b.cat === 'conflict' ? '有冲突，解决后才能提交' : reasonOf(b.cat)[0]">{{ b.cat === "conflict" ? conflictReason(b.s) : reasonOf(b.cat)[1] }}</span>

@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import {
   ArchiveRestore,
-  Check,
   ChevronDown,
   CircleCheck,
   Copy,
   Ellipsis,
   FileSearch,
-  Folder,
   FolderOpen,
   GitMerge,
   History,
+  Layers,
+  LayersPlus,
+  Package,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -19,13 +21,21 @@ import {
   Trash2,
   TriangleAlert,
   Undo2,
+  Upload,
   X,
 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { useRouter } from "vue-router";
 import { svnAdd, svnDeleteUnversioned, svnRevert, toCommandError } from "../api/svn";
 import type { DiffFile, SvnStatus } from "../api/types";
+import DragLayer from "../components/changelist/DragLayer.vue";
+import FileRow from "../components/changelist/FileRow.vue";
+import GroupTray from "../components/changelist/GroupTray.vue";
+import MovePicker from "../components/changelist/MovePicker.vue";
+import { useClDrag } from "../components/changelist/useClDrag";
 import DiffPanel from "../components/diff/DiffPanel.vue";
+import StashDialog from "../components/stash/StashDialog.vue";
+import StashPreview from "../components/stash/StashPreview.vue";
 import SnapNote from "../components/timemachine/SnapNote.vue";
 import TmDrawer from "../components/timemachine/TmDrawer.vue";
 import TmPreview from "../components/timemachine/TmPreview.vue";
@@ -41,8 +51,11 @@ import Seg from "../components/ui/Seg.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
 import { useNarrow } from "../composables/useNarrow";
 import { useVirtualRows } from "../composables/useVirtualRows";
+import { useClStore } from "../stores/changelist";
+import { useCommitStore } from "../stores/commit";
 import { useConflictStore } from "../stores/conflict";
 import { usePodStore } from "../stores/pod";
+import { useStashStore } from "../stores/stash";
 import { useTmStore } from "../stores/timemachine";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
@@ -53,6 +66,7 @@ import { revealInFolder } from "../api/bridge";
 import { copyText } from "../utils/clipboard";
 import { badgeKind, CAT_LABEL, CAT_ORDER, categoryOf, splitPath, type Cat } from "../utils/wc";
 import "../styles/workspace.css";
+import "../styles/changelist.css";
 
 const router = useRouter();
 const ws = useWorkspaceStore();
@@ -61,7 +75,11 @@ const view = useWsViewStore();
 const pod = usePodStore();
 const cf = useConflictStore();
 const tm = useTmStore();
+const cl = useClStore();
+const st = useStashStore();
+const cs = useCommitStore();
 const narrow = useNarrow();
+const inGroups = computed(() => cl.view === "group");
 
 const path = computed(() => ws.currentPath ?? "");
 const snap = computed(() => wc.snap(path.value));
@@ -100,13 +118,13 @@ const counts = computed(() => {
   for (const i of searched.value) c[i.cat]++;
   return c;
 });
-const shown = computed(() => (view.filter === "all" ? searched.value : searched.value.filter((i) => i.cat === view.filter)));
+const shown = computed(() => (inGroups.value || view.filter === "all" ? searched.value : searched.value.filter((i) => i.cat === view.filter)));
 const chipCats = computed(() => CAT_ORDER.filter((c) => counts.value[c] > 0 || view.filter === c));
 
 // 500 个改动：先渲染 120 行，向下滚动继续加载
 const STEP = 120;
 const loadedN = ref(STEP);
-watch([() => view.filter, () => view.search, path], () => (loadedN.value = STEP));
+watch([() => view.filter, () => view.search, path, () => cl.view], () => (loadedN.value = STEP));
 
 type Row = { t: "group"; cat: Cat; n: number; folded: boolean } | { t: "file"; item: Item };
 const rows = computed<Row[]>(() => {
@@ -126,12 +144,54 @@ const rows = computed<Row[]>(() => {
   }
   return out;
 });
+// ---- 按分组：分组托盘 + 未分组 ----
+interface Tray {
+  name: string;
+  items: Item[];
+  conflicts: number;
+  commitable: number;
+  folded: boolean;
+  stashed: { id: string; n: number; when: string } | null;
+}
+const layout = computed(() => {
+  const q = view.search.trim();
+  const byGroup = new Map<string, Item[]>();
+  const un: Item[] = [];
+  for (const i of searched.value) {
+    const g = i.s.changelist;
+    if (g) byGroup.set(g, [...(byGroup.get(g) ?? []), i]);
+    else un.push(i);
+  }
+  const all = new Map<string, Item[]>();
+  for (const i of allItems.value) if (i.s.changelist) all.set(i.s.changelist, [...(all.get(i.s.changelist) ?? []), i]);
+  const trays: Tray[] = cl.names
+    .filter((n) => !q || byGroup.has(n))
+    .map((name) => {
+      const full = all.get(name) ?? [];
+      return {
+        name,
+        items: byGroup.get(name) ?? [],
+        conflicts: full.filter((i) => i.cat === "conflict").length,
+        commitable: full.filter((i) => i.cat === "modified" || i.cat === "added").length,
+        folded: cl.isFolded(name) && cl.edit?.gid !== name,
+        stashed: full.length ? null : st.stashedGroup(name),
+      };
+    });
+  return { trays, un };
+});
+const unShown = computed(() => layout.value.un.slice(0, loadedN.value));
+const editFiles = computed(() => (cl.edit?.gid === "new" ? cl.edit.files.map((p) => itemByPath.value.get(p)).filter((i): i is Item => !!i) : []));
 const moreN = computed(() => {
+  if (inGroups.value) return Math.max(0, layout.value.un.length - unShown.value.length);
   const open = shown.value.filter((i) => !view.fold[i.cat]).length;
   const have = rows.value.filter((r) => r.t === "file").length;
   return Math.max(0, open - have);
 });
-const fileOrder = computed(() => rows.value.filter((r): r is Extract<Row, { t: "file" }> => r.t === "file").map((r) => r.item.s.path));
+const fileOrder = computed(() =>
+  inGroups.value
+    ? [...layout.value.trays.filter((t) => !t.folded).flatMap((t) => t.items), ...unShown.value].map((i) => i.s.path)
+    : rows.value.filter((r): r is Extract<Row, { t: "file" }> => r.t === "file").map((r) => r.item.s.path),
+);
 const itemByPath = computed(() => new Map(allItems.value.map((i) => [i.s.path, i])));
 const conflictPaths = computed(() => allItems.value.filter((i) => i.cat === "conflict").map((i) => i.s.path));
 watch(
@@ -229,7 +289,7 @@ function onKey(e: KeyboardEvent) {
       view.anchor = next;
     }
     view.focus = next;
-    scrollIntoView(rows.value.findIndex((r) => r.t === "file" && r.item.s.path === next));
+    scrollToPath(next);
   } else if (e.key === " " && view.focus) {
     e.preventDefault();
     toggleCheck(view.focus);
@@ -243,6 +303,10 @@ function onKey(e: KeyboardEvent) {
     const r = (el ?? listEl.value)?.getBoundingClientRect();
     if (it && r) openRowMenu(it, r.left + 40, r.bottom - 4);
   }
+}
+function scrollToPath(p: string) {
+  if (!inGroups.value) return scrollIntoView(rows.value.findIndex((r) => r.t === "file" && r.item.s.path === p));
+  void nextTick(() => listEl.value?.querySelector(`.ws-row[data-path="${CSS.escape(p)}"]`)?.scrollIntoView({ block: "nearest" }));
 }
 /** Delete key: revert tracked files, or delete untracked ones (both ask first). */
 function actOn(items: Item[]) {
@@ -277,7 +341,7 @@ function ensureFocus() {
   }
   if (view.selected.length === 0) view.multiMode = false;
 }
-watch([allItems, () => view.filter, () => view.search], ensureFocus, { immediate: true });
+watch([allItems, () => view.filter, () => view.search, () => cl.view], ensureFocus, { immediate: true });
 
 // ---- diff pane ----
 const focusItem = computed(() => (view.focus ? itemByPath.value.get(view.focus) ?? null : null));
@@ -354,12 +418,11 @@ function askCleanup() {
 }
 
 /** Rows fold away to the left (220ms, 30ms apart) before the list refreshes. */
-const leaving = ref<Set<string>>(new Set());
 async function foldAway(files: string[]) {
   const reduce = document.documentElement.classList.contains("rm");
-  files.forEach((f, i) => window.setTimeout(() => (leaving.value = new Set([...leaving.value, f])), reduce ? 0 : i * 30));
+  files.forEach((f, i) => window.setTimeout(() => (view.leaving = new Set([...view.leaving, f])), reduce ? 0 : i * 30));
   await new Promise((r) => window.setTimeout(r, reduce ? 120 : 240 + Math.min(files.length, 10) * 30));
-  leaving.value = new Set();
+  view.leaving = new Set();
 }
 
 async function confirmRun(skipSnapshot = false) {
@@ -466,9 +529,10 @@ interface MenuItem {
   danger?: boolean;
   disabled?: boolean;
   head?: boolean;
-  run?: () => void;
+  sep?: boolean;
+  run?: (at: { x: number; y: number }) => void;
 }
-const menu = ref<{ x: number; y: number; right: boolean; items: MenuItem[] } | null>(null);
+const menu = ref<{ x: number; y: number; right: boolean; w?: number; items: MenuItem[] } | null>(null);
 const menuEl = ref<HTMLElement | null>(null);
 function closeMenu() {
   menu.value = null;
@@ -509,9 +573,10 @@ onBeforeUnmount(() => {
   window.removeEventListener("blur", closeMenu);
 });
 function runMenu(it: MenuItem) {
-  if (it.disabled || it.head) return;
+  if (it.disabled || it.head || it.sep) return;
+  const at = { x: menu.value?.x ?? 0, y: menu.value?.y ?? 0 };
   closeMenu();
-  it.run?.();
+  it.run?.(at);
 }
 
 /** Absolute path of a changed item: the working copy path plus the relative path, with the working copy's own separator. */
@@ -522,6 +587,40 @@ function absPath(rel: string): string {
   return root + tail;
 }
 const revealItem = (rel: string): MenuItem => ({ label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(absPath(rel)) });
+
+const SEP: MenuItem = { label: "", sep: true };
+/** 「移到分组…」「移出分组」「贮藏…」：文件右键菜单里第一个分隔之后的一组。 */
+function groupMenuItems(items: Item[]): MenuItem[] {
+  const paths = items.map((i) => i.s.path);
+  const one = items.length === 1 ? items[0] : null;
+  const why = one ? cl.whyNot(one.s.path) : null;
+  const out: MenuItem[] = [
+    {
+      label: items.length > 1 ? `移到分组…（${items.length} 个文件）` : "移到分组…",
+      sub: why ? (why === "directory" ? "svn 的分组只能放文件" : "先加入版本控制才能放进分组") : undefined,
+      icon: Layers,
+      disabled: items.every((i) => !!cl.whyNot(i.s.path)),
+      run: (at) => openPicker(paths, at.x, at.y),
+    },
+  ];
+  const grouped = items.filter((i) => i.s.changelist);
+  if (grouped.length) {
+    out.push({
+      label: one ? `移出「${one.s.changelist}」` : "移出分组",
+      icon: X,
+      run: () => void cl.moveTo(null, grouped.map((i) => i.s.path)),
+    });
+  }
+  const stashable = items.filter((i) => i.cat === "modified" || i.cat === "added");
+  if (stashable.length) {
+    out.push({
+      label: items.length > 1 ? `贮藏 ${stashable.length} 个文件…` : "贮藏…",
+      icon: Package,
+      run: () => st.openDialog({ scope: "sel", ids: stashable.map((i) => i.s.path) }),
+    });
+  }
+  return out;
+}
 
 function menuFor(item: Item): MenuItem[] {
   const sel = selectedItems.value;
@@ -534,25 +633,35 @@ function menuFor(item: Item): MenuItem[] {
       out.push({ label: `加入 ${unt.length} 个文件`, icon: Plus, run: () => askAdd(unt.map((i) => i.s.path)) });
       out.push({ label: `删除 ${unt.length} 个（移到${trashName()}）`, icon: Trash2, danger: true, run: () => askDelete(unt.map((i) => i.s.path)) });
     }
-    return out;
+    return [...out, SEP, ...groupMenuItems(sel)];
   }
   const p = item.s.path;
+  const grp = groupMenuItems([item]);
   if (item.cat === "untracked") {
     return [
       { label: "加入", icon: Plus, run: () => askAdd([p]) },
       { label: `删除（移到${trashName()}）`, icon: Trash2, danger: true, run: () => askDelete([p]) },
+      SEP,
+      ...grp,
+      SEP,
       revealItem(p),
     ];
   }
   if (item.cat === "conflict") {
     return [
       { label: "解决冲突", icon: GitMerge, run: () => goConflict(p) },
+      SEP,
+      ...grp,
+      SEP,
       { label: "查看此文件的历史", icon: History, run: () => goHistory(p) },
       revealItem(p),
     ];
   }
   return [
     { label: "还原", icon: Undo2, run: () => askRevert([p]) },
+    SEP,
+    ...grp,
+    SEP,
     { label: "查看此文件的历史", icon: History, disabled: item.cat === "added", run: () => goHistory(p) },
     { label: "逐行追溯", icon: FileSearch, disabled: item.cat === "added", run: () => goHistory(p, true) },
     revealItem(p),
@@ -583,11 +692,157 @@ function openMore(e: MouseEvent) {
     y: r.bottom + 6,
     right: true,
     items: [
+      { label: "贮藏改动…", sub: "先放一放，工作副本回到干净的样子", icon: Package, run: () => st.openDialog() },
+      SEP,
       { label: "清理（cleanup）", sub: "解除中断留下的锁", icon: RotateCcw, run: askCleanup },
       { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(path.value) },
       { label: "复制工作副本路径", icon: Copy, run: () => void copyText(path.value) },
     ],
   };
+}
+
+// ---- 改动分组：视图切换、拖动、选择器、分组菜单 ----
+const reduced = () => document.documentElement.classList.contains("rm");
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+const EASE_OUT = "cubic-bezier(.05,.7,.1,1)";
+const EASE_MOVE = "cubic-bezier(.45,0,.2,1)";
+
+/** FLIP：同一个文件的行从旧位置滑到新位置（280ms），新出现的行和标题淡入（200ms）；减弱动态效果时只做 120ms 交叉淡入。 */
+async function flip(mutate: () => void | Promise<void>) {
+  const sc = listEl.value;
+  const before = new Map<string, number>();
+  sc?.querySelectorAll<HTMLElement>(".ws-row[data-path]").forEach((r) => before.set(r.dataset.path ?? "", r.getBoundingClientRect().top));
+  await mutate();
+  await nextTick();
+  if (!sc) return;
+  if (reduced()) {
+    sc.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "linear" });
+    return;
+  }
+  sc.querySelectorAll<HTMLElement>(".ws-row[data-path]").forEach((r) => {
+    const t0 = before.get(r.dataset.path ?? "");
+    const t1 = r.getBoundingClientRect().top;
+    if (t0 === undefined) r.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: EASE_OUT });
+    else if (Math.abs(t0 - t1) > 1) r.animate([{ transform: `translateY(${t0 - t1}px)` }, { transform: "none" }], { duration: 280, easing: EASE_MOVE });
+  });
+  sc.querySelectorAll<HTMLElement>(".clg-h, .cl-un-h, .ws-grp, .cl-intro").forEach((h) => h.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: EASE_OUT }));
+}
+const viewOptions = [
+  { value: "status" as const, label: "按状态" },
+  { value: "group" as const, label: "按分组" },
+];
+async function setView(v: "status" | "group") {
+  if (v === cl.view || locked.value) return;
+  cl.cancelEdit();
+  await flip(() => {
+    cl.view = v;
+  });
+}
+function onViewKey(e: KeyboardEvent) {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault();
+  void setView(e.key === "ArrowRight" ? "group" : "status");
+}
+
+// 拖动
+const { drag, onDown } = useClDrag({
+  enabled: () => inGroups.value && !locked.value && !cl.edit,
+  scroller: () => listEl.value,
+  idsFor: (p) => (multi.value && selSet.value.has(p) ? [...view.selected] : [p]),
+  onStart: () => {
+    closeMenu();
+    picker.value = null;
+  },
+  onDrop: (target, ids) => void dropped(target, ids),
+});
+const dragBad = computed(() => !!drag.value && drag.value.ids.every((id) => !!cl.whyNot(id)));
+/** 托盘的落点状态：能放 = recv（虚线），指针所在 = over，全不能放 = deny。 */
+function trayDrop(name: string) {
+  const d = drag.value;
+  if (!d) return { over: false, deny: false, recv: false };
+  const allIn = d.ids.every((id) => cl.groupOf(id) === name);
+  return { over: d.over === `g:${name}`, deny: dragBad.value, recv: !dragBad.value && !allIn };
+}
+async function dropped(target: string, ids: string[]) {
+  const ok = ids.filter((id) => !cl.whyNot(id));
+  if (target === "new") {
+    cl.startNew(ok, ids.length - ok.length);
+    return;
+  }
+  const name = target === "un" ? null : target.slice(2);
+  await cl.moveTo(name, name === null ? ids.filter((id) => cl.groupOf(id)) : ids);
+  view.multiMode = false;
+  view.selected = view.focus ? [view.focus] : [];
+}
+function rowExtra(p: string): string[] {
+  const out: string[] = [];
+  if (view.leaving.has(p)) out.push("gone");
+  const m = tm.marks[p];
+  if (m) out.push(m.fading ? "back-fade" : "back");
+  if (drag.value && drag.value.ids.includes(p)) out.push("lifted");
+  if (cl.flash.has(p)) out.push("flash");
+  if (cl.flashOut.has(p)) out.push("flash-out");
+  return out;
+}
+const rowTitle = (i: Item) => (!inGroups.value && i.s.changelist ? `${i.s.path}\n分组：${i.s.changelist}` : i.s.path);
+
+// 选择器
+const picker = ref<{ ids: string[]; x: number; y: number } | null>(null);
+function openPicker(ids: string[], x: number, y: number) {
+  if (locked.value || !ids.length) return;
+  picker.value = { ids: [...ids], x, y };
+}
+function openPickerFrom(e: MouseEvent) {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  openPicker(view.selected, r.left, r.bottom + 6);
+}
+function pickerDone() {
+  picker.value = null;
+  view.multiMode = false;
+  view.selected = view.focus ? [view.focus] : [];
+}
+/** ⌘⇧L / Ctrl+Shift+L：给选中的文件打开「移到分组…」。 */
+function onShortcut(e: KeyboardEvent) {
+  if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.key.toLowerCase() !== "l" || document.querySelector(".dlg-root")) return;
+  e.preventDefault();
+  const ids = view.selected.length ? view.selected : view.focus ? [view.focus] : [];
+  const el = listEl.value?.querySelector<HTMLElement>(".ws-row.focus, .ws-row.sel");
+  const r = (el ?? listEl.value)?.getBoundingClientRect();
+  if (r) openPicker(ids, r.left + 40, r.bottom - 4);
+}
+onMounted(() => window.addEventListener("keydown", onShortcut));
+onBeforeUnmount(() => window.removeEventListener("keydown", onShortcut));
+
+// 分组：菜单、提交、删除、取回
+const trayGone = ref<string | null>(null);
+function trayMenu(t: Tray, el: HTMLElement) {
+  if (menu.value) return closeMenu();
+  const r = el.getBoundingClientRect();
+  const n = t.commitable;
+  menu.value = {
+    x: Math.max(8, r.right - 268),
+    y: r.bottom + 6,
+    right: true,
+    w: 268,
+    items: [
+      { label: "提交这组", sub: n ? `${n} 个文件${t.conflicts ? "，冲突文件要先解决" : ""}` : "没有可提交的文件", icon: Upload, disabled: !n, run: () => commitGroup(t.name) },
+      { label: "贮藏这组…", sub: n ? `${n} 个文件存到本机，工作副本回到干净的样子` : "没有可贮藏的改动", icon: Package, disabled: !n, run: () => st.openDialog({ scope: "group", gid: t.name }) },
+      SEP,
+      { label: "改名", icon: Pencil, run: () => cl.startRename(t.name) },
+      { label: "删除分组", sub: "文件回到未分组，内容不变", icon: Trash2, danger: true, run: () => void removeGroup(t.name) },
+    ],
+  };
+}
+function commitGroup(name: string) {
+  cs.setScope(path.value, name);
+  void router.push("/commit");
+}
+async function removeGroup(name: string) {
+  if (locked.value) return;
+  trayGone.value = name;
+  if (!reduced()) await sleep(140);
+  await flip(() => cl.deleteGroup(name));
+  trayGone.value = null;
 }
 
 // ---- lifecycle ----
@@ -634,7 +889,8 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
       <input v-model="view.search" type="text" placeholder="搜索文件名或路径" :disabled="firstLoad || hasError" />
       <button v-if="view.search" type="button" class="ws-clr" aria-label="清除搜索" @click="view.search = ''"><X class="ic xs" /></button>
     </label>
-    <Btn variant="glass" :icon="narrow" :on="tm.open" data-tm-button :title="narrow ? '时光机' : undefined" :disabled="tm.busy === 'undo'" :aria-pressed="tm.open" @click="tm.toggle()"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
+    <Btn id="st-btn" variant="glass" :icon="narrow && !st.count" :on="tm.open && tm.tab === 'stash'" title="贮藏" :disabled="firstLoad || hasError" :aria-label="st.count ? `贮藏，${st.count} 条` : '贮藏'" :aria-pressed="tm.open && tm.tab === 'stash'" @click="st.toggleTab('stash')"><Package class="ic" /><template v-if="!narrow">贮藏</template><span v-if="st.count" class="bn">{{ st.count }}</span></Btn>
+    <Btn variant="glass" :icon="narrow" :on="tm.open && tm.tab === 'tm'" data-tm-button :title="narrow ? '时光机' : undefined" :disabled="tm.busy === 'undo'" :aria-pressed="tm.open && tm.tab === 'tm'" @click="st.toggleTab('tm')"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
     <Btn variant="glass" :loading="refreshing" :disabled="!canRefresh" :title="refreshing ? '刷新中' : '刷新'" @click="refresh">
       <RefreshCw v-if="!refreshing" class="ic" /><template v-if="refreshing && !narrow">刷新中</template>
     </Btn>
@@ -644,6 +900,7 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
   <div class="ws-canvas">
     <!-- 时光机预览（过去时） -->
     <TmPreview v-if="tm.previewing && !firstLoad" :items="previewItems" :mode="mode" :base-label="baseLabel" @pick="pickFromPreview" />
+    <StashPreview v-else-if="st.previewing && !firstLoad" :items="previewItems" :mode="mode" @pick="pickFromPreview" />
 
     <!-- 首次加载：骨架 -->
     <template v-else-if="firstLoad">
@@ -703,25 +960,37 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
 
     <!-- 列表 + 差异 -->
     <template v-else>
-      <section :class="['paper', 'ws-list', { locked: working === 'cleanup' }]">
+      <section :class="['paper', 'ws-list', { locked: working === 'cleanup', dragging: !!drag }]">
         <div class="ws-lh">
-          <div v-if="multi" class="ws-ctx">
+          <div v-if="drag && inGroups" :class="['cl-newzone', { over: drag.over === 'new', deny: dragBad }]" data-drop="new">
+            <LayersPlus class="ic" /><span>{{ drag.over === "new" && !dragBad ? "松开新建分组，放进这里" : "拖到这里新建分组" }}</span>
+          </div>
+          <div v-else-if="multi" class="ws-ctx">
             <span>已选 {{ view.selected.length }} 个</span><span class="ws-sp" />
-            <Btn v-if="revertable.length" size="xs" :disabled="locked" @click="askRevert(revertable.map((i) => i.s.path))"><Undo2 />还原</Btn>
+            <Btn v-if="selectedItems.some((i) => !cl.whyNot(i.s.path))" size="xs" title="移到分组" :disabled="locked" @click="openPickerFrom"><Layers /><span class="wide">移到分组</span></Btn>
+            <Btn v-if="selectedItems.some((i) => i.cat === 'modified' || i.cat === 'added')" size="xs" title="贮藏" :disabled="locked" @click="st.openDialog({ scope: 'sel', ids: [...view.selected] })"><Package /><span class="wide">贮藏</span></Btn>
+            <Btn v-if="revertable.length" size="xs" title="还原" :disabled="locked" @click="askRevert(revertable.map((i) => i.s.path))"><Undo2 /><span class="wide">还原</span></Btn>
             <template v-if="untrackedSel.length">
               <Btn size="xs" :disabled="locked" @click="askAdd(untrackedSel.map((i) => i.s.path))"><Plus />加入</Btn>
               <Btn size="xs" :disabled="locked" @click="askDelete(untrackedSel.map((i) => i.s.path))"><Trash2 />删除</Btn>
             </template>
             <Btn size="xs" icon title="取消选择" @click="clearMulti"><X /></Btn>
           </div>
-          <div v-else class="ws-chips">
-            <Chip :active="view.filter === 'all'" :count="searched.length" @click="view.filter = 'all'">全部</Chip>
-            <Chip v-for="c in chipCats" :key="c" :active="view.filter === c" :tone="c === 'conflict' ? 'conflict' : undefined" :count="counts[c]" @click="view.filter = view.filter === c ? 'all' : c">{{ CAT_LABEL[c] }}</Chip>
-          </div>
+          <template v-else>
+            <div class="lh-top" @keydown="onViewKey">
+              <Seg :options="viewOptions" :model-value="cl.view" aria-label="列表视图" @update:model-value="setView" />
+              <span class="sp" />
+              <Btn v-if="inGroups" variant="out" size="xs" title="新建分组" :disabled="locked || !!cl.edit" @click="cl.startNew()"><LayersPlus /><span class="wide">新建分组</span></Btn>
+            </div>
+            <div v-if="!inGroups" class="ws-chips">
+              <Chip :active="view.filter === 'all'" :count="searched.length" @click="view.filter = 'all'">全部</Chip>
+              <Chip v-for="c in chipCats" :key="c" :active="view.filter === c" :tone="c === 'conflict' ? 'conflict' : undefined" :count="counts[c]" @click="view.filter = view.filter === c ? 'all' : c">{{ CAT_LABEL[c] }}</Chip>
+            </div>
+          </template>
         </div>
         <div v-if="refreshing" class="ws-thin"><i /></div>
         <div ref="listEl" class="ws-scroll" tabindex="0" role="listbox" aria-label="改动的文件" aria-multiselectable="true" @scroll.passive="onListScroll" @keydown="onKey">
-          <div v-if="rows.length === 0" class="ws-none">
+          <div v-if="shown.length === 0" class="ws-none">
             <template v-if="view.search.trim()">
               <div class="state-ic"><SearchX class="ic" /></div>
               <h3 class="state-title">没有匹配「{{ view.search.trim() }}」的文件</h3>
@@ -733,6 +1002,92 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
               <Btn variant="out" size="sm" @click="view.filter = 'all'">清除筛选</Btn>
             </template>
           </div>
+          <template v-else-if="inGroups">
+            <div class="ws-groups">
+              <div v-if="!cl.names.length && !cl.edit" class="cl-intro">
+                <span class="ib"><Layers class="ic" /></span>
+                <div>
+                  <h4>还没有改动分组</h4>
+                  <p>把一起改的文件放进同一个分组，提交时可以只提交这一组。用的是 svn 自带的 changelist。</p>
+                  <Btn variant="out" size="xs" :disabled="locked" @click="cl.startNew()"><LayersPlus />新建分组</Btn>
+                </div>
+              </div>
+              <GroupTray v-if="cl.edit?.gid === 'new'" :key="'new'" name="" is-new editing :shown="editFiles.length" :conflicts="0" :commitable="0" :stashed="null">
+                <FileRow
+                  v-for="i in editFiles"
+                  :key="i.s.path"
+                  :path="i.s.path"
+                  :cat="i.cat"
+                  :v="rowView(i)"
+                  :badge="{ cls: BADGE[bk(i.s)], ch: BADGE_CH[bk(i.s)], label: BADGE_LABEL[bk(i.s)] }"
+                  :stat="snap?.stats[i.s.path]"
+                />
+              </GroupTray>
+              <GroupTray
+                v-for="t in layout.trays"
+                :key="t.name"
+                :name="t.name"
+                :shown="t.items.length"
+                :conflicts="t.conflicts"
+                :commitable="t.commitable"
+                :stashed="t.stashed"
+                :folded="t.folded"
+                :editing="cl.edit?.gid === t.name"
+                :dragging="!!drag"
+                v-bind="trayDrop(t.name)"
+                :gone="trayGone === t.name"
+                @toggle="cl.toggleFold(t.name)"
+                @commit="commitGroup(t.name)"
+                @menu="trayMenu(t, $event)"
+                @rename="cl.startRename(t.name)"
+                @remove="removeGroup(t.name)"
+                @open-stash="st.openTab('stash', $event)"
+              >
+                <FileRow
+                  v-for="i in t.items"
+                  :key="i.s.path"
+                  :path="i.s.path"
+                  :cat="i.cat"
+                  :v="rowView(i)"
+                  :badge="{ cls: BADGE[bk(i.s)], ch: BADGE_CH[bk(i.s)], label: BADGE_LABEL[bk(i.s)] }"
+                  :stat="snap?.stats[i.s.path]"
+                  :sel="selSet.has(i.s.path)"
+                  :focus="view.focus === i.s.path"
+                  :multi="multi"
+                  :extra="rowExtra(i.s.path)"
+                  @pointerdown="onDown($event, i.s.path)"
+                  @click="pick($event, i.s.path)"
+                  @contextmenu="onRowMenu($event, i)"
+                  @check="toggleCheck(i.s.path, true)"
+                />
+              </GroupTray>
+              <div class="cl-un">
+                <div :class="['cl-un-h', { over: drag?.over === 'un', recv: !!drag && drag.ids.some((id) => cl.groupOf(id)) }]" data-drop="un">
+                  未分组<span class="ct">{{ layout.un.length }}</span>
+                  <span v-if="drag?.over === 'un'" class="hint">松开移出分组</span>
+                </div>
+                <FileRow
+                  v-for="i in unShown"
+                  :key="i.s.path"
+                  :path="i.s.path"
+                  :cat="i.cat"
+                  :v="rowView(i)"
+                  :badge="{ cls: BADGE[bk(i.s)], ch: BADGE_CH[bk(i.s)], label: BADGE_LABEL[bk(i.s)] }"
+                  :stat="snap?.stats[i.s.path]"
+                  :sel="selSet.has(i.s.path)"
+                  :focus="view.focus === i.s.path"
+                  :multi="multi"
+                  :extra="rowExtra(i.s.path)"
+                  @pointerdown="onDown($event, i.s.path)"
+                  @click="pick($event, i.s.path)"
+                  @contextmenu="onRowMenu($event, i)"
+                  @check="toggleCheck(i.s.path, true)"
+                />
+              </div>
+            </div>
+            <div v-if="moreN > 0" class="ws-more">还有 {{ moreN }} 个，向下滚动继续加载</div>
+            <div v-else class="ws-pad" />
+          </template>
           <template v-else>
             <div class="ws-vh" :style="{ height: total + 'px' }">
               <div class="ws-vr" :style="{ transform: `translateY(${range.top}px)` }">
@@ -742,25 +1097,22 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
                     <span v-if="r.cat === 'conflict'" class="act" @click.stop="goConflict(allItems.find((x) => x.cat === 'conflict')!.s.path)">去解决</span>
                     <span v-else-if="r.cat === 'untracked'" class="act" @click.stop="askDelete(shown.filter((x) => x.cat === 'untracked').map((x) => x.s.path))">删除全部</span>
                   </div>
-                  <div
+                  <FileRow
                     v-else
-                    :class="['ws-row', { sel: selSet.has(r.item.s.path), focus: view.focus === r.item.s.path, multi, cf: r.item.cat === 'conflict', gone: leaving.has(r.item.s.path), back: tm.marks[r.item.s.path] && !tm.marks[r.item.s.path].fading, 'back-fade': tm.marks[r.item.s.path]?.fading }]"
-                    role="option"
-                    :aria-selected="selSet.has(r.item.s.path)"
-                    :title="r.item.s.path"
+                    :path="r.item.s.path"
+                    :cat="r.item.cat"
+                    :v="rowView(r.item)"
+                    :badge="{ cls: BADGE[bk(r.item.s)], ch: BADGE_CH[bk(r.item.s)], label: BADGE_LABEL[bk(r.item.s)] }"
+                    :stat="snap?.stats[r.item.s.path]"
+                    :sel="selSet.has(r.item.s.path)"
+                    :focus="view.focus === r.item.s.path"
+                    :multi="multi"
+                    :title="rowTitle(r.item)"
+                    :extra="rowExtra(r.item.s.path)"
                     @click="pick($event, r.item.s.path)"
                     @contextmenu="onRowMenu($event, r.item)"
-                  >
-                    <span :class="['cb', { on: selSet.has(r.item.s.path) }]" @click.stop="toggleCheck(r.item.s.path, true)"><Check v-if="selSet.has(r.item.s.path)" class="ic" /></span>
-                    <span :class="['badge', BADGE[bk(r.item.s)]]" :aria-label="BADGE_LABEL[bk(r.item.s)]" title="点徽标多选" @click.stop="toggleCheck(r.item.s.path, true)">{{ BADGE_CH[bk(r.item.s)] }}</span>
-                    <Folder v-if="rowView(r.item).isDir" class="ic fo" />
-                    <span :class="['nm trunc', { mono: rowView(r.item).isDir }]">{{ rowView(r.item).name }}</span>
-                    <span class="dir trunc">{{ "\u200E" + rowView(r.item).dir + "\u200E" }}</span>
-                    <span class="meta">
-                      <span v-if="rowView(r.item).tag" :class="['tag', rowView(r.item).tag!.cls]"><Check v-if="rowView(r.item).tag!.check" class="ic" />{{ rowView(r.item).tag!.text }}</span>
-                      <FileStat v-else-if="r.item.cat !== 'untracked'" :stat="snap?.stats[r.item.s.path]" />
-                    </span>
-                  </div>
+                    @check="toggleCheck(r.item.s.path, true)"
+                  />
                 </template>
               </div>
             </div>
@@ -818,14 +1170,21 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
   <!-- 菜单 -->
   <Teleport to="body">
     <Transition name="pop">
-      <div v-if="menu" ref="menuEl" :class="['menu-pop', 'ctx-menu', 'ws-menu', { right: menu.right }]" role="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @contextmenu.prevent>
-        <button v-for="(it, i) in menu.items" :key="i" type="button" :class="['side-menu-item', { red: it.danger }]" role="menuitem" :disabled="it.disabled" @click="runMenu(it)">
-          <component :is="it.icon" v-if="it.icon" class="ic" />
-          <span class="m-t">{{ it.label }}<span v-if="it.sub" class="m-s">{{ it.sub }}</span></span>
-        </button>
+      <div v-if="menu" ref="menuEl" :class="['menu-pop', 'ctx-menu', 'ws-menu', { right: menu.right }]" role="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px', ...(menu.w ? { width: menu.w + 'px' } : {}) }" @contextmenu.prevent>
+        <template v-for="(it, i) in menu.items" :key="i">
+          <div v-if="it.sep" class="m-sep" role="separator" />
+          <button v-else type="button" :class="['side-menu-item', { red: it.danger }]" role="menuitem" :disabled="it.disabled" @click="runMenu(it)">
+            <component :is="it.icon" v-if="it.icon" class="ic" />
+            <span class="m-t">{{ it.label }}<span v-if="it.sub" class="m-s">{{ it.sub }}</span></span>
+          </button>
+        </template>
       </div>
     </Transition>
   </Teleport>
+
+  <MovePicker :open="!!picker" :ids="picker?.ids ?? []" :x="picker?.x ?? 0" :y="picker?.y ?? 0" @close="picker = null" @done="pickerDone" />
+  <DragLayer v-if="drag" :drag="drag" />
+  <StashDialog />
 
   <!-- 还原 / 删除未跟踪：确认 -->
   <ConfirmDialog

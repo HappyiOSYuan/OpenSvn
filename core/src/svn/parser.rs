@@ -125,6 +125,7 @@ pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
                         conflict_kind: kinds.first().map(|k| k.to_string()),
                         conflict_kinds: kinds.iter().map(|k| k.to_string()).collect(),
                         size: None,
+                        kind: None,
                     });
                     in_entry = false;
                     text_conflicted = false;

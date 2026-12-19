@@ -83,6 +83,10 @@ pub struct FileEntry {
     /// The revision this file was at (its base); None for new files.
     #[serde(default)]
     pub base_rev: Option<u64>,
+    /// The revision the file was last changed in (svn info's commit revision); absent in
+    /// stashes made before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_changed_rev: Option<u64>,
     /// The changelist the file belonged to when the snapshot was taken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changelist: Option<String>,
@@ -137,7 +141,7 @@ pub fn now_ms() -> u64 {
 }
 
 pub(crate) fn new_id() -> String {
-    format!("{:013}-{:03}", now_ms(), SEQ.fetch_add(1, Ordering::SeqCst) % 1000)
+    format!("{:013}-{:06}", now_ms(), SEQ.fetch_add(1, Ordering::SeqCst) % 1_000_000)
 }
 
 pub(crate) fn snapshot_failed(what: &str, error: &dyn std::fmt::Display) -> SvnError {

@@ -58,7 +58,7 @@ export interface PodEntry {
   sideText?: string;
   /** 自动消失的毫秒数（从它成为当前显示的那一刻起算）。 */
   ttl?: number;
-  undo?: { total: number; remaining: number; onUndo: () => void; onView?: () => void; /** 主按钮文字，缺省「撤销」（更新是「撤销更新」）。 */ label?: string };
+  undo?: { total: number; remaining: number; onUndo: () => void; onView?: () => void; /** 主按钮文字，缺省「撤销」（更新是「撤销更新」）。 */ label?: string; /** 链接按钮文字，缺省「查看快照」。 */ viewLabel?: string };
   seq: number;
   onClose?: () => void;
 }
@@ -109,7 +109,7 @@ export const usePodStore = defineStore("pod", () => {
   /** 后台失败、等切回去时再显示的工作副本（侧栏徽标变红）。 */
   const failedPaths = computed(() => new Set(entries.value.filter((e) => e.level === LEVEL.attention && e.tone === "err" && e.wcPath).map((e) => e.wcPath as string)));
   /** 过去时：整个窗口褪色。 */
-  const isPast = computed(() => entries.value.some((e) => e.level === LEVEL.past));
+  const isPast = computed(() => entries.value.some((e) => e.level === LEVEL.past && e.tone === "past"));
 
   function canQuiet() {
     return page.value === "workspace" && !current.value && overlays.value === 0 && !hovered.value && !focused.value;
@@ -209,17 +209,21 @@ export const usePodStore = defineStore("pod", () => {
     });
   }
 
-  function undo(o: EntryInput & { seconds?: number; label?: string; onUndo: () => void; onView?: () => void }): string {
+  function undo(o: EntryInput & { seconds?: number; label?: string; viewLabel?: string; onUndo: () => void; onView?: () => void }): string {
     endUndo();
     const total = (o.seconds ?? 10) * 1000;
     const id = add(LEVEL.undo, "ok", { closable: true, ...o });
     const e = entries.value.find((x) => x.id === id);
-    if (e) e.undo = { total, remaining: total, onUndo: o.onUndo, onView: o.onView, label: o.label };
+    if (e) e.undo = { total, remaining: total, onUndo: o.onUndo, onView: o.onView, label: o.label, viewLabel: o.viewLabel };
     return id;
   }
 
   function past(o: EntryInput): string {
     return add(LEVEL.past, "past", { wcPath: null, ...o });
+  }
+  /** 预览贮藏：和过去时同级，但窗口不褪色（贮藏不是过去）。 */
+  function view(o: EntryInput): string {
+    return add(LEVEL.past, "dot", { wcPath: null, ...o });
   }
   function conflict(o: EntryInput & { tone?: PodTone }): string {
     return add(LEVEL.conflict, o.tone ?? "dot", { wcPath: null, ...o });
@@ -292,6 +296,7 @@ export const usePodStore = defineStore("pod", () => {
     result,
     undo,
     past,
+    view,
     conflict,
     check,
     clear,

@@ -272,7 +272,7 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
                   </svg>
                 </span>{{ entry.undo.label ?? "撤销" }}
               </button>
-              <button v-if="entry.undo.onView" type="button" class="btn lk" @click="entry.undo.onView?.()">查看快照</button>
+              <button v-if="entry.undo.onView" type="button" class="btn lk" @click="entry.undo.onView?.()">{{ entry.undo.viewLabel ?? "查看快照" }}</button>
               <button type="button" class="btn ic" aria-label="关闭" @click="pod.clear(entry.id)"><X /></button>
             </template>
             <template v-else>

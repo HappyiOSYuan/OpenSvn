@@ -57,6 +57,9 @@ pub async fn status(path: &str) -> Result<Vec<SvnStatus>, SvnError> {
     }
     let mut list: Vec<SvnStatus> = changed.into_values().collect();
     for entry in &mut list {
+        entry.kind = std::fs::metadata(std::path::Path::new(path).join(&entry.path))
+            .ok()
+            .map(|m| if m.is_dir() { "dir".to_string() } else { "file".to_string() });
         if matches!(entry.status_code.as_str(), "unversioned" | "added") {
             entry.size = std::fs::metadata(std::path::Path::new(path).join(&entry.path))
                 .ok()

@@ -323,3 +323,24 @@ fn utc_fallback_stamp_is_month_day_hour_minute() {
     assert_eq!(stash::utc_stamp(1_797_694_920_000), "12-19 15:42");
     assert_eq!(stash::utc_stamp(0), "01-01 00:00");
 }
+
+#[tokio::test]
+async fn only_files_changed_on_the_server_are_base_changed_after_an_update() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.seeded("wc", &[("f4.txt", "f4\n"), ("f5.txt", "f5\n")]);
+    write(&wc, "f4.txt", "f4 mine\n");
+    write(&wc, "f5.txt", "f5 mine\n");
+    let saved = stash::save(&fx.env, &wc, "x", &s(&["f4.txt", "f5.txt"]), false, None).await.unwrap();
+    let other = fx.checkout("wc2");
+    write(&other, "f4.txt", "f4 theirs\n");
+    svn(&["commit", "-m", "他人"], Path::new(&other));
+    svn(&["update"], Path::new(&wc));
+
+    let detail = stash::detail(&fx.env, &wc, &saved.id).await.unwrap();
+    let by = |p: &str| detail.files.iter().find(|f| f.path == p).unwrap().collide_reason;
+    assert_eq!(by("f4.txt"), Some("base_changed"));
+    assert_eq!(by("f5.txt"), None);
+}
