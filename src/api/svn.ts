@@ -5,6 +5,11 @@ import type {
   BlameLine,
   BlockChoice,
   CommandError,
+  ChangelistAddResult,
+  ChangelistDeleteResult,
+  ChangelistInfo,
+  ChangelistRemoveResult,
+  ChangelistRenameResult,
   CommitResult,
   ConflictDetail,
   Credentials,
@@ -25,6 +30,10 @@ import type {
   SnapshotRef,
   SnapshotSummary,
   SnapshotUsage,
+  StashApplyResult,
+  StashDetail,
+  StashSaveResult,
+  StashSummary,
   SvnDetection,
   SvnInfo,
   SvnLogEntry,
@@ -113,8 +122,9 @@ export const svnUpdate = (path: string, credentials?: Credentials, skipSnapshot 
   call<UpdateResult>("svn_update", { path, credentials: credentials ?? null, skipSnapshot });
 export const svnIncomingCount = (path: string, credentials?: Credentials) =>
   call<IncomingCount>("svn_incoming_count", { path, credentials: credentials ?? null });
-export const svnCommit = (path: string, files: string[], message: string, credentials?: Credentials) =>
-  call<CommitResult>("svn_commit", { path, files, message, credentials: credentials ?? null });
+/** `changelist`: commit one group; `files` is still what gets committed (svn takes those of them that are in the group). */
+export const svnCommit = (path: string, files: string[], message: string, credentials?: Credentials, changelist?: string | null) =>
+  call<CommitResult>("svn_commit", { path, files, message, changelist: changelist ?? null, credentials: credentials ?? null });
 
 export interface LogQuery {
   limit: number;
@@ -177,6 +187,38 @@ export const snapshotUndoUpdate = (path: string, id: string, credentials?: Crede
 export const snapshotDelete = (path: string, id: string) => call<void>("snapshot_delete", { path, id });
 export const snapshotClearAll = () => call<SnapshotClearReport>("snapshot_clear_all");
 export const snapshotUsage = () => call<SnapshotUsage>("snapshot_usage");
+
+// ---- change groups (changelists) ----
+/** Groups with files in svn, plus the empty ones kept by OpenSvn. */
+export const changelistList = (path: string) => call<ChangelistInfo[]>("changelist_list", { path });
+/** An empty group; rejects with kind "duplicate_name" when the name is taken. */
+export const changelistCreate = (path: string, name: string) => call<string>("changelist_create", { path, name });
+/** Directories and untracked files are skipped (reported); files from another group are moved (reported). */
+export const changelistAdd = (path: string, name: string, files: string[]) =>
+  call<ChangelistAddResult>("changelist_add", { path, name, files });
+export const changelistRemove = (path: string, files: string[]) => call<ChangelistRemoveResult>("changelist_remove", { path, files });
+/** Rejects with kind "duplicate_name" when `to` is taken. */
+export const changelistRename = (path: string, from: string, to: string) =>
+  call<ChangelistRenameResult>("changelist_rename", { path, old: from, new: to });
+export const changelistDelete = (path: string, name: string) => call<ChangelistDeleteResult>("changelist_delete", { path, name });
+
+// ---- stash ----
+/** Empty `name` becomes "贮藏 MM-DD HH:mm". Rejects with kind "snapshot_failed" (nothing changed) when it cannot be stored. Cancel with svnCancel("stash"). */
+export const stashSave = (path: string, name: string, files: string[], includeUntracked: boolean) =>
+  call<StashSaveResult>("stash_save", { path, name, files, includeUntracked });
+export const stashList = (path: string) => call<StashSummary[]>("stash_list", { path });
+export const stashDetail = (path: string, id: string) => call<StashDetail>("stash_detail", { path, id });
+/** `then`: the stashed change against its base; `current`: the current file against the stash. */
+export const stashPreview = (path: string, id: string, file: string, mode: SnapshotPreviewMode = "then") =>
+  call<DiffFile>("stash_preview", { path, id, file, mode });
+/**
+ * Writes files back (all when `files` is empty). A colliding file is kept unless `choices[file]` is "overwrite"
+ * (the current content is saved as a snapshot first). With `drop`, the restored files leave the stash and the
+ * stash goes when none are left. Cancel with svnCancel("stash").
+ */
+export const stashApply = (path: string, id: string, files: string[], choices: Record<string, RestoreChoice> = {}, drop = false) =>
+  call<StashApplyResult>("stash_apply", { path, id, files, choices, drop });
+export const stashDelete = (path: string, id: string) => call<void>("stash_delete", { path, id });
 
 // ---- events ----
 export const onInstallLog = (cb: (line: InstallLogLine) => void): Promise<UnlistenFn> =>

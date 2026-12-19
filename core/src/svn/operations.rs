@@ -882,6 +882,9 @@ pub async fn checkout(
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CommitResult {
     pub revision: u64,
+    /// Committing a changelist: files with changes still in it afterwards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changelist_remaining: Option<u32>,
 }
 
 /// Where a running commit is, parsed from svn's own output.
@@ -948,6 +951,20 @@ pub async fn commit(
     files: &[String],
     message: &str,
     net: &NetSession,
+    on_progress: impl FnMut(CommitProgress),
+) -> Result<CommitResult, SvnError> {
+    commit_with(path, files, message, None, net, on_progress).await
+}
+
+/// Commit exactly `files`. With `changelist`, svn only takes those of them that are in that
+/// group (`--changelist` and an explicit target list intersect); the committed files leave the
+/// group, the others stay.
+pub async fn commit_with(
+    path: &str,
+    files: &[String],
+    message: &str,
+    changelist: Option<&str>,
+    net: &NetSession,
     mut on_progress: impl FnMut(CommitProgress),
 ) -> Result<CommitResult, SvnError> {
     check_targets(files)?;
@@ -968,20 +985,22 @@ pub async fn commit(
     let message_path = message_file.path().to_string_lossy().into_owned();
     let targets_path = targets_file.path().to_string_lossy().into_owned();
     // `--depth empty` commits exactly the listed paths, never their children.
-    let args = net.build(
-        &[
-            "commit",
-            "--encoding",
-            "UTF-8",
-            "--depth",
-            "empty",
-            "-F",
-            &message_path,
-            "--targets",
-            &targets_path,
-        ],
-        &[],
-    );
+    let changelist_arg = changelist.map(|c| format!("--changelist={c}"));
+    let mut verb: Vec<&str> = vec![
+        "commit",
+        "--encoding",
+        "UTF-8",
+        "--depth",
+        "empty",
+        "-F",
+        &message_path,
+        "--targets",
+        &targets_path,
+    ];
+    if let Some(arg) = &changelist_arg {
+        verb.push(arg);
+    }
+    let args = net.build(&verb, &[]);
     let root = Path::new(path).to_path_buf();
     let mut tracker = CommitTracker::new(files.len(), |p: &str| root.join(p).is_file());
     let output = net
@@ -996,7 +1015,7 @@ pub async fn commit(
         .find_map(|l| l.trim().strip_prefix("Committed revision "))
         .and_then(|r| r.trim_end_matches('.').parse::<u64>().ok())
         .ok_or_else(|| SvnError::CommandFailed("没有可提交的更改".into()))?;
-    Ok(CommitResult { revision })
+    Ok(CommitResult { revision, changelist_remaining: None })
 }
 
 #[cfg(test)]

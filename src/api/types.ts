@@ -17,6 +17,8 @@ export type ErrorKind =
   | "snapshot_failed"
   /** Unresolved conflicts block the operation (undo update). */
   | "has_conflicts"
+  /** A change group with this name already exists. */
+  | "duplicate_name"
   | "other";
 
 export interface CertInfo {
@@ -239,6 +241,8 @@ export interface IncomingCount {
 }
 export interface CommitResult {
   revision: number;
+  /** Committing a change group: files with changes still in it afterwards. */
+  changelist_remaining?: number;
 }
 
 export interface WorkspaceEntry {
@@ -441,11 +445,110 @@ export interface UndoUpdateResult {
 }
 
 export interface SnapshotUsage {
+  /** Snapshots only; stashes are counted apart. */
   total_bytes: number;
   total_count: number;
-  workspaces: { path: string; count: number; bytes: number }[];
+  stash_bytes: number;
+  stash_count: number;
+  workspaces: { path: string; count: number; bytes: number; stash_count: number; stash_bytes: number }[];
 }
 export interface SnapshotClearReport {
   removed: number;
   freed_bytes: number;
+}
+
+// ---- change groups (changelists) ----
+export interface ChangelistInfo {
+  name: string;
+  /** Files with local changes in the group. */
+  count: number;
+  /** All files svn has in the group, unchanged ones included. */
+  total: number;
+  /** No file in svn: the group exists only in OpenSvn (kept per working copy on this machine). */
+  local_only: boolean;
+}
+export interface ChangelistSkipped {
+  path: string;
+  reason: "directory" | "unversioned";
+}
+export interface ChangelistMoved {
+  path: string;
+  /** The group the file was in before. */
+  from: string;
+}
+export interface ChangelistAddResult {
+  /** The name after trimming. */
+  name: string;
+  added: string[];
+  skipped: ChangelistSkipped[];
+  moved: ChangelistMoved[];
+}
+export interface ChangelistRemoveResult {
+  removed: string[];
+}
+export interface ChangelistRenameResult {
+  name: string;
+  moved: number;
+}
+export interface ChangelistDeleteResult {
+  removed: number;
+}
+
+// ---- stash ----
+export interface StashSummary {
+  id: string;
+  name: string;
+  created_at: number;
+  /** Working copy revision when it was stashed. */
+  base_rev: number;
+  files_count: number;
+  bytes: number;
+  include_untracked: boolean;
+  /** The change groups the files came from. */
+  groups: string[];
+  paths: string[];
+}
+export type StashCollideReason = "changed_now" | "base_changed";
+export interface StashFile {
+  path: string;
+  node: "file" | "dir";
+  status_before: string;
+  history: boolean;
+  restore_action: "write" | "write_add" | "write_untracked" | "write_replace" | "delete" | "props";
+  size: number;
+  changelist: string | null;
+  base_rev: number | null;
+  /** Taking it back would meet a different current state. */
+  collides: boolean;
+  collide_reason: StashCollideReason | null;
+  /** Modification time of the current file (ms) for `changed_now`. */
+  changed_at: number | null;
+  exists_now: boolean;
+  current_stats: { added: number; removed: number } | null;
+}
+export interface StashDetail extends StashSummary {
+  files: StashFile[];
+}
+export interface StashSkipped {
+  path: string;
+  reason: "conflicted" | "missing" | "directory" | "unversioned" | "unchanged";
+}
+export interface StashSaveResult {
+  id: string;
+  name: string;
+  stashed: number;
+  skipped: StashSkipped[];
+}
+export interface StashApplyResult {
+  files: RestoreFileResult[];
+  restored: number;
+  kept: number;
+  failed: number;
+  cancelled: boolean;
+  /** Snapshot of the current content saved before overwriting. */
+  new_snapshot_id: string | null;
+  /** The stash is gone (all files came back and `drop` was set). */
+  dropped: boolean;
+  /** Files still in the stash. */
+  remaining: number;
 }

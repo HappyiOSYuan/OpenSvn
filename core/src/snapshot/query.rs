@@ -138,12 +138,12 @@ pub fn newest_update_id(env: &Env, wc: &str) -> Option<String> {
 
 /// The working copy's snapshots, newest first.
 pub fn list(env: &Env, wc: &str) -> Vec<SnapshotSummary> {
-    let all = list_manifests(&env.config_dir, wc);
+    let all: Vec<_> = list_manifests(&env.config_dir, wc).into_iter().filter(|(_, m)| m.kind != super::STASH_KIND).collect();
     let newest = all.iter().find(|(_, m)| m.kind == "update").map(|(_, m)| m.id.clone());
     all.iter().map(|(_, m)| summarize(env, wc, m, newest.as_deref())).collect()
 }
 
-async fn current_stats(wc: &str, entry: &FileEntry) -> Option<CurrentStats> {
+pub(crate) async fn current_stats(wc: &str, entry: &FileEntry) -> Option<CurrentStats> {
     if matches!(entry.status_before.as_str(), "unversioned") {
         return None;
     }
@@ -151,7 +151,7 @@ async fn current_stats(wc: &str, entry: &FileEntry) -> Option<CurrentStats> {
     Some(CurrentStats { added: d.added, removed: d.removed })
 }
 
-fn modified_ms(full: &Path) -> Option<i64> {
+pub(crate) fn modified_ms(full: &Path) -> Option<i64> {
     let t = std::fs::metadata(full).ok()?.modified().ok()?;
     let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
     i64::try_from(d.as_millis()).ok()

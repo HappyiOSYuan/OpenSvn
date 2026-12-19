@@ -16,6 +16,7 @@ import { useConflictStore } from "../stores/conflict";
 import * as cfd from "./conflictData";
 import * as fx from "./fixtures";
 import * as snapData from "./snapshotData";
+import * as stashData from "./stashData";
 import { setTmClock } from "../components/timemachine/tmUtil";
 import { useTmStore } from "../stores/timemachine";
 import { plat } from "../utils/conflict";
@@ -178,6 +179,11 @@ const state = {
   retentionDays: 14 as AppSettings["snapshot_retention_days"],
   quotaMb: 500 as AppSettings["snapshot_quota_mb"],
   snapshots: (baseName === "tm-empty" ? [] : snapData.sampleSnapshots(baseName === "tm-unsaved")) as snapData.MockSnapshot[],
+  /** Empty change groups (kept by OpenSvn only). */
+  emptyGroups: [] as string[],
+  stashes: (baseName === "tm-empty" ? [] : stashData.sampleStashes()) as stashData.MockStash[],
+  /** Statuses taken out of the list by a stash, put back when it is applied. */
+  stashTaken: {} as Record<string, SvnStatus[]>,
   /** Statuses taken out of the list by a revert / delete, put back when the snapshot is restored. */
   removed: {} as Record<string, SvnStatus[]>,
   authOk: scenarioName !== "login",
@@ -411,13 +417,69 @@ function handler(cmd: string, payload: unknown): unknown {
     case "snapshot_delete":
       state.snapshots = state.snapshots.filter((x) => x.id !== a.id);
       return null;
+    case "changelist_list":
+      return stashData.groupList(state.status, state.emptyGroups);
+    case "changelist_create":
+      return stashData.createGroup(state.status, state.emptyGroups, a.name);
+    case "changelist_add":
+      return stashData.addToGroup(state.status, state.emptyGroups, a.name, a.files);
+    case "changelist_remove": {
+      const removed: string[] = [];
+      const groups: string[] = [];
+      for (const x of state.status) {
+        if (a.files.includes(x.path) && x.changelist) {
+          groups.push(x.changelist);
+          x.changelist = null;
+          removed.push(x.path);
+        }
+      }
+      stashData.keepIfEmpty(state.status, state.emptyGroups, groups);
+      return { removed };
+    }
+    case "changelist_rename":
+      return stashData.renameGroup(state.status, state.emptyGroups, a.old, a.new);
+    case "changelist_delete":
+      return stashData.deleteGroup(state.status, state.emptyGroups, a.name);
+    case "stash_list":
+      return state.stashes.map(stashData.summaryOf);
+    case "stash_detail": {
+      const found = state.stashes.find((x) => x.id === a.id);
+      if (!found) throw err("other", "找不到这条快照，可能已经被清理");
+      return stashData.detailOf(found, state.status);
+    }
+    case "stash_preview": {
+      const found = state.stashes.find((x) => x.id === a.id);
+      if (!found) throw err("other", "找不到这条快照，可能已经被清理");
+      try {
+        return stashData.previewOf(found, String(a.file), a.mode ?? "then");
+      } catch (e) {
+        throw err("other", (e as { message: string }).message);
+      }
+    }
+    case "stash_save": {
+      if (baseName.includes("snapfail")) throw err("snapshot_failed", SNAP_FAIL);
+      const saved = stashData.saveStash(state.status, state.emptyGroups, `st${Date.now()}`, a.name, a.files, a.includeUntracked === true, state.revision);
+      state.stashes = [saved.stash, ...state.stashes];
+      state.stashTaken[saved.stash.id] = saved.taken;
+      return saved.result;
+    }
+    case "stash_apply": {
+      const found = state.stashes.find((x) => x.id === a.id);
+      if (!found) throw err("other", "找不到这条快照，可能已经被清理");
+      const r = stashData.applyStash(found, state.status, state.emptyGroups, state.stashTaken[found.id] ?? [], a.files ?? [], a.choices ?? {}, a.drop === true);
+      if (r.dropped) state.stashes = state.stashes.filter((x) => x.id !== found.id);
+      return r;
+    }
+    case "stash_delete":
+      state.stashes = state.stashes.filter((x) => x.id !== a.id);
+      return null;
     case "snapshot_clear_all": {
       const usage = snapData.usageOf(state.snapshots);
       state.snapshots = [];
       return { removed: usage.total_count, freed_bytes: usage.total_bytes };
     }
     case "snapshot_usage":
-      return snapData.usageOf(state.snapshots);
+      return snapData.usageOf(state.snapshots, state.stashes);
     case "workspace_list":
       return state.workspaces;
     case "workspace_add": {
@@ -556,9 +618,13 @@ function handler(cmd: string, payload: unknown): unknown {
             throw err("out_of_date", `svn: E155011: File out of date: '/trunk/${fx.F_RATE}'`, { code: "E155011" });
           }
           const gone = new Set<string>(a.files);
-          state.status = state.status.filter((x) => !gone.has(x.path));
+          const group: string | null = a.changelist ?? null;
+          const done = group ? state.status.filter((x) => gone.has(x.path) && x.changelist === group) : state.status.filter((x) => gone.has(x.path));
+          state.status = state.status.filter((x) => !done.includes(x));
           state.revision += 1;
-          return { revision: state.revision };
+          return group
+            ? { revision: state.revision, changelist_remaining: state.status.filter((x) => x.changelist === group).length }
+            : { revision: state.revision };
         }
         case "svn_log":
           if (isConflictBoard(baseName) && a.target && a.limit === 1) return cfd.serverEntry(a.target);

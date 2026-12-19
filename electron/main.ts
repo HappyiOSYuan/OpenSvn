@@ -9,7 +9,7 @@ const DEV_URL = "http://localhost:1420";
 const isDev = !app.isPackaged;
 const smokeDir = process.env.OPENSVN_SMOKE;
 
-/** The 44 backend commands the page may call (the only methods `core:invoke` forwards). */
+/** The 56 backend commands the page may call (the only methods `core:invoke` forwards). */
 const METHODS = new Set([
   "svn_detect",
   "svn_set_custom_path",
@@ -49,6 +49,18 @@ const METHODS = new Set([
   "snapshot_delete",
   "snapshot_clear_all",
   "snapshot_usage",
+  "stash_save",
+  "stash_list",
+  "stash_detail",
+  "stash_preview",
+  "stash_apply",
+  "stash_delete",
+  "changelist_list",
+  "changelist_create",
+  "changelist_add",
+  "changelist_remove",
+  "changelist_rename",
+  "changelist_delete",
   "settings_get",
   "settings_set",
   "app_info",

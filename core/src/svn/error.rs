@@ -23,6 +23,8 @@ pub enum ErrorKind {
     SnapshotFailed,
     /// Unresolved conflicts block the operation (undo update).
     HasConflicts,
+    /// A changelist with this name already exists.
+    DuplicateName,
     Other,
 }
 
@@ -160,6 +162,9 @@ impl From<SvnError> for CommandError {
             }
             SvnError::HasConflicts(message) => {
                 CommandError::plain(ErrorKind::HasConflicts, None, message)
+            }
+            SvnError::DuplicateName(message) => {
+                CommandError::plain(ErrorKind::DuplicateName, None, message)
             }
             SvnError::Binary(message) => CommandError::plain(ErrorKind::Binary, None, message),
             SvnError::DestNotEmpty(message) => {
