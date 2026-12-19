@@ -20,7 +20,7 @@ import { useNarrow } from "../composables/useNarrow";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
 import { refOf } from "../utils/branch";
-import { DEFAULT_DAYS, useHistoryStore } from "../stores/history";
+import { DAYS_RANGE, DEFAULT_DAYS, useHistoryStore } from "../stores/history";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { fullDateTime, shortDateTime } from "../utils/format";
@@ -99,7 +99,10 @@ const loading = ref(true);
 const loadingMore = ref(false);
 const hasMore = ref(false);
 const error = ref<CommandError | null>(null);
-const authors = ref<string[]>([]);
+/** 作者 → 已加载日志里的提交数（筛选作者时只有这位作者的日志，其他人的数字保持上次的）。 */
+const authorCounts = ref<Record<string, number>>({});
+const authors = computed(() => Object.keys(authorCounts.value).sort((a, b) => a.localeCompare(b, "zh-CN")));
+const loadedCount = computed(() => Object.values(authorCounts.value).reduce((n, c) => n + c, 0));
 const listEl = ref<HTMLElement | null>(null);
 let listToken = 0;
 let incToken = 0;
@@ -114,12 +117,27 @@ function showNote(text: string) {
   noteTimer = window.setTimeout(() => (note.value = ""), 4000);
 }
 
-function rememberAuthors(list: SvnLogEntry[]) {
-  const set = new Set(authors.value);
-  for (const e of list) if (e.author) set.add(e.author);
-  authors.value = [...set].sort((a, b) => a.localeCompare(b, "zh-CN"));
+/** `fresh`：这是第一页，重新数。筛选了作者时日志里只有这个人，别人的数字留着上次的，这个人的已有就不动。 */
+function rememberAuthors(list: SvnLogEntry[], fresh = false) {
+  if (hs.author) {
+    if (!(hs.author in authorCounts.value)) authorCounts.value = { ...authorCounts.value, [hs.author]: list.length };
+    return;
+  }
+  const counts: Record<string, number> = fresh ? {} : { ...authorCounts.value };
+  for (const e of list) if (e.author) counts[e.author] = (counts[e.author] ?? 0) + 1;
+  authorCounts.value = counts;
 }
-const query = () => ({ search: hs.search.trim() || null, author: hs.author || null, sinceDays: hs.days || null, target: viewing.value?.url ?? (target.value || null) });
+const query = () => {
+  const range = hs.days === DAYS_RANGE;
+  return {
+    search: hs.search.trim() || null,
+    author: hs.author || null,
+    sinceDays: range ? null : hs.days || null,
+    startDate: range ? hs.from || null : null,
+    endDate: range ? hs.to || null : null,
+    target: viewing.value?.url ?? (target.value || null),
+  };
+};
 
 async function loadFirst() {
   const seq = ++listToken;
@@ -140,7 +158,7 @@ async function loadFirst() {
     if (seq !== listToken) return;
     entries.value = list;
     hasMore.value = list.length >= PAGE;
-    rememberAuthors(list);
+    rememberAuthors(list, true);
     if (listEl.value) listEl.value.scrollTop = 0;
     if (!pinned.value && !list.some((e) => e.revision === hs.selected) && !incEntries.value.some((e) => e.revision === hs.selected)) {
       selectRevision(list[0]?.revision ?? null);
@@ -200,12 +218,23 @@ async function loadIncoming() {
     if (seq === incToken) incEntries.value = [];
   }
 }
-/** 搜索和作者筛选同样作用在服务器上的新提交；时间筛选只管本地日志。 */
+/** 时间筛选（最近 N 天或日期范围，按当地日期）同样作用在服务器上的新提交。 */
+function inTimeFilter(date: string): boolean {
+  const t = new Date(date).getTime();
+  if (Number.isNaN(t)) return true;
+  if (hs.days === DAYS_RANGE) {
+    if (hs.from && t < new Date(`${hs.from}T00:00:00`).getTime()) return false;
+    if (hs.to && t >= new Date(`${hs.to}T00:00:00`).getTime() + 86_400_000) return false;
+    return true;
+  }
+  return !hs.days || t >= Date.now() - hs.days * 86_400_000;
+}
+/** 搜索、作者和时间筛选同样作用在服务器上的新提交；路径筛选在取新提交时已经带上。 */
 const incShown = computed(() => {
   const q = hs.search.trim().toLowerCase();
   const rn = /^r?(\d+)$/i.exec(q);
   return incEntries.value.filter(
-    (e) => (!hs.author || e.author === hs.author) && (!q || e.message.toLowerCase().includes(q) || (rn ? String(e.revision) === rn[1] : false)),
+    (e) => (!hs.author || e.author === hs.author) && inTimeFilter(e.date) && (!q || e.message.toLowerCase().includes(q) || (rn ? String(e.revision) === rn[1] : false)),
   );
 });
 const incHead = computed(() => incEntries.value.reduce((n, e) => Math.max(n, e.revision), 0));
@@ -237,17 +266,39 @@ const dayOptions = [
   { value: 90, label: "最近 90 天" },
   { value: 0, label: "全部时间" },
 ];
-const dayLabel = computed(() => dayOptions.find((o) => o.value === hs.days)?.label ?? `最近 ${hs.days} 天`);
+const rangeText = computed(() => (hs.from && hs.to ? `${hs.from} 至 ${hs.to}` : hs.from ? `${hs.from} 起` : `${hs.to} 以前`));
+const dayLabel = computed(() => (hs.days === DAYS_RANGE ? rangeText.value : dayOptions.find((o) => o.value === hs.days)?.label ?? `最近 ${hs.days} 天`));
 const timeItems = computed<FilterItem[]>(() => [
   ...dayOptions.map((o) => ({ value: o.value, label: o.label })),
   { type: "sep" },
-  // 现有接口只支持「最近 N 天」，没有结束日期，所以这一项暂时不能用。
-  { label: "指定日期范围…", icon: Calendar, disabled: true },
+  { value: DAYS_RANGE, label: "指定日期范围…", icon: Calendar },
 ]);
+// 指定日期范围：菜单里换成两个日期输入，点「应用」才生效。
+const draftFrom = ref("");
+const draftTo = ref("");
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const draftOk = computed(() => (!!draftFrom.value || !!draftTo.value) && (!draftFrom.value || !draftTo.value || draftFrom.value <= draftTo.value));
+function onTimePick(v: string | number) {
+  if (v === DAYS_RANGE) {
+    draftFrom.value = hs.days === DAYS_RANGE ? hs.from : "";
+    draftTo.value = hs.days === DAYS_RANGE ? hs.to : "";
+  } else hs.days = Number(v);
+}
+function applyRange(close: () => void) {
+  if (!draftOk.value) return;
+  hs.from = draftFrom.value;
+  hs.to = draftTo.value;
+  hs.days = DAYS_RANGE;
+  close();
+}
 const authorItems = computed<FilterItem[]>(() => [
   { value: "", label: "全部作者" },
   ...(authors.value.length ? [{ type: "sep" } as FilterItem] : []),
-  ...authors.value.map((a) => ({ value: a, label: a })),
+  ...authors.value.map((a) => ({ value: a, label: a, sub: `${authorCounts.value[a]} 次提交` })),
+  ...(authors.value.length ? [{ type: "sep" } as FilterItem, { type: "h", label: `按已加载的 ${loadedCount.value} 条提交统计` } as FilterItem] : []),
 ]);
 const authorLabel = computed(() => hs.author || (narrow.value ? "作者" : "全部作者"));
 const filtersActive = computed(() => !!hs.search.trim() || !!hs.author || hs.days !== DEFAULT_DAYS);
@@ -293,11 +344,11 @@ function onPathPick(v: string | number) {
 }
 
 watch(
-  () => [path.value, target.value, hs.search, hs.author, hs.days, viewing.value?.url],
+  () => [path.value, target.value, hs.search, hs.author, hs.days, hs.from, hs.to, viewing.value?.url],
   (now, old) => {
     if (old && now[0] !== old[0]) {
       hs.resetSelection();
-      authors.value = [];
+      authorCounts.value = {};
       pinned.value = null;
       autoPickedIncoming = false;
       // A path belongs to one working copy: drop it, the route change loads the full history.
@@ -404,6 +455,14 @@ watch(
 /** 这次提交只新增了目录（创建分支或标签）。 */
 const dirOnly = ref(false);
 const curFile = computed(() => files.value.find((f) => f.path === hs.file) ?? null);
+/** 创建分支或标签的提交：「trunk@2470」。 */
+const copiedFrom = computed(() => {
+  const p = current.value?.changed_paths.find((x) => x.copyfrom_path && x.copyfrom_rev != null);
+  if (!p) return "";
+  // 仓库里的路径只留 trunk / branches/x / tags/x 起的部分，和路径筛选里的写法一致
+  const m = p.copyfrom_path!.match(/\/((?:trunk|branches\/[^/]+|tags\/[^/]+)(?:\/.*)?)$/);
+  return `${m ? m[1] : p.copyfrom_path!.replace(/^\/+/, "")}@${p.copyfrom_rev}`;
+});
 
 function onFileMenu(e: MouseEvent, file: string, action?: string) {
   if (hs.file !== file && files.value.some((f) => f.path === file)) hs.file = file;
@@ -484,7 +543,20 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
     </label>
     <FilterMenu :icon="target ? FileIcon : Folder" :label="pathLabel" mono :active="!!target" :items="pathItems" :selected="pathSelected" align="left" :width="300" title="查看哪个路径的历史" @pick="onPathPick" />
     <FilterMenu :icon="User" :label="authorLabel" :active="!!hs.author" :items="authorItems" :selected="hs.author" :width="200" @pick="hs.author = String($event)" />
-    <FilterMenu :icon="Calendar" :label="dayLabel" :active="hs.days !== DEFAULT_DAYS" :items="timeItems" :selected="hs.days" :width="200" @pick="hs.days = Number($event)" />
+    <FilterMenu :icon="Calendar" :label="dayLabel" :active="hs.days !== DEFAULT_DAYS" :items="timeItems" :selected="hs.days" :width="220" :panel-value="DAYS_RANGE" @pick="onTimePick">
+      <template #panel="{ close, back }">
+        <div class="m-h">指定日期范围</div>
+        <div class="h2-range">
+          <label><span>从</span><input v-model="draftFrom" class="input" type="date" :max="draftTo || today()" aria-label="开始日期" /></label>
+          <label><span>到</span><input v-model="draftTo" class="input" type="date" :min="draftFrom || undefined" :max="today()" aria-label="结束日期" /></label>
+          <div class="h2-range-n">含这两天；只填一头就是从那天起或到那天为止</div>
+          <div class="h2-range-f">
+            <Btn variant="ghost" size="xs" @click="back">返回</Btn>
+            <Btn variant="primary" size="xs" :disabled="!draftOk" @click="applyRange(close)">应用</Btn>
+          </div>
+        </div>
+      </template>
+    </FilterMenu>
   </div>
 
   <div class="h2-canvas">
@@ -613,7 +685,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             </template>
             <div v-else-if="dirOnly" class="h2-ph">
               <GitBranch class="ic" />
-              <h4>创建了分支或标签</h4>
+              <h4>{{ copiedFrom ? `从 ${copiedFrom} 复制` : "创建了分支或标签" }}</h4>
               <p>这次提交创建了分支或标签，没有改动文件内容。</p>
             </div>
             <div v-else class="h2-empty">这个版本没有可显示的文件改动</div>

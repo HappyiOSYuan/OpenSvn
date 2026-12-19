@@ -225,6 +225,21 @@ pub fn parse_status_updates_xml(xml: &str) -> Result<StatusUpdates, SvnError> {
     Ok(out)
 }
 
+/// The `<size>` of the first entry of `svn list --xml` (a file; directories have none).
+pub fn parse_list_size(xml: &str) -> Option<u64> {
+    let mut reader = Reader::from_str(xml);
+    let mut in_size = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == b"size" => in_size = true,
+            Ok(Event::Text(ref e)) if in_size => return e.unescape().ok()?.trim().parse().ok(),
+            Ok(Event::End(_)) => in_size = false,
+            Ok(Event::Eof) | Err(_) => return None,
+            _ => {}
+        }
+    }
+}
+
 pub fn parse_log_xml(xml: &str) -> Result<Vec<SvnLogEntry>, SvnError> {
     let mut entries = Vec::new();
     let mut reader = Reader::from_str(xml);
@@ -243,6 +258,7 @@ pub fn parse_log_xml(xml: &str) -> Result<Vec<SvnLogEntry>, SvnError> {
     let mut changed_paths: Vec<SvnLogPath> = Vec::new();
     let mut path_action = String::new();
     let mut path_kind = String::new();
+    let mut path_copy: (Option<String>, Option<u64>) = (None, None);
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -262,11 +278,16 @@ pub fn parse_log_xml(xml: &str) -> Result<Vec<SvnLogEntry>, SvnError> {
                     in_path = true;
                     path_action.clear();
                     path_kind.clear();
+                    path_copy = (None, None);
                     for attr in e.attributes().flatten() {
                         if attr.key.as_ref() == b"action" {
                             path_action = String::from_utf8_lossy(&attr.value).to_string();
                         } else if attr.key.as_ref() == b"kind" {
                             path_kind = String::from_utf8_lossy(&attr.value).to_string();
+                        } else if attr.key.as_ref() == b"copyfrom-path" {
+                            path_copy.0 = Some(String::from_utf8_lossy(&attr.value).to_string());
+                        } else if attr.key.as_ref() == b"copyfrom-rev" {
+                            path_copy.1 = String::from_utf8_lossy(&attr.value).parse().ok();
                         }
                     }
                 }
@@ -285,6 +306,8 @@ pub fn parse_log_xml(xml: &str) -> Result<Vec<SvnLogEntry>, SvnError> {
                         path: text,
                         action: path_action.clone(),
                         kind: path_kind.clone(),
+                        copyfrom_path: path_copy.0.take(),
+                        copyfrom_rev: path_copy.1.take(),
                     });
                 }
             }
@@ -621,6 +644,25 @@ mod tests {
         assert_eq!(result[0].changed_paths.len(), 1);
         assert_eq!(result[0].changed_paths[0].action, "M");
         assert_eq!(result[0].changed_paths[0].path, "/trunk/src/main.rs");
+    }
+
+    #[test]
+    fn parse_list_size_reads_the_file_size() {
+        let xml = r#"<lists><list path="x"><entry kind="file"><name>a.png</name><size>4821</size><commit revision="3"><author>a</author></commit></entry></list></lists>"#;
+        assert_eq!(parse_list_size(xml), Some(4821));
+        assert_eq!(parse_list_size(r#"<lists><list path="x"><entry kind="dir"><name>d</name></entry></list></lists>"#), None);
+        assert_eq!(parse_list_size("<lists></lists>"), None);
+    }
+
+    #[test]
+    fn parse_log_xml_reads_copyfrom() {
+        let xml = r#"<log><logentry revision="9"><author>a</author><date>d</date>
+<paths><path action="A" copyfrom-path="/trunk" copyfrom-rev="8" kind="dir">/tags/v1</path><path action="M" kind="file">/trunk/x</path></paths>
+<msg>tag</msg></logentry></log>"#;
+        let paths = &parse_log_xml(xml).unwrap()[0].changed_paths;
+        assert_eq!((paths[0].copyfrom_path.as_deref(), paths[0].copyfrom_rev), (Some("/trunk"), Some(8)));
+        assert_eq!(paths[0].path, "/tags/v1");
+        assert_eq!((paths[1].copyfrom_path.as_deref(), paths[1].copyfrom_rev), (None, None));
     }
 
     #[test]

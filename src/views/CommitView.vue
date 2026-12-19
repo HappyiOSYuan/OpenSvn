@@ -4,7 +4,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
 import { onSvnProgress, svnAdd, svnCancel, svnCommit, svnMessageHistory, svnPrecommitCheck, toCommandError } from "../api/svn";
-import type { DiffFile, SvnStatus } from "../api/types";
+import type { DiffFile, MessageEntry, SvnStatus } from "../api/types";
+import { relativeDateTime } from "../utils/format";
 import PrecommitConfirm from "../components/commit/PrecommitConfirm.vue";
 import PrecommitFailed from "../components/commit/PrecommitFailed.vue";
 import PrecommitReview from "../components/commit/PrecommitReview.vue";
@@ -534,7 +535,7 @@ async function addFile(p: string) {
 }
 
 // ---- message history popover ----
-const history = ref<string[]>([]);
+const history = ref<MessageEntry[]>([]);
 async function toggleHistory() {
   if (cs.historyOpen) {
     cs.historyOpen = false;
@@ -773,8 +774,8 @@ onBeforeUnmount(() => {
         <div v-if="cs.historyOpen" class="menu-pop" role="listbox">
           <div class="cm-hist-h"><span>最近提交说明</span><span>点击填入</span></div>
           <div v-if="history.length === 0" class="cm-hist-empty">暂无历史提交说明</div>
-          <button v-for="(h, i) in history" :key="i" type="button" class="side-menu-item" role="option" @click="fillFrom(h)">
-            <span class="m-t">{{ h }}</span>
+          <button v-for="(h, i) in history" :key="i" type="button" class="side-menu-item" role="option" @click="fillFrom(h.message)">
+            <span class="m-col"><span class="m-t">{{ h.message }}</span><span v-if="h.revision || h.date" class="m-when mono">{{ [h.revision ? `r${h.revision}` : "", relativeDateTime(h.date)].filter(Boolean).join("　") }}</span></span>
           </button>
         </div>
       </Transition>

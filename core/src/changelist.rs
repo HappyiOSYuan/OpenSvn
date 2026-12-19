@@ -168,10 +168,15 @@ pub struct ChangelistInfo {
     pub local_only: bool,
 }
 
-/// Groups that have files in svn, then the empty groups kept locally (no duplicates).
+/// Groups that have files in svn (by name), then the empty groups kept locally (no duplicates).
+///
+/// svn prints the `<changelist>` blocks of `status --xml` in APR hash order, which differs from
+/// one svn process to the next, so the order is made here instead of taken from svn.
 pub async fn list(config_dir: &Path, wc: &str) -> Result<Vec<ChangelistInfo>, SvnError> {
     let all = members(wc).await?;
-    let mut out: Vec<ChangelistInfo> = svn_names(&all)
+    let mut names = svn_names(&all);
+    names.sort();
+    let mut out: Vec<ChangelistInfo> = names
         .into_iter()
         .map(|name| {
             let group = group_of(&all, &name);

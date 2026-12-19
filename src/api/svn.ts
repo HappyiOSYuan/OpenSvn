@@ -21,6 +21,7 @@ import type {
   IncomingCount,
   InstallLogLine,
   MergePrecheck,
+  MessageEntry,
   MergePreview,
   MergeResult,
   MergeUndoResult,
@@ -134,7 +135,7 @@ export const svnResolveProp = (path: string, target: string, name: string, value
   call<void>("svn_resolve_prop", { path, target, name, value });
 export const svnResolveTree = (path: string, file: string, choice: TreeChoice, skipSnapshot = false) =>
   call<TreeResolveResult>("svn_resolve_tree", { path, file, choice, skipSnapshot });
-export const svnMessageHistory = () => call<string[]>("svn_message_history");
+export const svnMessageHistory = () => call<MessageEntry[]>("svn_message_history");
 
 // ---- network commands (all accept optional credentials) ----
 export const svnUpdate = (path: string, credentials?: Credentials, skipSnapshot = false) =>
@@ -153,6 +154,9 @@ export interface LogQuery {
   sinceDays?: number | null;
   /** File or directory (relative to the working copy root) whose history is wanted. */
   target?: string | null;
+  /** 日期范围，`YYYY-MM-DD`，含当天；和 sinceDays 互不影响。 */
+  startDate?: string | null;
+  endDate?: string | null;
 }
 export const svnLog = (path: string, q: LogQuery, credentials?: Credentials) =>
   call<SvnLogEntry[]>("svn_log", {
@@ -163,6 +167,8 @@ export const svnLog = (path: string, q: LogQuery, credentials?: Credentials) =>
     author: q.author ?? null,
     sinceDays: q.sinceDays ?? null,
     target: q.target ?? null,
+    startDate: q.startDate ?? null,
+    endDate: q.endDate ?? null,
     credentials: credentials ?? null,
   });
 export const svnIncomingLog = (path: string, target?: string | null, credentials?: Credentials) =>

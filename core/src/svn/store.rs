@@ -30,22 +30,79 @@ fn write_json<T: Serialize>(dir: &Path, name: &str, value: &T) -> Result<(), Str
 
 // ---- commit message history -------------------------------------------------
 
-pub fn message_history(dir: &Path) -> Vec<String> {
-    let mut list: Vec<String> = read_json(&dir.join(MESSAGE_HISTORY_FILE));
+/// One remembered commit message. Older files held plain strings; those load with no
+/// revision and no time.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct MessageEntry {
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+    /// When it was committed, as an svn-style UTC date (`2026-12-15T14:37:09Z`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for MessageEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Text(String),
+            Full { message: String, revision: Option<u64>, date: Option<String> },
+        }
+        Ok(match Raw::deserialize(d)? {
+            Raw::Text(message) => MessageEntry { message, revision: None, date: None },
+            Raw::Full { message, revision, date } => MessageEntry { message, revision, date },
+        })
+    }
+}
+
+pub fn message_history(dir: &Path) -> Vec<MessageEntry> {
+    let mut list: Vec<MessageEntry> = read_json(&dir.join(MESSAGE_HISTORY_FILE));
     list.truncate(MESSAGE_HISTORY_LIMIT);
     list
 }
 
-pub fn push_message(dir: &Path, message: &str) -> Result<(), String> {
+/// Remember a committed message (newest first, no duplicates). `revision` is the
+/// revision it produced; the time is now.
+pub fn push_message(dir: &Path, message: &str, revision: Option<u64>) -> Result<(), String> {
+    push_message_at(dir, message, revision, Some(utc_now()))
+}
+
+fn push_message_at(dir: &Path, message: &str, revision: Option<u64>, date: Option<String>) -> Result<(), String> {
     let message = message.trim();
     if message.is_empty() {
         return Ok(());
     }
     let mut list = message_history(dir);
-    list.retain(|m| m != message);
-    list.insert(0, message.to_string());
+    list.retain(|m| m.message != message);
+    list.insert(0, MessageEntry { message: message.to_string(), revision, date });
     list.truncate(MESSAGE_HISTORY_LIMIT);
     write_json(dir, MESSAGE_HISTORY_FILE, &list)
+}
+
+/// The current time as `YYYY-MM-DDTHH:MM:SSZ`.
+fn utc_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    format_utc(secs)
+}
+
+fn format_utc(secs: i64) -> String {
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
 // ---- trusted server certificates ---------------------------------------------
@@ -379,15 +436,39 @@ mod tests {
     fn message_history_dedupes_and_caps() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..25 {
-            push_message(dir.path(), &format!("说明 {i}")).unwrap();
+            push_message(dir.path(), &format!("说明 {i}"), Some(100 + i)).unwrap();
         }
-        push_message(dir.path(), "说明 20").unwrap();
-        push_message(dir.path(), "   ").unwrap();
+        push_message(dir.path(), "说明 20", Some(200)).unwrap();
+        push_message(dir.path(), "   ", None).unwrap();
         let list = message_history(dir.path());
         assert_eq!(list.len(), 20);
-        assert_eq!(list[0], "说明 20");
-        assert_eq!(list[1], "说明 24");
-        assert_eq!(list.iter().filter(|m| *m == "说明 20").count(), 1);
+        assert_eq!((list[0].message.as_str(), list[0].revision), ("说明 20", Some(200)));
+        assert_eq!(list[1].message, "说明 24");
+        assert_eq!(list.iter().filter(|m| m.message == "说明 20").count(), 1);
+        let date = list[0].date.as_deref().unwrap();
+        assert!(date.len() == 20 && date.ends_with('Z') && date.as_bytes()[10] == b'T', "{date}");
+    }
+
+    #[test]
+    fn message_history_reads_the_old_string_format() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(MESSAGE_HISTORY_FILE), r#"["旧说明一", {"message": "新说明", "revision": 7}]"#).unwrap();
+        let list = message_history(dir.path());
+        assert_eq!(list[0], MessageEntry { message: "旧说明一".into(), revision: None, date: None });
+        assert_eq!(list[1], MessageEntry { message: "新说明".into(), revision: Some(7), date: None });
+        push_message_at(dir.path(), "旧说明一", Some(8), Some("2026-12-15T14:37:09Z".into())).unwrap();
+        let list = message_history(dir.path());
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].date.as_deref(), Some("2026-12-15T14:37:09Z"));
+        // The file is rewritten in the new shape and reads back the same.
+        assert_eq!(message_history(dir.path()), list);
+    }
+
+    #[test]
+    fn utc_now_formats_the_epoch_dates() {
+        assert_eq!(format_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_utc(1_797_345_429), "2026-12-15T14:37:09Z");
+        assert_eq!(format_utc(951_782_400 + 86_399), "2000-02-29T23:59:59Z");
     }
 
     #[test]
