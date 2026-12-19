@@ -53,7 +53,43 @@ pub enum ErrorKind {
     AuthzChanged,
     /// Server management: the item is still referenced (a group used by rules).
     InUse,
+    /// Remote node: the SSH server cannot be reached (refused, unreachable, 10 second timeout).
+    SshUnreachable,
+    /// Remote node: the host key is not trusted yet; `fingerprint` says what it is.
+    SshHostUnknown,
+    /// Remote node: the host key differs from the trusted one (`old_fingerprint` / `fingerprint`).
+    SshHostChanged,
+    /// Remote node: the key, passphrase or password was refused.
+    SshAuthFailed,
+    /// Remote node: no permission on a file or directory; `fix_command` says what to run by hand.
+    RemotePermission,
+    /// Remote node: svnserve is managed on the server itself, not by OpenSvn.
+    RemoteManaged,
     Other,
+}
+
+/// A host key as OpenSSH shows it: `ED25519` and the base64 (no padding) SHA256.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Fingerprint {
+    pub algo: String,
+    pub sha256: String,
+}
+
+/// What remote (SSH) errors carry on top of kind and message; flattened into the error object.
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+pub struct RemoteExtra {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<Fingerprint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_fingerprint: Option<Fingerprint>,
+    /// A command the user runs by hand (OpenSvn never runs sudo).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix_command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix_note: Option<String>,
+    /// The remote file or directory an error is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// What every command returns on failure: `{ kind, code, message }`.
@@ -74,6 +110,9 @@ pub struct CommandError {
     /// Switch / merge that stopped half way: the snapshot to undo it with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot_id: Option<Box<String>>,
+    /// Remote nodes: fingerprints, the command to fix it by hand, the path.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<Box<RemoteExtra>>,
 }
 
 /// Server certificate details for an untrusted-certificate error. Fields svn did
@@ -109,11 +148,20 @@ impl CommandError {
             cert: None,
             hook_output: None,
             snapshot_id: None,
+            remote: None,
         }
     }
 
+    /// Add remote details (fingerprints, fix command, path).
+    pub fn with_remote(mut self, change: impl FnOnce(&mut RemoteExtra)) -> Self {
+        let mut extra = self.remote.take().map(|b| *b).unwrap_or_default();
+        change(&mut extra);
+        self.remote = Some(Box::new(extra));
+        self
+    }
+
     fn plain(kind: ErrorKind, code: Option<String>, message: String) -> Self {
-        CommandError { kind, code, message, realm: None, cert: None, hook_output: None, snapshot_id: None }
+        CommandError { kind, code, message, realm: None, cert: None, hook_output: None, snapshot_id: None, remote: None }
     }
 
     /// The same error, carrying the snapshot an interrupted switch / merge left behind.

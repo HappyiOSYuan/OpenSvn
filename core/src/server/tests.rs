@@ -165,13 +165,13 @@ fn create_repo_start_svnserve_and_list_with_a_passwd_user() {
 fn delete_asks_for_the_name_and_goes_to_the_trash() {
     let f = fixture();
     repos::create(&f.env, "old", false).unwrap();
-    let e = repos::delete(&f.env, "old", "other").unwrap_err();
+    let e = repos::delete(&f.env, "old", "other", true).unwrap_err();
     assert_eq!(e.kind, ErrorKind::ConfirmMismatch);
     assert!(f.env.repo_path("old").exists());
-    repos::delete(&f.env, "old", "old").unwrap();
+    repos::delete(&f.env, "old", "old", true).unwrap();
     assert!(!f.env.repo_path("old").exists());
     assert!(f.dir.path().join("trash").read_dir().unwrap().count() == 1, "moved, not deleted");
-    assert_eq!(repos::delete(&f.env, "old", "old").unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(repos::delete(&f.env, "old", "old", true).unwrap_err().kind, ErrorKind::NotFound);
 }
 
 #[test]

@@ -20,6 +20,7 @@ pub struct ToolInfo {
     pub version: String,
 }
 
+/// Tools found so far, by `<node id>:<tool>`.
 static CACHE: Mutex<Option<HashMap<String, ToolInfo>>> = Mutex::new(None);
 /// The directory the user named (node setting `tools_dir`); searched before the usual places.
 static SEARCH_DIR: Mutex<String> = Mutex::new(String::new());
@@ -92,6 +93,10 @@ fn probe(node: &dyn Node, path: &Path, name: &str) -> Option<ToolInfo> {
 }
 
 fn search(node: &dyn Node, name: &str) -> Option<ToolInfo> {
+    if !node.is_local() {
+        let path = node.find_tool_path(name)?;
+        return probe(node, Path::new(&path), name);
+    }
     let svn = crate::svn::executor::configured_svn_executable();
     let path_var = std::env::var("PATH").ok();
     let file = exe_name(name, node.platform());
@@ -113,9 +118,10 @@ fn search(node: &dyn Node, name: &str) -> Option<ToolInfo> {
 
 /// Find one tool; a path found earlier is reused while the file is still there.
 pub fn find(node: &dyn Node, name: &str, refresh: bool) -> Option<ToolInfo> {
+    let key = format!("{}:{name}", node.id());
     if !refresh {
         let cache = CACHE.lock().ok()?;
-        if let Some(info) = cache.as_ref().and_then(|c| c.get(name)) {
+        if let Some(info) = cache.as_ref().and_then(|c| c.get(&key)) {
             if node.exists(Path::new(&info.path)) {
                 return Some(info.clone());
             }
@@ -123,7 +129,7 @@ pub fn find(node: &dyn Node, name: &str, refresh: bool) -> Option<ToolInfo> {
     }
     let found = search(node, name);
     if let (Some(info), Ok(mut cache)) = (&found, CACHE.lock()) {
-        cache.get_or_insert_with(HashMap::new).insert(name.to_string(), info.clone());
+        cache.get_or_insert_with(HashMap::new).insert(key, info.clone());
     }
     found
 }
@@ -137,7 +143,7 @@ pub fn missing_error(name: &str) -> CommandError {
 
 /// A tool that must be there.
 pub fn require(node: &dyn Node, name: &str) -> NodeResult<ToolInfo> {
-    find(node, name, false).ok_or_else(|| missing_error(name))
+    find(node, name, false).ok_or_else(|| node.missing_tool_error(name))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -194,7 +200,20 @@ pub fn report(node: &dyn Node, refresh: bool) -> ToolsReport {
             tools.push(ToolEntry { name: name.to_string(), required, found });
         }
     }
-    let install = (!missing.is_empty()).then(|| install_note(if cfg!(target_os = "macos") { "macos" } else { "windows" }));
+    let install = (!missing.is_empty()).then(|| {
+        if node.is_local() {
+            install_note(if cfg!(target_os = "macos") { "macos" } else { "windows" })
+        } else {
+            let e = node.missing_tool_error("svnserve");
+            let extra = e.remote.map(|b| *b).unwrap_or_default();
+            InstallNote {
+                method: "package_manager".into(),
+                command: extra.fix_command,
+                url: None,
+                note: extra.fix_note.unwrap_or_else(|| "用系统的包管理器安装 subversion。".into()),
+            }
+        }
+    });
     ToolsReport { tools, missing, install }
 }
 

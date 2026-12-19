@@ -47,7 +47,25 @@ export type ErrorKind =
   | "authz_changed"
   /** Server management: the group is still used by rules or other groups. */
   | "in_use"
+  /** Remote node: the SSH server cannot be reached (refused, unreachable, no answer in 10 seconds); `message` has the reason. */
+  | "ssh_unreachable"
+  /** Remote node: first connection, the host key is not trusted yet; see `fingerprint`. */
+  | "ssh_host_unknown"
+  /** Remote node: the host key differs from the trusted one; see `old_fingerprint` and `fingerprint`. No login was tried. */
+  | "ssh_host_changed"
+  /** Remote node: the key, key passphrase or password was refused. */
+  | "ssh_auth_failed"
+  /** Remote node: no permission on a file or directory; `path` and `fix_command` (run by the user, never by OpenSvn). */
+  | "remote_permission"
+  /** Remote node: svnserve is managed on the server itself (start, stop, autostart, firewall are refused). */
+  | "remote_managed"
   | "other";
+
+/** A host key as OpenSSH shows it: `algo` is `ED25519`, `RSA`, `ECDSA`; `sha256` is base64 without padding (no `SHA256:` prefix). */
+export interface SshFingerprint {
+  algo: string;
+  sha256: string;
+}
 
 export interface CertInfo {
   host: string;
@@ -72,6 +90,15 @@ export interface CommandError {
   hook_output?: string | null;
   /** An interrupted switch / merge: the snapshot to undo it with. */
   snapshot_id?: string | null;
+  /** ssh_host_unknown / ssh_host_changed: the key the server presented now. */
+  fingerprint?: SshFingerprint | null;
+  /** ssh_host_changed: the key that was trusted before. */
+  old_fingerprint?: SshFingerprint | null;
+  /** tool_missing / remote_permission / server_busy on a remote node: a command for the user to run by hand. */
+  fix_command?: string | null;
+  fix_note?: string | null;
+  /** remote_permission: the remote file or directory. */
+  path?: string | null;
 }
 
 export interface Credentials {
@@ -803,9 +830,10 @@ export interface ServerSchedule {
 }
 
 export interface ServerNode {
-  /** `local` is the only node of the first batch. */
+  /** `local`, or `ssh-xxxxxxxx` for a remote node. */
   id: string;
-  kind: string;
+  /** `local` or `ssh`. */
+  kind: "local" | "ssh" | string;
   name: string;
   root: string;
   port: number;
@@ -815,6 +843,13 @@ export interface ServerNode {
   listen: "all" | "local";
   /** A directory searched first for svnadmin / svnserve / svnlook; empty uses the usual places. */
   tools_dir: string;
+  /** SSH nodes: the connection. Passwords and passphrases are in the system keychain, never here. */
+  host?: string;
+  ssh_port?: number;
+  user?: string;
+  auth?: "key" | "password";
+  /** Private key on this computer; `~` is this computer's home directory. */
+  key_path?: string;
 }
 
 /** The patch of `serverNodeSet`; every field is optional. */
@@ -827,6 +862,54 @@ export interface ServerNodePatch {
   listen?: "all" | "local";
   /** Empty string clears it; a directory that does not exist is refused. */
   tools_dir?: string;
+  /** SSH nodes only. Changing one of these closes the open connection. */
+  host?: string;
+  ssh_port?: number;
+  user?: string;
+  auth?: "key" | "password";
+  key_path?: string;
+}
+
+/** What the user typed for a remote node. `secret` is the key passphrase or the password; it goes to the keychain only. */
+export interface SshNodeDraft {
+  name: string;
+  host: string;
+  sshPort?: number;
+  user: string;
+  auth?: "key" | "password";
+  keyPath?: string;
+  secret?: string;
+  /** Empty or missing: find the repository root on the server. */
+  root?: string;
+}
+
+export interface SshProbeStep {
+  key: "connect" | "auth" | "tools" | "root";
+  ok: boolean;
+  message?: string;
+  /** What the step found (tools with versions, the root) or printed. */
+  output?: string;
+  fix_command?: string;
+  fix_note?: string;
+  /** The error kind of a failed step: `ssh_host_unknown`, `ssh_host_changed`, `ssh_unreachable`, `ssh_auth_failed`, `tool_missing`. */
+  kind?: ErrorKind;
+}
+
+/** Steps stop at the first failure; later steps are not present. */
+export interface SshProbeResult {
+  steps: SshProbeStep[];
+  fingerprint?: SshFingerprint;
+  /** ssh_host_changed: the trusted key. */
+  old_fingerprint?: SshFingerprint;
+  os?: string;
+  root_found?: string;
+}
+
+export interface SshAddResult {
+  /** Saved only when every step passed, which includes a trusted host key. */
+  saved: boolean;
+  node: ServerNode | null;
+  probe: SshProbeResult;
 }
 
 export interface ServerToolInfo {
@@ -860,6 +943,7 @@ export interface ServerToolsReport {
 export type ServerState = "running" | "stopped" | "external" | "port_in_use";
 
 export interface ServerStatus {
+  /** Remote nodes: only `running` or `stopped` (svnserve is looked at, never started or stopped). */
   state: ServerState;
   pid: number | null;
   port: number;
@@ -870,6 +954,15 @@ export interface ServerStatus {
   local_url: string;
   lan_urls: string[];
   lan_addresses: string[];
+  /** Remote node (the fields below only exist then). */
+  remote?: boolean;
+  /** `systemd` or `process`. */
+  manager?: "systemd" | "process";
+  /** One line: "运行中（进程 svnserve，pid 412）", "没有检测到 svnserve 进程", ... */
+  message?: string;
+  /** `user@host:ssh_port` */
+  ssh?: string;
+  fingerprint?: SshFingerprint;
 }
 
 export interface ServerAutostart {
@@ -1123,9 +1216,15 @@ export interface BackupEntry {
   time: number | null;
   size_bytes: number;
   revision: number | null;
-  how: "manual" | "scheduled";
+  /** `before-delete`: the backup a remote node makes before it removes a repository. */
+  how: "manual" | "scheduled" | "before-delete";
   ok: boolean;
   error: string | null;
+}
+
+/** What `repoAdminDelete` returns. A remote node has no trash, so it backs up first. */
+export interface RepoDeleteResult {
+  backup: BackupEntry | null;
 }
 
 export interface BackupRestoreResult {
@@ -1133,6 +1232,8 @@ export interface BackupRestoreResult {
   revision_after: number | null;
   /** svnserve was running and OpenSvn started it again. */
   restarted: boolean;
+  /** Remote node (no trash): where the repository as it was before the restore was kept. */
+  old_copy?: string;
 }
 
 /** `svn-progress` events of a backup or restore carry these extras (op `backup` / `restore`). */
@@ -1146,6 +1247,7 @@ export interface BackupProgress {
 
 /** The `server-backup` event: one scheduled backup finished. */
 export interface ScheduledBackupResult {
+  node?: string;
   repo: string;
   ok: boolean;
   id: string | null;

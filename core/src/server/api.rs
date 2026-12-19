@@ -1,5 +1,7 @@
 // OpenSvn original code. The rpc methods of server management. Parameters are camelCase like
-// every other method; `node` is the node id (only `local` until the SSH batch).
+// every other method; `node` is the node id (`local`, or `ssh-xxxxxxxx` for a remote node).
+
+use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -8,7 +10,7 @@ use serde_json::{json, Value};
 use super::authz::{self, ProtectParams, RuleEdit, SaveOptions};
 use super::config::{self, NodePatch};
 use super::env::Env;
-use super::{autorun, backup, hooks, repos, svnserve, timeutil, tools, users};
+use super::{autorun, backup, hooks, remote, repos, ssh, svnserve, timeutil, tools, users};
 use crate::rpc::Ctx;
 use crate::svn::error::CommandError;
 
@@ -41,8 +43,22 @@ where
         .map_err(|e| CommandError::other(format!("后台任务失败：{e}")))?
 }
 
-pub fn env_for(ctx: &Ctx, node: &str) -> Result<Env, CommandError> {
-    Ok(Env::local(config::get(&ctx.config_dir, node)?))
+/// The environment of a node. A remote node connects here (a blocking call: keep it off the async threads).
+pub fn build_env(config_dir: &std::path::Path, node: &str) -> Result<Env, CommandError> {
+    let cfg = config::get(config_dir, node)?;
+    if cfg.is_ssh() {
+        let ssh_node = ssh::SshNode::new(&cfg, config_dir);
+        remote::remember_config_dir(&cfg.id, config_dir);
+        ssh_node.ensure_connected()?;
+        return Ok(Env::new(Arc::new(ssh_node), cfg));
+    }
+    Ok(Env::local(cfg))
+}
+
+async fn env_for(ctx: &Ctx, node: &str) -> Result<Env, CommandError> {
+    let dir = ctx.config_dir.clone();
+    let node = node.to_string();
+    blocking(move || build_env(&dir, &node)).await
 }
 
 #[derive(Serialize)]
@@ -84,14 +100,61 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             out(blocking(move || Ok(config::load(&dir))).await?)
         }
         "server_node_set" => {
-            let a = args!(p, { node: String, patch: NodePatch });
+            let a = args!(p, { node: String, patch: NodePatch, secret: Option<String> });
             let dir = ctx.config_dir.clone();
-            out(blocking(move || config::set(&dir, &a.node, &a.patch)).await?)
+            out(blocking(move || remote::set_node(&dir, &a.node, &a.patch, a.secret.as_deref())).await?)
         }
-        "server_tools" => {
-            let a = args!(p, { refresh: Option<bool> });
+        "server_node_add" => {
+            let draft = decode::<config::SshDraft>(p)?;
+            let dir = ctx.config_dir.clone();
+            out(blocking(move || remote::add_node(&dir, &draft, &remote::RootSearch::USUAL)).await?)
+        }
+        "server_node_probe" => {
+            let dir = ctx.config_dir.clone();
+            let saved = p.get("node").and_then(Value::as_str).map(str::to_string);
+            match saved {
+                Some(id) => out(blocking(move || {
+                    let cfg = config::get(&dir, &id)?;
+                    if !cfg.is_ssh() {
+                        return Err(CommandError::other("本机节点不需要检查 SSH 连接"));
+                    }
+                    Ok(remote::probe_node(&dir, &cfg, &remote::RootSearch::USUAL))
+                })
+                .await?),
+                None => {
+                    let draft = decode::<config::SshDraft>(p)?;
+                    out(blocking(move || remote::probe_draft(&dir, &draft, &remote::RootSearch::USUAL)).await?)
+                }
+            }
+        }
+        "server_node_trust" => {
+            let a = args!(p, { host: String, ssh_port: Option<u16>, algo: String, sha256: String });
             let dir = ctx.config_dir.clone();
             out(blocking(move || {
+                let fp = crate::svn::error::Fingerprint { algo: a.algo, sha256: a.sha256 };
+                ssh::trust_host(&dir, &a.host, a.ssh_port.unwrap_or(config::DEFAULT_SSH_PORT), &fp)?;
+                Ok(json!({ "trusted": true }))
+            })
+            .await?)
+        }
+        "server_node_remove" => {
+            let a = args!(p, { node: String });
+            let dir = ctx.config_dir.clone();
+            out(blocking(move || {
+                remote::remove_node(&dir, &a.node)?;
+                Ok(json!({ "removed": true }))
+            })
+            .await?)
+        }
+        "server_tools" => {
+            let a = args!(p, { refresh: Option<bool>, node: Option<String> });
+            let dir = ctx.config_dir.clone();
+            out(blocking(move || {
+                let id = a.node.as_deref().unwrap_or(config::LOCAL_ID);
+                if config::get(&dir, id)?.is_ssh() {
+                    let env = build_env(&dir, id)?;
+                    return Ok(tools::report(env.node.as_ref(), a.refresh.unwrap_or(false)));
+                }
                 let node = super::node::LocalNode::new();
                 if let Ok(cfg) = config::get(&dir, config::LOCAL_ID) {
                     tools::set_search_dir(&cfg.tools_dir);
@@ -102,23 +165,45 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
         }
         "server_status" => {
             let a = args!(p, { node: String });
-            let env = env_for(ctx, &a.node)?;
-            out(blocking(move || Ok(svnserve::GLOBAL.status(&env))).await?)
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || {
+                if env.node.is_local() {
+                    Ok(svnserve::GLOBAL.status(&env))
+                } else {
+                    Ok(remote::status(&env))
+                }
+            })
+            .await?)
         }
         "server_start" => {
             let a = args!(p, { node: String });
-            let env = env_for(ctx, &a.node)?;
-            out(blocking(move || svnserve::GLOBAL.start(&env)).await?)
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || {
+                if !env.node.is_local() {
+                    return Err(remote::remote_managed());
+                }
+                svnserve::GLOBAL.start(&env)
+            })
+            .await?)
         }
         "server_stop" => {
             let a = args!(p, { node: String });
-            let env = env_for(ctx, &a.node)?;
-            out(blocking(move || svnserve::GLOBAL.stop(&env)).await?)
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || {
+                if !env.node.is_local() {
+                    return Err(remote::remote_managed());
+                }
+                svnserve::GLOBAL.stop(&env)
+            })
+            .await?)
         }
         "server_autostart" => {
             let a = args!(p, { node: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || {
+                if !env.node.is_local() {
+                    return Err(remote::remote_managed());
+                }
                 let svnserve = tools::require(env.node.as_ref(), "svnserve")?;
                 Ok(autorun::autostart_here(&svnserve.path, &env.cfg.root, env.cfg.port, env.cfg.listen_host()))
             })
@@ -126,8 +211,11 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
         }
         "server_firewall" => {
             let a = args!(p, { node: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || {
+                if !env.node.is_local() {
+                    return Err(remote::remote_managed());
+                }
                 let svnserve = tools::find(env.node.as_ref(), "svnserve", false).map(|t| t.path).unwrap_or_default();
                 Ok(autorun::firewall(autorun::current_platform(), &svnserve, env.cfg.port))
             })
@@ -136,34 +224,37 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
 
         "repo_admin_list" => {
             let a = args!(p, { node: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || repos::list(&env)).await?)
         }
         "repo_admin_info" => {
             let a = args!(p, { node: String, name: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || repos::info(&env, &a.name)).await?)
         }
         "repo_admin_tree" => {
             let a = args!(p, { node: String, repo: String, path: Option<String> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || repos::tree(&env, &a.repo, a.path.as_deref().unwrap_or("/"))).await?)
         }
         "repo_admin_create" => {
             let a = args!(p, { node: String, name: String, standard_layout: Option<bool> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || repos::create(&env, &a.name, a.standard_layout.unwrap_or(false))).await?)
         }
         "repo_admin_delete" => {
-            let a = args!(p, { node: String, name: String, confirm: String });
-            let env = env_for(ctx, &a.node)?;
-            out(blocking(move || repos::delete(&env, &a.name, &a.confirm)).await?)
+            let a = args!(p, { node: String, name: String, confirm: String, backup_first: Option<bool> });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || repos::delete(&env, &a.name, &a.confirm, a.backup_first.unwrap_or(true))).await?)
         }
         "repo_admin_url" => {
             let a = args!(p, { node: String, name: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || {
                 repos::require_repo(&env, &a.name)?;
+                if !env.node.is_local() {
+                    return Ok(Urls { local: remote::repo_url(&env.cfg, &a.name), lan: vec![] });
+                }
                 let status = svnserve::GLOBAL.status(&env);
                 let (local, lan) = svnserve::repo_urls(&status, &a.name);
                 Ok(Urls { local, lan })
@@ -173,43 +264,43 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
 
         "users_list" => {
             let a = args!(p, { node: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || users::overview(&env)).await?)
         }
         "users_add" => {
             let a = args!(p, { node: String, name: String, password: Option<String> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || users::add_user(&env, &a.name, a.password.as_deref())).await?)
         }
         "users_reset_password" => {
             let a = args!(p, { node: String, name: String, password: Option<String> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || users::reset_password(&env, &a.name, a.password.as_deref())).await?)
         }
         "users_remove" => {
             let a = args!(p, { node: String, name: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || users::remove_user(&env, &a.name)).await?)
         }
         "users_group_add" => {
             let a = args!(p, { node: String, name: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || users::add_group(&env, &a.name)).await?)
         }
         "users_group_remove" => {
             let a = args!(p, { node: String, name: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || users::remove_group(&env, &a.name)).await?)
         }
         "users_group_set_members" => {
             let a = args!(p, { node: String, name: String, members: Vec<String> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || users::set_members(&env, &a.name, &a.members)).await?)
         }
 
         "authz_get" => {
             let a = args!(p, { node: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || authz::get(&env)).await?)
         }
         "authz_parse" => {
@@ -218,12 +309,12 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
         }
         "authz_preview" => {
             let a = args!(p, { node: String, text: String, base_sha256: Option<String> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || authz::preview(&env, &a.text, a.base_sha256.as_deref())).await?)
         }
         "authz_save" => {
             let a = args!(p, { node: String, text: String, base_sha256: Option<String> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || {
                 authz::save_text(&env, &a.text, SaveOptions { base_sha: a.base_sha256.as_deref(), check_lockout: true })
             })
@@ -231,22 +322,22 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
         }
         "authz_backups" => {
             let a = args!(p, { node: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || authz::backups(&env)).await?)
         }
         "authz_backup_text" => {
             let a = args!(p, { node: String, id: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || authz::backup_text(&env, &a.id)).await?)
         }
         "authz_rollback" => {
             let a = args!(p, { node: String, id: String, base_sha256: Option<String> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || authz::rollback(&env, &a.id, a.base_sha256.as_deref())).await?)
         }
         "authz_effective" => {
             let a = args!(p, { node: String, user: Option<String>, repo: Option<String>, path: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || {
                 let (text, _) = authz::read_current(&env)?;
                 let parsed = authz::parse(&text);
@@ -258,7 +349,7 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
         }
         "authz_apply_edits" => {
             let a = args!(p, { node: String, edits: Vec<RuleEdit>, base_text: Option<String> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || {
                 let base = match a.base_text {
                     Some(t) => t,
@@ -284,7 +375,7 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
                 base_sha256: Option<String>,
             }
             let a = decode::<Args>(p)?;
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || {
                 let base = match a.base_text {
                     Some(t) => t,
@@ -313,27 +404,27 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
 
         "hook_status" => {
             let a = args!(p, { node: String, repo: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || hooks::status(&env, &a.repo)).await?)
         }
         "hook_preview" => {
             let a = args!(p, { node: String, repo: String, config: hooks::HookConfig });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || hooks::preview(&env, &a.repo, &a.config)).await?)
         }
         "hook_install" => {
             let a = args!(p, { node: String, repo: String, config: hooks::HookConfig });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || hooks::install(&env, &a.repo, &a.config)).await?)
         }
         "hook_selftest" => {
             let a = args!(p, { node: String, repo: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || hooks::selftest(&env, &a.repo)).await?)
         }
         "hook_fix_permissions" => {
             let a = args!(p, { node: String, repo: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || {
                 hooks::fix_permissions(&env, &a.repo)?;
                 hooks::status(&env, &a.repo)
@@ -342,18 +433,18 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
         }
         "hook_uninstall" => {
             let a = args!(p, { node: String, repo: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || hooks::uninstall(&env, &a.repo)).await?)
         }
 
         "backup_list" => {
             let a = args!(p, { node: String, repo: Option<String> });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || backup::list(&env, a.repo.as_deref())).await?)
         }
         "backup_create" => {
             let a = args!(p, { node: String, repo: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             let ctx = ctx.clone();
             out(blocking(move || {
                 backup::create(&env, &a.repo, "manual", &|progress| {
@@ -364,12 +455,12 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
         }
         "backup_delete" => {
             let a = args!(p, { node: String, repo: String, id: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             out(blocking(move || backup::delete(&env, &a.repo, &a.id)).await?)
         }
         "backup_restore" => {
             let a = args!(p, { node: String, repo: String, id: String, confirm: String });
-            let env = env_for(ctx, &a.node)?;
+            let env = env_for(ctx, &a.node).await?;
             let ctx = ctx.clone();
             out(blocking(move || {
                 backup::restore(&env, &svnserve::GLOBAL, &a.repo, &a.id, &a.confirm, &|progress| {
@@ -384,26 +475,55 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
 
 #[derive(Serialize)]
 struct ScheduledEvent {
+    node: String,
     repo: String,
     ok: bool,
     id: Option<String>,
     error: Option<String>,
 }
 
-/// One look at the schedule: runs the daily backups when they are due.
+static LAST_REMOTE_TRY: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> =
+    std::sync::Mutex::new(None);
+
+/// A remote node that could not be reached is tried again after a while, not every 30 seconds.
+fn remote_retry_due(id: &str) -> bool {
+    let mut guard = LAST_REMOTE_TRY.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(Default::default);
+    match map.get(id) {
+        Some(t) if t.elapsed() < std::time::Duration::from_secs(300) => false,
+        _ => {
+            map.insert(id.to_string(), std::time::Instant::now());
+            true
+        }
+    }
+}
+
+/// One look at the schedule: runs the daily backups of every node that is due (a remote node
+/// only when the app is open and the server answers).
 pub fn scheduled_tick(ctx: &Ctx) {
-    let Ok(cfg) = config::get(&ctx.config_dir, config::LOCAL_ID) else { return };
-    if !backup::is_due(&cfg, timeutil::unix_now()) {
-        return;
-    }
-    let env = Env::local(cfg);
-    if tools::find(env.node.as_ref(), "svnadmin", false).is_none() {
-        return;
-    }
-    let results = backup::run_due(&ctx.config_dir, &env, timeutil::unix_now(), &|progress| {
-        let _ = ctx.emit("svn-progress", progress);
-    });
-    for r in results {
-        let _ = ctx.emit("server-backup", ScheduledEvent { repo: r.repo, ok: r.ok, id: r.id, error: r.error });
+    for cfg in config::load(&ctx.config_dir) {
+        if !backup::is_due(&cfg, timeutil::unix_now()) {
+            continue;
+        }
+        let env = if cfg.is_ssh() {
+            if !remote_retry_due(&cfg.id) {
+                continue;
+            }
+            match build_env(&ctx.config_dir, &cfg.id) {
+                Ok(env) => env,
+                Err(_) => continue,
+            }
+        } else {
+            Env::local(cfg)
+        };
+        if tools::find(env.node.as_ref(), "svnadmin", false).is_none() {
+            continue;
+        }
+        let results = backup::run_due(&ctx.config_dir, &env, timeutil::unix_now(), &|progress| {
+            let _ = ctx.emit("svn-progress", progress);
+        });
+        for r in results {
+            let _ = ctx.emit("server-backup", ScheduledEvent { node: env.cfg.id.clone(), repo: r.repo, ok: r.ok, id: r.id, error: r.error });
+        }
     }
 }
