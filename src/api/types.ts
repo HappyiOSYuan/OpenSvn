@@ -82,6 +82,8 @@ export interface SvnStatus {
   conflict_kinds?: ConflictStatusKind[];
   /** Size in bytes of an untracked or added file; absent for directories and other items. */
   size?: number;
+  /** Read from the file system; absent when the path does not exist. */
+  kind?: "file" | "dir";
 }
 
 export type ConflictStatusKind = "text" | "property" | "tree";

@@ -43,6 +43,9 @@ export function setTmClock(f: () => number) {
   clock = f;
 }
 
+/** 「现在」的时间戳（demo 模式钉在设计稿那天）。 */
+export const nowTs = () => clock();
+
 function startOfDay(ts: number): number {
   const d = new Date(ts);
   d.setHours(0, 0, 0, 0);

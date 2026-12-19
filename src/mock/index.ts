@@ -12,6 +12,8 @@ import { useSvnStore } from "../stores/svn";
 import { useUiStore } from "../stores/ui";
 import { useWcStore } from "../stores/wc";
 import { useWsViewStore } from "../stores/wsView";
+import { useClStore } from "../stores/changelist";
+import { useStashStore } from "../stores/stash";
 import { useConflictStore } from "../stores/conflict";
 import * as cfd from "./conflictData";
 import * as fx from "./fixtures";
@@ -22,6 +24,7 @@ import { useTmStore } from "../stores/timemachine";
 import { plat } from "../utils/conflict";
 import { isPrecommit, precommitDiff, precommitFindings, precommitStatus } from "./precommitData";
 import { scenarios } from "./scenarios";
+import * as cld from "./clData";
 
 export { scenarios } from "./scenarios";
 
@@ -117,6 +120,7 @@ function manyBlocks(): ConflictDetail {
 }
 
 function initialStatus(name: string): SvnStatus[] {
+  if (cld.isClBoard(name)) return cld.clStatus(name);
   if (isConflictBoard(name)) return cfd.conflictStatus(resolvedFor(name));
   if (isPrecommit(name)) return precommitStatus(name);
   const base = [...fx.statusFirst];
@@ -180,8 +184,8 @@ const state = {
   quotaMb: 500 as AppSettings["snapshot_quota_mb"],
   snapshots: (baseName === "tm-empty" ? [] : snapData.sampleSnapshots(baseName === "tm-unsaved")) as snapData.MockSnapshot[],
   /** Empty change groups (kept by OpenSvn only). */
-  emptyGroups: [] as string[],
-  stashes: (baseName === "tm-empty" ? [] : stashData.sampleStashes()) as stashData.MockStash[],
+  emptyGroups: cld.clEmpty(baseName),
+  stashes: (baseName === "tm-empty" || !cld.clStashes(baseName) ? [] : stashData.sampleStashes()) as stashData.MockStash[],
   /** Statuses taken out of the list by a stash, put back when it is applied. */
   stashTaken: {} as Record<string, SvnStatus[]>,
   /** Statuses taken out of the list by a revert / delete, put back when the snapshot is restored. */
@@ -457,7 +461,7 @@ function handler(cmd: string, payload: unknown): unknown {
       }
     }
     case "stash_save": {
-      if (baseName.includes("snapfail")) throw err("snapshot_failed", SNAP_FAIL);
+      if (baseName.includes("snapfail") || baseName === "st-dialog-fail") throw err("snapshot_failed", SNAP_FAIL);
       const saved = stashData.saveStash(state.status, state.emptyGroups, `st${Date.now()}`, a.name, a.files, a.includeUntracked === true, state.revision);
       state.stashes = [saved.stash, ...state.stashes];
       state.stashTaken[saved.stash.id] = saved.taken;
@@ -466,6 +470,8 @@ function handler(cmd: string, payload: unknown): unknown {
     case "stash_apply": {
       const found = state.stashes.find((x) => x.id === a.id);
       if (!found) throw err("other", "找不到这条快照，可能已经被清理");
+      if (baseName === "st-restoring") return never();
+      if (baseName === "st-failed") throw err("locked", "svn: E155004: Run 'svn cleanup' to remove locks (type 'svn help cleanup' for details)\nsvn: E155004: '/Users/linzhiyuan/Workspace/settlement/src/main/resources/application-prod.yml' is already locked.");
       const r = stashData.applyStash(found, state.status, state.emptyGroups, state.stashTaken[found.id] ?? [], a.files ?? [], a.choices ?? {}, a.drop === true);
       if (r.dropped) state.stashes = state.stashes.filter((x) => x.id !== found.id);
       return r;
@@ -685,7 +691,7 @@ function handler(cmd: string, payload: unknown): unknown {
 const COMMIT_MESSAGE =
   "调整跨境渠道清分费率配置并补充退款额度校验\n\n1. 更新渠道费率对照表中的跨境阶梯费率字段\n2. 清分规则服务按渠道类型解析默认容差\n3. 新增退款额度校验器与账单映射查询语句";
 const COMMIT_SCENARIOS = ["commit", "commit-submitting", "commit-submitting-small", "commit-success", "commit-out-of-date", "commit-history"];
-const isCommitScenario = (name: string) => COMMIT_SCENARIOS.includes(name) || isPrecommit(name);
+const isCommitScenario = (name: string) => COMMIT_SCENARIOS.includes(name) || isPrecommit(name) || name.startsWith("ci-");
 
 export function installMock() {
   // The time machine's "今天 / 昨天" follow the design's timeline (12-16 afternoon), not the machine clock.
@@ -763,6 +769,209 @@ async function runPageScenario(router: Router) {
   };
   const pod = usePodStore();
   const go = (to: string) => router.replace(to);
+  const cl = useClStore();
+  const st = useStashStore();
+  const wsReady = async () => {
+    await loaded();
+    await waitFor(() => document.querySelector(".ws-list"));
+    await sleep(60);
+  };
+  const toGroups = async () => {
+    await wsReady();
+    cl.view = "group";
+    await sleep(80);
+  };
+  const click = async (sel: string) => {
+    await waitFor(() => document.querySelector(sel));
+    (document.querySelector(sel) as HTMLElement | null)?.click();
+    await sleep(60);
+  };
+  const pickFiles = (files: string[]) => {
+    view.selected = files;
+    view.multiMode = files.length > 1;
+    view.focus = files[0] ?? null;
+  };
+  const SRC = "src/modules/settlement";
+  if (cld.isClBoard(baseName)) {
+    const stashOpen = async (id?: string, then?: () => Promise<void> | void) => {
+      await toGroups();
+      await st.openTab("stash", id);
+      await sleep(200);
+      await then?.();
+    };
+    switch (baseName) {
+      case "cl-status":
+        await wsReady();
+        cl.view = "status";
+        return;
+      case "cl-fold":
+        await toGroups();
+        cl.toggleFold(cld.G_FEE, true);
+        return;
+      case "cl-search":
+        await toGroups();
+        view.search = "Refund";
+        return;
+      case "cl-multi":
+        await toGroups();
+        pickFiles([fx.F_CLEARING, fx.F_RATE, fx.F_MAPPER]);
+        return;
+      case "cl-pick":
+      case "cl-pick-multi":
+      case "cl-pick-new":
+      case "cl-pick-status":
+        if (baseName === "cl-pick-status") await wsReady();
+        else await toGroups();
+        pickFiles(baseName === "cl-pick-multi" ? [fx.F_CLEARING, fx.F_UNTRACKED, "pom.xml"] : [fx.F_CLEARING]);
+        await sleep(60);
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "L", shiftKey: true, metaKey: true, ctrlKey: true }));
+        if (baseName === "cl-pick-new") {
+          await waitFor(() => document.querySelector(".pk-pop input"));
+          const input = document.querySelector<HTMLInputElement>(".pk-pop input");
+          if (input) {
+            input.value = "接口联调2";
+            input.dispatchEvent(new Event("input"));
+          }
+        }
+        return;
+      case "cl-ctx":
+      case "cl-ctx-u": {
+        await toGroups();
+        const f = baseName === "cl-ctx" ? fx.F_CLEARING : fx.F_UNTRACKED;
+        await waitFor(() => document.querySelector(`.ws-row[data-path="${CSS.escape(f)}"]`));
+        const row = document.querySelector<HTMLElement>(`.ws-row[data-path="${CSS.escape(f)}"]`);
+        const r = row?.getBoundingClientRect();
+        row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: (r?.left ?? 0) + 120, clientY: (r?.top ?? 0) + 16 }));
+        return;
+      }
+      case "cl-new":
+      case "cl-new-dup":
+        await toGroups();
+        await click(".lh-top .btn");
+        if (baseName === "cl-new-dup") {
+          await waitFor(() => cl.edit);
+          if (cl.edit) cl.edit.value = cld.G_FEE;
+          await cl.commitEdit();
+        }
+        return;
+      case "cl-new-drop":
+        await toGroups();
+        cl.startNew([fx.F_CLEARING, fx.F_RATE], 1);
+        return;
+      case "cl-new-empty":
+        await toGroups();
+        return;
+      case "cl-gmenu":
+        await toGroups();
+        await click(".clg-h .btn");
+        return;
+      case "cl-rename":
+        await toGroups();
+        cl.startRename(cld.G_REFUND);
+        return;
+      case "cl-deleted":
+        await toGroups();
+        await click(".clg-h .btn");
+        await waitFor(() => document.querySelector(".ws-menu .red"));
+        (document.querySelector(".ws-menu .red") as HTMLElement | null)?.click();
+        return;
+      case "ci-scope-menu":
+      case "ci-group":
+      case "ci-group-blocked":
+      case "ci-group-only-conf":
+      case "ci-group-done":
+      case "ci-group-left":
+        await loaded();
+        await router.replace("/commit");
+        await waitFor(() => document.querySelector(".cm-scope"));
+        if (baseName === "ci-scope-menu") await click(".cm-scope");
+        else {
+          cs.setScope(path, baseName === "ci-group-only-conf" ? cld.G_REFUND : baseName === "ci-group-blocked" ? cld.G_REFUND : cld.G_FEE);
+          await sleep(120);
+          if (baseName === "ci-group-done" || baseName === "ci-group-left") {
+            if (baseName === "ci-group-left") {
+              const first = document.querySelector<HTMLElement>(".cm-tr.file .cb");
+              first?.click();
+              await sleep(40);
+            }
+            await clickSubmit();
+          }
+        }
+        return;
+      case "st-dialog":
+      case "st-dialog-unt":
+      case "st-dialog-sel":
+      case "st-dialog-group":
+      case "st-dialog-group-cf":
+      case "st-dialog-fail":
+        await toGroups();
+        if (baseName === "st-dialog-sel") {
+          pickFiles([fx.F_CLEARING, fx.F_RATE, fx.F_MAPPER]);
+          st.openDialog({ scope: "sel", ids: [fx.F_CLEARING, fx.F_RATE, fx.F_MAPPER] });
+        } else if (baseName === "st-dialog-group" || baseName === "st-dialog-group-cf") st.openDialog({ scope: "group", gid: baseName === "st-dialog-group" ? cld.G_FEE : cld.G_REFUND });
+        else st.openDialog({ untracked: baseName === "st-dialog-unt" });
+        if (baseName === "st-dialog-fail") {
+          await sleep(120);
+          await st.save();
+        }
+        return;
+      case "st-done":
+      case "st-done-status":
+        if (baseName === "st-done-status") await wsReady();
+        else await toGroups();
+        st.openDialog({ scope: "group", gid: cld.G_FEE });
+        await st.save();
+        return;
+      case "st-list":
+      case "st-empty":
+        await stashOpen();
+        return;
+      case "st-open":
+      case "st-preview-u":
+        await stashOpen("st1");
+        if (baseName === "st-preview-u") st.selectFile("src/test/java/settlement/mock/MockPaymentChannel.java");
+        return;
+      case "st-collide":
+      case "st-collide-over":
+      case "st-collide-keep":
+      case "st-restoring":
+      case "st-restored":
+      case "st-restored-part":
+      case "st-failed":
+        await toGroups();
+        st.openDialog({ scope: "group", gid: cld.G_FEE });
+        await st.save();
+        // the file was changed again after the stash: taking it back collides
+        state.status = [...state.status, { path: "src/main/resources/application-prod.yml", status: "modified", status_code: "modified", prop_status: "none", locked: false, history: false, switched: false, changelist: null, conflict_files: [] }];
+        await wc.refresh(path, { quiet: true });
+        pod.clear("st-undo");
+        await st.openTab("stash", st.list[0]?.id);
+        await sleep(200);
+        await st.getBack(st.list[0].id, baseName === "st-collide-keep");
+        if (baseName === "st-collide-over") for (const f of st.collided) st.choices[f.path] = "overwrite";
+        if (baseName === "st-restoring" || baseName === "st-failed" || baseName === "st-restored" || baseName === "st-restored-part") {
+          await sleep(120);
+          if (st.step === "confirm") void st.runApply();
+        }
+        return;
+      case "st-delete":
+        await stashOpen("st1");
+        st.askDelete(st.list[0]);
+        return;
+      case "st-more":
+        await wsReady();
+        await click("button[title='更多']");
+        return;
+      case "st-tm":
+        await wsReady();
+        await tm.openDrawer({});
+        return;
+      default:
+        await toGroups();
+        return;
+    }
+  }
+  void SRC;
   switch (baseName) {
     case "pod-quiet":
       await loaded();

@@ -19,6 +19,8 @@ export const useWsViewStore = defineStore("wsView", () => {
   /** Collapsed groups of the file list. */
   const fold = ref<Partial<Record<Cat, boolean>>>({});
   const flistH = ref<number | null>(Number(localStorage.getItem(SPLIT_KEY)) || null);
+  /** Rows folding away to the left (after a revert, a stash...). */
+  const leaving = ref<Set<string>>(new Set());
   /** Bumped to make the diff reload (after refresh, update, revert...). */
   const stamp = ref(0);
 
@@ -38,5 +40,5 @@ export const useWsViewStore = defineStore("wsView", () => {
     fold.value = {};
   }
 
-  return { selected, focus, anchor, filter, search, diffMode, confirm, multiMode, fold, flistH, stamp, setFlistH, reset };
+  return { selected, focus, anchor, filter, search, diffMode, confirm, multiMode, fold, flistH, leaving, stamp, setFlistH, reset };
 });

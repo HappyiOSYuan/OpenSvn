@@ -28,6 +28,9 @@ pub struct SvnStatus {
     /// Size in bytes of an untracked (`?`) or added (`A`) file; absent for directories and other items.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// `file` or `dir`, read from the file system; absent when the path does not exist (missing, deleted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
