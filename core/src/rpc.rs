@@ -184,9 +184,10 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
                 path: String,
                 files: Vec<String>,
                 message: String,
+                changelist: Option<String>,
                 credentials: Option<crate::svn::net::Credentials>
             });
-            encode(commands::svn_commit(ctx, a.path, a.files, a.message, a.credentials).await)
+            encode(commands::svn_commit(ctx, a.path, a.files, a.message, a.changelist, a.credentials).await)
         }
         "svn_message_history" => encode(commands::svn_message_history(ctx)),
         "svn_log" => {
@@ -290,6 +291,70 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
         }
         "snapshot_clear_all" => encode(commands::snapshot_clear_all(ctx)),
         "snapshot_usage" => encode(commands::snapshot_usage(ctx)),
+        "stash_save" => {
+            let a = args!(p, { path: String, name: String, files: Vec<String>, include_untracked: bool });
+            encode(commands::stash_save(ctx, a.path, a.name, a.files, a.include_untracked).await)
+        }
+        "stash_list" => {
+            let a = args!(p, { path: String });
+            encode(commands::stash_list(ctx, a.path))
+        }
+        "stash_detail" => {
+            let a = args!(p, { path: String, id: String });
+            encode(commands::stash_detail(ctx, a.path, a.id).await)
+        }
+        "stash_preview" => {
+            let a = args!(p, { path: String, id: String, file: String, mode: Option<String> });
+            encode(commands::stash_preview(ctx, a.path, a.id, a.file, a.mode).await)
+        }
+        "stash_apply" => {
+            let a = args!(p, {
+                path: String,
+                id: String,
+                files: Vec<String>,
+                choices: Option<std::collections::HashMap<String, String>>,
+                drop: Option<bool>
+            });
+            encode(
+                commands::stash_apply(
+                    ctx,
+                    a.path,
+                    a.id,
+                    a.files,
+                    a.choices.unwrap_or_default(),
+                    a.drop.unwrap_or(false),
+                )
+                .await,
+            )
+        }
+        "stash_delete" => {
+            let a = args!(p, { path: String, id: String });
+            encode(commands::stash_delete(ctx, a.path, a.id))
+        }
+        "changelist_list" => {
+            let a = args!(p, { path: String });
+            encode(commands::changelist_list(ctx, a.path).await)
+        }
+        "changelist_create" => {
+            let a = args!(p, { path: String, name: String });
+            encode(commands::changelist_create(ctx, a.path, a.name).await)
+        }
+        "changelist_add" => {
+            let a = args!(p, { path: String, name: String, files: Vec<String> });
+            encode(commands::changelist_add(ctx, a.path, a.name, a.files).await)
+        }
+        "changelist_remove" => {
+            let a = args!(p, { path: String, files: Vec<String> });
+            encode(commands::changelist_remove(ctx, a.path, a.files).await)
+        }
+        "changelist_rename" => {
+            let a = args!(p, { path: String, old: String, new: String });
+            encode(commands::changelist_rename(ctx, a.path, a.old, a.new).await)
+        }
+        "changelist_delete" => {
+            let a = args!(p, { path: String, name: String });
+            encode(commands::changelist_delete(ctx, a.path, a.name).await)
+        }
         "settings_get" => encode(commands::settings_get(ctx)),
         "settings_set" => {
             let a = args!(p, { patch: Value });
@@ -374,7 +439,7 @@ pub async fn run() -> i32 {
     }
 
     // The parent is gone: stop running svn operations (their children are killed on drop).
-    for op in ["checkout", "update", "restore", "undo_update"] {
+    for op in ["checkout", "update", "restore", "undo_update", "stash"] {
         cancel_op(op);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;

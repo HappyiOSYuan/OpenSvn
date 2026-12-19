@@ -203,7 +203,18 @@ export function undoOf(s: MockSnapshot): UndoUpdateResult {
   return { revision: s.update?.from_rev ?? s.base_rev, files, restored: files.length, failed: 0, cancelled: false, new_snapshot_id: null };
 }
 
-export function usageOf(list: MockSnapshot[]): SnapshotUsage {
+export function usageOf(list: MockSnapshot[], stashes: { bytes: number }[] = []): SnapshotUsage {
   const bytes = list.reduce((sum, s) => sum + s.bytes, 0);
-  return { total_bytes: bytes, total_count: list.length, workspaces: list.length ? [{ path: fx.workspaces[0].path, count: list.length, bytes }] : [] };
+  const stashBytes = stashes.reduce((sum, s) => sum + s.bytes, 0);
+  const path = fx.workspaces[0].path;
+  return {
+    total_bytes: bytes,
+    total_count: list.length,
+    stash_bytes: stashBytes,
+    stash_count: stashes.length,
+    workspaces:
+      list.length || stashes.length
+        ? [{ path, count: list.length, bytes, stash_count: stashes.length, stash_bytes: stashBytes }]
+        : [],
+  };
 }

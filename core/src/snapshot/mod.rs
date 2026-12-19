@@ -22,8 +22,11 @@ pub mod capture;
 pub mod protect;
 pub mod query;
 pub mod restore;
+pub mod stash;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+#[cfg(test)]
+mod stash_tests;
 
 /// A single file larger than this is not stored, only its name and size are recorded.
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
@@ -80,6 +83,9 @@ pub struct FileEntry {
     /// The revision this file was at (its base); None for new files.
     #[serde(default)]
     pub base_rev: Option<u64>,
+    /// The changelist the file belonged to when the snapshot was taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changelist: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -94,7 +100,8 @@ pub struct UpdateInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Manifest {
     pub id: String,
-    /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update` or `restore`.
+    /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update`, `restore` or
+    /// `stash` (kept until deleted, outside the retention and space limits).
     pub kind: String,
     pub title: String,
     /// Unix time in milliseconds.
@@ -109,7 +116,16 @@ pub struct Manifest {
     /// The update of this snapshot was undone.
     #[serde(default)]
     pub undone: bool,
+    /// Stash only: the name the user gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Stash only: untracked files were included.
+    #[serde(default)]
+    pub include_untracked: bool,
 }
+
+/// Stashes are kept until the user deletes them: no retention, no space limit.
+pub const STASH_KIND: &str = "stash";
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -227,7 +243,7 @@ pub fn cleanup_wc_dir(wc_dir: &Path, retention_days: u32, quota_bytes: u64, now:
     let cutoff = now.saturating_sub(u64::from(retention_days) * 24 * 3600 * 1000);
     let mut kept_total = 0u64;
     let mut kept_any = false;
-    for (dir, manifest) in manifests_in(wc_dir) {
+    for (dir, manifest) in manifests_in(wc_dir).into_iter().filter(|(_, m)| m.kind != STASH_KIND) {
         let too_old = manifest.created_at < cutoff;
         let over_quota = kept_any && kept_total.saturating_add(manifest.bytes) > quota_bytes;
         if too_old || over_quota {
@@ -291,14 +307,20 @@ pub fn cleanup_all(config_dir: &Path) -> CleanupReport {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct WorkspaceUsage {
     pub path: String,
+    /// Snapshots, stashes not counted.
     pub count: u32,
     pub bytes: u64,
+    pub stash_count: u32,
+    pub stash_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Usage {
+    /// Snapshots only; stashes are counted apart in `stash_*`.
     pub total_bytes: u64,
     pub total_count: u32,
+    pub stash_bytes: u64,
+    pub stash_count: u32,
     pub workspaces: Vec<WorkspaceUsage>,
 }
 
@@ -307,16 +329,21 @@ pub fn usage(config_dir: &Path) -> Usage {
     for dir in wc_dirs(config_dir) {
         let list = manifests_in(&dir);
         let Some((_, first)) = list.first() else { continue };
+        let (stashes, snaps): (Vec<_>, Vec<_>) = list.iter().partition(|(_, m)| m.kind == STASH_KIND);
         workspaces.push(WorkspaceUsage {
             path: first.wc_path.clone(),
-            count: list.len() as u32,
-            bytes: list.iter().map(|(_, m)| m.bytes).sum(),
+            count: snaps.len() as u32,
+            bytes: snaps.iter().map(|(_, m)| m.bytes).sum(),
+            stash_count: stashes.len() as u32,
+            stash_bytes: stashes.iter().map(|(_, m)| m.bytes).sum(),
         });
     }
     workspaces.sort_by(|a, b| a.path.cmp(&b.path));
     Usage {
         total_bytes: workspaces.iter().map(|w| w.bytes).sum(),
         total_count: workspaces.iter().map(|w| w.count).sum(),
+        stash_bytes: workspaces.iter().map(|w| w.stash_bytes).sum(),
+        stash_count: workspaces.iter().map(|w| w.stash_count).sum(),
         workspaces,
     }
 }
@@ -327,15 +354,28 @@ pub struct ClearReport {
     pub freed_bytes: u64,
 }
 
-/// Delete every snapshot of every working copy.
+/// Delete every snapshot of every working copy. Stashes stay (they hold work the user put
+/// aside; deleting one is its own action).
 pub fn clear_all(config_dir: &Path) -> Result<ClearReport, SvnError> {
-    let usage = usage(config_dir);
-    let root = root_dir(config_dir);
-    if root.exists() {
-        std::fs::remove_dir_all(&root)
-            .map_err(|e| SvnError::CommandFailed(format!("无法清理快照：{e}")))?;
+    let mut report = ClearReport { removed: 0, freed_bytes: 0 };
+    for dir in wc_dirs(config_dir) {
+        for (snapshot_dir, manifest) in manifests_in(&dir).into_iter().filter(|(_, m)| m.kind != STASH_KIND) {
+            std::fs::remove_dir_all(&snapshot_dir)
+                .map_err(|e| SvnError::CommandFailed(format!("无法清理快照：{e}")))?;
+            report.removed += 1;
+            report.freed_bytes += manifest.bytes;
+        }
+        // Leftovers without a manifest, and the working copy's folder when nothing is left.
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = entry.path();
+            if p.is_dir() && !p.join("manifest.json").exists() {
+                let _ = std::fs::remove_dir_all(&p);
+            }
+        }
+        let _ = std::fs::remove_dir(&dir);
     }
-    Ok(ClearReport { removed: usage.total_count, freed_bytes: usage.total_bytes })
+    let _ = std::fs::remove_dir(root_dir(config_dir));
+    Ok(report)
 }
 
 pub fn delete_snapshot(config_dir: &Path, wc: &str, id: &str) -> Result<(), SvnError> {

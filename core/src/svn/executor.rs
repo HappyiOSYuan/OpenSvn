@@ -45,6 +45,9 @@ pub enum SvnError {
     /// The working copy has unresolved conflicts that block the operation.
     #[error("{0}")]
     HasConflicts(String),
+    /// A changelist with this name already exists.
+    #[error("{0}")]
+    DuplicateName(String),
 }
 
 pub async fn execute_svn(args: &[&str], path: Option<&str>) -> Result<String, SvnError> {

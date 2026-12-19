@@ -10,6 +10,7 @@ use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
+use crate::changelist::{self, AddResult, ChangelistInfo, DeleteResult, RemoveResult, RenameResult};
 use crate::rpc::Ctx;
 use crate::svn::auth_cache::{self, SavedAccount};
 use crate::svn::conflict::{self, ConflictDetail, ResolveChoice, ResolveResult, TreeResolveResult};
@@ -23,6 +24,7 @@ use crate::svn::operations::{
 };
 use crate::snapshot::query::{SnapshotDetail, SnapshotSummary};
 use crate::snapshot::restore::{RestoreResult, UndoResult};
+use crate::snapshot::stash::{self, ApplyResult, SaveResult, StashDetail, StashSummary};
 use crate::snapshot::{self, ClearReport, Env as SnapshotEnv, Usage};
 use crate::svn::precommit::PrecommitReport;
 use crate::svn::store::{self, Settings, WorkspaceEntry};
@@ -481,13 +483,15 @@ pub async fn svn_commit(
     path: String,
     files: Vec<String>,
     message: String,
+    changelist: Option<String>,
     credentials: Option<Credentials>,
 ) -> Result<CommitResult, CommandError> {
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let group = changelist.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
     let result = call
         .finish(
-            operations::commit(&path, &files, &message, &call.session, |p| {
+            operations::commit_with(&path, &files, &message, group.as_deref(), &call.session, |p| {
                 ctx.emit(
                     "svn-progress",
                     SvnProgress {
@@ -505,6 +509,10 @@ pub async fn svn_commit(
     // The commit succeeded; failing to remember the message must not fail it.
     if let Ok(dir) = config_dir(ctx) {
         let _ = store::push_message(&dir, &message);
+    }
+    let mut result = result;
+    if let Some(name) = &group {
+        result.changelist_remaining = changelist::remaining(&path, name).await.ok();
     }
     Ok(result)
 }
@@ -594,10 +602,10 @@ pub async fn svn_checkout(
     Ok(result)
 }
 
-/// Stops the running `"checkout"`, `"update"`, `"precommit"`, `"restore"` or `"undo_update"`.
+/// Stops the running `"checkout"`, `"update"`, `"precommit"`, `"restore"`, `"undo_update"` or `"stash"`.
 /// Returns whether one was running.
 pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
-    if !matches!(op.as_str(), "checkout" | "update" | "precommit" | "restore" | "undo_update") {
+    if !matches!(op.as_str(), "checkout" | "update" | "precommit" | "restore" | "undo_update" | "stash") {
         return Err(format!("未知的操作：{op}").into());
     }
     Ok(cancel_op(&op) > 0)
@@ -691,6 +699,110 @@ pub fn snapshot_clear_all(ctx: &Ctx) -> Result<ClearReport, CommandError> {
 
 pub fn snapshot_usage(ctx: &Ctx) -> Result<Usage, CommandError> {
     Ok(snapshot::usage(&ctx.config_dir))
+}
+
+// ---- stash --------------------------------------------------------------------
+
+/// Store the changes of `files` in a stash and bring those files back to their base state.
+/// Untracked files only with `include_untracked`. An empty `name` becomes `贮藏 MM-DD HH:mm`.
+/// Nothing stashable fails with kind `other`; a stash that cannot be written fails with kind
+/// `snapshot_failed` and the working copy is unchanged. `svn_cancel("stash")` stops it.
+pub async fn stash_save(
+    ctx: &Ctx,
+    path: String,
+    name: String,
+    files: Vec<String>,
+    include_untracked: bool,
+) -> Result<SaveResult, CommandError> {
+    validate_wc_path(&path)?;
+    let cancel = register_cancel("stash");
+    Ok(stash::save(&snapshot_env(ctx), &path, &name, &files, include_untracked, Some(&cancel)).await?)
+}
+
+pub fn stash_list(ctx: &Ctx, path: String) -> Result<Vec<StashSummary>, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(stash::list(&snapshot_env(ctx), &path))
+}
+
+/// Each file carries `collides` and `collide_reason` (`changed_now` or `base_changed`).
+pub async fn stash_detail(ctx: &Ctx, path: String, id: String) -> Result<StashDetail, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(stash::detail(&snapshot_env(ctx), &path, &id).await?)
+}
+
+/// `mode`: `then` (default) or `current`. Same structure as `svn_diff`.
+pub async fn stash_preview(
+    ctx: &Ctx,
+    path: String,
+    id: String,
+    file: String,
+    mode: Option<String>,
+) -> Result<DiffFile, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(stash::preview(&snapshot_env(ctx), &path, &id, &file, mode.as_deref().unwrap_or("then")).await?)
+}
+
+/// `choices[file]` is `keep` (default) or `overwrite` for files that collide. `files` empty
+/// means all. `svn_cancel("stash")` stops it.
+pub async fn stash_apply(
+    ctx: &Ctx,
+    path: String,
+    id: String,
+    files: Vec<String>,
+    choices: std::collections::HashMap<String, String>,
+    drop: bool,
+) -> Result<ApplyResult, CommandError> {
+    validate_wc_path(&path)?;
+    let cancel = register_cancel("stash");
+    Ok(stash::apply(&snapshot_env(ctx), &path, &id, &files, &choices, drop, Some(&cancel)).await?)
+}
+
+pub fn stash_delete(ctx: &Ctx, path: String, id: String) -> Result<(), CommandError> {
+    validate_wc_path(&path)?;
+    Ok(stash::delete(&snapshot_env(ctx), &path, &id)?)
+}
+
+// ---- change groups (changelists) -------------------------------------------------
+
+pub async fn changelist_list(ctx: &Ctx, path: String) -> Result<Vec<ChangelistInfo>, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(changelist::list(&ctx.config_dir, &path).await?)
+}
+
+/// An empty group, kept in OpenSvn only. Fails with kind `duplicate_name` when it exists.
+pub async fn changelist_create(ctx: &Ctx, path: String, name: String) -> Result<String, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(changelist::create(&ctx.config_dir, &path, &name).await?)
+}
+
+pub async fn changelist_add(
+    ctx: &Ctx,
+    path: String,
+    name: String,
+    files: Vec<String>,
+) -> Result<AddResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(changelist::add(&ctx.config_dir, &path, &name, &files).await?)
+}
+
+pub async fn changelist_remove(ctx: &Ctx, path: String, files: Vec<String>) -> Result<RemoveResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(changelist::remove(&ctx.config_dir, &path, &files).await?)
+}
+
+pub async fn changelist_rename(
+    ctx: &Ctx,
+    path: String,
+    old: String,
+    new: String,
+) -> Result<RenameResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(changelist::rename(&ctx.config_dir, &path, &old, &new).await?)
+}
+
+pub async fn changelist_delete(ctx: &Ctx, path: String, name: String) -> Result<DeleteResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(changelist::delete(&ctx.config_dir, &path, &name).await?)
 }
 
 pub fn svn_message_history(ctx: &Ctx) -> Result<Vec<String>, CommandError> {
