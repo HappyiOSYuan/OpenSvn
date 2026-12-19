@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { ArrowRight, Check, CircleAlert, CircleCheck, CircleDot, History, ListChecks, LoaderCircle, ShieldCheck, TriangleAlert } from "lucide-vue-next";
+import { ArrowRight, Check, CircleAlert, CircleCheck, CircleDot, Folder, History, ListChecks, LoaderCircle, ShieldCheck, TriangleAlert } from "lucide-vue-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { repoAdminTree } from "../../api/server";
+import { toCommandError } from "../../api/svn";
+import type { AdminTreeEntry } from "../../api/types";
 import { useServerStore } from "../../stores/server";
-import { fullDateTime } from "../../utils/format";
+import { relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
 import AclCell from "./AclCell.vue";
@@ -49,7 +52,7 @@ const invalid = computed(() => pv.value !== null && !pv.value.valid);
 const blocked = computed(() => !pv.value || lock.value || other.value || invalid.value || sv.previewBusy);
 const title = computed(() => {
   if (sv.saving !== null) return rollback.value ? "正在回滚权限" : "正在保存权限";
-  return rollback.value ? `回滚到${rollback.value.time ? fullDateTime(new Date(rollback.value.time * 1000).toISOString()) : "这份备份"} 的权限` : "保存权限";
+  return rollback.value ? `回滚到${rollback.value.time ? relativeDateTime(new Date(rollback.value.time * 1000).toISOString()) : "这份备份"} 的权限` : "保存权限";
 });
 const STEPS = [
   { t: "备份旧文件", h: "conf/authz → conf/.opensvn-backup/" },
@@ -73,10 +76,35 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 const target = ref("/trunk");
 const adminGroup = ref("");
 const mode = ref<"sub" | "whole">("sub");
-const writable = ref("");
+const writable = ref<string[]>([]);
+const subDirs = ref<AdminTreeEntry[]>([]);
+const treeBusy = ref(false);
+const treeError = ref("");
+let treeSeq = 0;
+/** svnlook tree 读到的目标第一层目录，勾选的每一项会生成一条规则。 */
+async function loadSubDirs() {
+  const seq = ++treeSeq;
+  subDirs.value = [];
+  treeError.value = "";
+  if (!sv.curRepo || !target.value.startsWith("/")) return;
+  treeBusy.value = true;
+  try {
+    const dirs = await repoAdminTree("local", sv.curRepo, target.value);
+    if (seq !== treeSeq) return;
+    subDirs.value = dirs;
+    writable.value = writable.value.filter((n) => dirs.some((d) => d.name === n));
+  } catch (e) {
+    if (seq === treeSeq) treeError.value = toCommandError(e).message.split("\n")[0];
+  } finally {
+    if (seq === treeSeq) treeBusy.value = false;
+  }
+}
+const toggleDir = (name: string) => {
+  writable.value = writable.value.includes(name) ? writable.value.filter((n) => n !== name) : [...writable.value, name];
+};
 const groups = computed(() => sv.users?.groups ?? []);
 const restricted = computed(() => groups.value.filter((g) => g.name !== adminGroup.value && sv.cellOf(target.value, `@${g.name}`).v === "rw").map((g) => g.name));
-const writableList = computed(() => writable.value.split(/[\s,，]+/).filter(Boolean));
+const writableList = computed(() => writable.value);
 async function runProtect() {
   if (!adminGroup.value || !target.value.startsWith("/")) return;
   try {
@@ -89,14 +117,18 @@ watch(kind, (k) => {
   if (k === "protect") {
     target.value = "/trunk";
     mode.value = "sub";
-    writable.value = "";
+    writable.value = [];
     adminGroup.value = groups.value.find((g) => g.name === "admins")?.name ?? groups.value[0]?.name ?? "";
     sv.protectPreview = null;
+    void loadSubDirs();
     void runProtect();
   }
   if (k === "hookInstall") sv.hookError = "";
 });
 let pt = 0;
+watch(target, () => {
+  if (kind.value === "protect") window.setTimeout(loadSubDirs, 250);
+});
 watch([target, adminGroup, mode, writable], () => {
   if (kind.value !== "protect") return;
   window.clearTimeout(pt);
@@ -199,8 +231,13 @@ const roleText: Record<string, [string, string]> = { chain: ["改写为串联入
             <button type="button" :class="{ on: mode === 'whole' }" @click="mode = 'whole'">整个 {{ target.replace(/^\//, "") }} 只读</button>
           </div>
           <template v-if="mode === 'sub'">
-            <input v-model="writable" class="input mono" type="text" spellcheck="false" placeholder="src, docs, README.md" />
-            <span class="sv-fh">写第一层的目录或文件名，用逗号分隔；每一项会生成一条受限制的组读写的规则。</span>
+            <div v-if="subDirs.length" class="ck-row" style="margin-top: 4px">
+              <button v-for="d in subDirs" :key="d.path" type="button" :class="['ckl', { on: writable.includes(d.name) }]" role="checkbox" :aria-checked="writable.includes(d.name)" @click="toggleDir(d.name)"><span :class="['cb', { on: writable.includes(d.name) }]"><Check class="ic" /></span><Folder class="ic sm" /><span class="mono">{{ d.name }}</span></button>
+            </div>
+            <span v-if="treeBusy" class="sv-fh">正在读取 {{ target }} 下面的目录…</span>
+            <span v-else-if="treeError" class="sv-fe"><CircleAlert />{{ treeError }}</span>
+            <span v-else-if="!subDirs.length" class="sv-fh">{{ target }} 下面还没有目录，受限制的组暂时哪里都不能提交。要让他们提交，先让管理员在里面建好目录。</span>
+            <span v-else class="sv-fh">从 svnlook tree 读到的 {{ target }} 第一层目录。勾选的每一项会生成一条受限制的组读写的规则。</span>
           </template>
           <span v-else class="sv-fh">受限制的组只能在 branches 里提交，{{ target }} 上的所有改动都由管理员合并进来。</span>
         </div>

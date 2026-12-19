@@ -796,6 +796,8 @@ export interface ServerSchedule {
   time: string;
   /** Scheduled backups kept per repository; 0 keeps all. */
   keep: number;
+  /** Days the backup runs on, 0 = Sunday .. 6 = Saturday; empty means every day. */
+  weekdays: number[];
   /** Local date (YYYY-MM-DD) the schedule last ran. */
   last_run?: string | null;
 }
@@ -809,6 +811,10 @@ export interface ServerNode {
   port: number;
   backup_dir: string;
   schedule: ServerSchedule;
+  /** Who may connect: `all` (0.0.0.0) or `local` (127.0.0.1); applies when svnserve restarts. */
+  listen: "all" | "local";
+  /** A directory searched first for svnadmin / svnserve / svnlook; empty uses the usual places. */
+  tools_dir: string;
 }
 
 /** The patch of `serverNodeSet`; every field is optional. */
@@ -817,7 +823,10 @@ export interface ServerNodePatch {
   root?: string;
   port?: number;
   backup_dir?: string;
-  schedule?: { enabled?: boolean; time?: string; keep?: number };
+  schedule?: { enabled?: boolean; time?: string; keep?: number; weekdays?: number[] };
+  listen?: "all" | "local";
+  /** Empty string clears it; a directory that does not exist is refused. */
+  tools_dir?: string;
 }
 
 export interface ServerToolInfo {
@@ -900,6 +909,13 @@ export interface AdminRepoInfo extends AdminRepo {
   password_db: string | null;
   authz_db: string | null;
   has_hooks: string[];
+}
+
+/** A directory directly under a repository path (`repoAdminTree`). */
+export interface AdminTreeEntry {
+  name: string;
+  /** `/trunk/src` */
+  path: string;
 }
 
 export interface AdminRepoUrls {
@@ -1070,6 +1086,8 @@ export interface HookStatus {
   existing_pre_commit: string | null;
   files: string[];
   backups: string[];
+  /** Files svnserve's account may not be able to use (config not readable by others, script not executable). */
+  permission_issues: string[];
 }
 
 export interface HookPreview {

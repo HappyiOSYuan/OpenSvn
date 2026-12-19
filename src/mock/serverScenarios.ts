@@ -126,7 +126,8 @@ export async function runServerScenario(router: Router, name: string) {
       void sv.saveAuthz();
       break;
     case "srv-acl-rollback":
-      await sv.openReview({ id: "authz.bak-20261219-100512", time: 1_766_167_512 });
+      const old = sv.backupsAuthz[1] ?? sv.backupsAuthz[0];
+      await sv.openReview({ id: old.id, time: old.time });
       break;
     case "srv-protect":
       sv.dlg = { kind: "protect" };

@@ -201,7 +201,8 @@ impl Manager {
 
     pub fn status(&self, env: &Env) -> ServerStatus {
         let port = env.cfg.port;
-        let lan = lan_addresses();
+        // Bound to 127.0.0.1 only, nobody on the network can reach it: no LAN addresses to hand out.
+        let lan = if env.cfg.listen == "local" { Vec::new() } else { lan_addresses() };
         let mut status = ServerStatus {
             state: "stopped".into(),
             pid: None,
@@ -261,7 +262,7 @@ impl Manager {
         }
         env.node.mkdir_all(&env.root())?;
         let mut cmd = Command::new(&svnserve.path);
-        cmd.args(["-d", "--foreground", "-r", &env.cfg.root, "--listen-port", &port.to_string(), "--listen-host", "0.0.0.0"]);
+        cmd.args(["-d", "--foreground", "-r", &env.cfg.root, "--listen-port", &port.to_string(), "--listen-host", env.cfg.listen_host()]);
         #[cfg(unix)]
         {
             #[cfg(target_os = "macos")]

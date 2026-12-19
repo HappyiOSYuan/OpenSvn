@@ -25,7 +25,7 @@ import type {
   UsersOverview,
 } from "../api/types";
 import { copyText } from "../utils/clipboard";
-import { formatSize } from "../utils/format";
+import { formatBytes } from "../utils/format";
 import { usePodStore } from "./pod";
 import { useUiStore } from "./ui";
 import { useWorkspaceStore } from "./workspace";
@@ -170,10 +170,14 @@ export const useServerStore = defineStore("server", () => {
     }
   }
   /** Save root / port; restarts svnserve when it was running. */
-  async function saveConf(patch: { root?: string; port?: number }) {
+  async function saveConf(patch: { root?: string; port?: number; listen?: "all" | "local"; tools_dir?: string }) {
     const wasRunning = status.value?.state === "running";
-    if (wasRunning) status.value = await api.serverStop(NODE);
+    // Save first: a refused value (a directory that does not exist) must not leave svnserve stopped.
     node.value = await api.serverNodeSet(NODE, patch);
+    if (wasRunning) status.value = await api.serverStop(NODE);
+    // A new tool location changes what is installed as far as the pages are concerned.
+    if (patch.tools_dir !== undefined) await load(true);
+    if (tools.value && tools.value.missing.length) return;
     markSetup();
     await refreshRepos();
     if (wasRunning) await start();
@@ -193,6 +197,22 @@ export const useServerStore = defineStore("server", () => {
   }
 
   // ---------- repositories ----------
+  let lastFocusRefresh = 0;
+  // 窗口重新获得焦点时静默刷新仓库列表和当前仓库概况；两次之间至少 3 秒
+  async function refreshCurrent(force = false) {
+    const now = Date.now();
+    if (!force && now - lastFocusRefresh < 3000) return;
+    lastFocusRefresh = now;
+    await refreshRepos();
+    const name = curRepo.value;
+    if (!name) return;
+    try {
+      const info = await api.repoAdminInfo(NODE, name);
+      if (curRepo.value === name) repoInfo.value = info;
+    } catch {
+      // 静默：保留旧数据
+    }
+  }
   const curRepo = ref<string | null>(null);
   const repoInfo = ref<AdminRepoInfo | null>(null);
   const repoUrls = ref<{ local: string; lan: string[] } | null>(null);
@@ -650,6 +670,24 @@ export const useServerStore = defineStore("server", () => {
       hookBusy.value = "";
     }
   }
+  async function fixHookPermissions() {
+    if (!curRepo.value) return;
+    hookBusy.value = "install";
+    try {
+      const fixed = hook.value?.permission_issues ?? [];
+      hook.value = await api.hookFixPermissions(NODE, curRepo.value);
+      hookSelf.value = await api.hookSelftest(NODE, curRepo.value);
+      pod.result(
+        hookSelf.value.ok
+          ? { id: "srv-hook", wcPath: null, title: "已修正配置文件权限，自检通过", sub: `${fixed.join("、")} 的权限已修正（脚本 755，配置 644）`, ttl: 5000 }
+          : { id: "srv-hook", wcPath: null, tone: "err", title: "权限已修正，但自检还没通过", sub: "看左边的自检结果" },
+      );
+    } catch (e) {
+      pod.result({ id: "srv-hook", wcPath: null, tone: "err", title: "没能修正权限", sub: toCommandError(e).message });
+    } finally {
+      hookBusy.value = "";
+    }
+  }
   async function uninstallHook() {
     if (!curRepo.value) return;
     hookBusy.value = "uninstall";
@@ -690,7 +728,7 @@ export const useServerStore = defineStore("server", () => {
       freshBackup.value = e.id;
       window.setTimeout(() => (freshBackup.value = null), 1500);
       pod.clear("srv-bak");
-      pod.result({ id: "srv-bak-done", wcPath: null, title: `已备份 ${repo}`, sub: `${e.revision != null ? `r${e.revision}，` : ""}${formatSize(e.size_bytes)}`, ttl: 4000 });
+      pod.result({ id: "srv-bak-done", wcPath: null, title: `已备份 ${repo}`, sub: `${e.revision != null ? `r${e.revision}，` : ""}${formatBytes(e.size_bytes)}`, ttl: 4000 });
     } catch (e) {
       const err = toCommandError(e);
       await loadBackups().catch(() => undefined);
@@ -729,7 +767,7 @@ export const useServerStore = defineStore("server", () => {
     await api.backupDelete(NODE, entry.repo, entry.id);
     await loadBackups();
   }
-  async function setSchedule(s: { enabled?: boolean; time?: string; keep?: number }) {
+  async function setSchedule(s: { enabled?: boolean; time?: string; keep?: number; weekdays?: number[] }) {
     node.value = await api.serverNodeSet(NODE, { schedule: s });
   }
   async function setBackupDir(dir: string) {
@@ -789,13 +827,13 @@ export const useServerStore = defineStore("server", () => {
   return {
     node, tools, status, repos, loaded, loadError, starting, setupDone, dlg, tab, newRepoName, swapKey,
     localState, toolPath, svnVersion, canManageRepos,
-    load, refreshRepos, markSetup, start, stop, saveConf, useOtherPort, afterInstall,
+    load, refreshRepos, refreshCurrent, markSetup, start, stop, saveConf, useOtherPort, afterInstall,
     curRepo, repoInfo, repoUrls, openRepo, createRepo, deleteRepo,
     users, selPerson, peopleView, loadUsers, addUser, resetPassword, removeUser, addGroup, setMembers, removeGroup, groupsOf,
     snapshot, workText, workParsed, extraPaths, rawMode, rawParse, rawErrors, backupsAuthz, effective, freshPaths, saving, preview, previewBusy, previewError, reviewText,
     dirty, dirtyCount, paths, columns, loadAuthz, setWorkText, setCell, addPath, discard, setRaw, cellOf, changedCell, originalCell, loadEffective, selectPerson,
     openReview, reloadForReview, saveAuthz, openBackups, protectPreview, protectBusy, runProtect, applyProtect, podDirty,
-    hook, hookPv, hookSelf, hookBusy, hookStep, hookError, hookCfg, loadHook, loadHookPreview, installHook, selftest, saveHookConfig, uninstallHook,
+    hook, hookPv, hookSelf, hookBusy, hookStep, hookError, hookCfg, loadHook, loadHookPreview, installHook, selftest, saveHookConfig, fixHookPermissions, uninstallHook,
     backups, bakRunning, freshBackup, loadBackups, backupNow, restoreBackup, deleteBackup, setSchedule, setBackupDir, listenSchedule,
     connectClient,
   };

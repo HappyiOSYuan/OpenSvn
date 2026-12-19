@@ -4,7 +4,7 @@ import { computed } from "vue";
 import { revealInFolder } from "../../api/bridge";
 import { platformName } from "../../platform";
 import { useServerStore } from "../../stores/server";
-import { fullDateTime, formatSize } from "../../utils/format";
+import { fullDateTime, formatBytes } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import CopyBtn from "./CopyBtn.vue";
 
@@ -29,7 +29,7 @@ const rel = (p: string | null) => (p ? p.replace(/^(\.\.\/)+/, "").replace(/^\.\
           <span>最新版本</span>
           <span class="vv"><span class="mono">{{ r.youngest != null ? `r${r.youngest}` : "还没有提交" }}</span><small v-if="r.last_date">{{ fullDateTime(r.last_date) }}  <span class="mono">{{ r.last_author }}</span>：{{ r.last_message }}</small></span><span />
         </div>
-        <div class="kvr"><span>大小</span><span class="mono">{{ formatSize(r.size_bytes) }}</span><span /></div>
+        <div class="kvr"><span>大小</span><span class="mono">{{ formatBytes(r.size_bytes) }}</span><span /></div>
         <div class="kvr"><span>UUID</span><span class="mono">{{ r.uuid }}</span><CopyBtn :text="r.uuid ?? ''" title="复制 UUID" /></div>
         <div v-if="r.fs_format != null" class="kvr"><span>格式</span><span class="vv">FSFS，格式 {{ r.fs_format }}</span><span /></div>
       </div>

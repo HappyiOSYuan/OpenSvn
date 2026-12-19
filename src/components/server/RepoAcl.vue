@@ -4,7 +4,7 @@ import { computed, ref, watch } from "vue";
 import { toCommandError } from "../../api/svn";
 import { parentOf, useServerStore, type Cell } from "../../stores/server";
 import { usePodStore } from "../../stores/pod";
-import { fullDateTime } from "../../utils/format";
+import { relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
 import AclCell from "./AclCell.vue";
@@ -76,9 +76,43 @@ const lines = computed(() => sv.workText.split("\n"));
 const errLines = computed(() => new Set((sv.rawParse?.errors ?? []).map((e) => e.line)));
 const firstErr = computed(() => sv.rawParse?.errors[0] ?? null);
 const gut = ref<HTMLElement | null>(null);
+const hlEl = ref<HTMLElement | null>(null);
 function onScroll(e: Event) {
-  if (gut.value) gut.value.scrollTop = (e.target as HTMLElement).scrollTop;
+  const ta = e.target as HTMLElement;
+  if (gut.value) gut.value.scrollTop = ta.scrollTop;
+  if (hlEl.value) {
+    hlEl.value.scrollTop = ta.scrollTop;
+    hlEl.value.scrollLeft = ta.scrollLeft;
+  }
 }
+
+// 语法高亮：段头、组名、权限值、注释。每行拆成带类名的片段，文字由文本框叠在上面编辑。
+interface Tok { t: string; c: string }
+function tokenize(line: string, inGroups: boolean): Tok[] {
+  if (/^\s*[#;]/.test(line)) return [{ t: line, c: "cm" }];
+  const sec = line.match(/^(\s*)(\[)([^\]]*)(\])(.*)$/);
+  if (sec) return [{ t: sec[1] + sec[2], c: "pn" }, { t: sec[3], c: "sec" }, { t: sec[4] + sec[5], c: "pn" }];
+  const kv = line.match(/^(\s*)([^=]*?)(\s*)(=)(\s*)(.*)$/);
+  if (!kv) return [{ t: line, c: "" }];
+  const [, lead, key, gap, eq, gap2, val] = kv;
+  const out: Tok[] = [{ t: lead, c: "" }];
+  if (inGroups) out.push({ t: key, c: "grp" }, { t: gap + eq + gap2, c: "pn" }, { t: val, c: "mem" });
+  else {
+    out.push({ t: key, c: key.startsWith("@") ? "grp" : key === "*" || key.startsWith("$") || key.startsWith("~") ? "spc" : "usr" });
+    out.push({ t: gap + eq + gap2, c: "pn" });
+    const v = val.trim();
+    out.push({ t: val, c: v === "rw" ? "rw" : v === "r" ? "ro" : "" });
+  }
+  return out.filter((x) => x.t !== "");
+}
+const hlLines = computed(() => {
+  let inGroups = false;
+  return lines.value.map((l) => {
+    const m = l.match(/^\s*\[([^\]]*)\]/);
+    if (m) inGroups = m[1].trim() === "groups";
+    return tokenize(l, inGroups);
+  });
+});
 const guessFix = computed(() => {
   const m = firstErr.value?.message.match(/group '?@?([\w.-]+)'?/i);
   if (!m) return null;
@@ -97,7 +131,7 @@ const viewOpts = computed(() => [
 
 const bakItems = computed<PopItem[]>(() => [
   { type: "head", label: "authz 的备份" },
-  ...(sv.backupsAuthz.length ? sv.backupsAuthz.slice(0, 3) : []).map((b) => ({ key: b.id, label: b.time ? fullDateTime(new Date(b.time * 1000).toISOString()) : b.id, sub: b.id, icon: History })),
+  ...(sv.backupsAuthz.length ? sv.backupsAuthz.slice(0, 3) : []).map((b) => ({ key: b.id, label: b.time ? relativeDateTime(new Date(b.time * 1000).toISOString()) : b.id, sub: b.id, icon: History })),
   ...(sv.backupsAuthz.length ? [] : [{ label: "还没有备份", disabled: true } as PopItem]),
   { type: "sep" },
   { label: "备份都在 conf/.opensvn-backup/", sub: "每个文件保留最近 20 份", disabled: true },
@@ -184,6 +218,7 @@ watch(() => sv.selPerson, () => void sv.loadEffective());
       <div v-else class="mx-leg top"><Info />直接编辑原文，保存前同样会预览差异、校验语法；切回表格时按原文重新解析。</div>
       <div class="ed-wrap">
         <div ref="gut" class="ed-gut" aria-hidden="true"><div v-for="(_, i) in lines" :key="i" :class="{ bad: errLines.has(i + 1) }">{{ i + 1 }}</div></div>
+        <div ref="hlEl" class="ed-hl mono" aria-hidden="true"><div v-for="(toks, i) in hlLines" :key="i" class="ed-hl-l"><span v-for="(k, j) in toks" :key="j" :class="k.c ? `tk-${k.c}` : undefined">{{ k.t }}</span>{{ toks.length ? "" : " " }}</div></div>
         <textarea v-model="rawText" class="ed-ta" spellcheck="false" autocapitalize="off" aria-label="authz 原文" @scroll="onScroll" />
       </div>
     </template>

@@ -42,7 +42,7 @@ fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-pub fn launchd_plist(svnserve: &str, root: &str, port: u16, log: &str) -> String {
+pub fn launchd_plist(svnserve: &str, root: &str, port: u16, host: &str, log: &str) -> String {
     let args = [
         svnserve.to_string(),
         "-d".into(),
@@ -52,7 +52,7 @@ pub fn launchd_plist(svnserve: &str, root: &str, port: u16, log: &str) -> String
         "--listen-port".into(),
         port.to_string(),
         "--listen-host".into(),
-        "0.0.0.0".into(),
+        host.into(),
     ];
     let items: String = args.iter().map(|a| format!("    <string>{}</string>\n", xml_escape(a))).collect();
     format!(
@@ -73,12 +73,12 @@ pub fn launchd_plist(svnserve: &str, root: &str, port: u16, log: &str) -> String
 }
 
 /// `platform` is `macos` or `windows`; `svnserve` the tool's path, `uid` the numeric user id (macOS).
-pub fn autostart(platform: &str, svnserve: &str, root: &str, port: u16, home: &str, uid: &str) -> Autostart {
+pub fn autostart(platform: &str, svnserve: &str, root: &str, port: u16, host: &str, home: &str, uid: &str) -> Autostart {
     match platform {
         "macos" => {
             let plist_path = format!("{home}/Library/LaunchAgents/{LAUNCHD_LABEL}.plist");
             let log = format!("{home}/Library/Logs/opensvn-svnserve.log");
-            let text = launchd_plist(svnserve, root, port, &log);
+            let text = launchd_plist(svnserve, root, port, host, &log);
             let write = format!(
                 "mkdir -p {dir} && cat > {path} <<'OPENSVN_PLIST'\n{text}OPENSVN_PLIST",
                 dir = sh_quote(&format!("{home}/Library/LaunchAgents")),
@@ -97,7 +97,7 @@ pub fn autostart(platform: &str, svnserve: &str, root: &str, port: u16, home: &s
             }
         }
         "windows" => {
-            let bin = format!("\"\\\"{svnserve}\\\" --service -r \\\"{root}\\\" --listen-port {port}\"");
+            let bin = format!("\"\\\"{svnserve}\\\" --service -r \\\"{root}\\\" --listen-port {port} --listen-host {host}\"");
             Autostart {
                 platform: platform.into(),
                 plist_text: String::new(),
@@ -173,8 +173,8 @@ pub fn current_uid() -> String {
     String::new()
 }
 
-pub fn autostart_here(svnserve: &str, root: &str, port: u16) -> Autostart {
-    autostart(current_platform(), svnserve, root, port, &home_dir().to_string_lossy(), &current_uid())
+pub fn autostart_here(svnserve: &str, root: &str, port: u16, host: &str) -> Autostart {
+    autostart(current_platform(), svnserve, root, port, host, &home_dir().to_string_lossy(), &current_uid())
 }
 
 #[cfg(test)]
@@ -183,10 +183,11 @@ mod tests {
 
     #[test]
     fn launchd_text_and_commands() {
-        let a = autostart("macos", "/opt/homebrew/bin/svnserve", "/Users/a & b/SvnRepos", 3690, "/Users/a", "501");
+        let a = autostart("macos", "/opt/homebrew/bin/svnserve", "/Users/a & b/SvnRepos", 3690, "127.0.0.1", "/Users/a", "501");
         assert!(a.plist_text.contains("<string>/opt/homebrew/bin/svnserve</string>"));
         assert!(a.plist_text.contains("<string>--foreground</string>"));
         assert!(a.plist_text.contains("/Users/a &amp; b/SvnRepos"), "paths are XML-escaped");
+        assert!(a.plist_text.contains("<string>127.0.0.1</string>"), "the listen host is the node's setting");
         assert!(a.plist_text.contains("<key>RunAtLoad</key>"));
         assert!(a.install_commands.iter().any(|c| c.starts_with("launchctl bootstrap gui/501 ")));
         assert!(a.remove_commands[0].contains("bootout"));
@@ -195,7 +196,7 @@ mod tests {
 
     #[test]
     fn windows_commands() {
-        let a = autostart("windows", "C:\\SlikSvn\\bin\\svnserve.exe", "D:\\SvnRepos", 3691, "", "");
+        let a = autostart("windows", "C:\\SlikSvn\\bin\\svnserve.exe", "D:\\SvnRepos", 3691, "0.0.0.0", "", "");
         assert!(a.install_commands[0].starts_with("sc create OpenSvnSvnserve binPath= "));
         assert!(a.install_commands[0].contains("--listen-port 3691"));
         assert!(a.install_commands[0].contains("start= auto"));

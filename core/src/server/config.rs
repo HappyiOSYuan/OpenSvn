@@ -18,6 +18,9 @@ pub struct Schedule {
     /// How many scheduled backups of each repository to keep; 0 keeps all.
     #[serde(default)]
     pub keep: u32,
+    /// Days the backup runs on, 0 = Sunday .. 6 = Saturday; empty means every day.
+    #[serde(default)]
+    pub weekdays: Vec<u8>,
     /// The local date (`YYYY-MM-DD`) a scheduled run last finished.
     #[serde(default)]
     pub last_run: Option<String>,
@@ -25,7 +28,7 @@ pub struct Schedule {
 
 impl Default for Schedule {
     fn default() -> Self {
-        Schedule { enabled: false, time: "03:00".into(), keep: 7, last_run: None }
+        Schedule { enabled: false, time: "03:00".into(), keep: 7, weekdays: vec![], last_run: None }
     }
 }
 
@@ -40,6 +43,27 @@ pub struct NodeConfig {
     pub backup_dir: String,
     #[serde(default)]
     pub schedule: Schedule,
+    /// Who may connect: `all` (0.0.0.0) or `local` (127.0.0.1). A change takes effect when svnserve restarts.
+    #[serde(default = "default_listen")]
+    pub listen: String,
+    /// A directory to look for svnadmin / svnserve / svnlook in first; empty uses the usual places.
+    #[serde(default)]
+    pub tools_dir: String,
+}
+
+fn default_listen() -> String {
+    "all".into()
+}
+
+impl NodeConfig {
+    /// The address svnserve binds to.
+    pub fn listen_host(&self) -> &'static str {
+        if self.listen == "local" {
+            "127.0.0.1"
+        } else {
+            "0.0.0.0"
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -77,6 +101,8 @@ pub fn default_local() -> NodeConfig {
         port: DEFAULT_PORT,
         backup_dir: home.join("SvnBackups").to_string_lossy().into_owned(),
         schedule: Schedule::default(),
+        listen: default_listen(),
+        tools_dir: String::new(),
     }
 }
 
@@ -113,6 +139,7 @@ pub struct SchedulePatch {
     pub enabled: Option<bool>,
     pub time: Option<String>,
     pub keep: Option<u32>,
+    pub weekdays: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -122,6 +149,8 @@ pub struct NodePatch {
     pub port: Option<u16>,
     pub backup_dir: Option<String>,
     pub schedule: Option<SchedulePatch>,
+    pub listen: Option<String>,
+    pub tools_dir: Option<String>,
 }
 
 pub fn valid_time(text: &str) -> bool {
@@ -174,6 +203,34 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
         if let Some(keep) = s.keep {
             next.schedule.keep = keep;
         }
+        if let Some(days) = &s.weekdays {
+            if days.iter().any(|d| *d > 6) {
+                return Err(CommandError::other("星期要在 0（周日）到 6（周六）之间"));
+            }
+            let mut days = days.clone();
+            days.sort_unstable();
+            days.dedup();
+            // Every day selected is the same as no restriction.
+            next.schedule.weekdays = if days.len() == 7 { vec![] } else { days };
+        }
+    }
+    if let Some(listen) = &patch.listen {
+        if !matches!(listen.as_str(), "all" | "local") {
+            return Err(CommandError::other("谁能连接只能是 all 或 local"));
+        }
+        next.listen = listen.clone();
+    }
+    if let Some(dir) = &patch.tools_dir {
+        let dir = dir.trim();
+        if dir.is_empty() {
+            next.tools_dir = String::new();
+        } else {
+            let dir = absolute(dir, "工具目录")?;
+            if !Path::new(&dir).is_dir() {
+                return Err(CommandError::other(format!("工具目录不存在：{dir}")));
+            }
+            next.tools_dir = dir;
+        }
     }
     Ok(next)
 }
@@ -216,13 +273,18 @@ mod tests {
         let patch = NodePatch {
             port: Some(4000),
             root: Some("~/x/repos".into()),
-            schedule: Some(SchedulePatch { enabled: Some(true), time: Some("02:30".into()), keep: None }),
+            schedule: Some(SchedulePatch { enabled: Some(true), time: Some("02:30".into()), keep: None, weekdays: Some(vec![5, 1, 1]) }),
             ..Default::default()
         };
         let next = set(dir.path(), "local", &patch).unwrap();
         assert_eq!(next.port, 4000);
         assert!(next.root.ends_with("x/repos") && !next.root.starts_with('~'));
         assert_eq!(get(dir.path(), "local").unwrap().schedule.time, "02:30");
+        assert_eq!(get(dir.path(), "local").unwrap().schedule.weekdays, vec![1, 5]);
+        assert_eq!(next.listen, "all");
+        assert_eq!(next.listen_host(), "0.0.0.0");
+        let local = set(dir.path(), "local", &NodePatch { listen: Some("local".into()), ..Default::default() }).unwrap();
+        assert_eq!(local.listen_host(), "127.0.0.1");
         assert!(get(dir.path(), "ops").is_err());
     }
 
@@ -234,6 +296,9 @@ mod tests {
             NodePatch { root: Some("relative/dir".into()), ..Default::default() },
             NodePatch { schedule: Some(SchedulePatch { time: Some("25:00".into()), ..Default::default() }), ..Default::default() },
             NodePatch { name: Some("  ".into()), ..Default::default() },
+            NodePatch { listen: Some("everyone".into()), ..Default::default() },
+            NodePatch { tools_dir: Some("/definitely/not/here".into()), ..Default::default() },
+            NodePatch { schedule: Some(SchedulePatch { weekdays: Some(vec![7]), ..Default::default() }), ..Default::default() },
         ] {
             assert!(apply_patch(&cur, &patch).is_err());
         }

@@ -454,6 +454,52 @@ pub struct HookStatus {
     /// The merge check's files that are there.
     pub files: Vec<String>,
     pub backups: Vec<String>,
+    /// Files whose permissions the account running svnserve may not be able to use
+    /// (the config is not readable by others, a script is not executable); `fix_permissions` repairs them.
+    pub permission_issues: Vec<String>,
+}
+
+/// The mode each file needs: scripts 755, the config 644 (it holds no passwords).
+fn wanted_modes(platform: &str) -> Vec<(&'static str, u32)> {
+    if platform == "windows" {
+        return vec![];
+    }
+    vec![(GUARD_SH, 0o755), ("pre-commit", 0o755), (CONF_NAME, 0o644)]
+}
+
+fn mode_problem(name: &str, mode: u32) -> bool {
+    if name == CONF_NAME {
+        mode & 0o004 == 0
+    } else {
+        mode & 0o105 != 0o105
+    }
+}
+
+fn permission_issues(env: &Env, hooks: &std::path::Path, installed: bool) -> Vec<String> {
+    if !installed {
+        return vec![];
+    }
+    wanted_modes(env.node.platform())
+        .into_iter()
+        .filter(|(name, _)| env.node.exists(&hooks.join(name)))
+        .filter(|(name, _)| env.node.file_mode(&hooks.join(name)).map(|m| mode_problem(name, m)).unwrap_or(false))
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// Repair the permissions `HookStatus::permission_issues` names: scripts 755, config 644.
+/// Returns the files that were changed.
+pub fn fix_permissions(env: &Env, repo: &str) -> NodeResult<Vec<String>> {
+    let hooks = require_repo(env, repo)?.join("hooks");
+    let st = status(env, repo)?;
+    let mut fixed = Vec::new();
+    for (name, mode) in wanted_modes(env.node.platform()) {
+        if st.permission_issues.iter().any(|n| n == name) {
+            env.node.set_mode(&hooks.join(name), mode)?;
+            fixed.push(name.to_string());
+        }
+    }
+    Ok(fixed)
 }
 
 pub fn status(env: &Env, repo: &str) -> NodeResult<HookStatus> {
@@ -474,9 +520,11 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<HookStatus> {
     let chained_original = names.iter().find(|n| n.starts_with("pre-commit.local")).cloned();
     let existing = if installed { None } else { existing_pre_commit(env, &hooks).map(|(n, _)| n) };
     let backups = names.iter().filter(|n| n.contains(".bak-") && n.starts_with("pre-commit")).cloned().collect();
+    let fully_installed = installed && parsed.is_some() && names.iter().any(|n| n == guard);
     Ok(HookStatus {
         platform: platform.into(),
-        installed: installed && parsed.is_some() && names.iter().any(|n| n == guard),
+        permission_issues: permission_issues(env, &hooks, fully_installed),
+        installed: fully_installed,
         svnlook: parsed.as_ref().map(|(_, s)| s.clone()),
         config: parsed.map(|(c, _)| c),
         chained_original,

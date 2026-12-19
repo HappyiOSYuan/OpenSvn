@@ -91,6 +91,44 @@ fn summarize(env: &Env, name: &str) -> RepoSummary {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct TreeEntry {
+    pub name: String,
+    /// `/trunk/src`
+    pub path: String,
+}
+
+/// The directories directly under `path` in HEAD (one level; files are left out).
+pub fn tree(env: &Env, repo: &str, path: &str) -> NodeResult<Vec<TreeEntry>> {
+    let repo_path = require_repo(env, repo)?;
+    if path.contains(['\n', '\r']) || path.split('/').any(|c| c == "..") {
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("路径无效：{path}")));
+    }
+    let base = format!("/{}", path.trim_matches('/'));
+    let repo_text = repo_path.to_string_lossy().into_owned();
+    // An empty repository has no HEAD tree to list.
+    let out = env.run_tool("svnlook", &["tree", "--non-recursive", &repo_text, &base])?;
+    if !out.success() {
+        let text = out.failure_text();
+        if text.contains("E160013") || text.contains("File not found") {
+            return Ok(vec![]);
+        }
+        return Err(CommandError::other(format!("svnlook 失败：{text}")));
+    }
+    let prefix = if base == "/" { String::new() } else { base.clone() };
+    let mut entries: Vec<TreeEntry> = out
+        .stdout
+        .lines()
+        .skip(1) // the first line is `path` itself
+        .filter_map(|l| {
+            let name = l.trim().strip_suffix('/')?; // directories end with a slash
+            (!name.is_empty()).then(|| TreeEntry { name: name.to_string(), path: format!("{prefix}/{name}") })
+        })
+        .collect();
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(entries)
+}
+
 pub fn list_names(env: &Env) -> NodeResult<Vec<String>> {
     let root = env.root();
     if !env.node.is_dir(&root) {

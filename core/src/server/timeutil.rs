@@ -139,6 +139,12 @@ pub fn stamp_local(secs: i64) -> String {
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", c.year, c.month, c.day, c.hour, c.minute, c.second)
 }
 
+/// Day of the week of a calendar time: 0 = Sunday .. 6 = Saturday.
+pub fn weekday_of(c: &Civil) -> u8 {
+    // 1970-01-01 was a Thursday (4).
+    (days_from_civil(c.year, c.month, c.day) + 4).rem_euclid(7) as u8
+}
+
 /// `2026-12-19` (local).
 pub fn date_local(secs: i64) -> String {
     let c = local_civil(secs);

@@ -939,6 +939,7 @@ export function installMock() {
       appVersion: async () => "1.1.0",
       revealInFolder: async () => {},
       openDialog: async () => "/Users/linzhiyuan/Workspace",
+      saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
     };
   }
 }

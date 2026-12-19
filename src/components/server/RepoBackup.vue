@@ -4,7 +4,7 @@ import { computed } from "vue";
 import { openDialog, revealInFolder } from "../../api/bridge";
 import { platformName } from "../../platform";
 import { useServerStore } from "../../stores/server";
-import { fullDateTime, formatSize } from "../../utils/format";
+import { formatBytes, relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
 import PopMenu from "./PopMenu.vue";
@@ -15,15 +15,31 @@ const finder = computed(() => (platformName.value === "windows" ? "资源管理�
 const SCHED = [
   { value: "off", label: "不定时" },
   { value: "day", label: "每天" },
+  { value: "week", label: "每周" },
 ];
+// 0 是周日，界面从周一排起
+const WEEK: [number, string][] = [[1, "一"], [2, "二"], [3, "三"], [4, "四"], [5, "五"], [6, "六"], [0, "日"]];
+const days = computed(() => sched.value?.weekdays ?? []);
+function setMode(v: string) {
+  if (v === "off") return sv.setSchedule({ enabled: false });
+  if (v === "day") return sv.setSchedule({ enabled: true, weekdays: [] });
+  return sv.setSchedule({ enabled: true, weekdays: days.value.length ? days.value : [1] });
+}
+function toggleDay(d: number) {
+  const cur = days.value;
+  const next = cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d];
+  // 至少留一天；选满七天就是每天
+  if (!next.length) return;
+  return sv.setSchedule({ weekdays: next.length === 7 ? [] : next });
+}
 const KEEP = [
   { value: "7", label: "最近 7 份" },
   { value: "14", label: "14 份" },
   { value: "0", label: "全部" },
 ];
-const schedVal = computed(() => (sched.value?.enabled ? "day" : "off"));
+const schedVal = computed(() => (!sched.value?.enabled ? "off" : days.value.length ? "week" : "day"));
 const keepVal = computed(() => String(sched.value?.keep ?? 7));
-const when = (t: number | null) => (t ? fullDateTime(new Date(t * 1000).toISOString()) : "");
+const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toISOString()) : "");
 async function pickDir() {
   const p = await openDialog({ directory: true, title: "选择备份目录", defaultPath: sv.node?.backup_dir });
   if (typeof p === "string") await sv.setBackupDir(p);
@@ -53,9 +69,10 @@ const moreItems = [
       <div>
         <div class="l"><CalendarClock class="ic sm" />定时备份</div>
         <div class="v">
-          <Seg :model-value="schedVal" :options="SCHED" @update:model-value="(v) => sv.setSchedule({ enabled: v === 'day' })" />
+          <Seg :model-value="schedVal" :options="SCHED" @update:model-value="(v) => setMode(String(v))" />
           <input v-if="sched?.enabled" class="input mono" style="width: 92px; height: 28px" type="time" :value="sched.time" aria-label="备份时间" @change="sv.setSchedule({ time: ($event.target as HTMLInputElement).value })" />
         </div>
+        <div v-if="schedVal === 'week'" class="v" style="margin-top: 6px"><span class="wk" role="group" aria-label="星期"><button v-for="[d, l] in WEEK" :key="d" type="button" :class="{ on: days.includes(d) }" :aria-pressed="days.includes(d)" :title="`周${l}`" @click="toggleDay(d)">{{ l }}</button></span></div>
         <div class="sub">只在 OpenSvn 运行时生效。到点时没打开，会在下次打开时补做一次。</div>
       </div>
       <div>
@@ -75,7 +92,7 @@ const moreItems = [
           <tr v-for="b in sv.backups" :key="b.id" :class="{ new: sv.freshBackup === b.id, dim: !b.ok }">
             <td>{{ when(b.time) }}</td>
             <td class="r num">{{ b.ok && b.revision != null ? `r${b.revision}` : "" }}</td>
-            <td class="r num">{{ b.ok ? formatSize(b.size_bytes) : "" }}</td>
+            <td class="r num">{{ b.ok ? formatBytes(b.size_bytes) : "" }}</td>
             <td class="hide-min">{{ b.how === "manual" ? "手动" : "定时" }}</td>
             <td>
               <span v-if="b.ok" class="st-ok"><CircleCheck class="ic" />完整</span>
