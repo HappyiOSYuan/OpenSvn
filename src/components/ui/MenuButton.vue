@@ -47,13 +47,13 @@ function pick(v: T) {
 
 <template>
   <span ref="root" class="menu-btn">
-    <button type="button" :class="['btn', { 'filter-on': modelValue !== neutral }]" :aria-expanded="open" @click="open = !open">
-      <component :is="icon" :class="['ic sm', { 'tint-blue': modelValue !== neutral }]" />{{ label() }}
+    <button type="button" :class="['chip glass', { on: modelValue !== neutral }]" :aria-expanded="open" aria-haspopup="listbox" @click="open = !open">
+      <component :is="icon" class="ic" />{{ label() }}
     </button>
     <Transition name="pop">
       <div v-if="open" class="menu-pop" role="listbox">
         <button v-for="o in options" :key="String(o.value)" type="button" class="side-menu-item" role="option" :aria-selected="o.value === modelValue" @click="pick(o.value)">
-          <span class="menu-check"><Check v-if="o.value === modelValue" class="ic sm" /></span>{{ o.label }}
+          <span class="m-t">{{ o.label }}</span><span class="menu-check"><Check v-if="o.value === modelValue" class="ic sm" /></span>
         </button>
       </div>
     </Transition>

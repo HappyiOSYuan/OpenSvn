@@ -4,7 +4,7 @@ import { useSettingsStore } from "./stores/settings";
 import { useSvnStore } from "./stores/svn";
 import { useWorkspaceStore } from "./stores/workspace";
 
-const VIEW_ROUTES = ["workspace", "commit", "history"];
+const VIEW_ROUTES = ["workspace", "commit", "history", "conflict"];
 
 /** After svn is available: load the workspace list and land on welcome or the workspace view. */
 export async function proceed(router: Router): Promise<void> {

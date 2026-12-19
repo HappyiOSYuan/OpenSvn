@@ -10,8 +10,12 @@ import "./styles/global.css";
 import "./styles/pages.css";
 import "./styles/conflict.css";
 import "./styles/precommit.css";
+import "./styles/shell.css";
+import "./styles/ui.css";
+import { initRenderPrefs } from "./theme";
 
 async function start() {
+  initRenderPrefs();
   const pinia = createPinia();
   const app = createApp(App).use(pinia).use(router);
   // Demo mode (npm run dev:mock): stripped from production builds by the constant condition below.

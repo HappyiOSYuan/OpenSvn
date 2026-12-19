@@ -6,6 +6,7 @@ import { runWithAuth } from "../api/runWithAuth";
 import { svnUpdate } from "../api/svn";
 import type { AppSettings, CommandError, DiffFile, SavedAccount, SvnDetection, SvnLogEntry, SvnStatus, ThemeMode, WorkspaceEntry } from "../api/types";
 import { useCommitStore } from "../stores/commit";
+import { usePodStore } from "../stores/pod";
 import { useHistoryStore } from "../stores/history";
 import { useSvnStore } from "../stores/svn";
 import { useUiStore } from "../stores/ui";
@@ -524,7 +525,69 @@ async function runPageScenario(router: Router) {
     await waitFor(() => document.querySelector(".c-foot .btn.primary:not(.dis)"));
     (document.querySelector(".c-foot .btn.primary") as HTMLElement | null)?.click();
   };
+  const pod = usePodStore();
+  const go = (to: string) => router.replace(to);
   switch (baseName) {
+    case "pod-quiet":
+      await loaded();
+      pod.freeze(true);
+      pod.forceQuiet();
+      break;
+    case "pod-message":
+      await loaded();
+      pod.freeze(true);
+      pod.result({ tone: "ok", title: "已加入 1 个文件", sub: "提交时会一起上传" });
+      break;
+    case "pod-task":
+      await loaded();
+      pod.freeze(true);
+      pod.progress(pod.task({ title: "正在更新到 r4826", sub: "已更新 17 个文件", buttons: [{ label: "取消", kind: "secondary", run: () => undefined }] }), 62);
+      break;
+    case "pod-undo": {
+      await loaded();
+      pod.freeze(true);
+      const id = pod.undo({ title: "已还原 3 个文件", onUndo: () => undefined, onView: () => undefined });
+      const e = pod.entries.find((x) => x.id === id);
+      if (e?.undo) e.undo.remaining = e.undo.total * 0.7;
+      break;
+    }
+    case "pod-two":
+      await loaded();
+      pod.freeze(true);
+      pod.check({
+        title: "提交前检查还有 4 处提醒",
+        line2: "当前定位：SettlementFeeCalculator.java 第 31 行",
+        buttons: [
+          { label: "重新检查", kind: "secondary", run: () => undefined },
+          { label: "查看全部提醒", kind: "primary", run: () => undefined },
+        ],
+        closable: true,
+      });
+      break;
+    case "pod-fail":
+      await loaded();
+      pod.freeze(true);
+      pod.result({ tone: "err", title: "更新失败：没能连接服务器", sub: "工作副本没有变化", buttons: [{ label: "查看原因", kind: "secondary", run: () => undefined }, { label: "重试", kind: "primary", run: () => undefined }] });
+      break;
+    case "pod-past":
+      await loaded();
+      pod.freeze(true);
+      pod.past({ title: "正在看 14:30 还原前的样子", sub: "工作副本没有变化" });
+      break;
+    case "pod-bg": {
+      await loaded();
+      pod.freeze(true);
+      pod.task({ id: "bg-update", wcPath: fx.workspaces[1].path, title: "正在更新到 r3918", sideText: "正在更新到 r3918", progress: null });
+      break;
+    }
+    case "pod-commit":
+      await go("/commit");
+      await loaded();
+      pod.freeze(true);
+      break;
+    case "conflict-view":
+      await go("/conflict");
+      break;
     case "ws-refreshing":
       await loaded();
       state.frozen = true;
