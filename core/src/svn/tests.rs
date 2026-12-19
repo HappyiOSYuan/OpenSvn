@@ -1382,3 +1382,116 @@ async fn tree_conflict_restore_and_both_added() {
     assert_eq!(std::fs::read_to_string(b_path.join("m.txt")).unwrap(), "SRV-M\n");
     assert!(ops::status(&b).await.unwrap().iter().all(|e| e.status_code != "conflicted"));
 }
+
+async fn codes(wc: &str) -> Vec<(String, String)> {
+    let mut v: Vec<_> = ops::status(wc).await.unwrap().into_iter().map(|e| (e.path, e.status_code)).collect();
+    v.sort();
+    v
+}
+
+fn has(list: &[(String, String)], path: &str, code: &str) -> bool {
+    list.contains(&(path.to_string(), code.to_string()))
+}
+
+#[tokio::test]
+async fn revert_root_with_only_property_change_keeps_file_changes() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.seeded("wc", &[("a.txt", "a\n")]);
+    let p = Path::new(&wc);
+    svn(&["propset", "svn:ignore", "*.log", "."], p);
+    std::fs::write(p.join("a.txt"), "changed\n").unwrap();
+    ops::revert(&wc, &s(&["."])).await.unwrap();
+    let c = codes(&wc).await;
+    assert!(!c.iter().any(|(path, _)| path == "."), "{c:?}");
+    assert!(has(&c, "a.txt", "modified"), "{c:?}");
+    assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap(), "changed\n");
+}
+
+#[tokio::test]
+async fn revert_subdir_property_keeps_children_and_chinese_dir_works() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.checkout("wc");
+    let p = Path::new(&wc);
+    for d in ["d", "中文目录"] {
+        std::fs::create_dir(p.join(d)).unwrap();
+        std::fs::write(p.join(d).join("x.txt"), "x\n").unwrap();
+        svn(&["add", d], p);
+    }
+    svn(&["commit", "-m", "seed"], p);
+    svn(&["update"], p);
+    for d in ["d", "中文目录"] {
+        svn(&["propset", "svn:ignore", "*.log", d], p);
+        std::fs::write(p.join(d).join("x.txt"), "changed\n").unwrap();
+    }
+    ops::revert(&wc, &s(&["d", "中文目录"])).await.unwrap();
+    let c = codes(&wc).await;
+    assert!(!has(&c, "d", "normal") && !c.iter().any(|(path, _)| path == "d" || path == "中文目录"), "{c:?}");
+    assert!(has(&c, "d/x.txt", "modified"), "{c:?}");
+    assert!(has(&c, "中文目录/x.txt", "modified"), "{c:?}");
+}
+
+#[tokio::test]
+async fn revert_added_and_deleted_dirs_are_recursive() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.checkout("wc");
+    let p = Path::new(&wc);
+    std::fs::create_dir(p.join("d")).unwrap();
+    std::fs::write(p.join("d/x.txt"), "x\n").unwrap();
+    svn(&["add", "d"], p);
+    svn(&["commit", "-m", "seed"], p);
+    svn(&["update"], p);
+
+    std::fs::create_dir(p.join("nd")).unwrap();
+    std::fs::write(p.join("nd/y.txt"), "y\n").unwrap();
+    svn(&["add", "nd"], p);
+    ops::revert(&wc, &s(&["nd"])).await.unwrap();
+    let c = codes(&wc).await;
+    assert!(has(&c, "nd", "unversioned"), "{c:?}");
+
+    svn(&["rm", "d"], p);
+    ops::revert(&wc, &s(&["d"])).await.unwrap();
+    assert!(!codes(&wc).await.iter().any(|(path, _)| path.starts_with("d/") || path == "d"));
+    assert!(p.join("d/x.txt").exists());
+}
+
+#[tokio::test]
+async fn revert_mixed_files_and_directories_in_one_call() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.checkout("wc");
+    let p = Path::new(&wc);
+    for d in ["d", "e"] {
+        std::fs::create_dir(p.join(d)).unwrap();
+        std::fs::write(p.join(d).join("x.txt"), "x\n").unwrap();
+    }
+    std::fs::write(p.join("a.txt"), "a\n").unwrap();
+    svn(&["add", "d", "e", "a.txt"], p);
+    svn(&["commit", "-m", "seed"], p);
+    svn(&["update"], p);
+
+    std::fs::write(p.join("a.txt"), "changed\n").unwrap();
+    svn(&["propset", "svn:ignore", "*.log", "d"], p);
+    std::fs::write(p.join("d/x.txt"), "changed\n").unwrap();
+    svn(&["rm", "e"], p);
+    std::fs::create_dir(p.join("nd")).unwrap();
+    std::fs::write(p.join("nd/y.txt"), "y\n").unwrap();
+    svn(&["add", "nd"], p);
+
+    ops::revert(&wc, &s(&["a.txt", "d", "e", "nd"])).await.unwrap();
+    let c = codes(&wc).await;
+    assert!(!has(&c, "a.txt", "modified"), "{c:?}");
+    assert!(has(&c, "d/x.txt", "modified"), "{c:?}");
+    assert!(!c.iter().any(|(path, _)| path == "d" || path.starts_with("e")), "{c:?}");
+    assert!(has(&c, "nd", "unversioned"), "{c:?}");
+}
