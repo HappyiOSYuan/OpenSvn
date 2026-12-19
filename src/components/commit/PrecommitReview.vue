@@ -110,13 +110,13 @@ function onAdd(f: PcFinding) {
 </script>
 
 <template>
-  <PrecommitModal ref="modal" :open="open" :title="title" :sub="sub" tone="warn" :width="narrow ? 556 : 600" :body-max="narrow ? 316 : 448" :narrow="narrow" closable @close="emit('close')">
-    <template #icon><ShieldAlert class="ic md tint-amber" /></template>
+  <PrecommitModal ref="modal" :open="open" :title="title" :sub="sub" tone="warn" :width="narrow ? 520 : 560" :body-max="narrow ? 316 : 448" :narrow="narrow" closable @close="emit('close')">
+    <template #icon><ShieldAlert class="ic" /></template>
 
     <TransitionGroup name="pk-card" tag="div" class="pk-list">
-      <template v-for="e in entries" :key="'t' + e.key">
+      <template v-for="(e, ei) in entries" :key="'t' + e.key">
         <!-- same file, several hits -->
-        <div v-if="e.type === 'group'" :key="e.key" :class="['pk-card grouped', { err: e.kind === 'secret', collapsed: !groupOpen[e.key] }]">
+        <div v-if="e.type === 'group'" :key="e.key" :class="['pk-card grouped', { err: e.kind === 'secret', collapsed: !groupOpen[e.key] }]" :style="{ '--i': ei }">
           <component :is="e.kind === 'secret' ? 'div' : 'button'" :type="e.kind === 'secret' ? undefined : 'button'" class="pk-gh" :aria-expanded="e.kind === 'secret' ? undefined : !!groupOpen[e.key]" @click="e.kind !== 'secret' && emit('toggle', e.key)">
             <ChevronRight v-if="e.kind !== 'secret'" :class="['ic sm pk-chev', { open: groupOpen[e.key] }]" />
             <span :class="['pk-tag', e.kind === 'secret' ? 'err' : 'warn']">
@@ -142,7 +142,7 @@ function onAdd(f: PcFinding) {
         </div>
 
         <!-- one reminder -->
-        <div v-else :key="e.key" :class="['pk-card', { err: e.f.kind === 'secret' }]">
+        <div v-else :key="e.key" :class="['pk-card', { err: e.f.kind === 'secret' }]" :style="{ '--i': ei }">
           <div class="pk-top">
             <span :class="['pk-tag', e.f.kind === 'secret' ? 'err' : e.f.kind === 'unadded' ? 'info' : 'warn']">
               <KeyRound v-if="e.f.kind === 'secret'" class="ic" /><Bug v-else-if="e.f.kind === 'debug'" class="ic" /><HardDrive v-else-if="e.f.kind === 'large'" class="ic" /><FileUp v-else class="ic" />{{ KIND_LABEL[e.f.kind] }}
@@ -172,7 +172,7 @@ function onAdd(f: PcFinding) {
       <span class="pk-meta trunc">{{ metaText }}</span>
       <div class="pk-acts">
         <Btn data-autofocus @click="emit('close')">返回修改</Btn>
-        <Btn class="warn-outline" :disabled="fileCount === 0" @click="emit('force')">仍要提交 {{ fileCount }} 个文件</Btn>
+        <Btn variant="warn-o" :disabled="fileCount === 0" @click="emit('force')">仍要提交 {{ fileCount }} 个文件</Btn>
       </div>
     </template>
   </PrecommitModal>

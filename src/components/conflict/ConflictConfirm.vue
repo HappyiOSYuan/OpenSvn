@@ -1,80 +1,54 @@
 <script setup lang="ts">
-import { TriangleAlert } from "lucide-vue-next";
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { GitMerge } from "lucide-vue-next";
+import type { Component } from "vue";
 import { middleEllipsis } from "../../utils/wc";
 import Btn from "../ui/Btn.vue";
+import Dialog from "../ui/Dialog.vue";
 import StatusBadge from "../ui/StatusBadge.vue";
 
-const props = defineProps<{
-  open: boolean;
-  title: string;
-  desc: string;
-  confirmLabel: string;
-  busy?: boolean;
-  /** The file the dialog is about (name, directory, and an optional stat line such as "+18 −4"). */
-  name?: string;
-  dir?: string;
-  stat?: { added: number; removed: number } | null;
-  lossTitle?: string;
-  loss?: string[];
-  tip?: string;
-}>();
-const emit = defineEmits<{ confirm: []; close: [] }>();
-
-const modal = ref<HTMLElement | null>(null);
-function onKey(e: KeyboardEvent) {
-  if (e.key === "Escape" && !props.busy) {
-    e.stopPropagation();
-    emit("close");
-  }
-}
-watch(
-  () => props.open,
-  async (o) => {
-    if (o) {
-      document.addEventListener("keydown", onKey, true);
-      await nextTick();
-      modal.value?.focus();
-    } else document.removeEventListener("keydown", onKey, true);
-  },
-  { immediate: true },
+/** 冲突页的确认框（484 宽）：标题 -> 说明 -> 文件卡 -> 红色影响框 -> 灰字替代方案 -> 取消 / 确认。初始焦点在「取消」。 */
+withDefaults(
+  defineProps<{
+    open: boolean;
+    title: string;
+    desc: string;
+    confirmLabel: string;
+    busy?: boolean;
+    icon?: Component;
+    /** 文件卡：文件名、目录，可选的增减行数。 */
+    name?: string;
+    dir?: string;
+    stat?: { added: number; removed: number } | null;
+    lossTitle?: string;
+    loss?: string[];
+    tip?: string;
+  }>(),
+  { icon: () => GitMerge },
 );
-onBeforeUnmount(() => document.removeEventListener("keydown", onKey, true));
+const emit = defineEmits<{ confirm: []; close: [] }>();
 </script>
 
 <template>
-  <Teleport to="body">
-    <Transition name="dlg" appear>
-      <div v-if="open" class="backdrop" @mousedown.self="!busy && emit('close')">
-        <div ref="modal" class="modal confirm cf-modal" role="alertdialog" aria-modal="true" :aria-label="title" tabindex="-1">
-          <div class="modal-h confirm-h">
-            <div class="modal-h-ic"><TriangleAlert class="ic md tint-red" /></div>
-            <div class="modal-title">{{ title }}</div>
-          </div>
-          <div class="modal-b confirm-b">
-            <p class="modal-desc">{{ desc }}</p>
-            <div v-if="name" class="modal-file">
-              <StatusBadge kind="conflict" />
-              <div class="modal-file-info">
-                <span class="modal-file-name trunc">{{ name }}</span>
-                <span v-if="dir" class="modal-file-dir mono trunc" :title="dir">{{ middleEllipsis(dir, 54) }}</span>
-              </div>
-              <span v-if="stat" class="stat"><span class="plus">+{{ stat.added }}</span><span class="minus">−{{ stat.removed }}</span></span>
-            </div>
-            <div v-if="loss?.length" class="modal-loss">
-              <div class="modal-loss-title">{{ lossTitle }}</div>
-              <ul>
-                <li v-for="l in loss" :key="l">{{ l }}</li>
-              </ul>
-            </div>
-            <div v-if="tip" class="modal-tip">{{ tip }}</div>
-          </div>
-          <div class="modal-f">
-            <Btn :disabled="busy" @click="emit('close')">取消</Btn>
-            <Btn variant="danger" :loading="busy" @click="emit('confirm')"><TriangleAlert v-if="!busy" class="ic sm inv" />{{ confirmLabel }}</Btn>
-          </div>
-        </div>
+  <Dialog :open="open" :title="title" :width="484" :icon="icon" danger :closable="!busy" :backdrop-close="!busy" @close="emit('close')">
+    <p class="dlg-desc cf-d">{{ desc }}</p>
+    <div v-if="name" class="cf-fcard">
+      <StatusBadge kind="conflict" />
+      <div class="fi">
+        <b>{{ name }}</b>
+        <span v-if="dir" :title="dir">{{ `\u200E${middleEllipsis(dir, 54)}\u200E` }}</span>
       </div>
-    </Transition>
-  </Teleport>
+      <span v-if="stat" class="stat"><span class="plus">+{{ stat.added }}</span><span class="minus">−{{ stat.removed }}</span></span>
+    </div>
+    <div v-if="loss?.length" class="cf-impact">
+      <b>{{ lossTitle }}</b>
+      <ul>
+        <li v-for="l in loss" :key="l">{{ l }}</li>
+      </ul>
+    </div>
+    <p v-if="tip" class="cf-alt">{{ tip }}</p>
+    <template #footer>
+      <Btn variant="out" data-autofocus :disabled="busy" @click="emit('close')">取消</Btn>
+      <Btn variant="red" :loading="busy" @click="emit('confirm')">{{ confirmLabel }}</Btn>
+    </template>
+  </Dialog>
 </template>

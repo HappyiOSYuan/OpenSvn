@@ -1,0 +1,121 @@
+/* 提交页（光场改版，handoff 4.5、3.5）。类名一律 cm- 开头；样式值来自原型 app.css / app2.css 的「提交」一节。
+   提交前检查的对话框样式在 precommit.css。 */
+
+/* ---------- 顶栏 ---------- */
+.cm-bar { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 8px; position: relative; z-index: 4; -webkit-app-region: drag; }
+.cm-bar button { -webkit-app-region: no-drag; }
+html[data-platform="windows"] .cm-bar { padding-right: 146px; }
+.cm-bar h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; flex: none; }
+.cm-sub { font: 12px var(--mono); color: var(--ink-3); min-width: 0; flex: 0 1 auto; }
+.cm-sp { flex: 1; }
+.cm-hist { position: relative; flex: none; -webkit-app-region: no-drag; }
+.cm-hist .menu-pop { right: 0; top: 38px; width: 340px; transform-origin: top right; }
+.cm-hist-h { padding: 6px 10px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink-3); display: flex; justify-content: space-between; }
+.cm-hist-empty { padding: 14px 10px; text-align: center; font-size: 12.5px; color: var(--ink-3); }
+.cm-hist .side-menu-item { align-items: flex-start; height: auto; white-space: normal; }
+.cm-hist .side-menu-item .m-t { font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+
+/* ---------- 画布：树 + 差异 + 提交说明 ---------- */
+.cm-canvas { flex: 1; min-height: 0; display: flex; gap: 8px; position: relative; }
+.cm-tree { width: 300px; flex: none; }
+.app.small .cm-tree { width: 236px; }
+.cm-diff { flex: 1; min-width: 0; min-height: 0; }
+.cm-full { flex: 1; }
+.cm-lock { pointer-events: none; }
+.cm-lock .cm-scroll, .cm-lock .cm-msg-body { opacity: .55; transition: opacity 200ms var(--e-out); }
+html.rm .cm-lock .cm-scroll, html.rm .cm-lock .cm-msg-body { transition-duration: 120ms; }
+
+/* ---------- 提交树（handoff 3.5） ---------- */
+.cm-sech { display: flex; align-items: center; gap: 6px; padding: 12px 14px 6px; font-size: 12px; font-weight: 600; color: var(--ink-2); flex: none; }
+.cm-sech .ct { color: var(--ink-3); font-weight: 500; margin-left: 2px; }
+.cm-sech.sub { padding-top: 10px; }
+.cm-sech .cb { cursor: default; }
+.cm-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-top: 2px; scrollbar-width: thin; }
+.cm-scroll::after { content: ""; display: block; height: 76px; }
+.cm-sepl { height: 1px; background: var(--line); margin: 8px 14px 0; }
+.cm-tr { display: flex; align-items: center; gap: 7px; height: 28px; margin: 0 6px; padding-right: 8px; border-radius: 7px; cursor: default; font-size: 13px; min-width: 0; transition: background-color 120ms var(--e-move); }
+.cm-tr:hover { background: var(--state); }
+.cm-tr.sel { background: var(--sel); }
+.cm-tr.dir { color: var(--ink-2); padding-left: calc(8px + var(--d, 0) * 16px); }
+.cm-tr.file { padding-left: calc(8px + var(--d, 0) * 16px + 15px); }
+.cm-tr .cb { width: 15px; height: 15px; cursor: default; }
+.cm-tr .cb .ic { width: 11px; height: 11px; }
+.cm-tr .cb.half::after { width: 7px; }
+.cm-tr .badge { cursor: default; }
+.cm-tr .chev { border: 0; background: transparent; padding: 0; width: 14px; height: 14px; display: grid; place-items: center; flex: none; color: var(--ink-3); border-radius: 4px; }
+.cm-tr .chev .ic { width: 13px; height: 13px; color: currentColor; transition: transform 150ms var(--e-move); }
+.cm-tr .chev.shut .ic { transform: rotate(-90deg); }
+.cm-tr .fo { width: 15px; height: 15px; color: var(--ink-3); flex: none; }
+.cm-tr .dn { font: 12px var(--mono); color: var(--ink-2); min-width: 0; flex: 0 1 auto; }
+.cm-tr .nm { min-width: 0; flex: 0 1 auto; }
+.cm-tr .tag { margin-left: auto; }
+.cm-tr .root { margin-left: auto; font: 11.5px var(--mono); color: var(--ink-3); flex: none; }
+.cm-tr.blocked { cursor: default; color: var(--ink-3); padding-left: 12px; }
+.cm-tr.blocked .nm { flex: 1; }
+.cm-tr .why { margin-left: auto; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; flex: none; }
+.cm-tr.cfrow .why { color: var(--c-conf); }
+.cm-tr .link-btn { margin-left: 6px; white-space: nowrap; flex: none; }
+.cm-tr.blocked .nm { flex: 0 1 auto; }
+.cm-tr.blocked .why { margin-left: auto; }
+.cm-sk { padding: 6px 14px; display: flex; flex-direction: column; gap: 12px; }
+.cm-sk > span { display: flex; align-items: center; gap: 8px; }
+.app.small .cm-tr.dir { padding-left: calc(6px + var(--d, 0) * 12px); }
+.app.small .cm-tr.file { padding-left: calc(6px + var(--d, 0) * 12px + 15px); }
+
+/* ---------- 差异表头 ---------- */
+.cm-dh { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); min-height: 52px; flex: none; }
+.cm-dt { min-width: 0; flex: 1; }
+.cm-dt .fn { font-size: 14px; font-weight: 650; }
+.cm-dt .fp { font: 11px var(--mono); color: var(--ink-3); direction: rtl; text-align: left; }
+.cm-dh .stat { margin-left: 0; font: 12px var(--mono); font-variant-numeric: tabular-nums; gap: 6px; }
+.cm-dh .stat .plus { color: var(--c-add); }
+.cm-dh .stat .minus { color: var(--c-conf); }
+.cm-nofocus { flex: 1; display: grid; place-items: center; color: var(--ink-3); font-size: 12.5px; }
+
+/* ---------- 提交说明栏 ---------- */
+.cm-msg { width: 300px; flex: none; padding: 14px; gap: 10px; }
+.app.small .cm-msg { width: 252px; padding: 12px; }
+.cm-msg-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.cm-mh { display: flex; align-items: center; gap: 8px; font-size: 13px; flex: none; }
+.cm-mh b { font-weight: 650; }
+.cm-mh .grow { flex: 1; }
+.cm-mh .hint { font-size: 12px; color: var(--ink-3); }
+.cm-note { display: flex; gap: 8px; align-items: flex-start; padding: 9px 11px; border-radius: 10px; font-size: 12px; line-height: 1.5; background: var(--c-conf-bg); color: var(--c-conf); flex: none; }
+.cm-note .ic { width: 15px; height: 15px; flex: none; margin-top: 1px; color: currentColor; }
+.cm-note .t { min-width: 0; flex: 1; }
+.cm-note b { display: block; font-weight: 650; }
+.cm-note .raw { display: block; margin-top: 3px; font: 11px/1.5 var(--mono); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; max-height: 66px; overflow: auto; }
+.cm-note .x { border: 0; background: transparent; padding: 0; width: 20px; height: 20px; border-radius: 10px; display: grid; place-items: center; color: currentColor; flex: none; margin: -2px -4px 0 0; }
+.cm-note .x:hover { background: var(--state); }
+.cm-note .x .ic { width: 12px; height: 12px; margin: 0; }
+.cm-ta { flex: none; display: block; width: 100%; height: 132px; resize: none; border: 0; border-radius: 12px; background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--line); padding: 10px 12px; font: 13px/1.55 var(--ui); color: var(--ink); outline: none; overflow: auto; transition: box-shadow 150ms var(--e-move), background-color 150ms var(--e-move); }
+.cm-ta::placeholder { color: var(--ink-3); }
+.cm-ta:focus { box-shadow: inset 0 0 0 2px var(--pri); background: var(--paper); }
+.cm-ta:disabled { color: var(--ink-3); }
+.app.small .cm-ta { height: 96px; }
+.cm-cnt { font-size: 11.5px; color: var(--ink-3); margin-top: -4px; flex: none; }
+.cm-chk-h { display: flex; align-items: baseline; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+.cm-chk-h b { font-weight: 650; }
+.cm-chk-h .muted { font-size: 11.5px; color: var(--ink-3); }
+.cm-chk-list { display: flex; flex-direction: column; gap: 2px; }
+.cm-chk { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border-radius: 9px; font-size: 13px; }
+.cm-chk .ci { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--paper-2); color: var(--ink-2); flex: none; }
+.cm-chk .ci .ic { width: 15px; height: 15px; color: currentColor; }
+.cm-chk .rs { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+.cm-chk.run .ci { color: var(--pri-ink); }
+.cm-chk.hit .ci { background: var(--c-mod-bg); color: var(--c-mod); }
+.cm-chk.hit .rs { color: var(--c-mod); font-weight: 600; }
+.cm-chk.red .ci { background: var(--c-conf-bg); color: var(--c-conf); }
+.cm-chk.red .rs { color: var(--c-conf); font-weight: 600; }
+.cm-chk.pass .rs { color: var(--c-ok); }
+.app.small .cm-chk { height: 28px; }
+.cm-foot { margin-top: auto; flex: none; }
+.cm-sum { font-size: 12px; line-height: 1.5; color: var(--ink-3); margin-bottom: 8px; }
+.app.small .cm-sum { display: none; }
+.cm-submit.btn { width: 100%; height: 40px; border-radius: 20px; font-size: 14px; }
+.cm-submit .ic { width: 16px; height: 16px; }
+.cm-submit.btn.pri .ic { color: var(--on-pri); }
+
+/* ---------- 其他 ---------- */
+.cm-full .state-box { flex: 1; }
+.cm-rev { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }

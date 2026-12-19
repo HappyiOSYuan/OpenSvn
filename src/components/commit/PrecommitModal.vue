@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { X } from "lucide-vue-next";
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { usePodStore } from "../../stores/pod";
+import Btn from "../ui/Btn.vue";
+import { originOffset } from "../ui/pointer";
 
 /**
  * Shell of the pre-commit dialogs: header with icon / title / subtitle, scrolling body, footer.
@@ -22,6 +25,9 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const card = ref<HTMLElement | null>(null);
+const pod = usePodStore();
+const origin = ref<Record<string, string>>({});
+let counted = false;
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -61,39 +67,59 @@ watch(
   () => props.open,
   async (open) => {
     if (open) {
+      origin.value = originOffset();
       document.addEventListener("keydown", onKey, true);
+      if (!counted) {
+        counted = true;
+        pod.pushOverlay();
+      }
       await nextTick();
       focusSafe();
-    } else document.removeEventListener("keydown", onKey, true);
+    } else {
+      document.removeEventListener("keydown", onKey, true);
+      if (counted) {
+        counted = false;
+        pod.popOverlay();
+      }
+    }
   },
   { immediate: true },
 );
-onBeforeUnmount(() => document.removeEventListener("keydown", onKey, true));
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", onKey, true);
+  if (counted) {
+    counted = false;
+    pod.popOverlay();
+  }
+});
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition name="pkm" appear>
-      <div v-if="open" class="pk-mask" @mousedown.self="emit('close')">
-        <div
-          ref="card"
-          :class="['pk-modal', { narrow }]"
-          :style="{ width: width + 'px' }"
-          role="alertdialog"
-          aria-modal="true"
-          :aria-label="title"
-          tabindex="-1"
-        >
-          <div class="pk-mh">
-            <div :class="['pk-mh-ic', tone]"><slot name="icon" /></div>
-            <div class="pk-mh-text">
-              <div class="pk-title">{{ title }}</div>
-              <div v-if="sub" class="pk-sub">{{ sub }}</div>
+    <Transition name="dlg" appear>
+      <div v-if="open" class="dlg-root pk-root">
+        <div class="scrim" />
+        <div class="dlg-wrap" @mousedown.self="emit('close')">
+          <div
+            ref="card"
+            :class="['dlg', 'pk-dlg', { narrow }]"
+            :style="{ width: width + 'px', ...origin }"
+            role="alertdialog"
+            aria-modal="true"
+            :aria-label="title"
+            tabindex="-1"
+          >
+            <div class="pk-mh">
+              <div :class="['pk-mh-ic', tone]"><slot name="icon" /></div>
+              <div class="pk-mh-text">
+                <h2 class="pk-title">{{ title }}</h2>
+                <p v-if="sub" class="pk-sub">{{ sub }}</p>
+              </div>
+              <Btn v-if="closable" class="dlg-x" variant="ghost" size="sm" icon aria-label="关闭" @click="emit('close')"><X /></Btn>
             </div>
-            <button v-if="closable" type="button" class="pk-close" aria-label="关闭" @click="emit('close')"><X class="ic sm" /></button>
+            <div class="pk-body" :style="bodyMax ? { maxHeight: bodyMax + 'px' } : undefined"><slot /></div>
+            <div class="pk-mf"><slot name="footer" /></div>
           </div>
-          <div class="pk-body" :style="bodyMax ? { maxHeight: bodyMax + 'px' } : undefined"><slot /></div>
-          <div class="pk-mf"><slot name="footer" /></div>
         </div>
       </div>
     </Transition>

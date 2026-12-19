@@ -117,7 +117,7 @@ export const scenarios: ScenarioInfo[] = [
   { name: "pod-past", board: "状态舱：过去时（整个窗口褪色）" },
   { name: "pod-bg", board: "侧栏：其他工作副本在后台更新" },
   { name: "pod-commit", board: "状态舱：提交页空闲（让开提交说明栏）" },
-  { name: "conflict-view", board: "冲突视图（占位，渲染现有的冲突解决组件）" },
+  { name: "conflict-view", board: "冲突视图（光场改版，直接进入，没有指定文件）" },
   { name: "ws2-500", board: "工作区：500 个改动（首屏 120 行，向下滚动继续加载）" },
   { name: "ws2-multi", board: "工作区：多选 3 个" },
   { name: "ws2-multi-untracked", board: "工作区：多选含未跟踪" },
@@ -148,6 +148,10 @@ export const scenarios: ScenarioInfo[] = [
   { name: "set2-cert-mismatch", board: "证书：名称和服务器地址不一致" },
   { name: "set2-settings-system", board: "设置：主题跟随系统（加 &theme=system）" },
   { name: "set2-settings-detecting", board: "设置：svn 环境重新检测中" },
+  { name: "cm2-nothing", board: "提交（改版）：剩下的只有冲突、未跟踪和缺失文件" },
+  { name: "cm2-clean", board: "提交（改版）：没有任何改动" },
+  { name: "cf2-many", board: "冲突（改版）：11 处冲突，已选 7 处，已选的收起" },
+  { name: "cf2-solved", board: "冲突（改版）：第一个文件已解决，划线留在列表里" },
 ];
 
 export const scenarioNames = scenarios.map((s) => s.name);
