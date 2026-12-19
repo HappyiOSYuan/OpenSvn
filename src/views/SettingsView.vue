@@ -15,6 +15,7 @@ import { useSvnStore } from "../stores/svn";
 import { useTmStore } from "../stores/timemachine";
 import { sizeText } from "../components/timemachine/tmUtil";
 import { useToastStore } from "../stores/toast";
+import { useWcStore } from "../stores/wc";
 import "../styles/settings.css";
 
 const router = useRouter();
@@ -23,6 +24,7 @@ const tm = useTmStore();
 const settings = useSettingsStore();
 const svn = useSvnStore();
 const toast = useToastStore();
+const wc = useWcStore();
 
 const detection = ref<SvnDetection | null>(svn.detection);
 const version = ref("");
@@ -46,6 +48,17 @@ const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
   { value: "dark", label: "深色", icon: Moon },
   { value: "system", label: "跟随系统", icon: Monitor },
 ];
+
+const autoRefreshOptions: { value: "on" | "off"; label: string }[] = [
+  { value: "on", label: "开" },
+  { value: "off", label: "关" },
+];
+const autoRefreshModel = computed<"on" | "off">(() => (settings.autoRefresh ? "on" : "off"));
+async function setAutoRefresh(v: "on" | "off") {
+  const on = v === "on";
+  await settings.setAutoRefresh(on);
+  await wc.applyAutoRefresh(on);
+}
 
 // 跟随系统时，下面一行说明系统当前的外观；系统外观变了这里立即跟着变。
 const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -238,6 +251,19 @@ async function redetect() {
               <div class="st-subrow-in"><div class="st-sub"><Info />系统当前是{{ systemDark ? "深色" : "浅色" }}外观，切换系统外观后这里会立即跟着变</div></div>
             </div>
           </Transition>
+        </div>
+      </section>
+
+      <section class="st-sec">
+        <h2 class="st-h">通用</h2>
+        <div class="st-card">
+          <div class="st-row">
+            <div>
+              <div class="st-l">自动刷新改动</div>
+              <div class="st-sub">监听文件变化，只重新检查改过的文件。关闭后需要手动刷新</div>
+            </div>
+            <Seg :model-value="autoRefreshModel" :options="autoRefreshOptions" @update:model-value="setAutoRefresh($event)" />
+          </div>
         </div>
       </section>
 

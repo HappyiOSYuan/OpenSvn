@@ -90,6 +90,13 @@ pub struct Settings {
     /// Space limit of the snapshots of one working copy: 200, 500 or 1024 MB.
     #[serde(default = "default_quota_mb")]
     pub snapshot_quota_mb: u64,
+    /// Watch working copies for file changes and re-check only the changed files.
+    #[serde(default = "default_auto_refresh")]
+    pub auto_refresh: bool,
+}
+
+fn default_auto_refresh() -> bool {
+    true
 }
 
 pub const SNAPSHOT_RETENTION_CHOICES: [u32; 3] = [7, 14, 30];
@@ -114,6 +121,7 @@ impl Default for Settings {
             svn_path: None,
             snapshot_retention_days: default_retention_days(),
             snapshot_quota_mb: default_quota_mb(),
+            auto_refresh: default_auto_refresh(),
         }
     }
 }
@@ -177,6 +185,12 @@ pub fn apply_settings_patch(
         match quota.as_u64() {
             Some(q) if SNAPSHOT_QUOTA_CHOICES.contains(&q) => next.snapshot_quota_mb = q,
             _ => return Err("snapshot_quota_mb 只能是 200、500 或 1024".into()),
+        }
+    }
+    if let Some(on) = map.get("auto_refresh") {
+        match on.as_bool() {
+            Some(b) => next.auto_refresh = b,
+            None => return Err("auto_refresh 必须是布尔值".into()),
         }
     }
     if let Some(path) = map.get("svn_path") {
@@ -382,8 +396,11 @@ mod tests {
         let defaults = load_settings(dir.path());
         assert_eq!(
             defaults,
-            Settings { theme: "system".into(), svn_path: None, snapshot_retention_days: 14, snapshot_quota_mb: 500 }
+            Settings { theme: "system".into(), svn_path: None, snapshot_retention_days: 14, snapshot_quota_mb: 500, auto_refresh: true }
         );
+        let off = apply_settings_patch(&defaults, &serde_json::json!({ "auto_refresh": false })).unwrap();
+        assert!(!off.auto_refresh);
+        assert!(apply_settings_patch(&defaults, &serde_json::json!({ "auto_refresh": "no" })).is_err());
         let next = apply_settings_patch(
             &defaults,
             &serde_json::json!({ "theme": "dark", "svn_path": " /opt/svn " }),

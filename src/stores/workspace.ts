@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { svnIncomingCount, svnStatus, workspaceAdd, workspaceList, workspaceRemove } from "../api/svn";
 import type { SvnStatus, WorkspaceEntry } from "../api/types";
+import { useWcStore } from "./wc";
 
 const CURRENT_KEY = "opensvn.currentWc";
 
@@ -72,6 +73,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
 
   async function remove(path: string) {
     await workspaceRemove(path);
+    useWcStore().forget(path);
     await load();
   }
 

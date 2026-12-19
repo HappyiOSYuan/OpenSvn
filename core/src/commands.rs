@@ -12,6 +12,7 @@ use tokio::process::Command;
 
 use crate::changelist::{self, AddResult, ChangelistInfo, DeleteResult, RemoveResult, RenameResult};
 use crate::rpc::Ctx;
+use crate::status_cache;
 use crate::svn::auth_cache::{self, SavedAccount};
 use crate::svn::conflict::{self, ConflictDetail, ResolveChoice, ResolveResult, TreeResolveResult};
 use crate::svn::diff::{DiffFile, DiffStat};
@@ -268,9 +269,30 @@ fn config_dir(ctx: &Ctx) -> Result<PathBuf, CommandError> {
     Ok(ctx.config_dir.clone())
 }
 
-pub async fn svn_status(path: String) -> Result<Vec<SvnStatus>, CommandError> {
+/// A full status. Its result is also kept as the base of the live-refresh deltas and written to
+/// the disk cache `svn_status_cached` reads.
+pub async fn svn_status(ctx: &Ctx, path: String) -> Result<Vec<SvnStatus>, CommandError> {
     validate_wc_path(&path)?;
-    Ok(operations::status(&path).await?)
+    let items = operations::status(&path).await?;
+    ctx.watch.set_table(&path, &items);
+    status_cache::save(&ctx.config_dir, &path, &items);
+    Ok(items)
+}
+
+/// The last full status when it is at most 24 hours old, else null.
+pub fn svn_status_cached(ctx: &Ctx, path: String) -> Result<Option<status_cache::CachedStatus>, CommandError> {
+    Ok(status_cache::load(&ctx.config_dir, &path))
+}
+
+/// Start pushing `wc-status-delta` events for this working copy.
+pub fn wc_watch(ctx: &Ctx, path: String) -> Result<(), CommandError> {
+    validate_wc_path(&path)?;
+    ctx.watch.start(ctx, &path).map_err(CommandError::other)
+}
+
+pub fn wc_unwatch(ctx: &Ctx, path: String) -> Result<(), CommandError> {
+    ctx.watch.stop(&path);
+    Ok(())
 }
 
 pub async fn svn_info(path: String) -> Result<SvnInfo, CommandError> {
@@ -820,6 +842,8 @@ pub async fn workspace_add(ctx: &Ctx, path: String) -> Result<WorkspaceEntry, Co
 }
 
 pub fn workspace_remove(ctx: &Ctx, path: String) -> Result<(), CommandError> {
+    ctx.watch.stop(&path);
+    status_cache::remove(&ctx.config_dir, &path);
     Ok(store::remove_workspace(&config_dir(ctx)?, &path)?)
 }
 

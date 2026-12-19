@@ -28,7 +28,35 @@ pub(crate) fn normalize_diff_target(file: &str) -> String {
 }
 
 pub async fn status(path: &str) -> Result<Vec<SvnStatus>, SvnError> {
-    let output = execute_svn(&["status", "--xml"], Some(path)).await?;
+    status_of(path, &[]).await
+}
+
+/// Status of just these paths (relative to `path`), `--depth empty` each. An item that is clean
+/// or unknown to svn gives no entry, so the caller treats "queried but not returned" as clean.
+/// Runs in batches of at most `TARGET_BATCH` paths.
+pub async fn status_targets(path: &str, targets: &[String]) -> Result<Vec<SvnStatus>, SvnError> {
+    let mut all = Vec::new();
+    for group in targets.chunks(TARGET_BATCH) {
+        all.extend(status_of(path, group).await?);
+    }
+    Ok(all)
+}
+
+/// Most paths one targeted `svn status` call carries.
+pub const TARGET_BATCH: usize = 200;
+
+async fn status_of(path: &str, targets: &[String]) -> Result<Vec<SvnStatus>, SvnError> {
+    let output = if targets.is_empty() {
+        execute_svn(&["status", "--xml"], Some(path)).await?
+    } else {
+        let mut args: Vec<String> = ["status", "--xml", "--depth", "empty", "--"]
+            .iter()
+            .map(|arg| arg.to_string())
+            .collect();
+        args.extend(targets.iter().map(|t| normalize_diff_target(t)));
+        let refs: Vec<_> = args.iter().map(String::as_str).collect();
+        execute_svn(&refs, Some(path)).await?
+    };
     let mut entries = parse_status_xml(&output)?;
     // Default status collapses deleted directories. Expand only affected
     // targets, avoiding a second verbose traversal of the whole workspace.
@@ -49,6 +77,10 @@ pub async fn status(path: &str) -> Result<Vec<SvnStatus>, SvnError> {
     }
     let mut changed = std::collections::BTreeMap::new();
     for entry in entries {
+        // Ignored items only appear when they are named as a target; a full status leaves them out.
+        if entry.status_code == "ignored" {
+            continue;
+        }
         if !matches!(entry.status_code.as_str(), "normal" | "none")
             || matches!(entry.prop_status.as_str(), "modified" | "conflicted")
         {
