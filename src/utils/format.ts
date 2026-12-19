@@ -40,6 +40,17 @@ export function formatSize(bytes: number): string {
   return `${bytes} B`;
 }
 
+/** Server pages: 2.4 GB / 86 MB / 4.2 MB / 310 KB, the unit follows the size. */
+export function formatBytes(bytes: number): string {
+  const GB = 1024 ** 3;
+  const MB = 1024 ** 2;
+  if (bytes >= GB) return `${(bytes / GB).toFixed(1)} GB`;
+  if (bytes >= 10 * MB) return `${Math.round(bytes / MB)} MB`;
+  if (bytes >= MB) return `${(bytes / MB).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
 const TONES = ["blue", "violet", "green", "amber"] as const;
 const toneOf = new Map<string, (typeof TONES)[number]>();
 /** Authors get pill colors in the order they first show up, so neighbors differ and a name keeps its color. */

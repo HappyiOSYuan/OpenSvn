@@ -20,6 +20,7 @@ impl Env {
     }
 
     pub fn local(cfg: NodeConfig) -> Env {
+        tools::set_search_dir(&cfg.tools_dir);
         Env::new(Arc::new(LocalNode::new()), cfg)
     }
 
@@ -139,6 +140,8 @@ pub mod test_support {
             port,
             backup_dir: dir.join("backups").to_string_lossy().into_owned(),
             schedule: Schedule::default(),
+            listen: "all".into(),
+            tools_dir: String::new(),
         };
         Env::new(Arc::new(LocalNode { trash_dir: Some(dir.join("trash")) }), cfg)
     }

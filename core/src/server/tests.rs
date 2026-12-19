@@ -835,7 +835,7 @@ fn daily_schedule_runs_once_a_day() {
         &config::NodePatch {
             root: Some(cfg.root.clone()),
             backup_dir: Some(cfg.backup_dir.clone()),
-            schedule: Some(config::SchedulePatch { enabled: Some(true), time: Some("00:00".into()), keep: Some(1) }),
+            schedule: Some(config::SchedulePatch { enabled: Some(true), time: Some("00:00".into()), keep: Some(1), weekdays: None }),
             ..Default::default()
         },
     )
@@ -992,4 +992,114 @@ fn tools_are_found_with_versions() {
     let svnserve = report.tools.iter().find(|t| t.name == "svnserve").unwrap().found.clone().unwrap();
     assert!(svnserve.version.starts_with('1'), "{}", svnserve.version);
     assert!(Path::new(&svnserve.path).is_absolute());
+}
+
+// ------------------------------------------------------------------ batch fixes
+
+#[test]
+fn repository_tree_lists_one_level_of_directories() {
+    let f = fixture();
+    repos::create(&f.env, "proj", true).unwrap();
+    repos::create(&f.env, "empty", false).unwrap();
+    let top: Vec<String> = repos::tree(&f.env, "proj", "/").unwrap().into_iter().map(|e| e.path).collect();
+    assert_eq!(top, vec!["/branches", "/tags", "/trunk"]);
+    // Files and deeper levels are left out.
+    let u = super::env::file_url(&f.env.repo_path("proj"));
+    let file = f.dir.path().join("empty.txt");
+    std::fs::write(&file, "x").unwrap();
+    let (ok, text) = client(
+        "svnmucc",
+        Some(("anyone", "x")),
+        &["-m", "seed", "put", &file.to_string_lossy(), &format!("{u}/trunk/README.md"), "mkdir", &format!("{u}/trunk/src"), "mkdir", &format!("{u}/trunk/src/deep")],
+    );
+    assert!(ok, "{text}");
+    let sub = repos::tree(&f.env, "proj", "/trunk").unwrap();
+    assert_eq!(sub.iter().map(|e| (e.name.as_str(), e.path.as_str())).collect::<Vec<_>>(), vec![("src", "/trunk/src")]);
+    assert!(repos::tree(&f.env, "proj", "/nope").unwrap().is_empty());
+    assert!(repos::tree(&f.env, "empty", "/").unwrap().is_empty());
+    assert!(repos::tree(&f.env, "proj", "/a/../b").is_err());
+    assert!(repos::tree(&f.env, "missing", "/").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn hook_permission_problems_are_found_and_fixed() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    team(&f);
+    hooks::install(&f.env, "proj", &merge_guard_config()).unwrap();
+    assert!(hooks::status(&f.env, "proj").unwrap().permission_issues.is_empty());
+    let dir = f.env.repo_path("proj").join("hooks");
+    let set = |name: &str, mode: u32| std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+    let mode = |name: &str| std::fs::metadata(dir.join(name)).unwrap().permissions().mode() & 0o777;
+    set(hooks::CONF_NAME, 0o600);
+    set(hooks::GUARD_SH, 0o644);
+    let issues = hooks::status(&f.env, "proj").unwrap().permission_issues;
+    assert_eq!(issues, vec![hooks::GUARD_SH.to_string(), hooks::CONF_NAME.to_string()]);
+    let fixed = hooks::fix_permissions(&f.env, "proj").unwrap();
+    assert_eq!(fixed.len(), 2);
+    assert_eq!((mode(hooks::GUARD_SH), mode(hooks::CONF_NAME), mode("pre-commit")), (0o755, 0o644, 0o755));
+    assert!(hooks::status(&f.env, "proj").unwrap().permission_issues.is_empty());
+    assert!(hooks::fix_permissions(&f.env, "proj").unwrap().is_empty(), "nothing left to fix");
+}
+
+#[test]
+fn schedule_can_be_limited_to_weekdays() {
+    use super::timeutil::{local_civil, weekday_of};
+    let now = super::timeutil::unix_now();
+    let today = weekday_of(&local_civil(now));
+    // 1970-01-01 was a Thursday, 2026-12-19 a Saturday.
+    assert_eq!(weekday_of(&super::timeutil::civil_from_unix(0)), 4);
+    assert_eq!(weekday_of(&super::timeutil::civil_from_unix(super::timeutil::days_from_civil(2026, 12, 19) * 86400)), 6);
+    let mut cfg = config::default_local();
+    cfg.schedule.enabled = true;
+    cfg.schedule.time = "00:00".into();
+    assert!(backup::is_due(&cfg, now), "empty list means every day");
+    cfg.schedule.weekdays = vec![(today + 1) % 7];
+    assert!(!backup::is_due(&cfg, now));
+    cfg.schedule.weekdays = vec![(today + 1) % 7, today];
+    assert!(backup::is_due(&cfg, now));
+}
+
+#[test]
+fn listening_on_this_computer_only_hides_the_lan_addresses() {
+    let mut f = fixture();
+    f.env.cfg.listen = "local".into();
+    assert_eq!(f.env.cfg.listen_host(), "127.0.0.1");
+    repos::create(&f.env, "proj", false).unwrap();
+    users::add_user(&f.env, "u1", Some("pw-u1-1234")).unwrap();
+    authz::save_text(&f.env, "[groups]\n\n[/]\n* = rw\n", SaveOptions { base_sha: None, check_lockout: false }).unwrap();
+    let st = f.manager.start(&f.env).unwrap();
+    assert_eq!(st.state, "running");
+    assert!(st.lan_urls.is_empty() && st.lan_addresses.is_empty());
+    let (ok, text) = client("svn", Some(("u1", "pw-u1-1234")), &["ls", &url(&f.env, "proj")]);
+    assert!(ok, "{text}");
+    f.manager.stop(&f.env).unwrap();
+}
+
+#[test]
+fn a_tool_directory_is_searched_first() {
+    let node = super::node::LocalNode::new();
+    let svnserve = super::tools::find(&node, "svnserve", false).unwrap();
+    let dir = Path::new(&svnserve.path).parent().unwrap().to_string_lossy().into_owned();
+    // A directory without the tools falls back to the usual places; one with them is used.
+    let empty = tempfile::tempdir().unwrap();
+    super::tools::set_search_dir(&empty.path().to_string_lossy());
+    assert!(super::tools::find(&node, "svnserve", true).is_some());
+    super::tools::set_search_dir(&dir);
+    assert_eq!(super::tools::find(&node, "svnserve", true).unwrap().path, svnserve.path);
+    super::tools::set_search_dir("");
+}
+
+#[test]
+fn changing_a_role_shows_both_the_removed_and_the_added_line() {
+    let base = "[groups]\ndev = a\n\n[/]\n@dev = r\n\n[/trunk]\n@dev = rw\n\n[/tags]\n@dev = r\n";
+    let edits: Vec<authz::RuleEdit> =
+        serde_json::from_value(json!([{ "path": "/trunk", "rules": [{ "principal": "@dev", "access": "r" }] }])).unwrap();
+    let out = authz::apply_edits(base, &edits).unwrap();
+    let diff = authz::unified_diff(base, &out);
+    assert!(diff.lines().any(|l| l == "-@dev = rw"), "{diff}");
+    assert!(diff.lines().any(|l| l == "+@dev = r"), "{diff}");
+    // The section keeps its place in the file.
+    assert!(out.find("[/trunk]").unwrap() < out.find("[/tags]").unwrap(), "{out}");
 }

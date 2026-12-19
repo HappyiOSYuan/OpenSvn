@@ -1,5 +1,5 @@
 // Electron main process: window, native dialogs, and the `opensvn-core` backend process.
-import { app, BrowserWindow, dialog, ipcMain, shell, type BrowserWindowConstructorOptions, type OpenDialogOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, type BrowserWindowConstructorOptions, type OpenDialogOptions, type SaveDialogOptions } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -93,6 +93,7 @@ const METHODS = new Set([
   "server_firewall",
   "repo_admin_list",
   "repo_admin_info",
+  "repo_admin_tree",
   "repo_admin_create",
   "repo_admin_delete",
   "repo_admin_url",
@@ -118,6 +119,7 @@ const METHODS = new Set([
   "hook_install",
   "hook_selftest",
   "hook_uninstall",
+  "hook_fix_permissions",
   "backup_list",
   "backup_create",
   "backup_delete",
@@ -220,6 +222,20 @@ function registerIpc(): void {
 
   ipcMain.handle("shell:reveal", (_event, target: unknown): void => {
     if (typeof target === "string" && path.isAbsolute(target)) shell.showItemInFolder(target);
+  });
+
+  // Writes the text to the one file the user picks in the save dialog; nothing else is ever written.
+  ipcMain.handle("dialog:save-text", async (event, opts: unknown): Promise<string | null> => {
+    const o = (opts && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
+    if (typeof o.text !== "string") return null;
+    const dialogOptions: SaveDialogOptions = {};
+    if (typeof o.title === "string") dialogOptions.title = o.title;
+    if (typeof o.defaultName === "string") dialogOptions.defaultPath = path.join(app.getPath("downloads"), path.basename(o.defaultName));
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const result = parent ? await dialog.showSaveDialog(parent, dialogOptions) : await dialog.showSaveDialog(dialogOptions);
+    if (result.canceled || !result.filePath) return null;
+    writeFileSync(result.filePath, o.text, "utf8");
+    return result.filePath;
   });
 
   ipcMain.handle("dialog:open", async (event, opts: unknown): Promise<string | string[] | null> => {

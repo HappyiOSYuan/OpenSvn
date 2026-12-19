@@ -36,3 +36,8 @@ export function openDialog(opts: OpenDialogOptions): Promise<string | string[] |
 export async function revealInFolder(target: string): Promise<void> {
   await bridge().revealInFolder(target);
 }
+
+/** Save dialog that writes `text` to the file the user picks; the picked path, or null when cancelled. */
+export function saveTextFile(opts: { text: string; defaultName?: string; title?: string }): Promise<string | null> {
+  return bridge().saveTextFile(opts);
+}

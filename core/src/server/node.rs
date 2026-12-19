@@ -63,6 +63,10 @@ pub trait Node: Send + Sync {
     fn copy_file(&self, from: &Path, to: &Path) -> NodeResult<()>;
     /// Make a file executable (a no-op where there are no mode bits).
     fn set_executable(&self, path: &Path) -> NodeResult<()>;
+    /// The permission bits (`0o644`); none where there are no mode bits.
+    fn file_mode(&self, path: &Path) -> Option<u32>;
+    /// Set the permission bits (a no-op where there are none).
+    fn set_mode(&self, path: &Path, mode: u32) -> NodeResult<()>;
     /// Make a file readable by its owner only (passwd holds plain text passwords).
     fn set_private(&self, path: &Path) -> NodeResult<()>;
     fn dir_size(&self, path: &Path) -> u64;
@@ -188,6 +192,31 @@ impl Node for LocalNode {
         }
         #[cfg(not(unix))]
         let _ = path;
+        Ok(())
+    }
+
+    fn file_mode(&self, path: &Path) -> Option<u32> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o7777)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = path;
+            None
+        }
+    }
+
+    fn set_mode(&self, path: &Path, mode: u32) -> NodeResult<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                .map_err(|e| io_err("无法设置权限", path, e))?;
+        }
+        #[cfg(not(unix))]
+        let _ = (path, mode);
         Ok(())
     }
 

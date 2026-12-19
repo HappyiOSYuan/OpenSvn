@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { Check, CircleAlert, ExternalLink, FolderOpen, Database, Power, RefreshCw, Settings2, Trash2, ArchiveRestore, BrickWallFire, Folder, ShieldX, Undo2, Plus } from "lucide-vue-next";
+import { Check, CircleAlert, Download, ExternalLink, FolderOpen, Database, Power, RefreshCw, Settings2, Trash2, ArchiveRestore, BrickWallFire, Folder, ShieldX, Undo2, Plus } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { openDialog } from "../../api/bridge";
+import { openDialog, saveTextFile } from "../../api/bridge";
 import { serverAutostart, serverFirewall } from "../../api/server";
 import { toCommandError } from "../../api/svn";
 import type { ServerAutostart, ServerFirewall } from "../../api/types";
 import { platformName } from "../../platform";
 import { useServerStore } from "../../stores/server";
-import { formatSize } from "../../utils/format";
+import { formatBytes, relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
 import CopyBtn from "./CopyBtn.vue";
+import PathTree from "./PathTree.vue";
+import Seg from "../ui/Seg.vue";
 
 const sv = useServerStore();
 const router = useRouter();
@@ -29,12 +31,26 @@ watch(kind, () => {
 // ---- svnserve 设置 ----
 const root = ref("");
 const port = ref("3690");
+const listen = ref<"all" | "local">("all");
+const toolsDir = ref("");
+const LISTEN = [
+  { value: "all", label: "局域网里的电脑" },
+  { value: "local", label: "只有这台电脑" },
+];
 watch(kind, (k) => {
   if (k === "conf") {
     root.value = sv.node?.root ?? "";
     port.value = String(sv.node?.port ?? 3690);
+    listen.value = sv.node?.listen ?? "all";
+    toolsDir.value = sv.node?.tools_dir ?? "";
   }
 });
+const foundSvnserve = computed(() => sv.toolPath("svnserve")?.path ?? "");
+async function pickToolsDir() {
+  const p = await openDialog({ directory: true, title: "选择放着 svnserve、svnadmin、svnlook 的文件夹", defaultPath: toolsDir.value || undefined });
+  if (typeof p === "string") toolsDir.value = p;
+}
+const needsRestart = computed(() => sv.status?.state === "running");
 const portOk = computed(() => /^\d+$/.test(port.value) && Number(port.value) > 0 && Number(port.value) < 65536);
 async function pickRoot() {
   const p = await openDialog({ directory: true, title: "选择放仓库的文件夹", defaultPath: root.value || undefined });
@@ -44,7 +60,9 @@ async function saveConf() {
   busy.value = true;
   err.value = "";
   try {
-    await sv.saveConf({ root: root.value.trim(), port: Number(port.value) });
+    const patch: { root: string; port: number; listen: "all" | "local"; tools_dir?: string } = { root: root.value.trim(), port: Number(port.value), listen: listen.value };
+    if (toolsDir.value.trim() !== (sv.node?.tools_dir ?? "")) patch.tools_dir = toolsDir.value.trim();
+    await sv.saveConf(patch);
     close();
   } catch (e) {
     err.value = toCommandError(e).message;
@@ -64,6 +82,21 @@ watch(kind, async (k) => {
     err.value = toCommandError(e).message;
   }
 });
+const saved = ref("");
+watch(kind, () => (saved.value = ""));
+async function saveAuto() {
+  const a = auto.value;
+  if (!a) return;
+  const windows = a.platform === "windows";
+  const text = a.plist_text || a.install_commands.join(windows ? "\r\n" : "\n") + (windows ? "\r\n" : "\n");
+  const defaultName = a.plist_text ? (a.plist_path.split(/[\\/]/).pop() ?? "opensvn-svnserve.plist") : windows ? "opensvn-svnserve-install.bat" : "opensvn-svnserve-install.sh";
+  try {
+    const where = await saveTextFile({ text, defaultName, title: a.plist_text ? "存储启动项配置" : "存储安装命令" });
+    if (where) saved.value = where;
+  } catch (e) {
+    err.value = toCommandError(e).message;
+  }
+}
 function openFw() {
   if (fw.value) window.open(fw.value.settings_url, "_blank");
 }
@@ -159,13 +192,13 @@ async function delBackup() {
     busy.value = false;
   }
 }
-const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : "");
+const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toISOString()) : "");
 </script>
 
 <template>
   <!-- svnserve 设置 -->
   <Dialog :open="kind === 'conf'" title="svnserve 设置" :width="484" :icon="Settings2" @close="close">
-    <p class="dlg-desc">保存后会重启 svnserve，正在进行的检出和提交会断开。</p>
+    <p class="dlg-desc">{{ needsRestart ? "保存后会重启 svnserve，正在进行的检出和提交会断开。" : "改动在 svnserve 下次启动时生效。" }}</p>
     <div class="sv-form">
       <div class="field">
         <label class="label" for="cf-root">仓库根目录</label>
@@ -173,9 +206,19 @@ const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : ""
         <span class="sv-fh">换目录后，原目录里的仓库不再开放，文件不会动</span>
       </div>
       <div class="field" style="max-width: 180px"><label class="label" for="cf-port">端口</label><input id="cf-port" v-model="port" :class="['input mono', { err: !portOk }]" type="text" inputmode="numeric" /></div>
+      <div class="field">
+        <span class="label">谁能连接</span>
+        <Seg v-model="listen" :options="LISTEN" />
+        <span class="sv-fh">{{ listen === "all" ? "监听 0.0.0.0，局域网里的同事能连上来（防火墙放行后）。" : "只监听 127.0.0.1，别的电脑连不上，适合自己试用。" }}改了要重启 svnserve 才生效。</span>
+      </div>
+      <div class="field">
+        <label class="label" for="cf-tools">svnserve、svnadmin 的位置</label>
+        <div class="input-row"><input id="cf-tools" v-model="toolsDir" class="input mono" type="text" spellcheck="false" :placeholder="foundSvnserve ? foundSvnserve.replace(/[\\/][^\\/]*$/, '') : '留空按默认位置查找'" /><Btn variant="out" size="sm" @click="pickToolsDir"><FolderOpen class="ic sm" />选择</Btn></div>
+        <span class="sv-fh">放着 svnserve、svnadmin、svnlook 的文件夹，会先在这里找。留空就按默认位置（和 svn 同目录、Homebrew、PATH）查找。</span>
+      </div>
       <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
     </div>
-    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!portOk || !root.trim()" @click="saveConf">保存并重启</Btn></template>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!portOk || !root.trim()" @click="saveConf">{{ needsRestart ? "保存并重启" : "保存" }}</Btn></template>
   </Dialog>
 
   <!-- 自动运行 -->
@@ -192,7 +235,11 @@ const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : ""
       <div v-if="auto.remove_commands.length" class="note" style="margin-top: 12px"><span>以后不想要了：<span class="mono">{{ auto.remove_commands.join("；") }}</span></span></div>
     </template>
     <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
-    <template #footer><Btn variant="out" @click="close">关闭</Btn><Btn variant="primary" @click="recheck"><RefreshCw class="ic sm inv" />我已运行，重新检测</Btn></template>
+    <div v-if="saved" class="note info" style="margin-top: 12px"><Check class="ic" /><span>已存到 <span class="mono">{{ saved }}</span></span></div>
+    <template #footer>
+      <Btn variant="out" :disabled="!auto" @click="saveAuto"><Download class="ic sm" />存储为…</Btn>
+      <Btn variant="out" @click="close">关闭</Btn><Btn variant="primary" @click="recheck"><RefreshCw class="ic sm inv" />我已运行，重新检测</Btn>
+    </template>
   </Dialog>
 
   <!-- 防火墙 -->
@@ -231,11 +278,15 @@ const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : ""
   <!-- 添加路径 -->
   <Dialog :open="kind === 'addPath'" title="给哪个路径加规则" :width="440" :icon="Folder" @close="close">
     <div class="sv-form">
+      <div v-if="sv.curRepo" class="field">
+        <span class="label">从仓库里选</span>
+        <PathTree :node="'local'" :repo="sv.curRepo" :model-value="path" @update:model-value="(p: string) => (path = p)" />
+      </div>
       <div class="field">
         <label class="label" for="ap-path">仓库里的路径</label>
         <input id="ap-path" v-model="path" :class="['input mono', { err: !!pathErr }]" type="text" spellcheck="false" placeholder="/trunk/src" data-autofocus @keydown.enter.prevent="addPath" />
         <span v-if="pathErr" class="sv-fe"><CircleAlert />{{ pathErr }}</span>
-        <span v-else class="sv-fh">加进表格后，给每个组设值才会真正写进 authz。</span>
+        <span v-else class="sv-fh">点上面的目录，或者直接输入（还不存在的路径也可以）。加进表格后，给每个组设值才会真正写进 authz。</span>
       </div>
     </div>
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :disabled="!path || !!pathErr" @click="addPath"><Plus class="ic sm inv" />添加路径</Btn></template>
@@ -252,7 +303,7 @@ const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : ""
         <li>已经检出的工作副本不能再提交和更新</li>
       </ul>
     </div>
-    <button type="button" class="ckl" style="margin: 2px 0 12px" @click="backupFirst = !backupFirst"><span :class="['cb', { on: backupFirst }]"><Check class="ic" /></span><span>删除前先备份到 <span class="mono">{{ sv.node?.backup_dir }}</span><span class="muted" style="display: block">{{ repo ? `约 ${formatSize(repo.size_bytes)}` : "" }}</span></span></button>
+    <button type="button" class="ckl" style="margin: 2px 0 12px" @click="backupFirst = !backupFirst"><span :class="['cb', { on: backupFirst }]"><Check class="ic" /></span><span>删除前先备份到 <span class="mono">{{ sv.node?.backup_dir }}</span><span class="muted" style="display: block">{{ repo ? `约 ${formatBytes(repo.size_bytes)}` : "" }}</span></span></button>
     <div class="field">
       <label class="label" for="dr-typed">输入仓库名 <b class="mono" style="color: var(--c-conf)">{{ sv.curRepo }}</b> 确认</label>
       <input id="dr-typed" v-model="typed" :class="['input mono', { 'ok-b': typed === sv.curRepo }]" type="text" spellcheck="false" :placeholder="sv.curRepo ?? ''" @keydown.enter.prevent />

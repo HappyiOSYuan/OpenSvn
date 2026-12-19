@@ -21,6 +21,19 @@ pub struct ToolInfo {
 }
 
 static CACHE: Mutex<Option<HashMap<String, ToolInfo>>> = Mutex::new(None);
+/// The directory the user named (node setting `tools_dir`); searched before the usual places.
+static SEARCH_DIR: Mutex<String> = Mutex::new(String::new());
+
+/// Set the user's tool directory (empty clears it). Forgets the tools found so far when it changes.
+pub fn set_search_dir(dir: &str) {
+    let Ok(mut current) = SEARCH_DIR.lock() else { return };
+    if *current != dir {
+        *current = dir.to_string();
+        if let Ok(mut cache) = CACHE.lock() {
+            *cache = None;
+        }
+    }
+}
 
 fn exe_name(name: &str, platform: &str) -> String {
     if platform == "windows" {
@@ -82,7 +95,12 @@ fn search(node: &dyn Node, name: &str) -> Option<ToolInfo> {
     let svn = crate::svn::executor::configured_svn_executable();
     let path_var = std::env::var("PATH").ok();
     let file = exe_name(name, node.platform());
-    for dir in search_dirs(node.platform(), Some(&svn), path_var.as_deref()) {
+    let mut dirs = Vec::new();
+    if let Some(custom) = SEARCH_DIR.lock().ok().map(|d| d.clone()).filter(|d| !d.is_empty()) {
+        dirs.push(PathBuf::from(custom));
+    }
+    dirs.extend(search_dirs(node.platform(), Some(&svn), path_var.as_deref()));
+    for dir in dirs {
         let candidate = dir.join(&file);
         if node.exists(&candidate) {
             if let Some(info) = probe(node, &candidate, name) {
