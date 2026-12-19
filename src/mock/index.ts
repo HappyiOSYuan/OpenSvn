@@ -14,6 +14,7 @@ import { useWsViewStore } from "../stores/wsView";
 import { useConflictStore } from "../stores/conflict";
 import * as cfd from "./conflictData";
 import * as fx from "./fixtures";
+import { isPrecommit, precommitDiff, precommitFindings, precommitStatus } from "./precommitData";
 import { scenarios } from "./scenarios";
 
 export { scenarios } from "./scenarios";
@@ -91,6 +92,7 @@ const isConflictBoard = (name: string) => name.startsWith("conflict-") || name =
 
 function initialStatus(name: string): SvnStatus[] {
   if (isConflictBoard(name)) return cfd.conflictStatus(resolvedFor(name));
+  if (isPrecommit(name)) return precommitStatus(name);
   const base = [...fx.statusFirst];
   const plain = (path: string, status: string): SvnStatus => ({ path, status, status_code: status, prop_status: "none", locked: false, history: false, switched: false, changelist: null, conflict_files: [] });
   switch (name) {
@@ -193,6 +195,8 @@ function diffFor(file: string, revision: number | null, force: boolean): DiffFil
     if (file === fx.F_CONFLICT) return { ...fx.diffConflict, path: file };
     return fx.genDiff(file, 14, 2, file.includes("/Added") || file.endsWith("Test.java"));
   }
+  const pc = isPrecommit(baseName) ? precommitDiff(file, baseName) : null;
+  if (pc) return pc;
   if (file === fx.F_CLEARING) return fx.diffClearingRule;
   if (file === fx.F_RATE) return fx.diffRate;
   if (file === fx.F_CONFLICT) return fx.diffConflict;
@@ -415,6 +419,21 @@ function handler(cmd: string, payload: unknown): unknown {
         }
       }
     }
+    case "svn_precommit_check":
+      return (async () => {
+        if (baseName === "precommit-checking") return never();
+        state.cancelRequested = false;
+        for (let i = 0; i < 6; i++) {
+          await sleep(50);
+          if (state.cancelRequested) throw err("cancelled", "已取消");
+        }
+        if (baseName === "precommit-failed") {
+          throw err("other", "svn: E000013: Can't open file '/Users/lin/work/settlement/.svn/pristine/7a/7a9f2c4e1b8d.svn-base': Permission denied\nsvn: E200009: Could not obtain diff for all selected targets.");
+        }
+        if (!isPrecommit(baseName)) return { findings: [] };
+        const files = new Set<string>(a.files);
+        return { findings: precommitFindings(baseName).filter((f) => (f.kind === "unadded" ? !files.has(f.file) : files.has(f.file))) };
+      })();
     case "svn_message_history":
       return fx.messageHistory;
     case "svn_checkout":
@@ -438,18 +457,19 @@ function handler(cmd: string, payload: unknown): unknown {
 const COMMIT_MESSAGE =
   "调整跨境渠道清分费率配置并补充退款额度校验\n\n1. 更新渠道费率对照表中的跨境阶梯费率字段\n2. 清分规则服务按渠道类型解析默认容差\n3. 新增退款额度校验器与账单映射查询语句";
 const COMMIT_SCENARIOS = ["commit", "commit-submitting", "commit-submitting-small", "commit-success", "commit-out-of-date", "commit-history"];
+const isCommitScenario = (name: string) => COMMIT_SCENARIOS.includes(name) || isPrecommit(name);
 
 export function installMock() {
   // ?still=1 (screenshots): skip transitions so a dialog or toast is fully drawn when captured.
   if (params.get("still") === "1") {
     const css = document.createElement("style");
     // Headless virtual time never fires requestAnimationFrame, so enter transitions would stay at their first frame.
-    css.textContent = "*, *::before, *::after { transition: none !important; } .cf-wrap, .cf-reveal, .cf-reveal.anim { animation: none !important; } [class*='-enter-from'] { opacity: 1 !important; transform: none !important; }";
+    css.textContent = "*, *::before, *::after { transition: none !important; } .cf-wrap, .cf-reveal, .cf-reveal.anim { animation: none !important; } [class*='-enter-from'] { opacity: 1 !important; transform: none !important; } .pk-card-leave-active { display: none !important; }";
     document.head.appendChild(css);
   }
   localStorage.setItem("opensvn.theme", state.theme);
   const draftKey = `opensvn.draft.${fx.workspaces[0].path}`;
-  if (COMMIT_SCENARIOS.includes(baseName) && baseName !== "commit-history") localStorage.setItem(draftKey, COMMIT_MESSAGE);
+  if (isCommitScenario(baseName) && baseName !== "commit-history") localStorage.setItem(draftKey, COMMIT_MESSAGE);
   else localStorage.removeItem(draftKey);
   if (scenarioName === "welcome" || scenarioName === "welcome-small" || scenarioName.startsWith("setup-")) {
     localStorage.removeItem("opensvn.currentWc");
@@ -671,6 +691,38 @@ async function runPageScenario(router: Router) {
       await router.replace("/commit");
       await loaded();
       break;
+    case "precommit-checking":
+    case "precommit-review":
+    case "precommit-processed":
+    case "precommit-many":
+    case "precommit-one":
+    case "precommit-locate":
+    case "precommit-confirm":
+    case "precommit-failed": {
+      await router.replace("/commit");
+      await loaded();
+      cs.focus = baseName === "precommit-one" ? fx.F_RATE : fx.F_CLEARING;
+      if (baseName === "precommit-many") cs.setUnchecked(path, [fx.F_MAPPER]);
+      await clickSubmit();
+      if (baseName === "precommit-checking" || baseName === "precommit-failed") break;
+      await waitFor(() => document.querySelector(".pk-card"));
+      const press = async (sel: string, text: string, scope?: string) => {
+        const root = scope ? [...document.querySelectorAll(scope)].find((e) => e.textContent?.includes("ClearingRuleService")) : document;
+        const el = [...(root ?? document).querySelectorAll(sel)].find((e) => e.textContent?.includes(text)) as HTMLElement | undefined;
+        el?.click();
+        await sleep(260);
+      };
+      if (baseName === "precommit-processed") {
+        await press(".pk-card .btn", "取消勾选");
+        await press(".pk-card .btn", "加入");
+      } else if (baseName === "precommit-locate") {
+        await press(".pk-link", "查看位置", ".pk-card");
+        await sleep(500);
+      } else if (baseName === "precommit-confirm") {
+        await press(".pk-mf .btn", "仍要提交");
+      }
+      break;
+    }
     case "ws-context-menu": {
       await loaded();
       await waitFor(() => document.querySelector(".frow"));

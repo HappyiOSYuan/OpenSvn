@@ -21,6 +21,7 @@ use crate::svn::net::{self, Credentials, NetCall};
 use crate::svn::operations::{
     BlameLine, CheckoutResult, CommitResult, IncomingCount, LogQuery, RevisionFile, UpdateResult,
 };
+use crate::svn::precommit::PrecommitReport;
 use crate::svn::store::{self, Settings, WorkspaceEntry};
 use crate::svn::types::{SvnInfo, SvnLogEntry, SvnStatus};
 use crate::svn::{operations, SvnError};
@@ -287,6 +288,17 @@ pub async fn svn_diff_stats(path: String) -> Result<Vec<DiffStat>, CommandError>
     Ok(operations::diff_stats(&path).await?)
 }
 
+/// Local rule check of the files about to be committed; `svn_cancel("precommit")` stops it.
+pub async fn svn_precommit_check(
+    path: String,
+    files: Vec<String>,
+) -> Result<PrecommitReport, CommandError> {
+    validate_wc_path(&path)?;
+    operations::check_targets(&files)?;
+    let cancel = register_cancel("precommit");
+    Ok(operations::precommit_check(&path, &files, Some(&cancel)).await?)
+}
+
 pub async fn svn_revert(path: String, files: Vec<String>) -> Result<(), CommandError> {
     validate_wc_path(&path)?;
     Ok(operations::revert(&path, &files).await?)
@@ -516,9 +528,9 @@ pub async fn svn_checkout(
     Ok(result)
 }
 
-/// Stops the running `"checkout"` or `"update"`. Returns whether one was running.
+/// Stops the running `"checkout"`, `"update"` or `"precommit"`. Returns whether one was running.
 pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
-    if !matches!(op.as_str(), "checkout" | "update") {
+    if !matches!(op.as_str(), "checkout" | "update" | "precommit") {
         return Err(format!("未知的操作：{op}").into());
     }
     Ok(cancel_op(&op) > 0)

@@ -12,6 +12,8 @@
   --side-text: #1D2939;
   --del-bg: #FFF0F0; --del-ln: #FFDCDC; --del-ink: #B42318;
   --add-bg: #ECF8F0; --add-ln: #CDEFD8; --add-ink: #067647;
+  --warn-bg: #FEF3E2; --warn-bd: #F5DEC0; --warn-ink: #B54708;
+  --info-bg: #F0F6FF; --info-bd: #C7D7F2; --info-ink: #175CD3;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-out-exit: cubic-bezier(0.22, 1, 0.36, 1);
   color-scheme: light;
@@ -19,5 +21,7 @@
 html.dark {
   --ink: #E6EAF2; --ink2: #C3CBD8; --muted: #98A2B3; --line: #263043; --canvas: #161D2A; --soft: #1B2333; --sel: #1B2B4A; --side-text: #E6EAF2;
   --del-bg: #33191D; --del-ln: #4A2025; --del-ink: #FDA29B; --add-bg: #14301F; --add-ln: #1C4229; --add-ink: #75E0A7;
+  --warn-bg: #3A2A12; --warn-bd: #523B19; --warn-ink: #FEC84B;
+  --info-bg: #14233D; --info-bd: #243C66; --info-ink: #84ADFF;
   color-scheme: dark;
 }

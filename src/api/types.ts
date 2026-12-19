@@ -299,3 +299,24 @@ export interface SavedAccount {
   /** `keychain`, `wincrypt`, `simple`, ... as reported by svn; empty when absent. */
   password_cache: string;
 }
+
+/** One reminder from the local pre-commit check (svn_precommit_check). */
+export interface PrecommitFinding {
+  kind: "secret" | "debug" | "large" | "unadded";
+  /** Path relative to the working copy; for "unadded" the file that is not under version control. */
+  file: string;
+  /** Line number in the new file (secret / debug). */
+  line: number | null;
+  /** The whole line (secret / debug); secret values are already masked by the backend. */
+  excerpt: string | null;
+  /** Rule that matched, e.g. "System.out.println", "gateway.secret". */
+  rule: string | null;
+  /** Bytes (large). */
+  size: number | null;
+  /** A file in the same directory that is about to be committed (unadded). */
+  sibling: string | null;
+}
+/** Sorted secret, debug, large, unadded. */
+export interface PrecommitReport {
+  findings: PrecommitFinding[];
+}

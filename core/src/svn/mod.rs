@@ -7,6 +7,7 @@ pub mod locate;
 pub mod net;
 pub mod operations;
 pub mod parser;
+pub mod precommit;
 pub mod store;
 #[cfg(test)]
 mod tests;
