@@ -82,6 +82,8 @@ export const useConflictStore = defineStore("conflict", () => {
   const servers = reactive<Record<string, ServerInfo | null>>({});
   /** Short-lived green tags in the file list after a conflict was resolved this session. */
   const resolvedTags = reactive<Record<string, string>>({});
+  /** Files whose save went through and whose status is being re-read: the page already shows them as resolved. */
+  const settling = reactive<Record<string, boolean>>({});
   /** The green banner after the last conflict is gone. */
   const done = ref<{ path: string; total: number } | null>(null);
   /** Most conflicts seen at once per working copy (the "全部 N 个冲突已解决" number). */
@@ -219,6 +221,11 @@ export const useConflictStore = defineStore("conflict", () => {
       st.save = "idle";
     }
   }
+  /** Move the current block up or down (up / down buttons, J / K). */
+  function goBlock(st: FileState, delta: number) {
+    if (st.editing || st.sel.length < 2) return;
+    st.current = Math.max(0, Math.min(st.sel.length - 1, st.current + delta));
+  }
   function toggleBase(st: FileState, index: number) {
     st.sel[index].baseOpen = !st.sel[index].baseOpen;
   }
@@ -328,9 +335,14 @@ export const useConflictStore = defineStore("conflict", () => {
   async function afterResolved(wc: string, file: string, tag: string) {
     delete files[keyOf(wc, file)];
     resolvedTags[keyOf(wc, file)] = tag;
+    settling[keyOf(wc, file)] = true;
     const store = useWcStore();
     const view = useWsViewStore();
-    await store.refresh(wc);
+    try {
+      await store.refresh(wc);
+    } finally {
+      delete settling[keyOf(wc, file)];
+    }
     const conflicts = (store.snap(wc)?.items ?? []).filter((s) => categoryOf(s) === "conflict").map((s) => s.path);
     if (conflicts.length === 0) {
       done.value = { path: wc, total: Math.max(baseline[wc] ?? 1, 1) };
@@ -378,6 +390,7 @@ export const useConflictStore = defineStore("conflict", () => {
   return {
     files,
     resolvedTags,
+    settling,
     done,
     get,
     load,
@@ -393,6 +406,7 @@ export const useConflictStore = defineStore("conflict", () => {
     resetAll,
     fillAll,
     toggleBase,
+    goBlock,
     beginEdit,
     fillEdit,
     finishEdit,

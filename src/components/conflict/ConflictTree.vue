@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, CircleAlert, FileWarning, FileX, RefreshCw, RotateCcw, X } from "lucide-vue-next";
+import { Check, FilePenLine, FileX, TriangleAlert } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import type { TreeChoice } from "../../api/types";
@@ -9,8 +9,7 @@ import { fullDateTime } from "../../utils/format";
 import { plat, segEllipsis, treeKind, TREE_TITLE } from "../../utils/conflict";
 import DiffPanel from "../diff/DiffPanel.vue";
 import Btn from "../ui/Btn.vue";
-import ProgressBar from "../ui/ProgressBar.vue";
-import StatusBadge from "../ui/StatusBadge.vue";
+import CfFail from "./CfFail.vue";
 import ConflictConfirm from "./ConflictConfirm.vue";
 
 const props = defineProps<{
@@ -34,7 +33,7 @@ const server = computed(() => cf.serverOf(props.path, props.file, right.value));
 const saving = computed(() => st.value.save === "saving");
 const failed = computed(() => st.value.save === "failed");
 const R = computed(() => (right.value != null ? `r${right.value}` : "服务器版本"));
-const dirShort = computed(() => segEllipsis(props.dir, 48));
+const dirShort = computed(() => (props.dir ? `\u200E${segEllipsis(props.dir, 48)}\u200E` : ""));
 
 interface Choice {
   id: TreeChoice;
@@ -131,15 +130,16 @@ watch(
   { immediate: true },
 );
 const picked = computed(() => choices.value.find((c) => c.id === st.value.treeChoice) ?? null);
-const heading = computed(() => (kind.value === "other" ? TREE_TITLE.other : `树冲突：${TREE_TITLE[kind.value]}`));
+const heading = computed(() => TREE_TITLE[kind.value]);
+const who = computed(() => `${R.value}${server.value?.author ? ` ${server.value.author}` : ""}`);
 const lead = computed(() => {
   switch (kind.value) {
     case "edit-delete":
-      return "树冲突没有可按行合并的文本块，请核对两边改动后，在下方选择保留本地文件或接受服务器删除。";
+      return `你本地改过这个文件，而 ${who.value} 在服务器上删除了它。svn 无法自动决定保留哪一边。`;
     case "delete-edit":
-      return "树冲突没有可按行合并的文本块，请核对两边改动后，在下方选择保持本地删除或恢复服务器修改后的文件。";
+      return `你本地删除了这个文件，而 ${who.value} 在服务器上修改了它。svn 无法自动决定保留哪一边。`;
     case "add-add":
-      return "树冲突没有可按行合并的文本块，请核对两边内容后，在下方选择保留你的文件或改用服务器新增的文件。";
+      return `你本地和 ${who.value} 都新增了同名文件。svn 无法自动决定保留哪一边。`;
     default:
       return "树冲突没有可按行合并的文本块。这种类型没有更多可选的处理方式，可以保留当前工作副本里的状态并标记已解决。";
   }
@@ -149,13 +149,13 @@ const raw = computed(() => tree.value?.description || (tree.value ? `reason: ${t
 const actionTag = computed(() => {
   switch (tree.value?.action) {
     case "delete":
-      return { text: "已删除", tone: "err" };
+      return { text: "删除", tone: "conf" };
     case "add":
-      return { text: "新增", tone: "ok" };
+      return { text: "新增", tone: "add" };
     case "edit":
-      return { text: "已修改", tone: "neutral" };
+      return { text: "已修改", tone: "mod" };
     default:
-      return { text: tree.value?.action ?? "", tone: "neutral" };
+      return { text: tree.value?.action ?? "", tone: "neu" };
   }
 });
 
@@ -244,106 +244,94 @@ const confirmText = computed(() => {
 </script>
 
 <template>
-  <div class="cf-panel cf-tree" tabindex="-1" @keydown="onKey">
-    <div class="dhead">
-      <StatusBadge kind="conflict" /><span class="dh-name trunc">{{ name }}</span><span class="dh-dir mono trunc" :title="file">{{ dirShort }}</span>
-      <span class="grow" />
-      <span class="tag warn">树冲突</span>
+  <div class="cf-fill cf-tree" tabindex="-1" @keydown="onKey">
+    <div class="cf-dh">
+      <span class="badge C" aria-label="冲突">C</span>
+      <div class="cf-dt">
+        <div class="fn trunc">{{ name }}</div>
+        <div class="fp trunc" :title="file">{{ dirShort }}</div>
+      </div>
+      <span class="tag conf">树冲突</span>
     </div>
 
-    <div v-if="failed" class="inline-err" role="alert">
-      <div class="inline-err-top">
-        <div class="inline-err-l"><CircleAlert class="ic sm tint-red" /><span>标记已解决失败，树冲突仍在</span></div>
-        <div class="hunk-acts">
-          <button v-if="st.stale" type="button" class="btn danger-soft xs" @click="reopen"><RotateCcw class="ic xs tint-red" />重新打开</button>
-          <button v-else type="button" class="btn danger-soft xs" @click="run"><RotateCcw class="ic xs tint-red" />重试</button>
-          <button type="button" class="banner-close err-x" aria-label="关闭" @click="st.save = 'idle'"><X class="ic sm tint-red" /></button>
-        </div>
-      </div>
-      <pre class="inline-err-raw selectable">{{ st.saveError }}</pre>
-    </div>
+    <CfFail
+      v-if="failed"
+      title="标记已解决失败，树冲突仍在"
+      :raw="st.saveError"
+      :stale="st.stale"
+      can-retry
+      @retry="run"
+      @reopen="reopen"
+      @close="st.save = 'idle'"
+    />
 
-    <div :class="['tree-inline', { 'dim-lock': saving }]">
-      <div class="tree-banner">
-        <div class="tree-banner-ic"><FileWarning class="ic tint-amber" /></div>
-        <div class="grow">
-          <div class="tree-banner-title">{{ heading }}</div>
-          <div class="tree-banner-desc">{{ lead }}</div>
-          <div v-if="raw" class="tree-raw selectable">svn 原始说明：{{ raw }}</div>
-        </div>
+    <div :class="['cf-scroll', { locked: saving }]">
+      <div class="tree-b">
+        <div class="tb-t"><TriangleAlert class="ic" />{{ heading }}</div>
+        <p>{{ lead }}</p>
+        <template v-if="raw">
+          <div class="raw-l">svn 原始说明</div>
+          <div class="raw">{{ raw }}</div>
+        </template>
       </div>
 
-      <div v-if="kind !== 'other'" class="tree-compare">
-        <div class="tree-card">
-          <div class="tree-card-h mine"><span>本地工作副本</span><span v-if="stat && kind !== 'delete-edit'" class="stat"><span class="plus">+{{ stat.added }}</span><span class="minus">−{{ stat.removed }}</span></span></div>
-          <div class="tree-card-body">
-            <div v-if="kind === 'delete-edit'">你在本地删除了这个{{ tree?.victim_kind === "dir" ? "目录" : "文件" }}。</div>
-            <div v-else-if="kind === 'add-add'">本地也新增了同名的{{ tree?.victim_kind === "dir" ? "目录" : "文件" }}，内容在磁盘上。</div>
-            <div v-else class="row-between">
-              <span class="muted tree-sub">{{ stat ? `文件当前仍在磁盘，共 ${total} 行改动` : "文件当前仍在磁盘，含你未提交的修改" }}</span>
-              <button type="button" class="link link-btn" @click="showDiff = !showDiff">{{ showDiff ? "收起本地修改差异" : "查看本地修改差异" }}</button>
-            </div>
-          </div>
+      <div v-if="kind !== 'other'" class="facts">
+        <div class="fact">
+          <div class="fh"><FilePenLine class="ic" />本地工作副本</div>
+          <div v-if="kind === 'edit-delete'" class="fs">{{ stat ? `文件当前仍在磁盘，共 ${total} 行改动` : "文件当前仍在磁盘，含你未提交的修改" }}</div>
+          <div v-else-if="kind === 'delete-edit'" class="fs">你在本地删除了这个{{ tree?.victim_kind === "dir" ? "目录" : "文件" }}。</div>
+          <div v-else class="fs">本地也新增了同名的{{ tree?.victim_kind === "dir" ? "目录" : "文件" }}，内容在磁盘上。</div>
+          <span v-if="stat && kind === 'edit-delete'" class="num"><span class="a">+{{ stat.added }}</span><span class="d">−{{ stat.removed }}</span></span>
+          <button v-if="kind === 'edit-delete'" type="button" class="lnk" @click="showDiff = !showDiff">{{ showDiff ? "收起本地修改差异" : "查看本地修改差异" }}</button>
         </div>
-        <div class="tree-card">
-          <div class="tree-card-h theirs">
-            <span class="trunc">服务器 {{ R }}{{ server?.author ? `（${server.author}）` : "" }}</span>
-            <span :class="['tag', actionTag.tone]"><FileX v-if="tree?.action === 'delete'" class="ic xs tint-red" />{{ actionTag.text }}</span>
-          </div>
-          <div class="tree-card-body">
-            <div v-if="server?.message" class="tree-msg">提交说明：{{ server.message.split("\n")[0] }}</div>
-            <div v-else class="muted">没有取得这次提交的说明</div>
-            <div class="row-between">
-              <span class="muted tree-sub">{{ fullDateTime(server?.date) }}</span>
-              <button v-if="right != null" type="button" class="link link-btn" @click="openHistory">在历史中查看 {{ R }}</button>
-            </div>
-          </div>
+        <div class="fact">
+          <div class="fh"><FileX class="ic" />服务器 {{ R }}<span v-if="server?.author" class="muted">{{ server.author }}</span></div>
+          <div><span :class="['tag', actionTag.tone]">{{ actionTag.text }}</span></div>
+          <div v-if="server?.message" class="fs">{{ server.message.split("\n")[0] }}</div>
+          <div v-else class="fs">没有取得这次提交的说明</div>
+          <div v-if="server?.date" class="fs">{{ fullDateTime(server.date) }}</div>
+          <button v-if="right != null" type="button" class="lnk" @click="openHistory">在历史中查看 {{ R }}</button>
         </div>
       </div>
 
-      <div v-if="showDiff" class="tree-diff">
+      <div v-if="showDiff" class="cf-diff">
         <DiffPanel :path="path" :file="file" mode="inline" compact :stamp="stamp" />
       </div>
 
-      <div :class="['choice-list', { single: choices.length === 1 }]" role="radiogroup" aria-label="处理方式">
-        <div
-          v-for="c in choices"
-          :key="c.id"
-          :class="['choice-card', { on: st.treeChoice === c.id }]"
-          role="radio"
-          :aria-checked="st.treeChoice === c.id"
-          :tabindex="st.treeChoice === c.id ? 0 : -1"
-          @click="pick(c.id)"
-          @keydown="onCardKey"
-        >
-          <span class="radio" />
-          <div class="grow">
-            <div class="choice-title"><span>{{ c.title }}</span><span v-if="c.tag" :class="['tag', c.tone]">{{ c.tag }}</span></div>
-            <div class="choice-desc">{{ c.desc }}</div>
-            <div v-if="c.warn" class="choice-warn">{{ c.warn }}</div>
+      <div class="cf-card">
+        <h3>选择处理方式</h3>
+        <div role="radiogroup" aria-label="处理方式">
+          <div
+            v-for="c in choices"
+            :key="c.id"
+            :class="['cf-opt', { on: st.treeChoice === c.id }]"
+            role="radio"
+            :aria-checked="st.treeChoice === c.id"
+            :tabindex="st.treeChoice === c.id ? 0 : -1"
+            @click="pick(c.id)"
+            @keydown="onCardKey"
+          >
+            <span :class="['radio', { on: st.treeChoice === c.id }]" />
+            <div style="flex: 1; min-width: 0">
+              <div class="ot"><b>{{ c.title }}</b><span v-if="c.tag" :class="['tag', c.tone === 'err' ? 'conf' : 'neu']">{{ c.tag }}</span></div>
+              <div class="os">{{ c.desc }}</div>
+              <div v-if="c.warn" class="ow">{{ c.warn }}</div>
+            </div>
           </div>
         </div>
-      </div>
-    </div>
-
-    <ProgressBar v-if="saving" />
-    <div class="r-foot">
-      <div class="r-foot-l">
-        <RefreshCw v-if="saving" class="ic sm tint-blue spin" />
-        <FileWarning v-else class="ic sm tint-blue" />
-        <span class="trunc">{{ saving ? "正在标记已解决，请稍候…" : picked ? `已选：${plat(picked.foot)}` : "请选择一种处理方式" }}</span>
-      </div>
-      <div class="r-foot-r">
-        <Btn v-if="st.stale" variant="primary" class="sm" @click="reopen"><RotateCcw class="ic xs inv" />重新打开</Btn>
-        <Btn v-else variant="primary" class="sm" :loading="saving" :disabled="!picked" dim @click="submit">
-          <template v-if="saving">正在保存…</template>
-          <template v-else><Check class="ic xs inv" />确认并标记已解决</template>
-        </Btn>
+        <div class="cf-foot">
+          <span class="muted">{{ picked ? "" : "先选一种处理方式" }}</span>
+          <Btn variant="primary" :loading="saving" :disabled="!picked" @click="submit">
+            <template v-if="saving">正在保存…</template>
+            <template v-else><Check class="ic" />确认并标记已解决</template>
+          </Btn>
+        </div>
       </div>
     </div>
 
     <ConflictConfirm
       :open="confirming"
+      :icon="FileX"
       :title="confirmText.title"
       :desc="confirmText.desc"
       :confirm-label="confirmText.label"

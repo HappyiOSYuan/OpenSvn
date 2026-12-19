@@ -15,9 +15,9 @@ const router = createRouter({
     { path: "/setup", name: "setup", component: SetupView, meta: { bare: true } },
     { path: "/welcome", name: "welcome", component: WelcomeView, meta: { legacy: false } },
     { path: "/workspace", name: "workspace", component: WorkspaceView, meta: { legacy: false } },
-    { path: "/commit", name: "commit", component: CommitView },
+    { path: "/commit", name: "commit", component: CommitView, meta: { legacy: false } },
     { path: "/history", name: "history", component: HistoryView, meta: { legacy: false } },
-    { path: "/conflict", name: "conflict", component: ConflictView },
+    { path: "/conflict", name: "conflict", component: ConflictView, meta: { legacy: false } },
     { path: "/settings", name: "settings", component: SettingsView, meta: { legacy: false } },
   ],
 });

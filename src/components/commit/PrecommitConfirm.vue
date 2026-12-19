@@ -67,7 +67,7 @@ const note = computed(() => {
 
 <template>
   <PrecommitModal :open="open" :title="`确认仍要提交 ${fileCount} 个文件到 ${branch}`" sub="提交后将直接写入仓库历史，以下文件仍带未处理提醒" tone="err" :width="520" :narrow="narrow" @close="emit('back')">
-    <template #icon><TriangleAlert class="ic md tint-red" /></template>
+    <template #icon><TriangleAlert class="ic" /></template>
     <div class="pk-clist">
       <div v-for="r in rows" :key="r.key" class="pk-crow">
         <span :class="['pk-tag', r.kind === 'secret' ? 'err' : 'warn']">
