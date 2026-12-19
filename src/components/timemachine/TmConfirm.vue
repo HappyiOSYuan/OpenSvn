@@ -48,7 +48,7 @@ onMounted(async () => {
             <span class="tag mod sm tm-ml"><Clock class="ic" />后来改过</span>
           </div>
           <p>
-            {{ hm(snap.created_at) }} {{ verb }}后又改过<template v-if="f.current_stats">，现在相对基准 <span class="a-c">+{{ f.current_stats.added }}</span> <span class="d-c">−{{ f.current_stats.removed }}</span></template>。左边是两边的差异。
+            {{ hm(snap.created_at) }} {{ verb }}后，{{ f.changed_at ? hm(f.changed_at) : "之后" }} 又改过<template v-if="f.current_stats">，现在相对基准 <span class="a-c">+{{ f.current_stats.added }}</span> <span class="d-c">−{{ f.current_stats.removed }}</span></template>。左边是两边的差异。
           </p>
           <div class="rf-row">
             处理方式

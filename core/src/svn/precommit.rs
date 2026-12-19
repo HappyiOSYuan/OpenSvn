@@ -595,6 +595,7 @@ mod tests {
             conflict_files: Vec::new(),
             conflict_kind: None,
             conflict_kinds: Vec::new(),
+            size: None,
         }
     }
 
