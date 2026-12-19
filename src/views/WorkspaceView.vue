@@ -280,7 +280,18 @@ const multi = computed(() => view.selected.length >= 2);
 
 function askRevert(files: string[]) {
   if (!files.length || locked.value) return;
-  view.confirm = { kind: "revert", files, busy: false };
+  view.confirm = { kind: "revert", files: withRevertedChildren(files), busy: false };
+}
+/** Added / deleted / replaced directories are reverted together with everything below them, so list those items too. */
+function withRevertedChildren(files: string[]): string[] {
+  const out = new Set(files);
+  const whole = files.filter((p) => ["added", "deleted", "replaced"].includes(itemByPath.value.get(p)?.s.status_code ?? ""));
+  if (whole.length) {
+    for (const i of allItems.value) {
+      if (i.cat !== "untracked" && whole.some((d) => i.s.path.startsWith(`${d}/`))) out.add(i.s.path);
+    }
+  }
+  return [...out];
 }
 function askDelete(files: string[]) {
   if (!files.length || locked.value) return;

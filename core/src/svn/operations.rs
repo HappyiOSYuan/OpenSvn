@@ -146,8 +146,50 @@ async fn run_on_files(
     execute_svn(&args, Some(path)).await
 }
 
+/// Revert exactly the given items. A directory with only its own changes (for
+/// example a property edit) is reverted with `--depth empty` so the changes of
+/// the files below it survive; added / deleted / replaced directories (and
+/// targets gone from disk) need `-R`, as svn refuses or leaves a half state.
 pub async fn revert(path: &str, files: &[String]) -> Result<(), SvnError> {
-    run_on_files(&["revert", "-R"], path, files).await.map(|_| ())
+    check_targets(files)?;
+    let targets: Vec<String> = files.iter().map(|f| normalize_diff_target(f)).collect();
+    let root = Path::new(path);
+    let mut plain: Vec<&str> = Vec::new();
+    let mut dirs: Vec<&str> = Vec::new();
+    let mut recursive: Vec<&str> = Vec::new();
+    for t in &targets {
+        let full = root.join(t);
+        if full.is_dir() {
+            dirs.push(t);
+        } else if full.exists() {
+            plain.push(t);
+        } else {
+            recursive.push(t);
+        }
+    }
+    if !dirs.is_empty() {
+        let mut args: Vec<&str> = vec!["status", "--xml", "--depth", "empty", "--"];
+        args.extend(dirs.iter().copied());
+        let entries = parse_status_xml(&execute_svn(&args, Some(path)).await?)?;
+        let whole: Vec<String> = entries
+            .iter()
+            .filter(|e| matches!(e.status_code.as_str(), "added" | "deleted" | "replaced"))
+            .map(|e| e.path.replace('\\', "/"))
+            .collect();
+        let (deep, shallow): (Vec<&str>, Vec<&str>) =
+            dirs.into_iter().partition(|d| whole.iter().any(|w| w == &d.replace('\\', "/")));
+        recursive.extend(deep);
+        plain.extend(shallow);
+    }
+    for (depth, group) in [("empty", plain), ("infinity", recursive)] {
+        if group.is_empty() {
+            continue;
+        }
+        let mut args: Vec<&str> = vec!["revert", "--depth", depth, "--"];
+        args.extend(group);
+        execute_svn(&args, Some(path)).await?;
+    }
+    Ok(())
 }
 
 pub async fn add(path: &str, files: &[String]) -> Result<(), SvnError> {
