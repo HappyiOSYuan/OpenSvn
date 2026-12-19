@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  ArchiveRestore,
   Check,
   ChevronDown,
   CircleCheck,
@@ -25,6 +26,10 @@ import { useRouter } from "vue-router";
 import { svnAdd, svnDeleteUnversioned, svnRevert, toCommandError } from "../api/svn";
 import type { DiffFile, SvnStatus } from "../api/types";
 import DiffPanel from "../components/diff/DiffPanel.vue";
+import SnapNote from "../components/timemachine/SnapNote.vue";
+import TmDrawer from "../components/timemachine/TmDrawer.vue";
+import TmPreview from "../components/timemachine/TmPreview.vue";
+import { MB50 } from "../components/timemachine/tmUtil";
 import Btn from "../components/ui/Btn.vue";
 import Chip from "../components/ui/Chip.vue";
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue";
@@ -38,9 +43,11 @@ import { useNarrow } from "../composables/useNarrow";
 import { useVirtualRows } from "../composables/useVirtualRows";
 import { useConflictStore } from "../stores/conflict";
 import { usePodStore } from "../stores/pod";
+import { useTmStore } from "../stores/timemachine";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
+import { formatSize } from "../utils/format";
 import { conflictTag, fileManagerName, plat, segEllipsis, trashName } from "../utils/conflict";
 import { revealInFolder } from "../api/bridge";
 import { copyText } from "../utils/clipboard";
@@ -53,6 +60,7 @@ const wc = useWcStore();
 const view = useWsViewStore();
 const pod = usePodStore();
 const cf = useConflictStore();
+const tm = useTmStore();
 const narrow = useNarrow();
 
 const path = computed(() => ws.currentPath ?? "");
@@ -64,7 +72,7 @@ const firstLoad = computed(() => !snap.value && !error.value);
 const refreshing = computed(() => phase.value === "refreshing");
 /** A write operation of this page is running (revert, delete, add, cleanup). */
 const working = ref<"" | "revert" | "delete" | "add" | "cleanup">("");
-const locked = computed(() => updating.value || working.value !== "" || view.confirm?.busy === true);
+const locked = computed(() => updating.value || working.value !== "" || view.confirm?.busy === true || tm.busy !== "");
 
 // ---- items ----
 interface Item {
@@ -144,7 +152,9 @@ function rowView(item: Item) {
   const dirText = isDir ? d!.props.map((p) => p.name).join("、") : item.s.path === "." || item.s.path === "" ? "根目录" : segEllipsis(item.dir, 64);
   const resolved = cf.resolvedTags[`${path.value}\u0000${item.s.path}`];
   let tag: { text: string; cls: string; check?: boolean } | null = null;
-  if (item.cat === "conflict") {
+  const mark = tm.marks[item.s.path];
+  if (mark) tag = { text: mark.label, cls: "ok", check: true };
+  else if (item.cat === "conflict") {
     const t = conflictTag(d ?? null, item.s.conflict_kinds ?? (item.s.conflict_kind ? [item.s.conflict_kind] : []), cf.chosenCount(st), st?.save ?? "idle");
     tag = { text: t.text, cls: ({ err: "conf", warn: "mod", ok: "ok", mine: "pri", neutral: "neu" } as const)[t.tone] };
   } else if (resolved) tag = { text: resolved, cls: "ok", check: true };
@@ -311,6 +321,10 @@ const selectedItems = computed(() => view.selected.map((p) => itemByPath.value.g
 const revertable = computed(() => selectedItems.value.filter((i) => i.cat !== "untracked"));
 const untrackedSel = computed(() => selectedItems.value.filter((i) => i.cat === "untracked"));
 
+/** 快照没存好：操作没有执行，确认框里显示原因和「不存快照，仍要…」。 */
+const snapErr = ref("");
+watch(() => view.confirm, () => (snapErr.value = ""));
+
 function askRevert(files: string[]) {
   if (!files.length || locked.value) return;
   view.confirm = { kind: "revert", files: withRevertedChildren(files), busy: false };
@@ -348,13 +362,14 @@ async function foldAway(files: string[]) {
   leaving.value = new Set();
 }
 
-async function confirmRun() {
+async function confirmRun(skipSnapshot = false) {
   const c = view.confirm;
   if (!c) return;
   const wcPath = path.value;
   const n = c.files.length;
   c.busy = true;
   working.value = c.kind;
+  snapErr.value = "";
   const spec = {
     revert: { task: `正在还原 ${n} 个文件`, side: "正在还原…", ok: `已还原 ${n} 个文件`, fail: "还原失败" },
     delete: { task: `正在删除 ${n} 个文件`, side: "正在删除…", ok: plat(`已将 ${n} 个文件移到回收站`), fail: "删除失败" },
@@ -364,19 +379,35 @@ async function confirmRun() {
   const id = `ws-${c.kind}:${wcPath}`;
   pod.task({ id, wcPath, title: spec.task, sub: c.kind === "cleanup" ? "svn cleanup" : undefined, sideText: spec.side });
   let failed: string | null = null;
+  let snapshotId: string | null = null;
   try {
-    if (c.kind === "revert") await svnRevert(wcPath, c.files);
-    else if (c.kind === "delete") await svnDeleteUnversioned(wcPath, c.files);
-    else if (c.kind === "add") await svnAdd(wcPath, c.files);
+    if (c.kind === "revert") snapshotId = (await svnRevert(wcPath, [...c.files], skipSnapshot === true)).snapshot_id;
+    else if (c.kind === "delete") snapshotId = (await svnDeleteUnversioned(wcPath, [...c.files], skipSnapshot === true)).snapshot_id;
+    else if (c.kind === "add") await svnAdd(wcPath, [...c.files]);
     else if (!(await wc.cleanup(wcPath))) failed = "";
   } catch (e) {
-    failed = toCommandError(e).message;
+    const err = toCommandError(e);
+    if (err.kind === "snapshot_failed") {
+      // 操作没有执行：确认框留着，换成红条，按钮恢复可点
+      pod.clear(id);
+      snapErr.value = err.message;
+      c.busy = false;
+      working.value = "";
+      return;
+    }
+    failed = err.message;
   }
   pod.clear(id);
   view.confirm = null;
   if (failed === null) {
-    pod.result({ wcPath, tone: "ok", title: spec.ok, sub: c.kind === "add" ? "提交时会一起上传" : c.kind === "cleanup" ? "工作副本的锁已解除" : undefined });
-    if (c.kind === "revert" || c.kind === "delete") {
+    const kept = c.kind === "revert" || c.kind === "delete";
+    let offered = false;
+    if (kept && snapshotId) {
+      const unsaved = c.kind === "delete" ? await tm.unsavedOf(wcPath, snapshotId) : 0;
+      offered = tm.offerUndo(wcPath, snapshotId, spec.ok, unsaved ? `${unsaved} 个超过 50 MB，没有存快照` : undefined);
+    }
+    if (!offered) pod.result({ wcPath, tone: "ok", title: spec.ok, sub: c.kind === "add" ? "提交时会一起上传" : c.kind === "cleanup" ? "工作副本的锁已解除" : undefined });
+    if (kept) {
       await foldAway(c.files);
       view.selected = [];
       view.focus = null;
@@ -398,7 +429,34 @@ const confirmDesc = computed(() =>
     ? plat("以下文件尚未加入版本控制，删除后会移到回收站，可以从回收站找回。")
     : `还原后将丢弃以下文件的本地修改并恢复到基准版本${snap.value?.revision != null ? ` r${snap.value.revision}` : ""}，未提交的改动将会丢失。`,
 );
+/** svn status 不带文件大小；mock 和以后的后端会在条目上带 size（字节），超过 50 MB 的文件不存快照。 */
+const sizeOf = (i: Item) => (i.s as SvnStatus & { size?: number | null }).size ?? 0;
+const bigItems = computed(() => (view.confirm?.kind === "delete" ? confirmItems.value.filter((i) => sizeOf(i) > MB50) : []));
+const snapNote = computed<{ kind: "info" | "warn"; text: string } | null>(() => {
+  const c = view.confirm;
+  if (!c || (c.kind !== "revert" && c.kind !== "delete")) return null;
+  const n = c.files.length;
+  if (c.kind === "revert") return { kind: "info", text: `还原前会把${n === 1 ? "这个文件" : `这 ${n} 个文件`}的当前内容存为快照，之后可以在工作区顶栏「时光机」里恢复。` };
+  const big = bigItems.value;
+  if (!big.length) return { kind: "info", text: `删除前会把${n === 1 ? "这个文件" : `这 ${n} 个文件`}存为快照，之后可以在工作区顶栏「时光机」里恢复。` };
+  const rest = n - big.length;
+  const where = plat("只移到回收站");
+  if (rest === 0) return { kind: "warn", text: `${n === 1 ? `${big[0].name} 有 ${formatSize(sizeOf(big[0]))}，` : "这些文件都"}超过单个文件 50 MB 的上限，不存快照，${where}。` };
+  const head = big.length === 1 ? `${big[0].name} 有 ${formatSize(sizeOf(big[0]))}，超过单个文件 50 MB 的上限` : `有 ${big.length} 个文件超过单个文件 50 MB 的上限`;
+  return { kind: "warn", text: `${head}，不存快照，${where}。其余 ${rest} 个文件会先存快照。` };
+});
+const skipLabel = computed(() => (snapErr.value ? (view.confirm?.kind === "delete" ? "不存快照，仍要删除" : "不存快照，仍要还原") : undefined));
 const dangerOpen = computed(() => view.confirm?.kind === "revert" || view.confirm?.kind === "delete");
+
+// ---- 时光机预览：当前文件小列表 ----
+const previewItems = computed(() => allItems.value.filter((i) => i.cat !== "conflict").map((i) => ({ path: i.s.path, name: i.name, dir: i.dir, cls: BADGE[bk(i.s)], ch: BADGE_CH[bk(i.s)] })));
+function pickFromPreview(p: string) {
+  tm.exitPreview();
+  view.selected = [p];
+  view.focus = p;
+  view.anchor = p;
+}
+onBeforeUnmount(() => tm.close());
 
 // ---- menus (own small popup: items can be disabled / red / carry a second line) ----
 interface MenuItem {
@@ -576,6 +634,7 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
       <input v-model="view.search" type="text" placeholder="搜索文件名或路径" :disabled="firstLoad || hasError" />
       <button v-if="view.search" type="button" class="ws-clr" aria-label="清除搜索" @click="view.search = ''"><X class="ic xs" /></button>
     </label>
+    <Btn variant="glass" :icon="narrow" :on="tm.open" data-tm-button :title="narrow ? '时光机' : undefined" :disabled="tm.busy === 'undo'" :aria-pressed="tm.open" @click="tm.toggle()"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
     <Btn variant="glass" :loading="refreshing" :disabled="!canRefresh" :title="refreshing ? '刷新中' : '刷新'" @click="refresh">
       <RefreshCw v-if="!refreshing" class="ic" /><template v-if="refreshing && !narrow">刷新中</template>
     </Btn>
@@ -583,8 +642,11 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
   </header>
 
   <div class="ws-canvas">
+    <!-- 时光机预览（过去时） -->
+    <TmPreview v-if="tm.previewing && !firstLoad" :items="previewItems" :mode="mode" :base-label="baseLabel" @pick="pickFromPreview" />
+
     <!-- 首次加载：骨架 -->
-    <template v-if="firstLoad">
+    <template v-else-if="firstLoad">
       <section class="paper ws-list">
         <div class="ws-lh"><div class="ws-chips"><Skeleton v-for="w in [56, 64, 64, 64]" :key="w" :w="w" :h="26" class="sk-r8" /></div></div>
         <div class="ws-scroll">
@@ -682,7 +744,7 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
                   </div>
                   <div
                     v-else
-                    :class="['ws-row', { sel: selSet.has(r.item.s.path), focus: view.focus === r.item.s.path, multi, cf: r.item.cat === 'conflict', gone: leaving.has(r.item.s.path) }]"
+                    :class="['ws-row', { sel: selSet.has(r.item.s.path), focus: view.focus === r.item.s.path, multi, cf: r.item.cat === 'conflict', gone: leaving.has(r.item.s.path), back: tm.marks[r.item.s.path] && !tm.marks[r.item.s.path].fading, 'back-fade': tm.marks[r.item.s.path]?.fading }]"
                     role="option"
                     :aria-selected="selSet.has(r.item.s.path)"
                     :title="r.item.s.path"
@@ -749,6 +811,8 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
         <div v-else class="state-box compact"><p class="state-desc">选择一个文件查看差异</p></div>
       </section>
     </template>
+
+    <TmDrawer />
   </div>
 
   <!-- 菜单 -->
@@ -769,16 +833,23 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
     :title="confirmTitle"
     :desc="confirmDesc"
     :icon="view.confirm?.kind === 'delete' ? Trash2 : Undo2"
-    :confirm-label="view.confirm?.kind === 'delete' ? plat('移到回收站') : '还原'"
+    :confirm-label="snapErr ? '重试' : view.confirm?.kind === 'delete' ? plat('移到回收站') : '还原'"
     :busy="view.confirm?.busy"
-    @confirm="confirmRun"
+    :skip-label="skipLabel"
+    @confirm="confirmRun(false)"
+    @skip="confirmRun(true)"
     @close="view.confirm = null"
   >
     <div v-for="i in confirmItems" :key="i.s.path" class="mfile">
       <span :class="['badge', BADGE[bk(i.s)]]">{{ BADGE_CH[bk(i.s)] }}</span>
       <div class="mfile-info"><span class="mfile-name trunc">{{ i.name }}</span><span class="mfile-dir mono trunc">{{ i.dir || "工作副本根目录" }}</span></div>
-      <FileStat :stat="snap?.stats[i.s.path]" />
+      <span v-if="sizeOf(i) > MB50" class="tag mod sm">{{ formatSize(sizeOf(i)) }}，不存快照</span>
+      <FileStat v-else :stat="snap?.stats[i.s.path]" />
     </div>
+    <template #note>
+      <SnapNote v-if="snapErr" kind="red"><b>快照没有存好，这次操作没有执行。</b><span class="mono tm-err-raw">{{ snapErr }}</span></SnapNote>
+      <SnapNote v-else-if="snapNote" :kind="snapNote.kind">{{ snapNote.text }}</SnapNote>
+    </template>
   </ConfirmDialog>
 
   <!-- 更新失败：原因 -->
@@ -803,7 +874,7 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
     <div class="note" style="margin: 0"><span>加入不会改动文件内容，也不会立即上传。不想要了可以在工作区里还原。</span></div>
     <template #footer>
       <Btn variant="out" :disabled="view.confirm?.busy" @click="view.confirm = null">取消</Btn>
-      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun">加入</Btn>
+      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun(false)">加入</Btn>
     </template>
   </Dialog>
 
@@ -814,7 +885,7 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
     <div class="note" style="margin: 0"><span>不会改动你的文件内容，也不会删除未跟踪的文件。工作副本较大时可能需要几十秒。</span></div>
     <template #footer>
       <Btn variant="out" :disabled="view.confirm?.busy" @click="view.confirm = null">取消</Btn>
-      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun">清理</Btn>
+      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun(false)">清理</Btn>
     </template>
   </Dialog>
 </template>

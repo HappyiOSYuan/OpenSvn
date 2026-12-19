@@ -13,6 +13,7 @@ import {
 import type { BlockChoice, CommandError, ConflictDetail, ResolveAccept, SvnLogEntry, TreeChoice } from "../api/types";
 import { plat, type BlockMode } from "../utils/conflict";
 import { categoryOf } from "../utils/wc";
+import { useTmStore } from "./timemachine";
 import { useToastStore } from "./toast";
 import { useWcStore } from "./wc";
 import { useWsViewStore } from "./wsView";
@@ -40,6 +41,8 @@ export interface FileState {
   current: number;
   save: "idle" | "saving" | "failed";
   saveError: string;
+  /** The local snapshot could not be written, so nothing was resolved: the confirm dialog shows it with "不存快照，仍要…". */
+  snapFail: string;
   /** The save failed because the file changed on disk: only "reopen" helps. */
   stale: boolean;
   props: Record<string, PropSel>;
@@ -68,6 +71,7 @@ function blankState(): FileState {
     current: 0,
     save: "idle",
     saveError: "",
+    snapFail: "",
     stale: false,
     props: {},
     treeChoice: null,
@@ -267,17 +271,32 @@ export const useConflictStore = defineStore("conflict", () => {
   }
 
   // ---- saving ----
-  async function run(wc: string, file: string, st: FileState, job: () => Promise<{ trashed?: boolean; snapshot_id?: string | null } | void>, tag: string) {
+  async function run(
+    wc: string,
+    file: string,
+    st: FileState,
+    job: () => Promise<{ trashed?: boolean; snapshot_id?: string | null } | void>,
+    tag: string,
+    undoTitle?: string,
+  ) {
     st.save = "saving";
     st.saveError = "";
+    st.snapFail = "";
     st.stale = false;
     try {
       const r = await job();
-      if (r && r.trashed) toast.success(plat("你的版本已移到回收站"));
       await afterResolved(wc, file, tag);
+      // 处理前的版本存了快照：状态舱进入撤销形态；没有快照时才提示「移到回收站」
+      const offered = !!(r && undoTitle && useTmStore().offerUndo(wc, r.snapshot_id, undoTitle));
+      if (r && r.trashed && !offered) toast.success(plat("你的版本已移到回收站"));
       return true;
     } catch (e) {
       const err = toCommandError(e);
+      if (err.kind === "snapshot_failed") {
+        st.save = "idle";
+        st.snapFail = err.message;
+        return false;
+      }
       st.save = "failed";
       st.saveError = err.message;
       st.stale = err.message.includes("外部被修改");
@@ -285,7 +304,9 @@ export const useConflictStore = defineStore("conflict", () => {
     }
   }
 
-  function saveBlocks(wc: string, file: string) {
+  const nameOf = (file: string) => file.slice(file.lastIndexOf("/") + 1) || file;
+
+  function saveBlocks(wc: string, file: string, skip = false) {
     const st = get(wc, file);
     if (!st?.detail || !allChosen(st) || st.save === "saving") return Promise.resolve(false);
     const choices: BlockChoice[] = st.sel.map((s, i) => ({
@@ -293,13 +314,15 @@ export const useConflictStore = defineStore("conflict", () => {
       choice: s.mode as BlockChoice["choice"],
       ...(s.mode === "manual" ? { text: s.text } : {}),
     }));
-    return run(wc, file, st, () => svnResolveBlocks(wc, file, st.detail!.fingerprint, choices), "已解决");
+    return run(wc, file, st, () => svnResolveBlocks(wc, file, st.detail!.fingerprint, choices, skip), "已解决", `已保存 ${nameOf(file)} 并标记已解决`);
   }
 
-  function resolveWhole(wc: string, file: string, accept: ResolveAccept) {
+  function resolveWhole(wc: string, file: string, accept: ResolveAccept, skip = false) {
     const st = get(wc, file);
     if (!st || st.save === "saving") return Promise.resolve(false);
-    return run(wc, file, st, () => svnResolve(wc, [file], accept), "已解决");
+    const title =
+      accept === "theirs-full" ? `已用服务器的版本覆盖 ${nameOf(file)}` : accept === "mine-full" ? `已用我的版本覆盖 ${nameOf(file)}` : accept === "base" ? `已把 ${nameOf(file)} 回到基础版本` : undefined;
+    return run(wc, file, st, () => svnResolve(wc, [file], accept, skip), "已解决", title);
   }
 
   function saveProps(wc: string, file: string) {
@@ -318,17 +341,17 @@ export const useConflictStore = defineStore("conflict", () => {
     );
   }
 
-  function saveTree(wc: string, file: string) {
+  function saveTree(wc: string, file: string, skip = false) {
     const st = get(wc, file);
     if (!st || !st.treeChoice || st.save === "saving") return Promise.resolve(false);
     const choice = st.treeChoice;
-    return run(wc, file, st, () => svnResolveTree(wc, file, choice), "已解决");
+    return run(wc, file, st, () => svnResolveTree(wc, file, choice, skip), "已解决", choice === "accept_delete" ? `已接受服务器的删除，${nameOf(file)} 已移除` : undefined);
   }
 
-  function saveBinary(wc: string, file: string) {
+  function saveBinary(wc: string, file: string, skip = false) {
     const st = get(wc, file);
     if (!st || !st.binChoice) return Promise.resolve(false);
-    return resolveWhole(wc, file, st.binChoice === "mine" ? "mine-full" : "theirs-full");
+    return resolveWhole(wc, file, st.binChoice === "mine" ? "mine-full" : "theirs-full", skip);
   }
 
   /** Reload the status, mark the file, and move on to the next conflict (or finish). */

@@ -15,6 +15,7 @@ import {
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { usePodStore, type PodButton, type PodEntry } from "../../stores/pod";
+import { useTmStore } from "../../stores/timemachine";
 import { useCommitStore } from "../../stores/commit";
 import { useUiStore } from "../../stores/ui";
 import { useWcStore } from "../../stores/wc";
@@ -33,6 +34,7 @@ const ws = useWorkspaceStore();
 const wc = useWcStore();
 const ui = useUiStore();
 const cs = useCommitStore();
+const tm = useTmStore();
 const route = useRoute();
 const router = useRouter();
 
@@ -75,16 +77,29 @@ watch(
   (r) => {
     if (!r || r.closed) return;
     const n = r.result.conflicts.length;
+    const snapId = r.result.snapshot_id;
+    // 更新前有本地改动存了快照：状态舱进入撤销形态（撤销更新 + 查看快照）；有冲突时先解决冲突才能撤销
+    if (!n && tm.offerUpdateUndo(r.path, r.result)) return;
     pod.result({
       id: `update-result:${r.path}`,
       wcPath: r.path,
       tone: n ? "warn" : "ok",
       persistent: n > 0,
       title: n ? `已更新到 r${r.result.revision}，${n} 个文件有冲突` : `已更新到 r${r.result.revision}`,
-      sub: n ? undefined : `${r.result.changed} 个文件`,
-      buttons: n ? [{ label: "去解决", kind: "primary", run: () => void router.push("/conflict") }] : [],
+      sub: n ? (snapId ? "更新前的本地改动已存快照" : undefined) : `${r.result.changed} 个文件`,
+      buttons: n
+        ? [
+            ...(snapId ? [{ label: "查看快照", kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
+            { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") },
+          ]
+        : [],
     });
   },
+);
+// 切到别的视图：撤销浮条消失（快照留在时光机里）
+watch(
+  () => route.name,
+  () => pod.endUndo(),
 );
 watch(
   () => [ui.checkout.phase, ui.checkout.filesDone, ui.checkout.currentFile] as const,
@@ -218,6 +233,10 @@ function onFocusOut(e: FocusEvent) {
   const root = e.currentTarget as HTMLElement;
   if (!root.contains(e.relatedTarget as Node | null)) pod.setFocus(false);
 }
+function onEsc() {
+  const e = entry.value;
+  if (e?.undo) pod.clear(e.id);
+}
 const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "inset-drawer" : page.value === "commit" ? "inset-commit" : ""));
 </script>
 
@@ -230,6 +249,7 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
         role="status"
         :aria-live="assertive ? 'assertive' : 'polite'"
         tabindex="0"
+        @keydown.esc="onEsc"
         @pointerenter="pod.setHover(true)"
         @pointerleave="pod.setHover(false)"
         @focusin="pod.setFocus(true)"
@@ -243,14 +263,14 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
               <span class="pt" style="max-width: 400px">{{ entry.title }}</span>
               <span v-if="entry.sub" class="ps">{{ entry.sub }}</span>
               <span class="sep" />
-              <button type="button" class="btn pp undo" :aria-label="`撤销，剩余 ${undoSeconds} 秒`" @click="doUndo">
+              <button type="button" class="btn pp undo" :aria-label="`${entry.undo.label ?? '撤销'}，剩余 ${undoSeconds} 秒`" @click="doUndo">
                 <span class="ringbox">
                   <Undo2 class="ic" />
                   <svg class="ring" viewBox="0 0 30 30" aria-hidden="true">
                     <circle cx="15" cy="15" r="13" class="rb" />
                     <circle class="rc" cx="15" cy="15" r="13" :stroke-dasharray="RING" :stroke-dashoffset="undoOffset" />
                   </svg>
-                </span>撤销
+                </span>{{ entry.undo.label ?? "撤销" }}
               </button>
               <button v-if="entry.undo.onView" type="button" class="btn lk" @click="entry.undo.onView?.()">查看快照</button>
               <button type="button" class="btn ic" aria-label="关闭" @click="pod.clear(entry.id)"><X /></button>

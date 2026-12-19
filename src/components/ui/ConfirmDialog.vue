@@ -12,8 +12,10 @@ const props = defineProps<{
   icon: Component;
   confirmLabel: string;
   busy?: boolean;
+  /** 快照没存好时在左侧多一个红字按钮，例如「不存快照，仍要还原」。 */
+  skipLabel?: string;
 }>();
-const emit = defineEmits<{ confirm: []; close: [] }>();
+const emit = defineEmits<{ confirm: []; close: []; skip: [] }>();
 
 const modal = ref<HTMLElement | null>(null);
 const cancel = ref<InstanceType<typeof Btn> | null>(null);
@@ -88,8 +90,10 @@ onBeforeUnmount(() => {
               <h2>{{ title }}</h2>
               <p class="dlg-desc">{{ desc }}</p>
               <div v-if="$slots.default" class="dlg-files"><slot /></div>
+              <slot name="note" />
             </div>
-            <div class="dlg-f">
+            <div :class="['dlg-f', { split: !!skipLabel }]">
+              <Btn v-if="skipLabel" variant="ghost" class="red-t" :disabled="busy" @click="emit('skip')">{{ skipLabel }}</Btn>
               <Btn ref="cancel" variant="out" :disabled="busy" @click="emit('close')">取消</Btn>
               <Btn variant="red" :loading="busy" @click="emit('confirm')">{{ confirmLabel }}</Btn>
             </div>

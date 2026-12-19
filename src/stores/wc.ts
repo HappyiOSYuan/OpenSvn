@@ -122,7 +122,7 @@ export const useWcStore = defineStore("wc", () => {
   }
 
   /** `svn update` with progress; resolves with the result, or null on failure / cancel. */
-  async function runUpdate(path: string): Promise<UpdateResult | null> {
+  async function runUpdate(path: string, skipSnapshot = false): Promise<UpdateResult | null> {
     if (updating.value) return null;
     updating.value = { path, filesDone: 0 };
     updateResult.value = null;
@@ -135,12 +135,29 @@ export const useWcStore = defineStore("wc", () => {
           updating.value = { path, filesDone: p.files_done ?? updating.value.filesDone };
         }
       });
-      const result = await runWithAuth((c) => svnUpdate(path, c));
+      const result = await runWithAuth((c) => svnUpdate(path, c, skipSnapshot));
       updateResult.value = { path, result, closed: false };
       await refresh(path);
       return result;
     } catch (e) {
       const err = toCommandError(e);
+      if (err.kind === "snapshot_failed") {
+        // 更新没有执行：快照没存好。给「不存快照，仍要更新」的出口。
+        const id = `update-fail:${path}`;
+        usePodStore().result({
+          id,
+          wcPath: path,
+          tone: "err",
+          persistent: true,
+          title: "更新没有执行：快照没存好",
+          sub: err.message.split("\n")[0],
+          buttons: [
+            { label: "不存快照，仍要更新", kind: "secondary", run: () => { usePodStore().clear(id); void runUpdate(path, true); } },
+            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path); } },
+          ],
+        });
+        return null;
+      }
       if (err.kind !== "cancelled" && err.kind !== "auth_required" && err.kind !== "cert_untrusted") {
         const net = NET_RE.test(err.message);
         const id = `update-fail:${path}`;

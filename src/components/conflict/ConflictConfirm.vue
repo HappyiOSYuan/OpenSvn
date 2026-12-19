@@ -2,6 +2,7 @@
 import { GitMerge } from "lucide-vue-next";
 import type { Component } from "vue";
 import { middleEllipsis } from "../../utils/wc";
+import SnapNote from "../timemachine/SnapNote.vue";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
 import StatusBadge from "../ui/StatusBadge.vue";
@@ -22,14 +23,19 @@ withDefaults(
     lossTitle?: string;
     loss?: string[];
     tip?: string;
+    /** 快照蓝条：覆盖前会把你的版本存为快照。 */
+    snapNote?: string;
+    /** 快照没存好：红条原文；有它时左侧出现 skipLabel 按钮，确认按钮改成「重试」。 */
+    snapErr?: string;
+    skipLabel?: string;
   }>(),
   { icon: () => GitMerge },
 );
-const emit = defineEmits<{ confirm: []; close: [] }>();
+const emit = defineEmits<{ confirm: []; close: []; skip: [] }>();
 </script>
 
 <template>
-  <Dialog :open="open" :title="title" :width="484" :icon="icon" danger :closable="!busy" :backdrop-close="!busy" @close="emit('close')">
+  <Dialog :open="open" :title="title" :width="484" :icon="icon" danger :closable="!busy" :backdrop-close="!busy" :split="!!snapErr" @close="emit('close')">
     <p class="dlg-desc cf-d">{{ desc }}</p>
     <div v-if="name" class="cf-fcard">
       <StatusBadge kind="conflict" />
@@ -46,9 +52,12 @@ const emit = defineEmits<{ confirm: []; close: [] }>();
       </ul>
     </div>
     <p v-if="tip" class="cf-alt">{{ tip }}</p>
+    <SnapNote v-if="snapErr" kind="red" class="tm-conf-note"><b>快照没有存好，这次操作没有执行。</b><span class="mono tm-err-raw">{{ snapErr }}</span></SnapNote>
+    <SnapNote v-else-if="snapNote" class="tm-conf-note">{{ snapNote }}</SnapNote>
     <template #footer>
+      <Btn v-if="snapErr && skipLabel" variant="ghost" class="red-t" :disabled="busy" @click="emit('skip')">{{ skipLabel }}</Btn>
       <Btn variant="out" data-autofocus :disabled="busy" @click="emit('close')">取消</Btn>
-      <Btn variant="red" :loading="busy" @click="emit('confirm')">{{ confirmLabel }}</Btn>
+      <Btn variant="red" :loading="busy" @click="emit('confirm')">{{ snapErr ? "重试" : confirmLabel }}</Btn>
     </template>
   </Dialog>
 </template>

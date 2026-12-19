@@ -41,3 +41,4 @@ html.rm .st-sub-enter-from, html.rm .st-sub-leave-to { grid-template-rows: 1fr; 
 .st-err { margin: 0; flex: 1; min-width: 0; font: 12px/1.5 var(--mono); color: var(--c-conf); white-space: pre-wrap; overflow-wrap: anywhere; }
 .st-about { display: flex; align-items: center; gap: 12px; }
 .st-logo { width: 36px; height: 36px; flex-shrink: 0; border-radius: 11px; }
+.st-snap-note { margin-right: auto; margin-top: 0; }

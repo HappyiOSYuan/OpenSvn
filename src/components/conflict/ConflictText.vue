@@ -259,12 +259,13 @@ const wholeText = computed(() => {
       };
   }
 });
-async function confirmWhole() {
+const WHOLE_NOTE = "覆盖前也会把你的版本存为快照，之后可以在工作区顶栏「时光机」里恢复。";
+async function confirmWhole(skip = false) {
   const accept = whole.value;
   if (!accept) return;
-  const ok = await cf.resolveWhole(props.path, props.file, accept);
-  void ok;
-  whole.value = null;
+  await cf.resolveWhole(props.path, props.file, accept, skip);
+  // 快照没存好时对话框留着，显示红条和「不存快照，仍要覆盖」
+  if (!st.value?.snapFail) whole.value = null;
 }
 
 // ---- save ----
@@ -502,7 +503,11 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
       :loss-title="wholeText.lossTitle"
       :loss="wholeText.loss"
       :tip="wholeText.tip"
-      @confirm="confirmWhole"
+      :snap-note="WHOLE_NOTE"
+      :snap-err="st?.snapFail"
+      skip-label="不存快照，仍要覆盖"
+      @confirm="confirmWhole(false)"
+      @skip="confirmWhole(true)"
       @close="whole = null"
     />
     <ConfirmDialog
