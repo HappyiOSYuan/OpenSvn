@@ -39,6 +39,12 @@ pub enum SvnError {
     /// A refusal with a ready-made message for the user (no prefix added).
     #[error("{0}")]
     Refused(String),
+    /// The local snapshot could not be written, so the operation was not run.
+    #[error("{0}")]
+    SnapshotFailed(String),
+    /// The working copy has unresolved conflicts that block the operation.
+    #[error("{0}")]
+    HasConflicts(String),
 }
 
 pub async fn execute_svn(args: &[&str], path: Option<&str>) -> Result<String, SvnError> {
@@ -207,6 +213,13 @@ pub fn register_cancel(op: &str) -> CancelHandle {
         list.push((id, op.to_string(), notify.clone()));
     }
     CancelHandle { id, notify }
+}
+
+impl CancelHandle {
+    /// Whether a cancel was requested since the last check (non-blocking; consumes the request).
+    pub async fn take_cancelled(&self) -> bool {
+        timeout(Duration::from_millis(0), self.notify.notified()).await.is_ok()
+    }
 }
 
 impl Drop for CancelHandle {

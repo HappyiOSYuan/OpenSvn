@@ -13,6 +13,10 @@ export type ErrorKind =
   | "binary"
   | "dest_not_empty"
   | "cancelled"
+  /** The local snapshot could not be written, so the operation was not run; retry with skip_snapshot. */
+  | "snapshot_failed"
+  /** Unresolved conflicts block the operation (undo update). */
+  | "has_conflicts"
   | "other";
 
 export interface CertInfo {
@@ -163,6 +167,13 @@ export type TreeChoice = "keep" | "accept_delete" | "restore" | "use_theirs";
 export interface TreeResolveResult {
   /** Whether a copy of the local item was moved to the system trash. */
   trashed: boolean;
+  /** The snapshot saved before the item was replaced; null when nothing was stored. */
+  snapshot_id?: string | null;
+}
+
+/** Result of the operations that save a snapshot first (revert, delete untracked, resolve blocks). */
+export interface SnapshotRef {
+  snapshot_id: string | null;
 }
 
 /** svnResolve reports the same: with theirs-full / base the local version goes to the trash first. */
@@ -216,6 +227,8 @@ export interface UpdateResult {
   revision: number;
   changed: number;
   conflicts: string[];
+  /** The update snapshot (files with local changes, for "undo update"); null when skipped or nothing changed. */
+  snapshot_id?: string | null;
 }
 export interface IncomingCount {
   base: number;
@@ -267,6 +280,10 @@ export type ThemeMode = "system" | "light" | "dark";
 export interface AppSettings {
   theme: ThemeMode;
   svn_path: string | null;
+  /** How long local snapshots are kept. */
+  snapshot_retention_days: 7 | 14 | 30;
+  /** Space limit of one working copy's snapshots, in MB. */
+  snapshot_quota_mb: 200 | 500 | 1024;
 }
 export interface AppInfo {
   version: string;
@@ -319,4 +336,112 @@ export interface PrecommitFinding {
 /** Sorted secret, debug, large, unadded. */
 export interface PrecommitReport {
   findings: PrecommitFinding[];
+}
+
+// ---- snapshots (time machine) ----
+export type SnapshotKind = "revert" | "delete_unversioned" | "conflict" | "tree_conflict" | "update" | "restore";
+
+export interface SnapshotUpdateInfo {
+  from_rev: number;
+  to_rev: number;
+  /** Paths the update was run on (relative to the working copy). */
+  targets: string[];
+  /** Files with local changes before the update. */
+  local_changed: number;
+}
+
+export interface SnapshotSummary {
+  id: string;
+  kind: SnapshotKind;
+  /** Chinese title, e.g. "还原 3 个文件", "整个文件用服务器的", "更新到 r4824". */
+  title: string;
+  /** Unix time in milliseconds. */
+  created_at: number;
+  /** Working copy revision when the snapshot was taken. */
+  base_rev: number;
+  files_count: number;
+  /** Bytes of stored content. */
+  bytes: number;
+  changed_later_count: number;
+  /** Files above the 50 MB limit (name and size only). */
+  unsaved_count: number;
+  /** True only for the newest update snapshot that has not been undone. */
+  undoable: boolean;
+  undone: boolean;
+  /** Paths of all files, for filtering by name. */
+  paths: string[];
+  update: SnapshotUpdateInfo | null;
+}
+
+/** What a restore does to a file. */
+export type RestoreAction =
+  | "write"
+  | "write_add"
+  | "write_untracked"
+  | "write_mine"
+  | "write_replace"
+  | "delete"
+  | "mkdir_add"
+  | "props";
+
+export interface SnapshotFile {
+  path: string;
+  node: "file" | "dir";
+  /** svn status when stored: modified, added, deleted, replaced, unversioned, conflicted or normal. */
+  status_before: string;
+  /** Added with history (A+); restored as a plain add. */
+  history: boolean;
+  restore_action: RestoreAction;
+  size: number;
+  /** False when the file was above the size limit and only its name and size were recorded. */
+  stored: boolean;
+  changed_later: boolean;
+  exists_now: boolean;
+  /** Current change against the base; only for files changed later. */
+  current_stats: { added: number; removed: number } | null;
+  has_props: boolean;
+}
+
+export interface SnapshotDetail extends SnapshotSummary {
+  files: SnapshotFile[];
+}
+
+export type SnapshotPreviewMode = "then" | "current";
+export type RestoreChoice = "keep" | "overwrite";
+
+export interface RestoreFileResult {
+  path: string;
+  status: "restored" | "kept" | "failed" | "cancelled";
+  /** The original failure text when status is "failed". */
+  message: string | null;
+}
+
+export interface RestoreResult {
+  files: RestoreFileResult[];
+  restored: number;
+  kept: number;
+  failed: number;
+  cancelled: boolean;
+  /** Snapshot of the current content saved before overwriting files changed later. */
+  new_snapshot_id: string | null;
+}
+
+export interface UndoUpdateResult {
+  /** Working copy revision after the undo. */
+  revision: number;
+  files: RestoreFileResult[];
+  restored: number;
+  failed: number;
+  cancelled: boolean;
+  new_snapshot_id: string | null;
+}
+
+export interface SnapshotUsage {
+  total_bytes: number;
+  total_count: number;
+  workspaces: { path: string; count: number; bytes: number }[];
+}
+export interface SnapshotClearReport {
+  removed: number;
+  freed_bytes: number;
 }

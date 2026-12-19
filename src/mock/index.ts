@@ -15,6 +15,7 @@ import { useWsViewStore } from "../stores/wsView";
 import { useConflictStore } from "../stores/conflict";
 import * as cfd from "./conflictData";
 import * as fx from "./fixtures";
+import * as snapData from "./snapshotData";
 import { isPrecommit, precommitDiff, precommitFindings, precommitStatus } from "./precommitData";
 import { scenarios } from "./scenarios";
 
@@ -162,6 +163,9 @@ const state = {
     : [...fx.workspaces]) as WorkspaceEntry[],
   theme: themeParam,
   svnPath: null as string | null,
+  retentionDays: 14 as AppSettings["snapshot_retention_days"],
+  quotaMb: 500 as AppSettings["snapshot_quota_mb"],
+  snapshots: (baseName === "tm-empty" ? [] : snapData.sampleSnapshots(baseName === "tm-unsaved")) as snapData.MockSnapshot[],
   authOk: scenarioName !== "login",
   certTrusted: scenarioName !== "cert",
   cancelRequested: false,
@@ -299,10 +303,67 @@ function handler(cmd: string, payload: unknown): unknown {
     case "app_info":
       return { version: "1.1.0", svn: state.detection, platform: "macos", vibrancy: !WITHOUT_VIBRANCY };
     case "settings_get":
-      return { theme: state.theme, svn_path: state.svnPath } satisfies AppSettings;
-    case "settings_set":
-      Object.assign(state, a.patch?.theme ? { theme: a.patch.theme } : {});
-      return { theme: state.theme, svn_path: state.svnPath } satisfies AppSettings;
+    case "settings_set": {
+      if (cmd === "settings_set") {
+        Object.assign(state, a.patch?.theme ? { theme: a.patch.theme } : {});
+        if (a.patch?.snapshot_retention_days) state.retentionDays = a.patch.snapshot_retention_days;
+        if (a.patch?.snapshot_quota_mb) state.quotaMb = a.patch.snapshot_quota_mb;
+      }
+      return {
+        theme: state.theme,
+        svn_path: state.svnPath,
+        snapshot_retention_days: state.retentionDays,
+        snapshot_quota_mb: state.quotaMb,
+      } satisfies AppSettings;
+    }
+    case "snapshot_list":
+      return state.snapshots.map(snapData.summaryOf);
+    case "snapshot_detail": {
+      const found = state.snapshots.find((x) => x.id === a.id);
+      if (!found) throw err("other", "找不到这条快照，可能已经被清理");
+      return found;
+    }
+    case "snapshot_preview": {
+      const found = state.snapshots.find((x) => x.id === a.id);
+      if (!found) throw err("other", "找不到这条快照，可能已经被清理");
+      try {
+        return snapData.previewOf(found, String(a.file), a.mode);
+      } catch (e) {
+        throw err("other", (e as { message: string }).message);
+      }
+    }
+    case "snapshot_restore": {
+      const found = state.snapshots.find((x) => x.id === a.id);
+      if (!found) throw err("other", "找不到这条快照，可能已经被清理");
+      return (async () => {
+        await sleep(200);
+        return snapData.restoreOf(found, a.files ?? [], a.choices ?? {});
+      })();
+    }
+    case "snapshot_undo_update": {
+      const found = state.snapshots.find((x) => x.id === a.id);
+      if (!found) throw err("other", "找不到这条快照，可能已经被清理");
+      if (state.status.some((x) => (x.conflict_kinds?.length ?? 0) > 0)) {
+        throw err("has_conflicts", "工作副本里有冲突还没解决，解决后才能撤销更新");
+      }
+      return (async () => {
+        await sleep(200);
+        state.revision = found.update?.from_rev ?? state.revision;
+        found.undone = true;
+        found.undoable = false;
+        return snapData.undoOf(found);
+      })();
+    }
+    case "snapshot_delete":
+      state.snapshots = state.snapshots.filter((x) => x.id !== a.id);
+      return null;
+    case "snapshot_clear_all": {
+      const usage = snapData.usageOf(state.snapshots);
+      state.snapshots = [];
+      return { removed: usage.total_count, freed_bytes: usage.total_bytes };
+    }
+    case "snapshot_usage":
+      return snapData.usageOf(state.snapshots);
     case "workspace_list":
       return state.workspaces;
     case "workspace_add": {
@@ -349,13 +410,14 @@ function handler(cmd: string, payload: unknown): unknown {
           state.saveFailures--;
           throw err("locked", "svn: E155004: Working copy '/Users/lin/work/settlement' locked.\nsvn: E155004: Run 'svn cleanup' to remove locks (type 'svn help cleanup' for details).", { code: "E155004" });
         }
-        return resolveMock(a.file);
+        resolveMock(a.file);
+        return { snapshot_id: a.skipSnapshot ? null : "s-mock-blocks" };
       })();
     case "svn_resolve":
       return (async () => {
         await sleep(120);
         for (const f of a.files as string[]) resolveMock(f);
-        return { trashed: a.accept === "theirs-full" || a.accept === "base" };
+        return { trashed: a.accept === "theirs-full" || a.accept === "base", snapshot_id: a.skipSnapshot ? null : "s-mock-resolve" };
       })();
     case "svn_resolve_prop":
       return (async () => {
@@ -366,12 +428,12 @@ function handler(cmd: string, payload: unknown): unknown {
       return (async () => {
         await sleep(120);
         resolveMock(a.file, a.choice);
-        return { trashed: a.choice === "accept_delete" || a.choice === "use_theirs" };
+        return { trashed: a.choice === "accept_delete" || a.choice === "use_theirs", snapshot_id: a.choice === "accept_delete" && !a.skipSnapshot ? "s-mock-tree" : null };
       })();
     case "svn_revert": {
       const gone = new Set<string>(a.files);
       state.status = state.status.filter((x) => !gone.has(x.path));
-      return null;
+      return { snapshot_id: a.skipSnapshot ? null : "s-mock-revert" };
     }
     case "svn_add":
       state.status = state.status.map((x) => (a.files.includes(x.path) ? { ...x, status: "added", status_code: "added" } : x));
@@ -382,7 +444,7 @@ function handler(cmd: string, payload: unknown): unknown {
     case "svn_delete_unversioned": {
       const gone = new Set<string>(a.files);
       state.status = state.status.filter((x) => !gone.has(x.path));
-      return null;
+      return { snapshot_id: a.skipSnapshot ? null : "s-mock-delete" };
     }
     case "svn_update":
     case "svn_commit":
@@ -414,7 +476,7 @@ function handler(cmd: string, payload: unknown): unknown {
             }
             state.revision = 4824;
             state.incoming = 0;
-            return { revision: 4824, changed: 3, conflicts: baseName === "ws-updated-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
+            return { snapshot_id: a.skipSnapshot ? null : "s1405", revision: 4824, changed: 3, conflicts: baseName === "ws-updated-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
           })();
         case "svn_commit": {
           if (baseName === "commit-submitting" || baseName === "commit-submitting-small") {
