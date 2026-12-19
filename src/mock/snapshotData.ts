@@ -44,6 +44,7 @@ function file(path: string, over: Partial<SnapshotFile> = {}): SnapshotFile {
     size: 14_000,
     stored: true,
     changed_later: false,
+    changed_at: null,
     exists_now: true,
     current_stats: null,
     has_props: false,
@@ -104,7 +105,7 @@ export function sampleSnapshots(withUnsaved = false): MockSnapshot[] {
       "还原 3 个文件",
       at(10, 42),
       [
-        file(fx.F_CLEARING, { size: 18_000, changed_later: true, current_stats: { added: 4, removed: 1 } }),
+        file(fx.F_CLEARING, { size: 18_000, changed_later: true, changed_at: at(11, 20), current_stats: { added: 4, removed: 1 } }),
         file(F_TABLE, { size: 14_000 }),
         file(F_BATCH, { size: 10_000 }),
       ],

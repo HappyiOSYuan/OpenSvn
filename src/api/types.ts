@@ -78,6 +78,8 @@ export interface SvnStatus {
   conflict_kind?: ConflictStatusKind | null;
   /** Every kind of conflict on the item, primary first. */
   conflict_kinds?: ConflictStatusKind[];
+  /** Size in bytes of an untracked or added file; absent for directories and other items. */
+  size?: number;
 }
 
 export type ConflictStatusKind = "text" | "property" | "tree";
@@ -396,6 +398,8 @@ export interface SnapshotFile {
   /** False when the file was above the size limit and only its name and size were recorded. */
   stored: boolean;
   changed_later: boolean;
+  /** Modification time (ms) of the current file when it changed later; null otherwise. */
+  changed_at: number | null;
   exists_now: boolean;
   /** Current change against the base; only for files changed later. */
   current_stats: { added: number; removed: number } | null;

@@ -275,8 +275,10 @@ async fn files_changed_later_are_kept_or_overwritten_after_saving_them() {
     let detail = query::detail(&fx.env, &wc, &id).await.unwrap();
     let a = detail.files.iter().find(|f| f.path == "a.txt").unwrap();
     assert!(a.changed_later);
+    assert!(a.changed_at.is_some_and(|t| t > 1_600_000_000_000));
     assert_eq!(a.current_stats.as_ref().map(|c| (c.added, c.removed)), Some((2, 1)));
-    assert!(!detail.files.iter().find(|f| f.path == "b.txt").unwrap().changed_later);
+    let b = detail.files.iter().find(|f| f.path == "b.txt").unwrap();
+    assert!(!b.changed_later && b.changed_at.is_none());
 
     // Default: keep.
     let kept = restore::restore(&fx.env, &wc, &id, &[], &HashMap::new(), None).await.unwrap();
@@ -567,4 +569,25 @@ fn text_diff_numbers_lines_like_svn() {
     let new_file = query::text_diff("n.txt", "", "one\ntwo\n");
     assert_eq!(new_file.hunks[0].header, "@@ -0,0 +1,2 @@");
     assert!(query::text_diff("e.txt", "same\n", "same\n").hunks.is_empty());
+}
+
+#[tokio::test]
+async fn status_gives_size_for_untracked_and_added_files_only() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.seeded("wc", &[("a.txt", "a1\n")]);
+    write(&wc, "new.txt", "12345");
+    write(&wc, "added.txt", "abc");
+    svn(&["add", "added.txt"], Path::new(&wc));
+    write(&wc, "a.txt", "changed\n");
+    std::fs::create_dir(Path::new(&wc).join("dir")).unwrap();
+    write(&wc, "dir/x.txt", "x");
+    let list = ops::status(&wc).await.unwrap();
+    let size = |p: &str| list.iter().find(|e| e.path == p).unwrap_or_else(|| panic!("{p}: {list:?}")).size;
+    assert_eq!(size("new.txt"), Some(5));
+    assert_eq!(size("added.txt"), Some(3));
+    assert_eq!(size("a.txt"), None);
+    assert_eq!(size("dir"), None);
 }

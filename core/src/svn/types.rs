@@ -25,6 +25,9 @@ pub struct SvnStatus {
     /// Every kind of conflict on this item, primary first. Empty when not conflicted.
     #[serde(default)]
     pub conflict_kinds: Vec<String>,
+    /// Size in bytes of an untracked (`?`) or added (`A`) file; absent for directories and other items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

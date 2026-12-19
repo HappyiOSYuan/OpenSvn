@@ -53,6 +53,8 @@ pub struct FileDetail {
     pub size: u64,
     pub stored: bool,
     pub changed_later: bool,
+    /// Modification time of the current file (ms since epoch) when it changed later; None otherwise.
+    pub changed_at: Option<i64>,
     /// The file is on disk now.
     pub exists_now: bool,
     /// Current change against the base (only for files changed later).
@@ -149,6 +151,12 @@ async fn current_stats(wc: &str, entry: &FileEntry) -> Option<CurrentStats> {
     Some(CurrentStats { added: d.added, removed: d.removed })
 }
 
+fn modified_ms(full: &Path) -> Option<i64> {
+    let t = std::fs::metadata(full).ok()?.modified().ok()?;
+    let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(d.as_millis()).ok()
+}
+
 pub async fn detail(env: &Env, wc: &str, id: &str) -> Result<SnapshotDetail, SvnError> {
     let (_, manifest) = load(&env.config_dir, wc, id)?;
     let newest = newest_update_id(env, wc);
@@ -166,6 +174,7 @@ pub async fn detail(env: &Env, wc: &str, id: &str) -> Result<SnapshotDetail, Svn
             size: entry.size,
             stored: entry.stored,
             changed_later: later,
+            changed_at: if later { modified_ms(&full) } else { None },
             exists_now: full.exists(),
             current_stats: if later { current_stats(wc, entry).await } else { None },
             has_props: entry.props.is_some(),
