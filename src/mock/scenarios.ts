@@ -32,6 +32,7 @@ export const scenarios: ScenarioInfo[] = [
   { name: "workspace-dark", board: "工作区（深色，定稿）", theme: "dark" },
   { name: "workspace-small", board: "工作区（最小窗口）", size: [960, 600] },
   { name: "ws-loading", board: "工作区：首次加载" },
+  { name: "live", board: "工作区：自动刷新（演示，每 5 秒改一个文件）" },
   { name: "ws-refreshing", board: "工作区：刷新中" },
   { name: "ws-clean", board: "工作区：没有改动" },
   { name: "ws-error-locked", board: "工作区：命令出错" },

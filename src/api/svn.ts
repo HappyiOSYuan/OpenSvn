@@ -10,6 +10,7 @@ import type {
   ChangelistInfo,
   ChangelistRemoveResult,
   ChangelistRenameResult,
+  CachedStatus,
   CommitResult,
   ConflictDetail,
   Credentials,
@@ -43,6 +44,7 @@ import type {
   TreeResolveResult,
   UndoUpdateResult,
   UpdateResult,
+  WcStatusDelta,
   WorkspaceEntry,
 } from "./types";
 
@@ -77,6 +79,11 @@ export const workspaceRemove = (path: string) => call<void>("workspace_remove", 
 
 // ---- working copy ----
 export const svnStatus = (path: string) => call<SvnStatus[]>("svn_status", { path });
+/** The last full status when it is at most 24 hours old, else null. */
+export const svnStatusCached = (path: string) => call<CachedStatus | null>("svn_status_cached", { path });
+/** Start / stop the `wc-status-delta` events of a working copy. */
+export const wcWatch = (path: string) => call<void>("wc_watch", { path });
+export const wcUnwatch = (path: string) => call<void>("wc_unwatch", { path });
 export const svnInfo = (path: string) => call<SvnInfo>("svn_info", { path });
 export const svnDiff = (path: string, file: string, revision?: number | null, force = false) =>
   call<DiffFile>("svn_diff", { path, file, revision: revision ?? null, force });
@@ -225,5 +232,7 @@ export const onInstallLog = (cb: (line: InstallLogLine) => void): Promise<Unlist
   listen<InstallLogLine>("svn-install-log", cb);
 export const onInstallFinished = (cb: (code: number | null) => void): Promise<UnlistenFn> =>
   listen<{ code: number | null }>("svn-install-finished", (p) => cb(p.code));
+export const onWcStatusDelta = (cb: (d: WcStatusDelta) => void): Promise<UnlistenFn> =>
+  listen<WcStatusDelta>("wc-status-delta", cb);
 export const onSvnProgress = (cb: (p: SvnProgress) => void): Promise<UnlistenFn> =>
   listen<SvnProgress>("svn-progress", cb);

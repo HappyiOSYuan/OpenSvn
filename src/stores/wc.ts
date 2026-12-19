@@ -9,12 +9,17 @@ import {
   svnIncomingLog,
   svnInfo,
   svnStatus,
+  svnStatusCached,
   svnUpdate,
+  onWcStatusDelta,
   toCommandError,
+  wcUnwatch,
+  wcWatch,
 } from "../api/svn";
-import type { CommandError, SvnStatus, UpdateResult } from "../api/types";
-import { categoryOf, isCommitable } from "../utils/wc";
+import type { CommandError, SvnStatus, UpdateResult, WcStatusDelta } from "../api/types";
+import { categoryOf, isCommitable, mergeDelta } from "../utils/wc";
 import { usePodStore } from "./pod";
+import { useSettingsStore } from "./settings";
 import { useToastStore } from "./toast";
 import { summarize, useWorkspaceStore } from "./workspace";
 
@@ -25,6 +30,13 @@ export interface WcSnapshot {
   /** Working copy revision (the base of the diff). */
   revision: number | null;
   incoming: { count: number; head: number; author: string } | null;
+  /**
+   * Set by a live-refresh delta: the paths it changed. A full status leaves it unset. The pages
+   * reload the open diff only when it is a full status or its file is in this list.
+   */
+  touched?: string[];
+  /** Shown from the disk cache; the real status is still running. */
+  fromCache?: boolean;
 }
 
 /** Status data per working copy, shared by the workspace and commit pages. Kept in memory only. */
@@ -33,6 +45,12 @@ export const useWcStore = defineStore("wc", () => {
   const phase = ref<Record<string, "idle" | "loading" | "refreshing">>({});
   const errors = ref<Record<string, CommandError | null>>({});
   const seqs: Record<string, number> = {};
+  /** Working copies the backend is watching. */
+  const watched = new Set<string>();
+  /** Deltas that arrived while a full status ran; applied again over its result (it may predate them). */
+  const queued: Record<string, WcStatusDelta[] | undefined> = {};
+  const statsTimers: Record<string, number> = {};
+  let listening = false;
 
   // ---- update (svn update) ----
   const updating = ref<{ path: string; filesDone: number } | null>(null);
@@ -50,13 +68,27 @@ export const useWcStore = defineStore("wc", () => {
     const seq = (seqs[path] = (seqs[path] ?? 0) + 1);
     const hadSnap = !!snaps.value[path];
     if (!(opts.quiet && hadSnap)) phase.value[path] = hadSnap ? "refreshing" : "loading";
+    queued[path] = [];
     try {
-      const [items, info] = await Promise.all([
-        svnStatus(path),
-        svnInfo(path).catch(() => null),
-      ]);
+      // Watch first, so a change made while the full status runs is not lost.
+      await startWatch(path);
+      const request = Promise.all([svnStatus(path), svnInfo(path).catch(() => null)]);
+      request.catch(() => undefined);
+      if (!hadSnap) {
+        // The last full status from disk: the list shows and works at once, the real one corrects it.
+        const cached = await svnStatusCached(path).catch(() => null);
+        if (seqs[path] === seq && cached && !snaps.value[path]) {
+          snaps.value[path] = { items: cached.items, stats: {}, revision: null, incoming: null, fromCache: true };
+          phase.value[path] = "refreshing";
+          const ws = useWorkspaceStore();
+          ws.meta[path] = { ...(ws.meta[path] ?? { incoming: 0 }), ...summarize(cached.items) };
+        }
+      }
+      const [fresh, info] = await request;
       if (seqs[path] !== seq) return;
       const prev = snaps.value[path];
+      let items = fresh;
+      for (const d of queued[path] ?? []) items = mergeDelta(items, d);
       snaps.value[path] = {
         items,
         stats: prev?.stats ?? {},
@@ -71,9 +103,89 @@ export const useWcStore = defineStore("wc", () => {
     } catch (e) {
       if (seqs[path] !== seq) return;
       errors.value[path] = toCommandError(e);
+      // A failed status must not leave a cached list standing as if it were current.
+      if (snaps.value[path]?.fromCache) delete snaps.value[path];
     } finally {
-      if (seqs[path] === seq) phase.value[path] = "idle";
+      if (seqs[path] === seq) {
+        phase.value[path] = "idle";
+        delete queued[path];
+      }
     }
+  }
+
+  // ---- live refresh (file watching) ----
+
+  async function startWatch(path: string) {
+    if (!useSettingsStore().autoRefresh || watched.has(path)) return;
+    watched.add(path);
+    if (!listening) {
+      listening = true;
+      try {
+        await onWcStatusDelta(applyDelta);
+      } catch {
+        listening = false;
+      }
+    }
+    try {
+      await wcWatch(path);
+    } catch {
+      watched.delete(path);
+    }
+  }
+
+  async function stopWatch(path: string) {
+    if (!watched.delete(path)) return;
+    try {
+      await wcUnwatch(path);
+    } catch {
+      /* already gone */
+    }
+  }
+
+  /** Merge a pushed change into the list. Selection and scroll position are not touched. */
+  function applyDelta(d: WcStatusDelta) {
+    const path = d.path;
+    if (!watched.has(path)) return;
+    queued[path]?.push(d);
+    const prev = snaps.value[path];
+    if (!prev) {
+      // Not opened yet: only the sidebar numbers can follow.
+      if (d.full) {
+        const ws = useWorkspaceStore();
+        ws.meta[path] = { ...(ws.meta[path] ?? { incoming: 0 }), ...summarize(d.upsert) };
+      }
+      return;
+    }
+    const items = mergeDelta(prev.items, d);
+    const stats = { ...prev.stats };
+    for (const p of d.remove) delete stats[p];
+    snaps.value[path] = { ...prev, items, stats, touched: d.full ? undefined : [...d.upsert.map((s) => s.path), ...d.remove], fromCache: false };
+    const ws = useWorkspaceStore();
+    ws.meta[path] = { ...(ws.meta[path] ?? { incoming: 0 }), ...summarize(items) };
+    // The +/- columns come from one whole-tree diff: ask again once the changes settle.
+    window.clearTimeout(statsTimers[path]);
+    statsTimers[path] = window.setTimeout(() => {
+      if (snaps.value[path]) void loadStats(path, seqs[path] ?? 0);
+    }, 800);
+  }
+
+  /** The settings switch: off stops every watcher, on watches the opened working copies again and re-checks them. */
+  async function applyAutoRefresh(on: boolean) {
+    if (!on) {
+      await Promise.all([...watched].map((p) => stopWatch(p)));
+      return;
+    }
+    await Promise.all(Object.keys(snaps.value).map((p) => refresh(p, { quiet: true })));
+  }
+
+  /** The working copy was removed from the list. */
+  function forget(path: string) {
+    void stopWatch(path);
+    delete snaps.value[path];
+    delete phase.value[path];
+    delete errors.value[path];
+    delete queued[path];
+    seqs[path] = (seqs[path] ?? 0) + 1;
   }
 
   async function loadStats(path: string, seq: number) {
@@ -201,6 +313,8 @@ export const useWcStore = defineStore("wc", () => {
     snap,
     busy,
     refresh,
+    applyAutoRefresh,
+    forget,
     cleanup,
     runUpdate,
     closeUpdateResult,

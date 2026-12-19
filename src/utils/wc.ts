@@ -76,3 +76,23 @@ export function checkoutPodName(url: string, dest: string): string {
   const name = checkoutRepoName(url) || destName;
   return last && last !== name && name ? `${name}/${last}` : name || "新的工作副本";
 }
+
+/**
+ * Merge a `wc-status-delta` into a status list: `full` replaces it; otherwise upserted items
+ * overwrite or join (the list stays ordered by path, as svn status gives it) and removed paths go.
+ */
+export function mergeDelta(items: SvnStatus[], d: { upsert: SvnStatus[]; remove: string[]; full: boolean }): SvnStatus[] {
+  if (d.full) return d.upsert;
+  const gone = new Set(d.remove);
+  const fresh = new Map(d.upsert.map((s) => [s.path, s]));
+  const out: SvnStatus[] = [];
+  for (const s of items) {
+    if (gone.has(s.path)) continue;
+    const next = fresh.get(s.path);
+    if (next) fresh.delete(s.path);
+    out.push(next ?? s);
+  }
+  if (fresh.size === 0) return out;
+  out.push(...fresh.values());
+  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}

@@ -10,7 +10,8 @@
 // Standard output, one message per line (nothing else is ever written there):
 //   {"id": 7, "ok": <result>}                  success (`null` for unit results)
 //   {"id": 7, "err": <CommandError>}           failure: `{kind, code, message, realm?, cert?}`
-//   {"event": "svn-progress", "payload": {…}}  event; also `svn-install-log`, `svn-install-finished`
+//   {"event": "svn-progress", "payload": {…}}  event; also `svn-install-log`, `svn-install-finished`,
+//                                              `wc-status-delta` (see watch.rs; after `wc_watch`)
 // An unknown method fails with `{kind: "other", message: "unknown method …"}`.
 //
 // Every request runs in its own task, so a long `svn_update` / `svn_checkout` does not
@@ -20,6 +21,7 @@
 // cancellable operations are cancelled and the process exits.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -31,12 +33,15 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use crate::commands;
 use crate::svn::error::CommandError;
 use crate::svn::executor::cancel_op;
+use crate::watch::WatchHub;
 
 /// What a command needs from its host: the config directory and an event sink.
 #[derive(Clone)]
 pub struct Ctx {
     pub config_dir: PathBuf,
     out: UnboundedSender<String>,
+    /// The working copies being watched for file changes.
+    pub watch: Arc<WatchHub>,
 }
 
 impl Ctx {
@@ -44,6 +49,13 @@ impl Ctx {
     pub fn emit<T: Serialize>(&self, event: &str, payload: T) -> bool {
         let line = json!({ "event": event, "payload": payload }).to_string();
         self.out.send(line).is_ok()
+    }
+
+    /// A context whose events and replies land in the returned receiver (tests).
+    #[cfg(test)]
+    pub(crate) fn for_test(config_dir: PathBuf) -> (Ctx, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        let (tx, rx) = unbounded_channel();
+        (Ctx { config_dir, out: tx, watch: Arc::new(WatchHub::default()) }, rx)
     }
 
     fn reply(&self, id: u64, result: Result<Value, CommandError>) {
@@ -97,7 +109,19 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
         "svn_install_brew" => encode(commands::svn_install_brew(ctx).await),
         "svn_status" => {
             let a = args!(p, { path: String });
-            encode(commands::svn_status(a.path).await)
+            encode(commands::svn_status(ctx, a.path).await)
+        }
+        "svn_status_cached" => {
+            let a = args!(p, { path: String });
+            encode(commands::svn_status_cached(ctx, a.path))
+        }
+        "wc_watch" => {
+            let a = args!(p, { path: String });
+            encode(commands::wc_watch(ctx, a.path))
+        }
+        "wc_unwatch" => {
+            let a = args!(p, { path: String });
+            encode(commands::wc_unwatch(ctx, a.path))
         }
         "svn_info" => {
             let a = args!(p, { path: String });
@@ -374,6 +398,35 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
     }
 }
 
+/// Methods that change the working copy; the working copy is their `path` parameter.
+const WRITE_METHODS: [&str; 18] = [
+    "svn_revert",
+    "svn_add",
+    "svn_cleanup",
+    "svn_delete_unversioned",
+    "svn_resolve_blocks",
+    "svn_resolve",
+    "svn_resolve_prop",
+    "svn_resolve_tree",
+    "svn_update",
+    "svn_commit",
+    "snapshot_restore",
+    "snapshot_undo_update",
+    "stash_save",
+    "stash_apply",
+    "changelist_add",
+    "changelist_remove",
+    "changelist_rename",
+    "changelist_delete",
+];
+
+fn write_target(method: &str, params: &Value) -> Option<String> {
+    WRITE_METHODS
+        .contains(&method)
+        .then(|| params.get("path").and_then(Value::as_str).map(str::to_string))
+        .flatten()
+}
+
 fn parse_config_dir() -> Option<PathBuf> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -394,7 +447,7 @@ pub async fn run() -> i32 {
         return 2;
     };
     let (tx, mut rx) = unbounded_channel::<String>();
-    let ctx = Ctx { config_dir, out: tx };
+    let ctx = Ctx { config_dir, out: tx, watch: Arc::new(WatchHub::default()) };
 
     // Old snapshots go at start-up (retention days and space limit from the settings).
     let cleanup_dir = ctx.config_dir.clone();
@@ -423,6 +476,9 @@ pub async fn run() -> i32 {
                     Ok(request) => {
                         let ctx = ctx.clone();
                         tokio::spawn(async move {
+                            // The watcher stays quiet while our own write runs, then checks once.
+                            let _write = write_target(&request.method, &request.params)
+                                .map(|wc| ctx.watch.begin_write(&wc));
                             let result = dispatch(&ctx, &request.method, request.params).await;
                             ctx.reply(request.id, result);
                         });
@@ -438,6 +494,7 @@ pub async fn run() -> i32 {
         }
     }
 
+    ctx.watch.stop_all();
     // The parent is gone: stop running svn operations (their children are killed on drop).
     for op in ["checkout", "update", "restore", "undo_update", "stash"] {
         cancel_op(op);

@@ -2,7 +2,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 /** Backend events the page may subscribe to. */
-const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished"]);
+const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished", "wc-status-delta"]);
 
 contextBridge.exposeInMainWorld("opensvn", {
   invoke: (method: string, params?: Record<string, unknown>) => ipcRenderer.invoke("core:invoke", method, params ?? {}),
