@@ -1,4 +1,5 @@
-// OpenSvn original code. `server_nodes.json` in the config directory: one local node (id `local`).
+// OpenSvn original code. `server_nodes.json` in the config directory: the local node (id `local`)
+// and SSH nodes. Passwords and key passphrases are never stored here (system keychain only).
 
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,8 @@ use crate::svn::error::{CommandError, ErrorKind};
 pub const NODES_FILE: &str = "server_nodes.json";
 pub const LOCAL_ID: &str = "local";
 pub const DEFAULT_PORT: u16 = 3690;
+pub const DEFAULT_SSH_PORT: u16 = 22;
+pub const DEFAULT_KEY_PATH: &str = "~/.ssh/id_ed25519";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Schedule {
@@ -35,7 +38,7 @@ impl Default for Schedule {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NodeConfig {
     pub id: String,
-    /// `local` (the SSH kind comes with the second batch).
+    /// `local` or `ssh`.
     pub kind: String,
     pub name: String,
     pub root: String,
@@ -49,13 +52,42 @@ pub struct NodeConfig {
     /// A directory to look for svnadmin / svnserve / svnlook in first; empty uses the usual places.
     #[serde(default)]
     pub tools_dir: String,
+    /// SSH nodes: the host to connect to.
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_ssh_port")]
+    pub ssh_port: u16,
+    #[serde(default)]
+    pub user: String,
+    /// `key` or `password`.
+    #[serde(default = "default_auth")]
+    pub auth: String,
+    /// Private key on this computer; `~` is this computer's home directory.
+    #[serde(default = "default_key_path")]
+    pub key_path: String,
 }
 
 fn default_listen() -> String {
     "all".into()
 }
 
+fn default_ssh_port() -> u16 {
+    DEFAULT_SSH_PORT
+}
+
+fn default_auth() -> String {
+    "key".into()
+}
+
+fn default_key_path() -> String {
+    DEFAULT_KEY_PATH.into()
+}
+
 impl NodeConfig {
+    pub fn is_ssh(&self) -> bool {
+        self.kind == "ssh"
+    }
+
     /// The address svnserve binds to.
     pub fn listen_host(&self) -> &'static str {
         if self.listen == "local" {
@@ -103,6 +135,11 @@ pub fn default_local() -> NodeConfig {
         schedule: Schedule::default(),
         listen: default_listen(),
         tools_dir: String::new(),
+        host: String::new(),
+        ssh_port: DEFAULT_SSH_PORT,
+        user: String::new(),
+        auth: default_auth(),
+        key_path: default_key_path(),
     }
 }
 
@@ -130,7 +167,7 @@ fn save(dir: &Path, nodes: &[NodeConfig]) -> Result<(), CommandError> {
 
 pub fn get(dir: &Path, id: &str) -> Result<NodeConfig, CommandError> {
     load(dir).into_iter().find(|n| n.id == id).ok_or_else(|| {
-        CommandError::with_kind(ErrorKind::NotFound, format!("没有这个服务端节点：{id}（目前只支持本机节点）"))
+        CommandError::with_kind(ErrorKind::NotFound, format!("没有这个服务端节点：{id}"))
     })
 }
 
@@ -151,6 +188,19 @@ pub struct NodePatch {
     pub schedule: Option<SchedulePatch>,
     pub listen: Option<String>,
     pub tools_dir: Option<String>,
+    // SSH nodes only.
+    pub host: Option<String>,
+    pub ssh_port: Option<u16>,
+    pub user: Option<String>,
+    pub auth: Option<String>,
+    pub key_path: Option<String>,
+}
+
+impl NodePatch {
+    /// Whether the patch changes how OpenSvn connects (an open connection must be dropped).
+    pub fn changes_connection(&self) -> bool {
+        self.host.is_some() || self.ssh_port.is_some() || self.user.is_some() || self.auth.is_some() || self.key_path.is_some()
+    }
 }
 
 pub fn valid_time(text: &str) -> bool {
@@ -169,6 +219,26 @@ fn absolute(path: &str, what: &str) -> Result<String, CommandError> {
     Ok(expanded)
 }
 
+/// A path on the remote machine: absolute, no `~`, no line breaks.
+fn remote_absolute(path: &str, what: &str) -> Result<String, CommandError> {
+    let path = path.trim();
+    if !path.starts_with('/') || path.contains(['\n', '\r', '\0']) {
+        return Err(CommandError::other(format!("{what}必须是服务器上的绝对路径（以 / 开头）")));
+    }
+    Ok(if path.len() > 1 { path.trim_end_matches('/').to_string() } else { path.to_string() })
+}
+
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && !host.starts_with('-')
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '_' | '%'))
+}
+
+fn valid_user(user: &str) -> bool {
+    !user.is_empty() && user.len() <= 64 && !user.starts_with('-') && user.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@'))
+}
+
 pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig, CommandError> {
     let mut next = current.clone();
     if let Some(name) = &patch.name {
@@ -178,8 +248,42 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
         }
         next.name = name.to_string();
     }
+    let ssh = current.is_ssh();
     if let Some(root) = &patch.root {
-        next.root = absolute(root, "根目录")?;
+        next.root = if ssh { remote_absolute(root, "根目录")? } else { absolute(root, "根目录")? };
+    }
+    if !ssh && (patch.host.is_some() || patch.ssh_port.is_some() || patch.user.is_some() || patch.auth.is_some() || patch.key_path.is_some()) {
+        return Err(CommandError::other("本机节点没有 SSH 连接设置"));
+    }
+    if let Some(host) = &patch.host {
+        let host = host.trim();
+        if !valid_host(host) {
+            return Err(CommandError::other("主机名或地址无效"));
+        }
+        next.host = host.to_string();
+    }
+    if let Some(port) = patch.ssh_port {
+        if port == 0 {
+            return Err(CommandError::other("SSH 端口必须在 1 到 65535 之间"));
+        }
+        next.ssh_port = port;
+    }
+    if let Some(user) = &patch.user {
+        let user = user.trim();
+        if !valid_user(user) {
+            return Err(CommandError::other("用户名无效"));
+        }
+        next.user = user.to_string();
+    }
+    if let Some(auth) = &patch.auth {
+        if !matches!(auth.as_str(), "key" | "password") {
+            return Err(CommandError::other("认证方式只能是 key 或 password"));
+        }
+        next.auth = auth.clone();
+    }
+    if let Some(key) = &patch.key_path {
+        let key = key.trim();
+        next.key_path = if key.is_empty() { default_key_path() } else { key.to_string() };
     }
     if let Some(port) = patch.port {
         if port == 0 {
@@ -188,7 +292,7 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
         next.port = port;
     }
     if let Some(dir) = &patch.backup_dir {
-        next.backup_dir = absolute(dir, "备份目录")?;
+        next.backup_dir = if ssh { remote_absolute(dir, "备份目录")? } else { absolute(dir, "备份目录")? };
     }
     if let Some(s) = &patch.schedule {
         if let Some(enabled) = s.enabled {
@@ -224,6 +328,8 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
         let dir = dir.trim();
         if dir.is_empty() {
             next.tools_dir = String::new();
+        } else if ssh {
+            next.tools_dir = remote_absolute(dir, "工具目录")?;
         } else {
             let dir = absolute(dir, "工具目录")?;
             if !Path::new(&dir).is_dir() {
@@ -245,6 +351,91 @@ pub fn set(dir: &Path, id: &str, patch: &NodePatch) -> Result<NodeConfig, Comman
     nodes[index] = next.clone();
     save(dir, &nodes)?;
     Ok(next)
+}
+
+/// Fields of a new SSH node, as the user typed them.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshDraft {
+    #[serde(default)]
+    pub name: String,
+    pub host: String,
+    pub ssh_port: Option<u16>,
+    pub user: String,
+    pub auth: Option<String>,
+    pub key_path: Option<String>,
+    /// Not stored here: a key passphrase or the password.
+    #[serde(default)]
+    pub secret: Option<String>,
+    /// Empty: find it on the server.
+    #[serde(default)]
+    pub root: Option<String>,
+}
+
+impl SshDraft {
+    /// A node config with the draft's connection settings (a temporary id, root as given or empty).
+    pub fn to_config(&self, id: &str) -> Result<NodeConfig, CommandError> {
+        let mut cfg = default_local();
+        cfg.id = id.into();
+        cfg.kind = "ssh".into();
+        cfg.root = String::new();
+        cfg.backup_dir = String::new();
+        let host = self.host.trim();
+        cfg.name = if self.name.trim().is_empty() { host.to_string() } else { self.name.trim().to_string() };
+        let patch = NodePatch {
+            host: Some(self.host.clone()),
+            ssh_port: self.ssh_port,
+            user: Some(self.user.clone()),
+            auth: self.auth.clone(),
+            key_path: self.key_path.clone(),
+            root: self.root.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(str::to_string),
+            ..Default::default()
+        };
+        apply_patch(&cfg, &patch)
+    }
+}
+
+/// The default backup directory of a remote node: `svn-backups` next to the root.
+pub fn default_remote_backup_dir(root: &str) -> String {
+    let parent = Path::new(root).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    if parent.is_empty() || parent == "/" {
+        "/svn-backups".to_string()
+    } else {
+        format!("{parent}/svn-backups")
+    }
+}
+
+/// A fresh id for an SSH node: `ssh-` and 8 hex digits.
+pub fn new_ssh_id() -> String {
+    let mut bytes = [0u8; 4];
+    let _ = getrandom::fill(&mut bytes);
+    format!("ssh-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// Save a new node (SSH).
+pub fn add(dir: &Path, node: NodeConfig) -> Result<NodeConfig, CommandError> {
+    let mut nodes = load(dir);
+    if nodes.iter().any(|n| n.id == node.id) {
+        return Err(CommandError::with_kind(ErrorKind::DuplicateName, "节点 id 重复"));
+    }
+    nodes.push(node.clone());
+    save(dir, &nodes)?;
+    Ok(node)
+}
+
+/// Forget an SSH node. The local node cannot be removed.
+pub fn remove(dir: &Path, id: &str) -> Result<NodeConfig, CommandError> {
+    let mut nodes = load(dir);
+    let index = nodes
+        .iter()
+        .position(|n| n.id == id)
+        .ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, format!("没有这个服务端节点：{id}")))?;
+    if !nodes[index].is_ssh() {
+        return Err(CommandError::other("本机节点不能删除"));
+    }
+    let gone = nodes.remove(index);
+    save(dir, &nodes)?;
+    Ok(gone)
 }
 
 /// Remember the day a scheduled backup run finished.

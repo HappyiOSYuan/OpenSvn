@@ -283,13 +283,31 @@ pub fn create(env: &Env, name: &str, standard_layout: bool) -> NodeResult<RepoSu
     Ok(summarize(env, name))
 }
 
-/// Move the repository to the trash. `confirm` must be the repository's name.
-pub fn delete(env: &Env, name: &str, confirm: &str) -> NodeResult<()> {
+#[derive(Debug, Clone, Serialize)]
+pub struct DeleteResult {
+    /// The backup made first (remote nodes have no trash).
+    pub backup: Option<super::backup::BackupEntry>,
+}
+
+/// Local: move the repository to the trash. Remote: there is no trash, so back it up first
+/// (`backup_first`, on by default) and then remove it. `confirm` must be the repository's name.
+pub fn delete(env: &Env, name: &str, confirm: &str, backup_first: bool) -> NodeResult<DeleteResult> {
     if confirm != name {
         return Err(CommandError::with_kind(ErrorKind::ConfirmMismatch, "输入的仓库名和要删除的不一致，没有删除"));
     }
     let path = require_repo(env, name)?;
-    env.node.trash(&path)
+    if env.node.is_local() {
+        env.node.trash(&path)?;
+        return Ok(DeleteResult { backup: None });
+    }
+    let backup = if backup_first {
+        // A failed backup stops here: nothing is removed.
+        Some(super::backup::create(env, name, "before-delete", &|_| {})?)
+    } else {
+        None
+    };
+    env.node.remove_dir_all(&path)?;
+    Ok(DeleteResult { backup })
 }
 
 #[cfg(test)]

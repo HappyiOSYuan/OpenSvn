@@ -272,6 +272,9 @@ pub struct RestoreResult {
     pub revision_after: Option<u64>,
     /// svnserve was running and OpenSvn started it again.
     pub restarted: bool,
+    /// Remote nodes: where the repository as it was before the restore was kept (no trash there).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_copy: Option<String>,
 }
 
 /// Replace the repository with a backup. `confirm` must be the repository's name.
@@ -298,8 +301,12 @@ pub fn restore(
         return Err(CommandError::other("这份备份没有完成，不能用来恢复"));
     }
     let _busy = BusyGuard::take(repo)?;
-    let ours = manager.is_running();
-    if !ours && probe_port(env.cfg.port) == PortState::Svnserve {
+    let remote = !env.node.is_local();
+    if remote && super::remote::svnserve_serves(env, &current) {
+        return Err(super::remote::busy_error());
+    }
+    let ours = !remote && manager.is_running();
+    if !remote && !ours && probe_port(env.cfg.port) == PortState::Svnserve {
         return Err(CommandError::with_kind(
             ErrorKind::ServerBusy,
             "有一个不是 OpenSvn 启动的 svnserve 正在运行。恢复期间请先停掉它，再重试。",
@@ -344,8 +351,13 @@ pub fn restore(
         report("恢复没有完成", 0, "done");
         return Err(e);
     }
-    // The old copy goes to the trash (not deleted for good).
-    let trash_result = env.node.trash(&aside);
+    // The old copy goes to the trash (not deleted for good). A remote node has no trash:
+    // the old copy stays next to the repositories, hidden, and the result says where.
+    let (trash_result, old_copy) = if remote {
+        (Ok(()), Some(aside.to_string_lossy().replace('\\', "/")))
+    } else {
+        (env.node.trash(&aside), None)
+    };
     let restarted = restart(env, manager);
     report("恢复完成", 0, "done");
     trash_result?;
@@ -353,6 +365,7 @@ pub fn restore(
         revision_before,
         revision_after: youngest_of(env, &current.to_string_lossy()),
         restarted,
+        old_copy,
     })
 }
 

@@ -11,6 +11,8 @@
 //   hooks.rs     the "only administrators may merge" pre-commit hook
 //   backup.rs    hotcopy backups, restore, the daily schedule
 //   api.rs       the rpc methods
+//   ssh.rs       remote nodes (second batch): SSH connection pool, host keys, secrets, `SshNode`
+//   remote.rs    probe, root discovery, read-only svnserve status, install hints
 
 pub mod api;
 pub mod authz;
@@ -20,12 +22,16 @@ pub mod config;
 pub mod env;
 pub mod hooks;
 pub mod node;
+pub mod remote;
 pub mod repos;
+pub mod ssh;
 pub mod svnserve;
 pub mod timeutil;
 pub mod tools;
 pub mod users;
 
+#[cfg(test)]
+mod ssh_tests;
 #[cfg(test)]
 mod tests;
 

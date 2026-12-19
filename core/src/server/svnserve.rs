@@ -151,6 +151,20 @@ pub struct ServerStatus {
     pub local_url: String,
     pub lan_urls: Vec<String>,
     pub lan_addresses: Vec<String>,
+    /// A remote node: svnserve is managed by the server itself and only looked at.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remote: bool,
+    /// Remote: `systemd` or `process`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manager: Option<String>,
+    /// Remote: one line saying what was found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Remote: `user@host:port` of the SSH connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<crate::svn::error::Fingerprint>,
 }
 
 pub fn base_url(host: &str, port: u16) -> String {
@@ -213,6 +227,11 @@ impl Manager {
             local_url: base_url("127.0.0.1", port),
             lan_urls: lan.iter().map(|ip| base_url(ip, port)).collect(),
             lan_addresses: lan,
+            remote: false,
+            manager: None,
+            message: None,
+            ssh: None,
+            fingerprint: None,
         };
         if self.is_running() {
             if let Ok(guard) = self.inner.lock() {
