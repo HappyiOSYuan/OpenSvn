@@ -23,8 +23,18 @@ pub enum ErrorKind {
     SnapshotFailed,
     /// Unresolved conflicts block the operation (undo update).
     HasConflicts,
-    /// A changelist with this name already exists.
+    /// A changelist, branch or tag with this name already exists.
     DuplicateName,
+    /// A branch or tag name that is empty or has forbidden characters.
+    InvalidName,
+    /// Local changes block a merge.
+    NotClean,
+    /// A mixed-revision working copy blocks a merge.
+    MixedRevisions,
+    /// The server's authorization (authz) refused the write.
+    AuthzDenied,
+    /// A server hook (pre-commit) refused the commit; see `hook_output`.
+    HookRejected,
     Other,
 }
 
@@ -40,6 +50,12 @@ pub struct CommandError {
     /// Only for `cert_untrusted`: what could be read of the server certificate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cert: Option<Box<CertInfo>>,
+    /// Only for `hook_rejected`: what the hook printed, without svn's own prefix lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hook_output: Option<Box<String>>,
+    /// Switch / merge that stopped half way: the snapshot to undo it with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<Box<String>>,
 }
 
 /// Server certificate details for an untrusted-certificate error. Fields svn did
@@ -62,11 +78,19 @@ impl CommandError {
             message: message.into(),
             realm: None,
             cert: None,
+            hook_output: None,
+            snapshot_id: None,
         }
     }
 
     fn plain(kind: ErrorKind, code: Option<String>, message: String) -> Self {
-        CommandError { kind, code, message, realm: None, cert: None }
+        CommandError { kind, code, message, realm: None, cert: None, hook_output: None, snapshot_id: None }
+    }
+
+    /// The same error, carrying the snapshot an interrupted switch / merge left behind.
+    pub fn with_snapshot(mut self, snapshot_id: Option<String>) -> Self {
+        self.snapshot_id = snapshot_id.map(Box::new);
+        self
     }
 }
 
@@ -96,6 +120,8 @@ pub fn kind_for_code(code: &str) -> ErrorKind {
         "E230001" => ErrorKind::CertUntrusted,
         "E155007" => ErrorKind::NotWorkingCopy,
         "E155015" => ErrorKind::Conflict,
+        "E220004" => ErrorKind::AuthzDenied,
+        "E165001" => ErrorKind::HookRejected,
         _ => ErrorKind::Other,
     }
 }
@@ -115,8 +141,32 @@ fn classify(text: &str, first: Option<String>) -> (ErrorKind, Option<String>) {
             return (wanted, Some(code.clone()));
         }
     }
+    // A refused write: the code can sit on a later line than the first one.
+    if let Some(code) = codes.iter().find(|c| kind_for_code(c) == ErrorKind::HookRejected) {
+        return (ErrorKind::HookRejected, Some(code.clone()));
+    }
+    if let Some(code) = codes.iter().find(|c| kind_for_code(c) == ErrorKind::AuthzDenied) {
+        return (ErrorKind::AuthzDenied, Some(code.clone()));
+    }
+    // Over http an authz refusal is E175013 / E195023 with a 403 in the message.
+    if let Some(code) = codes.iter().find(|c| matches!(c.as_str(), "E175013" | "E195023")) {
+        if text.contains("403") {
+            return (ErrorKind::AuthzDenied, Some(code.clone()));
+        }
+    }
     let kind = first.as_deref().map(kind_for_code).unwrap_or(ErrorKind::Other);
     (kind, first)
+}
+
+/// What a pre-commit hook printed: the lines after svn's
+/// `Commit blocked by pre-commit hook (exit code N) with output:` line, as they are.
+pub fn hook_output_of(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(at) = lines.iter().position(|l| l.contains("blocked by pre-commit hook") && l.trim_end().ends_with("output:"))
+    else {
+        return String::new();
+    };
+    lines[at + 1..].join("\n").trim_end().to_string()
 }
 
 /// Find the first `svn: E######: ...` line. Returns (code, text from that line on).
@@ -145,7 +195,11 @@ impl From<SvnError> for CommandError {
             SvnError::CommandFailed(text) => {
                 let (code, message) = parse_stderr(&text);
                 let (kind, code) = classify(&text, code);
-                CommandError::plain(kind, code, message)
+                let mut error = CommandError::plain(kind, code, message);
+                if kind == ErrorKind::HookRejected {
+                    error.hook_output = Some(Box::new(hook_output_of(&text)));
+                }
+                error
             }
             SvnError::SvnNotFound => {
                 CommandError::plain(ErrorKind::NotFound, None, error.to_string())
@@ -165,6 +219,15 @@ impl From<SvnError> for CommandError {
             }
             SvnError::DuplicateName(message) => {
                 CommandError::plain(ErrorKind::DuplicateName, None, message)
+            }
+            SvnError::InvalidName(message) => CommandError::plain(ErrorKind::InvalidName, None, message),
+            SvnError::NotClean(message) => CommandError::plain(ErrorKind::NotClean, None, message),
+            SvnError::MixedRevisions(message) => {
+                CommandError::plain(ErrorKind::MixedRevisions, None, message)
+            }
+            SvnError::PathNotFound(message) => {
+                let (code, text) = parse_stderr(&message);
+                CommandError::plain(ErrorKind::NotFound, code, text)
             }
             SvnError::Binary(message) => CommandError::plain(ErrorKind::Binary, None, message),
             SvnError::DestNotEmpty(message) => {

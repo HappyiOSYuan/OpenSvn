@@ -379,6 +379,71 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             let a = args!(p, { path: String, name: String });
             encode(commands::changelist_delete(ctx, a.path, a.name).await)
         }
+        "repo_layout" => {
+            let a = args!(p, { path: String });
+            encode(commands::repo_layout(a.path).await)
+        }
+        "repo_branches" => {
+            let a = args!(p, { path: String, refresh: Option<bool>, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::repo_branches(ctx, a.path, a.refresh.unwrap_or(false), a.credentials).await)
+        }
+        "repo_list" => {
+            let a = args!(p, { url: String, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::repo_list(ctx, a.url, a.credentials).await)
+        }
+        "branch_create" => {
+            let a = decode::<commands::BranchCreateParams>(p)?;
+            encode(commands::branch_create(ctx, a).await)
+        }
+        "svn_switch" => {
+            let a = args!(p, {
+                path: String,
+                url: String,
+                rev: Option<u64>,
+                skip_snapshot: Option<bool>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_switch(ctx, a.path, a.url, a.rev, a.skip_snapshot.unwrap_or(false), a.credentials).await)
+        }
+        "switch_undo" => {
+            let a = args!(p, {
+                path: String,
+                snapshot_id: String,
+                choices: Option<std::collections::HashMap<String, String>>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::switch_undo(ctx, a.path, a.snapshot_id, a.choices.unwrap_or_default(), a.credentials).await)
+        }
+        "merge_eligible" => {
+            let a = args!(p, { path: String, source_url: String, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::merge_eligible(ctx, a.path, a.source_url, a.credentials).await)
+        }
+        "merge_precheck" => {
+            let a = args!(p, { path: String });
+            encode(commands::merge_precheck(a.path).await)
+        }
+        "merge_preview" => {
+            let a = args!(p, {
+                path: String,
+                source_url: String,
+                revs: Option<Vec<u64>>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::merge_preview(ctx, a.path, a.source_url, a.revs.unwrap_or_default(), a.credentials).await)
+        }
+        "svn_merge" => {
+            let a = args!(p, {
+                path: String,
+                source_url: String,
+                revs: Option<Vec<u64>>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_merge(ctx, a.path, a.source_url, a.revs.unwrap_or_default(), a.credentials).await)
+        }
+        "merge_undo" => {
+            let a = args!(p, { path: String, snapshot_id: String });
+            encode(commands::merge_undo(ctx, a.path, a.snapshot_id).await)
+        }
         "settings_get" => encode(commands::settings_get(ctx)),
         "settings_set" => {
             let a = args!(p, { patch: Value });
@@ -399,7 +464,7 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
 }
 
 /// Methods that change the working copy; the working copy is their `path` parameter.
-const WRITE_METHODS: [&str; 18] = [
+const WRITE_METHODS: [&str; 23] = [
     "svn_revert",
     "svn_add",
     "svn_cleanup",
@@ -418,6 +483,11 @@ const WRITE_METHODS: [&str; 18] = [
     "changelist_remove",
     "changelist_rename",
     "changelist_delete",
+    "branch_create",
+    "svn_switch",
+    "switch_undo",
+    "svn_merge",
+    "merge_undo",
 ];
 
 fn write_target(method: &str, params: &Value) -> Option<String> {
@@ -496,7 +566,7 @@ pub async fn run() -> i32 {
 
     ctx.watch.stop_all();
     // The parent is gone: stop running svn operations (their children are killed on drop).
-    for op in ["checkout", "update", "restore", "undo_update", "stash"] {
+    for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge"] {
         cancel_op(op);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;

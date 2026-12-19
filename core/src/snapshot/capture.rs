@@ -176,6 +176,13 @@ pub async fn plan_update(wc: &str) -> Result<Vec<Planned>, SvnError> {
         .collect())
 }
 
+/// Every item with local changes, conflicted ones included (what an undo of a merge throws away).
+pub async fn plan_all_changes(wc: &str) -> Result<Vec<Planned>, SvnError> {
+    let entries = ops::status(wc).await?;
+    let root = Path::new(wc);
+    Ok(entries.iter().filter(|e| recordable(e)).map(|e| planned_from_status(root, e)).collect())
+}
+
 /// The current state of `files`, whatever it is (used before a restore overwrites them).
 pub async fn plan_current(wc: &str, files: &[String]) -> Result<Vec<Planned>, SvnError> {
     let entries = ops::status(wc).await?;
@@ -506,6 +513,8 @@ fn write_capture(
         undone: false,
         name: None,
         include_untracked: false,
+        switch: None,
+        merge: None,
     };
     write_manifest(dir, &manifest)?;
     Ok(Capture { dir: dir.to_path_buf(), manifest })

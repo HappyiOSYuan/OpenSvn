@@ -4,6 +4,8 @@ import type {
   AppSettings,
   BlameLine,
   BlockChoice,
+  BranchCreateParams,
+  BranchCreateResult,
   CommandError,
   ChangelistAddResult,
   ChangelistDeleteResult,
@@ -18,7 +20,14 @@ import type {
   DiffStat,
   IncomingCount,
   InstallLogLine,
+  MergePrecheck,
+  MergePreview,
+  MergeResult,
+  MergeUndoResult,
   PrecommitReport,
+  RepoBranches,
+  RepoLayout,
+  RepoListEntry,
   ResolveAccept,
   ResolveResult,
   RestoreChoice,
@@ -40,6 +49,8 @@ import type {
   SvnLogEntry,
   SvnProgress,
   SvnStatus,
+  SwitchResult,
+  SwitchUndoResult,
   TreeChoice,
   TreeResolveResult,
   UndoUpdateResult,
@@ -166,7 +177,7 @@ export const svnCheckout = (
   revision?: number | null,
   credentials?: Credentials,
 ) => call<{ revision: number }>("svn_checkout", { url, dest, revision: revision ?? null, credentials: credentials ?? null });
-/** Resolves with whether an operation was running. `op` is "checkout", "update", "precommit", "restore" or "undo_update". */
+/** Resolves with whether an operation was running. `op` is "checkout", "update", "precommit", "restore", "undo_update", "stash", "switch", "undo_switch" or "merge". */
 export const svnCancel = (op: string) => call<boolean>("svn_cancel", { op });
 export const svnTrustCert = (host: string, fingerprint: string, permanent: boolean) =>
   call<void>("svn_trust_cert", { host, fingerprint, permanent });
@@ -226,6 +237,58 @@ export const stashPreview = (path: string, id: string, file: string, mode: Snaps
 export const stashApply = (path: string, id: string, files: string[], choices: Record<string, RestoreChoice> = {}, drop = false) =>
   call<StashApplyResult>("stash_apply", { path, id, files, choices, drop });
 export const stashDelete = (path: string, id: string) => call<void>("stash_delete", { path, id });
+
+// ---- branches, tags, switch, merge ----
+/** Where the working copy sits: project root, trunk / branch / tag / other. */
+export const repoLayout = (path: string) => call<RepoLayout>("repo_layout", { path });
+/** trunk, branches/* and tags/* with each one's last change; cached until `refresh`. */
+export const repoBranches = (path: string, refresh = false, credentials?: Credentials) =>
+  call<RepoBranches>("repo_branches", { path, refresh, credentials: credentials ?? null });
+/** One level of a repository URL (the repository browser). */
+export const repoList = (url: string, credentials?: Credentials) =>
+  call<RepoListEntry[]>("repo_list", { url, credentials: credentials ?? null });
+/**
+ * svn copy on the server. Rejects with kind "invalid_name", "duplicate_name", "not_found" (parent directory or source
+ * missing; pass `parents`) or the usual network / authorization ones. With `switch_after` (branches only) the
+ * working copy is switched too; a failed switch is reported in `switch_error`, the copy stays.
+ */
+export const branchCreate = (p: BranchCreateParams) =>
+  call<BranchCreateResult>("branch_create", {
+    path: p.path,
+    kind: p.kind,
+    fromUrl: p.from_url,
+    fromRev: p.from_rev,
+    toUrl: p.to_url,
+    name: p.name ?? null,
+    message: p.message,
+    parents: p.parents ?? false,
+    switchAfter: p.switch_after ?? false,
+    credentials: p.credentials ?? null,
+  });
+/**
+ * svn switch. Rejects with kind "has_conflicts" while conflicts are open. Local changes are stored first (snapshot kind
+ * "switch"). Cancel with svnCancel("switch"); a switch that stopped half way rejects with `snapshot_id` set.
+ */
+export const svnSwitch = (path: string, url: string, rev?: number | null, skipSnapshot = false, credentials?: Credentials) =>
+  call<SwitchResult>("svn_switch", { path, url, rev: rev ?? null, skipSnapshot, credentials: credentials ?? null });
+/** Back to the original URL and revision, local changes written back; changed-later files are kept unless "overwrite". Cancel with svnCancel("undo_switch"). */
+export const switchUndo = (path: string, snapshotId: string, choices: Record<string, RestoreChoice> = {}, credentials?: Credentials) =>
+  call<SwitchUndoResult>("switch_undo", { path, snapshotId, choices, credentials: credentials ?? null });
+/** Revisions of `sourceUrl` not merged into the working copy yet, oldest first. */
+export const mergeEligible = (path: string, sourceUrl: string, credentials?: Credentials) =>
+  call<SvnLogEntry[]>("merge_eligible", { path, sourceUrl, credentials: credentials ?? null });
+export const mergePrecheck = (path: string) => call<MergePrecheck>("merge_precheck", { path });
+/** svn merge --dry-run; `revs` (cherry-pick) empty means everything eligible. */
+export const mergePreview = (path: string, sourceUrl: string, revs: number[] = [], credentials?: Credentials) =>
+  call<MergePreview>("merge_preview", { path, sourceUrl, revs, credentials: credentials ?? null });
+/**
+ * svn merge. Rejects with "not_clean" or "mixed_revisions" before touching anything. Cancel with svnCancel("merge"):
+ * it rejects with kind "cancelled" and `snapshot_id` set, the merged part stays in the working copy (offer mergeUndo).
+ */
+export const svnMerge = (path: string, sourceUrl: string, revs: number[] = [], credentials?: Credentials) =>
+  call<MergeResult>("svn_merge", { path, sourceUrl, revs, credentials: credentials ?? null });
+/** svn revert -R . plus deleting what the merge added; stores the current state as a snapshot first. */
+export const mergeUndo = (path: string, snapshotId: string) => call<MergeUndoResult>("merge_undo", { path, snapshotId });
 
 // ---- events ----
 export const onInstallLog = (cb: (line: InstallLogLine) => void): Promise<UnlistenFn> =>

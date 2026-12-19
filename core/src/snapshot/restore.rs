@@ -46,7 +46,7 @@ pub struct UndoResult {
     pub new_snapshot_id: Option<String>,
 }
 
-fn summarize(files: Vec<RestoreFileResult>, new_snapshot_id: Option<String>) -> RestoreResult {
+pub(crate) fn summarize(files: Vec<RestoreFileResult>, new_snapshot_id: Option<String>) -> RestoreResult {
     let count = |s: &str| files.iter().filter(|f| f.status == s).count() as u32;
     RestoreResult {
         restored: count("restored"),
@@ -171,7 +171,7 @@ pub(crate) fn order(entries: &mut [FileEntry]) {
 }
 
 /// Write the entries back, one by one; a failure of one does not stop the rest.
-async fn apply(
+pub(crate) async fn apply(
     wc: &str,
     snapshot_dir: &Path,
     mut entries: Vec<FileEntry>,
