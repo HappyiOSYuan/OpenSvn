@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::svn::conflict::sha256_hex;
 use crate::svn::executor::SvnError;
 
+pub mod branch_ops;
 pub mod capture;
 pub mod protect;
 pub mod query;
@@ -101,11 +102,43 @@ pub struct UpdateInfo {
     pub local_changed: u32,
 }
 
+/// Where a switch came from and went to (kind `switch`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SwitchInfo {
+    pub from_url: String,
+    pub from_rev: u64,
+    pub to_url: String,
+    /// The revision it was switched to; 0 until the switch finished.
+    pub to_rev: u64,
+    /// How many files had local changes before the switch.
+    pub local_changed: u32,
+    /// The switch stopped before it finished.
+    #[serde(default)]
+    pub incomplete: bool,
+}
+
+/// What a merge started from (kind `merge`). The working copy was clean, so no file content is
+/// stored; `status_before` lists every path `svn status` reported then (untracked ones too), which
+/// tells later what the merge left behind.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MergeInfo {
+    pub source_url: String,
+    /// The revisions merged (`-c`); empty for a merge of everything eligible.
+    pub revs: Vec<u64>,
+    /// The working copy URL and revision before the merge.
+    pub base_url: String,
+    pub base_rev: u64,
+    pub status_before: Vec<String>,
+    /// The merge stopped before it finished.
+    #[serde(default)]
+    pub incomplete: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Manifest {
     pub id: String,
-    /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update`, `restore` or
-    /// `stash` (kept until deleted, outside the retention and space limits).
+    /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update`, `switch`, `merge`,
+    /// `restore` or `stash` (kept until deleted, outside the retention and space limits).
     pub kind: String,
     pub title: String,
     /// Unix time in milliseconds.
@@ -126,6 +159,12 @@ pub struct Manifest {
     /// Stash only: untracked files were included.
     #[serde(default)]
     pub include_untracked: bool,
+    /// Switch snapshots only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<SwitchInfo>,
+    /// Merge snapshots only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<MergeInfo>,
 }
 
 /// Stashes are kept until the user deletes them: no retention, no space limit.

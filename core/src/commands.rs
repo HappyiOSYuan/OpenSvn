@@ -15,6 +15,7 @@ use crate::rpc::Ctx;
 use crate::status_cache;
 use crate::svn::auth_cache::{self, SavedAccount};
 use crate::svn::conflict::{self, ConflictDetail, ResolveChoice, ResolveResult, TreeResolveResult};
+use crate::svn::branches::{self, ListEntry, MergeFile, MergePrecheck, RepoBranches, RepoLayout};
 use crate::svn::diff::{DiffFile, DiffStat};
 use crate::svn::error::CommandError;
 use crate::svn::executor::{cancel_op, configure_svn_executable, register_cancel};
@@ -30,6 +31,7 @@ use crate::snapshot::{self, ClearReport, Env as SnapshotEnv, Usage};
 use crate::svn::precommit::PrecommitReport;
 use crate::svn::store::{self, Settings, WorkspaceEntry};
 use crate::svn::types::{SvnInfo, SvnLogEntry, SvnStatus};
+use crate::snapshot::branch_ops::{self, Failed, MergeUndoResult, SwitchUndoResult};
 use crate::svn::{operations, SvnError};
 
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -624,10 +626,14 @@ pub async fn svn_checkout(
     Ok(result)
 }
 
-/// Stops the running `"checkout"`, `"update"`, `"precommit"`, `"restore"`, `"undo_update"` or `"stash"`.
+/// Stops the running `"checkout"`, `"update"`, `"precommit"`, `"restore"`, `"undo_update"`, `"stash"`,
+/// `"switch"`, `"undo_switch"` or `"merge"`.
 /// Returns whether one was running.
 pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
-    if !matches!(op.as_str(), "checkout" | "update" | "precommit" | "restore" | "undo_update" | "stash") {
+    if !matches!(
+        op.as_str(),
+        "checkout" | "update" | "precommit" | "restore" | "undo_update" | "stash" | "switch" | "undo_switch" | "merge"
+    ) {
         return Err(format!("未知的操作：{op}").into());
     }
     Ok(cancel_op(&op) > 0)
@@ -868,4 +874,287 @@ mod tests {
         assert!(!has_vibrancy("linux", None));
         assert_eq!(platform_name("freebsd"), "linux");
     }
+}
+
+// ---- branches, tags, switch, merge ----------------------------------------------------
+
+async fn failed_error(call: &NetCall, failed: Failed) -> CommandError {
+    net::to_command_error(failed.error, call.url.as_deref()).await.with_snapshot(failed.snapshot_id)
+}
+
+/// Where the working copy sits in the repository: project root, trunk / branch / tag / other.
+pub async fn repo_layout(path: String) -> Result<RepoLayout, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(branches::repo_layout(&path).await?)
+}
+
+/// trunk, branches/* and tags/* of the working copy's project, with each one's last change.
+/// Kept until a call with `refresh: true`.
+pub async fn repo_branches(
+    ctx: &Ctx,
+    path: String,
+    refresh: bool,
+    credentials: Option<Credentials>,
+) -> Result<RepoBranches, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(branches::branches(&path, refresh, &call.session).await).await
+}
+
+/// One level of a repository URL (the repository browser).
+pub async fn repo_list(ctx: &Ctx, url: String, credentials: Option<Credentials>) -> Result<Vec<ListEntry>, CommandError> {
+    if url.trim().is_empty() {
+        return Err("地址不能为空".into());
+    }
+    let call = NetCall::for_url(config_dir_opt(ctx).as_deref(), &url, credentials.as_ref()).await;
+    call.finish(branches::list(&url, &call.session).await).await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchCreateParams {
+    pub path: String,
+    /// `branch` or `tag`.
+    pub kind: String,
+    pub from_url: String,
+    /// `"HEAD"` or a revision number.
+    pub from_rev: serde_json::Value,
+    pub to_url: String,
+    /// The name to check (may contain `/`); the last segment of `to_url` when absent.
+    #[serde(default)]
+    pub name: Option<String>,
+    pub message: String,
+    /// Create missing parent directories too (`svn copy --parents`).
+    #[serde(default)]
+    pub parents: Option<bool>,
+    #[serde(default)]
+    pub switch_after: Option<bool>,
+    #[serde(default)]
+    pub credentials: Option<Credentials>,
+}
+
+#[derive(Serialize)]
+pub struct BranchCreated {
+    pub revision: u64,
+    pub url: String,
+    /// The switch after creating (branches only, when asked for).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switched: Option<WithSnapshot<branches::SwitchResult>>,
+    /// The copy worked but the switch after it did not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_error: Option<CommandError>,
+}
+
+/// `svn copy` on the server. Errors: `invalid_name`, `duplicate_name`, `not_found` (the parent
+/// directory or the source is missing; pass `parents: true` to create parents), plus the usual
+/// network / authorization ones. With `switch_after` the working copy is switched to the new
+/// branch (not for tags; refused while conflicts are open, before anything is created).
+pub async fn branch_create(ctx: &Ctx, p: BranchCreateParams) -> Result<BranchCreated, CommandError> {
+    validate_wc_path(&p.path)?;
+    let switch_after = p.switch_after.unwrap_or(false);
+    match p.kind.as_str() {
+        "branch" => {}
+        "tag" if switch_after => return Err("标签不能在创建后切换".into()),
+        "tag" => {}
+        other => return Err(format!("未知的类型：{other}").into()),
+    }
+    if switch_after {
+        let conflicts = branches::conflict_count(&operations::status(&p.path).await?);
+        if conflicts > 0 {
+            return Err(SvnError::HasConflicts(format!("工作副本里有 {conflicts} 个冲突还没解决，解决后才能切换")).into());
+        }
+    }
+    let rev = match &p.from_rev {
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(text) => text.clone(),
+        _ => "HEAD".to_string(),
+    };
+    let call = NetCall::for_url(config_dir_opt(ctx).as_deref(), &p.from_url, p.credentials.as_ref()).await;
+    let created = call
+        .finish(
+            branches::create(
+                &call.session,
+                p.name.as_deref(),
+                &p.from_url,
+                &rev,
+                &p.to_url,
+                &p.message,
+                p.parents.unwrap_or(false),
+            )
+            .await,
+        )
+        .await?;
+    let (mut switched, mut switch_error) = (None, None);
+    if switch_after {
+        match svn_switch(ctx, p.path.clone(), created.url.clone(), None, false, p.credentials).await {
+            Ok(done) => switched = Some(done),
+            Err(e) => switch_error = Some(e),
+        }
+    }
+    Ok(BranchCreated { revision: created.revision, url: created.url, switched, switch_error })
+}
+
+/// `svn switch`. Local changes are stored first (snapshot kind `switch`, id in `snapshot_id`);
+/// open conflicts fail with `has_conflicts`; `svn_cancel("switch")` stops it. Streams
+/// `svn-progress` events with `op: "switch"`. A switch that stopped half way fails with the
+/// snapshot id in the error's `snapshot_id`.
+pub async fn svn_switch(
+    ctx: &Ctx,
+    path: String,
+    url: String,
+    rev: Option<u64>,
+    skip_snapshot: bool,
+    credentials: Option<Credentials>,
+) -> Result<WithSnapshot<branches::SwitchResult>, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let cancel = register_cancel("switch");
+    let mut files_done = 0u32;
+    let result = branch_ops::switch(
+        &snapshot_env(ctx),
+        &path,
+        &url,
+        rev,
+        &call.session,
+        Some(&cancel),
+        |line| {
+            if operations::is_status_line(line) {
+                files_done += 1;
+            }
+            let _ = ctx.emit(
+                "svn-progress",
+                SvnProgress { op: "switch", line: line.to_string(), files_done, phase: None, files_total: None },
+            );
+        },
+        skip_snapshot,
+    )
+    .await;
+    match result {
+        Ok(done) => Ok(with_snapshot(done)),
+        Err(failed) => Err(failed_error(&call, failed).await),
+    }
+}
+
+/// Switch back to the original URL and revision and write the local changes of that time back.
+/// `choices[file]` is `keep` (default) or `overwrite` for files changed after the switch.
+/// `svn_cancel("undo_switch")` stops it.
+pub async fn switch_undo(
+    ctx: &Ctx,
+    path: String,
+    snapshot_id: String,
+    choices: std::collections::HashMap<String, String>,
+    credentials: Option<Credentials>,
+) -> Result<SwitchUndoResult, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let cancel = register_cancel("undo_switch");
+    let mut files_done = 0u32;
+    let result = branch_ops::switch_undo(&snapshot_env(ctx), &path, &snapshot_id, &choices, &call.session, Some(&cancel), |line| {
+        if operations::is_status_line(line) {
+            files_done += 1;
+        }
+        let _ = ctx.emit(
+            "svn-progress",
+            SvnProgress { op: "undo_switch", line: line.to_string(), files_done, phase: None, files_total: None },
+        );
+    })
+    .await;
+    match result {
+        Ok(done) => Ok(done),
+        Err(failed) => Err(failed_error(&call, failed).await),
+    }
+}
+
+/// The revisions of `source_url` not merged into the working copy yet, oldest first.
+pub async fn merge_eligible(
+    ctx: &Ctx,
+    path: String,
+    source_url: String,
+    credentials: Option<Credentials>,
+) -> Result<Vec<SvnLogEntry>, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(branches::merge_eligible(&path, &source_url, &call.session).await).await
+}
+
+/// Local changes, conflicts and mixed revisions: what stands in the way of a merge.
+pub async fn merge_precheck(path: String) -> Result<MergePrecheck, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(branches::merge_precheck(&path).await?)
+}
+
+#[derive(Serialize)]
+pub struct MergePreview {
+    pub files: Vec<MergeFile>,
+    pub skipped: Vec<String>,
+}
+
+/// `svn merge --dry-run`: what a merge would change. The working copy is not touched.
+pub async fn merge_preview(
+    ctx: &Ctx,
+    path: String,
+    source_url: String,
+    revs: Vec<u64>,
+    credentials: Option<Credentials>,
+) -> Result<MergePreview, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let parsed = call.finish(branches::merge_preview(&path, &source_url, &revs, &call.session).await).await?;
+    Ok(MergePreview { files: parsed.files, skipped: parsed.skipped })
+}
+
+#[derive(Serialize)]
+pub struct MergeResult {
+    pub changed: u32,
+    pub conflicts: Vec<String>,
+    /// `svn:mergeinfo` changed (svn records which revisions were merged).
+    pub mergeinfo_changed: bool,
+    pub snapshot_id: Option<String>,
+    /// The commit message to offer: `合并 branches/x 的 r…`, then one line per revision.
+    pub suggested_message: String,
+}
+
+/// `svn merge` of all eligible revisions, or of `revs` (`-c`). Fails with `not_clean` (local
+/// changes) or `mixed_revisions` first. A snapshot (kind `merge`) is always stored. Streams
+/// `svn-progress` events with `op: "merge"`; `svn_cancel("merge")` stops it and the call fails
+/// with kind `cancelled`, the merge left in the working copy and the snapshot id in the error's
+/// `snapshot_id` (undo it with `merge_undo`).
+pub async fn svn_merge(
+    ctx: &Ctx,
+    path: String,
+    source_url: String,
+    revs: Vec<u64>,
+    credentials: Option<Credentials>,
+) -> Result<MergeResult, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let cancel = register_cancel("merge");
+    let mut files_done = 0u32;
+    let result = branch_ops::merge(&snapshot_env(ctx), &path, &source_url, &revs, &call.session, Some(&cancel), |line| {
+        if operations::is_status_line(line) {
+            files_done += 1;
+        }
+        let _ = ctx.emit(
+            "svn-progress",
+            SvnProgress { op: "merge", line: line.to_string(), files_done, phase: None, files_total: None },
+        );
+    })
+    .await;
+    match result {
+        Ok(done) => Ok(MergeResult {
+            changed: done.parsed.files.len() as u32,
+            conflicts: done.parsed.files.iter().filter(|f| f.conflict).map(|f| f.path.clone()).collect(),
+            mergeinfo_changed: done.parsed.files.iter().any(|f| f.mergeinfo),
+            snapshot_id: done.snapshot_id,
+            suggested_message: done.suggested_message,
+        }),
+        Err(failed) => Err(failed_error(&call, failed).await),
+    }
+}
+
+/// `svn revert -R .` and delete the files the merge added. What is in the working copy is stored
+/// as a snapshot first.
+pub async fn merge_undo(ctx: &Ctx, path: String, snapshot_id: String) -> Result<MergeUndoResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(branch_ops::merge_undo(&snapshot_env(ctx), &path, &snapshot_id).await?)
 }

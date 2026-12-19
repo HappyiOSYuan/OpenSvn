@@ -25,6 +25,7 @@ import { plat } from "../utils/conflict";
 import { isPrecommit, precommitDiff, precommitFindings, precommitStatus } from "./precommitData";
 import { scenarios } from "./scenarios";
 import * as cld from "./clData";
+import * as brd from "./branchData";
 
 export { scenarios } from "./scenarios";
 
@@ -716,6 +717,49 @@ function handler(cmd: string, payload: unknown): unknown {
     case "svn_cancel":
       state.cancelRequested = true;
       return null;
+    case "repo_layout":
+      return brd.layoutFor((state.workspaces.find((x) => x.path === a.path) ?? fx.workspaces[0]).url ?? "");
+    case "repo_branches":
+      return sleep(180).then(() => brd.branchList());
+    case "repo_list":
+      return sleep(150).then(() => brd.listOf(String(a.url)));
+    case "branch_create": {
+      const name = String(a.name ?? String(a.toUrl).split("/").pop() ?? "");
+      if (/[\s\\:*?"<>|]/.test(name) || !name) throw err("invalid_name", "名称无效：不能为空，也不能包含空格和 \\ : * ? \" < > |");
+      if (brd.branchItems.some((b) => b.url === a.toUrl)) throw err("duplicate_name", `已经有叫 ${name} 的分支或标签`);
+      return sleep(600).then(() => {
+        const kind = a.kind === "tag" ? "tag" : "branch";
+        brd.branchItems.push({ kind, name, url: String(a.toUrl), rev: 4827, author: "林致远", date: new Date().toISOString() });
+        return { revision: 4827, url: String(a.toUrl) };
+      });
+    }
+    case "svn_switch":
+      return sleep(500).then(() => ({ revision: state.revision, changed: 4, conflicts: [], snapshot_id: "mock-switch-1" }));
+    case "switch_undo":
+      return sleep(400).then(() => ({ revision: state.revision, files: [], restored: 0, kept: 0, failed: 0, cancelled: false, conflicts: [], new_snapshot_id: null }));
+    case "merge_eligible":
+      return sleep(250).then(() => brd.eligibleRevs);
+    case "merge_precheck": {
+      const conflicts = state.status.filter((x) => (x.conflict_kinds?.length ?? 0) > 0).length;
+      const changed = state.status.filter((x) => x.status_code !== "unversioned").length;
+      return { local_changes: changed, conflicts, mixed_revisions: false, min_rev: state.revision, max_rev: state.revision };
+    }
+    case "merge_preview":
+      return sleep(300).then(() => brd.previewOf(a.revs ?? []));
+    case "svn_merge":
+      return sleep(700).then(() => {
+        const revs = (a.revs as number[] | undefined)?.length ? (a.revs as number[]) : brd.eligibleRevs.map((r) => r.revision);
+        const picked = brd.eligibleRevs.filter((r) => revs.includes(r.revision));
+        return {
+          changed: 7,
+          conflicts: ["src/views/TemplateList.vue"],
+          mergeinfo_changed: true,
+          snapshot_id: "mock-merge-1",
+          suggested_message: `合并 branches/coupon-stacking 的 ${picked.map((r) => `r${r.revision}`).join("、")}\n\n${picked.map((r) => `r${r.revision} ${r.message}`).join("\n")}`,
+        };
+      });
+    case "merge_undo":
+      return sleep(300).then(() => ({ reverted: 7, removed: [], failed: [], new_snapshot_id: "mock-restore-1", clean: true }));
     case "svn_auth_list":
       return [...state.accounts];
     case "svn_auth_remove":
