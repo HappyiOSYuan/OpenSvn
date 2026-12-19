@@ -55,7 +55,16 @@ pub async fn status(path: &str) -> Result<Vec<SvnStatus>, SvnError> {
             changed.insert(entry.path.clone(), entry);
         }
     }
-    Ok(attach_conflict_files(changed.into_values().collect()))
+    let mut list: Vec<SvnStatus> = changed.into_values().collect();
+    for entry in &mut list {
+        if matches!(entry.status_code.as_str(), "unversioned" | "added") {
+            entry.size = std::fs::metadata(std::path::Path::new(path).join(&entry.path))
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| m.len());
+        }
+    }
+    Ok(attach_conflict_files(list))
 }
 
 /// Whether `candidate` is a helper file svn creates for a conflict on `item`.
