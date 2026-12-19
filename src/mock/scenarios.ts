@@ -1,3 +1,4 @@
+import { serverScenarios } from "./serverScenarios";
 /** Demo-mode scenarios: one per design board. Tests screenshot every entry via ?scenario=<name>[&theme=dark]. */
 export interface ScenarioInfo {
   name: string;
@@ -321,5 +322,6 @@ export const scenarios: ScenarioInfo[] = [
   { name: "ci-rej-authz", board: "提交被拒：没有权限" },
   { name: "ci-rej-hook", board: "提交被拒：钩子拒绝" },
 ];
+scenarios.push(...serverScenarios);
 
 export const scenarioNames = scenarios.map((s) => s.name);

@@ -1,0 +1,291 @@
+<script setup lang="ts">
+import { Check, CircleAlert, Download, FolderOpen, Info, KeyRound, Lock, RefreshCw, UserPlus, UserRoundCheck, UserX, Users } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+import { openDialog } from "../../api/bridge";
+import { toCommandError } from "../../api/svn";
+import { platformName } from "../../platform";
+import { useServerStore } from "../../stores/server";
+import { copyText } from "../../utils/clipboard";
+import Btn from "../ui/Btn.vue";
+import Dialog from "../ui/Dialog.vue";
+import Seg from "../ui/Seg.vue";
+import CopyBtn from "./CopyBtn.vue";
+
+const sv = useServerStore();
+const router = useRouter();
+const kind = computed(() => sv.dlg?.kind);
+const close = () => (sv.dlg = null);
+const err = ref("");
+const busy = ref(false);
+
+/** 三段 12 位：Kp7-ruXe-29qL（去掉容易看错的 0 O 1 l I）。 */
+function genPassword(): string {
+  const A = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const buf = new Uint32Array(12);
+  crypto.getRandomValues(buf);
+  const s = Array.from(buf, (n) => A[n % A.length]).join("");
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`;
+}
+const pwMode = ref<"auto" | "manual">("auto");
+const pw = ref(genPassword());
+const pw1 = ref("");
+const pw2 = ref("");
+const rolling = ref(0);
+const MODES = [
+  { value: "auto" as const, label: "自动生成" },
+  { value: "manual" as const, label: "手动输入" },
+];
+function regen() {
+  pw.value = genPassword();
+  rolling.value++;
+}
+const finalPw = computed(() => (pwMode.value === "auto" ? pw.value : pw1.value));
+const pwErr = computed(() => (pwMode.value === "manual" && pw1.value && pw2.value && pw1.value !== pw2.value ? "两次输入的不一样" : ""));
+const pwOk = computed(() => (pwMode.value === "auto" ? true : pw1.value.length > 0 && pw1.value === pw2.value));
+
+// ---- 新建用户 ----
+const uname = ref("");
+const picked = ref<string[]>([]);
+const USER_RE = /^[A-Za-z0-9._@-]+$/;
+const unameErr = computed(() => {
+  const n = uname.value;
+  if (!n) return "";
+  if (!USER_RE.test(n)) return "用户名只能用字母、数字、点、短横、下划线和 @";
+  if (sv.users?.users.some((u) => u.name === n)) return `已经有叫 ${n} 的用户`;
+  return "";
+});
+watch(kind, (k) => {
+  err.value = "";
+  busy.value = false;
+  if (k === "userAdd" || k === "userReset") {
+    pwMode.value = "auto";
+    pw.value = genPassword();
+    pw1.value = pw2.value = "";
+  }
+  if (k === "userAdd") {
+    uname.value = "";
+    picked.value = [];
+  }
+  if (k === "groupAdd") {
+    gname.value = "";
+    gpicked.value = [];
+  }
+  if (k === "connect") initConnect();
+});
+const toggle = (arr: string[], v: string) => (arr.includes(v) ? arr.splice(arr.indexOf(v), 1) : arr.push(v));
+async function createUser() {
+  if (!uname.value || unameErr.value || !pwOk.value) return;
+  busy.value = true;
+  err.value = "";
+  try {
+    const cred = await sv.addUser(uname.value, finalPw.value, [...picked.value]);
+    sv.selPerson = cred.name;
+    sv.dlg = { kind: "userCreated", cred, groups: [...picked.value] };
+  } catch (e) {
+    err.value = toCommandError(e).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+// ---- 已创建 ----
+const created = computed(() => (sv.dlg?.kind === "userCreated" ? sv.dlg : null));
+const baseUrl = computed(() => sv.repoUrls?.lan[0] ?? sv.repoUrls?.local ?? "");
+const shareRows = computed(() => (created.value ? [["地址", `${baseUrl.value}/trunk`], ["用户名", created.value.cred.name], ["密码", created.value.cred.password]] : []));
+const copyAll = () => copyText(shareRows.value.map(([k, v]) => `${k}：${v}`).join("\n"));
+
+// ---- 重置密码 ----
+const target = computed(() => (sv.dlg && "user" in sv.dlg ? sv.dlg.user : ""));
+async function reset() {
+  if (!pwOk.value) return;
+  busy.value = true;
+  try {
+    await sv.resetPassword(target.value, finalPw.value);
+    close();
+  } catch (e) {
+    err.value = toCommandError(e).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+// ---- 删除用户 ----
+async function del() {
+  busy.value = true;
+  try {
+    await sv.removeUser(target.value);
+    close();
+  } catch (e) {
+    err.value = toCommandError(e).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+// ---- 新建组 ----
+const gname = ref("");
+const gpicked = ref<string[]>([]);
+const gErr = computed(() => {
+  const n = gname.value;
+  if (!n) return "";
+  if (!/^[A-Za-z0-9._-]+$/.test(n)) return "组名只能用字母、数字、点、短横和下划线";
+  if (sv.users?.groups.some((g) => g.name === n)) return `已经有叫 ${n} 的组`;
+  return "";
+});
+async function addGroup() {
+  if (!gname.value || gErr.value) return;
+  busy.value = true;
+  try {
+    await sv.addGroup(gname.value, [...gpicked.value]);
+    close();
+  } catch (e) {
+    err.value = toCommandError(e).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+// ---- 以此账号连接客户端 ----
+const curl = ref("");
+const dest = ref("");
+const cuser = ref("");
+const cpass = ref("");
+const fresh = ref(false);
+const homeOf = () => (sv.node?.root ?? "").replace(/[\\/][^\\/]+[\\/]?$/, "");
+function initConnect() {
+  const d = sv.dlg;
+  if (d?.kind !== "connect") return;
+  cuser.value = d.user;
+  cpass.value = d.password ?? "";
+  fresh.value = !!d.password;
+  curl.value = `${baseUrl.value}/trunk`;
+  const s = platformName.value === "windows" ? "\\" : "/";
+  dest.value = `${homeOf()}${s}work${s}${sv.curRepo}-${d.user.split(/[.-]/)[0]}`;
+}
+async function pickDest() {
+  const p = await openDialog({ directory: true, title: "选择检出目录" });
+  if (typeof p === "string") dest.value = `${p.replace(/[\\/]+$/, "")}${platformName.value === "windows" ? "\\" : "/"}${sv.curRepo}-${cuser.value.split(/[.-]/)[0]}`;
+}
+const connectOk = computed(() => /^(svn|svn\+ssh|https?|file):\/\/\S+$/i.test(curl.value.trim()) && dest.value.trim() !== "" && cuser.value.trim() !== "" && cpass.value !== "");
+const keychain = computed(() => (platformName.value === "windows" ? "Windows 凭据管理器" : "钥匙串"));
+async function connect() {
+  if (!connectOk.value) return;
+  await sv.connectClient({ url: curl.value.trim(), dest: dest.value.trim(), user: cuser.value.trim(), password: cpass.value }, router);
+}
+</script>
+
+<template>
+  <!-- 新建用户 -->
+  <Dialog :open="kind === 'userAdd'" title="新建用户" :width="484" :icon="UserPlus" @close="close">
+    <p class="dlg-desc">写入账号文件 passwd，选中的组写入 authz。保存前都会先备份。</p>
+    <div class="sv-form">
+      <div class="field">
+        <label class="label" for="ua-name">用户名</label>
+        <input id="ua-name" v-model="uname" :class="['input mono', { err: !!unameErr }]" type="text" spellcheck="false" autocapitalize="off" placeholder="he.qing" data-autofocus />
+        <span v-if="unameErr" class="sv-fe"><CircleAlert />{{ unameErr }}</span>
+        <span v-else class="sv-fh">登录 svn 时用的名字，区分大小写</span>
+      </div>
+      <div class="field">
+        <span class="label">密码</span>
+        <Seg v-model="pwMode" :options="MODES" />
+        <template v-if="pwMode === 'manual'">
+          <div class="two"><input v-model="pw1" class="input" type="password" placeholder="输入密码" autocomplete="new-password" /><input v-model="pw2" :class="['input', { err: !!pwErr }]" type="password" placeholder="再输入一次" autocomplete="new-password" /></div>
+          <span v-if="pwErr" class="sv-fe"><CircleAlert />{{ pwErr }}</span>
+          <span v-else class="sv-fh">至少 8 位。passwd 不限制，这是 OpenSvn 的建议</span>
+        </template>
+        <template v-else>
+          <div class="pw"><span :key="rolling" :class="['mono', { roll: rolling > 0 }]">{{ pw }}</span><Btn variant="ghost" size="xs" icon title="换一个" aria-label="换一个" @click="regen"><RefreshCw class="ic" /></Btn><CopyBtn :text="pw" title="复制密码" /></div>
+          <span class="sv-fh">随机字母和数字，用短横分成三段方便抄写。创建后会显示这一次，方便你发给他</span>
+        </template>
+      </div>
+      <div v-if="sv.users?.groups.length" class="field">
+        <span class="label">加入组</span>
+        <div class="ck-row"><button v-for="g in sv.users.groups" :key="g.name" type="button" :class="['ckl', { on: picked.includes(g.name) }]" @click="toggle(picked, g.name)"><span :class="['cb', { on: picked.includes(g.name) }]"><Check class="ic" /></span><span class="mono">@{{ g.name }}</span></button></div>
+      </div>
+    </div>
+    <div class="note"><Lock class="ic" /><span>passwd 是明文文件，密码会按原样写进去，能读这个文件的人都看得到。</span></div>
+    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!uname || !!unameErr || !pwOk" @click="createUser">{{ busy ? "正在创建…" : "创建用户" }}</Btn></template>
+  </Dialog>
+
+  <!-- 已创建 -->
+  <Dialog :open="kind === 'userCreated'" :title="`已创建 ${created?.cred.name ?? ''}`" :width="484" :backdrop-close="false" split @close="close">
+    <template #icon><UserRoundCheck /></template>
+    <p class="dlg-desc">把下面的账号发给他。关掉这个窗口后，OpenSvn 不会再显示这个密码，忘了只能重置。</p>
+    <div class="share">
+      <div v-for="[k, v] in shareRows" :key="k" class="kv" style="display: grid"><span class="muted">{{ k }}</span><span class="mono ell">{{ v }}</span><CopyBtn :text="v" :title="`复制${k}`" /></div>
+    </div>
+    <div class="note"><Info class="ic" /><span>已备份 passwd 和 authz{{ created?.groups.length ? `，${created.cred.name} 加入了 ${created.groups.map((g) => `@${g}`).join("、")}` : "" }}。</span></div>
+    <template #footer>
+      <Btn variant="out" @click="created && (sv.dlg = { kind: 'connect', user: created.cred.name, password: created.cred.password })"><Download class="ic sm" />以此账号连接客户端</Btn>
+      <Btn variant="out" @click="copyAll"><span style="display: contents">复制全部</span></Btn>
+      <Btn variant="primary" @click="close">完成</Btn>
+    </template>
+  </Dialog>
+
+  <!-- 重置密码 -->
+  <Dialog :open="kind === 'userReset'" :title="`重置 ${target} 的密码`" :width="440" :icon="KeyRound" @close="close">
+    <p class="dlg-desc">旧密码立即失效。他电脑上 svn 记住的旧密码，下次连接时会要求重新登录。</p>
+    <div class="sv-form">
+      <div class="field">
+        <span class="label">新密码</span>
+        <Seg v-model="pwMode" :options="MODES" />
+        <div v-if="pwMode === 'manual'" class="two"><input v-model="pw1" class="input" type="password" placeholder="输入密码" /><input v-model="pw2" :class="['input', { err: !!pwErr }]" type="password" placeholder="再输入一次" /></div>
+        <div v-else class="pw"><span :key="rolling" :class="['mono', { roll: rolling > 0 }]">{{ pw }}</span><Btn variant="ghost" size="xs" icon title="换一个" aria-label="换一个" @click="regen"><RefreshCw class="ic" /></Btn><CopyBtn :text="pw" title="复制密码" /></div>
+      </div>
+    </div>
+    <div class="note"><Info class="ic" /><span>重置前会备份 passwd。重置后新密码会复制到剪贴板。</span></div>
+    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!pwOk" @click="reset">重置密码</Btn></template>
+  </Dialog>
+
+  <!-- 删除用户 -->
+  <Dialog :open="kind === 'userDel'" :title="`删除用户 ${target}？`" :width="440" :icon="UserX" danger @close="close">
+    <p class="dlg-desc">他将不能再登录这个仓库。历史提交里的作者名不受影响。</p>
+    <div class="sv-sec">会改动</div>
+    <div class="flist">
+      <div class="fr"><span class="mono" style="width: 56px">passwd</span><span>删除 <span class="mono">{{ target }}</span> 这一行</span></div>
+      <div v-for="g in sv.groupsOf(target)" :key="g" class="fr"><span class="mono" style="width: 56px">authz</span><span>从 <span class="mono">@{{ g }}</span> 移出</span></div>
+    </div>
+    <div class="note"><Info class="ic" /><span>删除前会备份 passwd 和 authz，删错了可以从「备份与回滚」里恢复。</span></div>
+    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="red" :loading="busy" @click="del">删除用户</Btn></template>
+  </Dialog>
+
+  <!-- 新建组 -->
+  <Dialog :open="kind === 'groupAdd'" title="新建组" :width="484" :icon="Users" @close="close">
+    <p class="dlg-desc">组写在 authz 的 [groups] 里，给组设权限比逐个给人设更好维护。</p>
+    <div class="sv-form">
+      <div class="field">
+        <label class="label" for="ga-name">组名</label>
+        <input id="ga-name" v-model="gname" :class="['input mono', { err: !!gErr }]" type="text" spellcheck="false" placeholder="qa" data-autofocus @keydown.enter.prevent="addGroup" />
+        <span v-if="gErr" class="sv-fe"><CircleAlert />{{ gErr }}</span>
+        <span v-else class="sv-fh">规则里写作 @{{ gname || "组名" }}</span>
+      </div>
+      <div v-if="sv.users?.users.length" class="field">
+        <span class="label">成员</span>
+        <div class="ck-row"><button v-for="x in sv.users.users" :key="x.name" type="button" :class="['ckl', { on: gpicked.includes(x.name) }]" @click="toggle(gpicked, x.name)"><span :class="['cb', { on: gpicked.includes(x.name) }]"><Check class="ic" /></span><span class="mono">{{ x.name }}</span></button></div>
+      </div>
+    </div>
+    <div class="note"><Info class="ic" /><span>新组还没有任何权限。建好后在右边的表格里给它设。</span></div>
+    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!gname || !!gErr" @click="addGroup">新建组</Btn></template>
+  </Dialog>
+
+  <!-- 以此账号连接客户端 -->
+  <Dialog :open="kind === 'connect'" :title="`以 ${cuser} 连接客户端`" :width="520" :icon="Download" @close="close">
+    <p class="dlg-desc">在这台电脑上用这个仓库账号检出 {{ sv.curRepo }}，检出后出现在「工作副本」里。</p>
+    <div class="sv-form">
+      <div class="field"><label class="label" for="cn-url">仓库地址</label><input id="cn-url" v-model="curl" class="input mono" type="text" spellcheck="false" /></div>
+      <div class="field"><label class="label" for="cn-dest">本地目录</label><div class="input-row"><input id="cn-dest" v-model="dest" class="input mono" type="text" spellcheck="false" /><Btn variant="out" size="sm" @click="pickDest"><FolderOpen class="ic sm" />选择</Btn></div></div>
+      <div class="two">
+        <div class="field"><label class="label" for="cn-user">用户名</label><input id="cn-user" v-model="cuser" class="input mono" type="text" spellcheck="false" /></div>
+        <div class="field"><label class="label" for="cn-pass">密码</label><input id="cn-pass" v-model="cpass" class="input" type="password" :placeholder="`输入 ${cuser} 的密码`" autocomplete="off" data-autofocus @keydown.enter.prevent="connect" /></div>
+      </div>
+      <span class="sv-fh">{{ fresh ? "刚创建的密码已经填好。" : "忘了密码可以先重置。" }}密码只交给 svn checkout 一次，由 svn 记在{{ keychain }}里，OpenSvn 不另存。</span>
+    </div>
+    <div class="note info"><Info class="ic" /><span>仓库账号和服务端的管理身份（这台电脑的系统用户）互不相干，检出后提交、更新都用 {{ cuser }}。</span></div>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :disabled="!connectOk" @click="connect"><Download class="ic sm inv" />检出</Btn></template>
+  </Dialog>
+</template>

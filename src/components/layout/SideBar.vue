@@ -11,6 +11,7 @@ import {
   History,
   Merge,
   Plus,
+  Server,
   Settings,
   Tag,
   TriangleAlert,
@@ -19,6 +20,7 @@ import {
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import Btn from "../ui/Btn.vue";
+import ServerSide from "../server/ServerSide.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import { openWorkspaceDialog } from "../../actions";
 import { useBranchStore } from "../../stores/branch";
@@ -48,6 +50,13 @@ const br = useBranchStore();
 const mg = useMergeStore();
 
 const hasWc = computed(() => ws.list.length > 0);
+
+// 顶部「工作副本 / 服务端」切换：切换整条侧栏和画布（⌘1 / ⌘2）
+const inServer = computed(() => String(route.name ?? "").startsWith("server"));
+function setMode(srv: boolean) {
+  if (srv === inServer.value) return;
+  void router.push(srv ? "/server" : hasWc.value ? "/workspace" : "/welcome");
+}
 
 // 每个工作副本的色相：列表一变就补分配（按列表顺序取候选环），存本地
 watch(
@@ -135,6 +144,13 @@ const envTitle = computed(() => (det.value?.kind === "found" ? det.value.path : 
 <template>
   <aside class="side" aria-label="侧栏">
     <div class="drag" />
+    <div :class="['mode-sw', { srv: inServer }]" role="tablist" aria-label="工作副本或服务端">
+      <span class="knob" />
+      <button type="button" role="tab" :class="{ on: !inServer }" :aria-selected="!inServer" title="工作副本（⌘1）" @click="setMode(false)"><FolderGit2 class="ic" /><span>工作副本</span></button>
+      <button type="button" role="tab" :class="{ on: inServer }" :aria-selected="inServer" title="服务端（⌘2）" @click="setMode(true)"><Server class="ic" /><span>服务端</span></button>
+    </div>
+    <ServerSide v-if="inServer" />
+    <div v-else class="side-body side-sw-in back">
     <div class="side-h">
       <span>工作副本</span>
       <Btn variant="ghost" size="sm" icon title="添加或检出工作副本" aria-label="添加或检出工作副本" :aria-expanded="menuOpen" @click.stop="menuOpen = !menuOpen"><Plus /></Btn>
@@ -213,6 +229,7 @@ const envTitle = computed(() => (det.value?.kind === "found" ? det.value.path : 
           </span>
         </div>
       </div>
+    </div>
     </div>
 
     <div class="side-f">

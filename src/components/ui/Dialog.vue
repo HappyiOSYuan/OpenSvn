@@ -16,7 +16,7 @@ const props = withDefaults(
     title: string;
     /** sm 440, md 520, lg 540（旧三档）；要 484 用 width。 */
     size?: "md" | "sm" | "lg";
-    width?: 440 | 484 | 520 | 540;
+    width?: 440 | 484 | 520 | 540 | 600;
     icon?: Component;
     /** 图标块用红底（不可逆操作）。 */
     danger?: boolean;

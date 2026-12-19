@@ -18,6 +18,9 @@ import { useBranchStore } from "../../stores/branch";
 import { usePodStore, type PodButton, type PodEntry } from "../../stores/pod";
 import { useTmStore } from "../../stores/timemachine";
 import { useCommitStore } from "../../stores/commit";
+import { useServerStore } from "../../stores/server";
+import CopyBtn from "../server/CopyBtn.vue";
+import { Play } from "lucide-vue-next";
 import { useUiStore } from "../../stores/ui";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
@@ -39,6 +42,7 @@ const cs = useCommitStore();
 const tm = useTmStore();
 const route = useRoute();
 const router = useRouter();
+const sv = useServerStore();
 
 // ---- 页面与工作副本同步给 store ----
 const page = computed(() => {
@@ -48,6 +52,9 @@ const page = computed(() => {
     case "history":
     case "conflict":
       return String(route.name) as "workspace" | "commit" | "history" | "conflict";
+    case "server":
+    case "server-repo":
+      return "server" as const;
     default:
       return "hidden" as const;
   }
@@ -167,12 +174,25 @@ const entry = computed<PodEntry | null>(() => pod.current);
 // 冲突页的空闲形态是「冲突进度」，由冲突视图（后续任务）通过 pod.conflict() 提供；没有进度时不画。
 // 提交页的空闲形态等 CommitView 改版（route.meta.legacy === false）后再出：现在的提交页底栏自己写着「将提交 N 个文件」，叠上去会盖住它。
 const idlePages = computed(() => (page.value === "commit" ? route.meta.legacy === false : page.value === "workspace" || page.value === "history"));
-const shown = computed(() => entry.value !== null || (idlePages.value && cur.value !== null));
+// 服务端页：svnserve 停止时给「启动」，仓库页给地址和复制；其余时候不画空闲形态
+const srvIdle = computed<"stopped" | "addr" | null>(() => {
+  if (page.value !== "server" || !sv.loaded) return null;
+  if (sv.localState === "stopped") return "stopped";
+  if (route.name === "server-repo" && sv.repoUrls && (sv.localState === "running" || sv.localState === "external")) return "addr";
+  return null;
+});
+const srvAddr = computed(() => sv.repoUrls?.lan[0] ?? sv.repoUrls?.local ?? "");
+const srvAddrParts = computed(() => {
+  const i = srvAddr.value.lastIndexOf("/");
+  return [srvAddr.value.slice(0, i), srvAddr.value.slice(i + 1)];
+});
+const shown = computed(() => entry.value !== null || (idlePages.value && cur.value !== null) || srvIdle.value !== null);
 const quietForm = computed(() => !entry.value && page.value === "workspace" && pod.quiet);
 /** Which content block is on: a change of key crossfades; the same key updates in place. */
 const key = computed(() => {
   if (entry.value) return `e:${entry.value.id}:${entry.value.line2 ? "2" : "1"}`;
   if (quietForm.value) return "quiet";
+  if (srvIdle.value) return `idle:srv:${srvIdle.value}:${srvAddr.value}`;
   return `idle:${page.value}`;
 });
 
@@ -309,6 +329,18 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
             <span class="wcdot" />
             <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
             <span v-if="incoming" class="qn" :title="`服务器有 ${incoming} 个新版本`"><ArrowDownToLine class="ic" />{{ incoming }}</span>
+          </div>
+
+          <!-- 空闲：服务端 -->
+          <div v-else-if="srvIdle === 'stopped'" :key="key" class="pod-in">
+            <i class="live off" /><span class="pt">svnserve 已停止</span><span class="ps">别人现在连不上</span>
+            <span class="sep" />
+            <button type="button" class="btn pp" :disabled="sv.starting" @click="sv.start()"><Play class="ic" />启动</button>
+          </div>
+          <div v-else-if="srvIdle === 'addr'" :key="key" class="pod-in">
+            <i class="live" /><span class="addr-p">{{ srvAddrParts[0] }}<i>/</i>{{ srvAddrParts[1] }}</span>
+            <span class="sep" />
+            <CopyBtn :text="srvAddr" label="复制地址" class="pg" />
           </div>
 
           <!-- 空闲：提交页 = 将提交 N 个文件 -->

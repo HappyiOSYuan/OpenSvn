@@ -1,0 +1,89 @@
+<script setup lang="ts">
+import { Copy, Database, Ellipsis, FolderOpen, Trash2 } from "lucide-vue-next";
+import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { revealInFolder } from "../api/bridge";
+import PopMenu from "../components/server/PopMenu.vue";
+import RepoAcl from "../components/server/RepoAcl.vue";
+import RepoBackup from "../components/server/RepoBackup.vue";
+import RepoHook from "../components/server/RepoHook.vue";
+import RepoInfo from "../components/server/RepoInfo.vue";
+import Btn from "../components/ui/Btn.vue";
+import Seg from "../components/ui/Seg.vue";
+import { useServerStore, type RepoTab } from "../stores/server";
+import { platformName } from "../platform";
+import { copyText } from "../utils/clipboard";
+
+const sv = useServerStore();
+const route = useRoute();
+const router = useRouter();
+const name = computed(() => String(route.params.name));
+const url = computed(() => sv.repoUrls?.lan[0] ?? sv.repoUrls?.local ?? "");
+const TABS: { value: RepoTab; label: string }[] = [
+  { value: "info", label: "概况" },
+  { value: "acl", label: "用户与权限" },
+  { value: "hook", label: "钩子" },
+  { value: "bak", label: "备份" },
+];
+const finder = computed(() => (platformName.value === "windows" ? "资源管理器" : "访达"));
+
+async function enter() {
+  if (!sv.loaded) await sv.load();
+  if (!sv.repos.some((r) => r.name === name.value)) {
+    void router.replace("/server");
+    return;
+  }
+  await sv.openRepo(name.value);
+  void sv.loadUsers();
+  void sv.loadAuthz();
+  void sv.listenSchedule();
+  loadTab(sv.tab);
+}
+function loadTab(t: RepoTab) {
+  if (t === "hook") void sv.loadHook();
+  if (t === "bak") void sv.loadBackups();
+}
+onMounted(enter);
+watch(name, enter);
+watch(() => sv.tab, loadTab);
+
+function onKey(e: KeyboardEvent) {
+  if (e.key !== "Tab" || !e.ctrlKey) return;
+  e.preventDefault();
+  const i = TABS.findIndex((t) => t.value === sv.tab);
+  sv.tab = TABS[(i + (e.shiftKey ? -1 : 1) + TABS.length) % TABS.length].value;
+}
+onMounted(() => window.addEventListener("keydown", onKey));
+onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+
+const moreItems = computed(() => [
+  { key: "copy", label: "复制地址", icon: Copy },
+  { key: "reveal", label: `在${finder.value}中显示`, icon: FolderOpen },
+  { type: "sep" as const },
+  { key: "del", label: "删除仓库…", icon: Trash2, red: true },
+]);
+function onMore(k: string) {
+  if (k === "copy") void copyText(url.value);
+  else if (k === "reveal" && sv.repoInfo) void revealInFolder(sv.repoInfo.path);
+  else if (k === "del") sv.dlg = { kind: "delRepo" };
+}
+</script>
+
+<template>
+  <div class="bar">
+    <span class="crumb" @click="router.push('/server')">{{ sv.node?.name ?? "这台电脑" }}</span><span class="crumb-sep">/</span>
+    <span class="tile-s"><Database /></span>
+    <h1 class="mono" style="font-size: 16px">{{ name }}</h1>
+    <span class="sub ell hide-min">{{ url }}</span>
+    <span class="sp" />
+    <Seg v-model="sv.tab" :options="TABS" />
+    <PopMenu :items="moreItems" align="right" :width="230" @pick="onMore">
+      <template #default="{ toggle, open }"><Btn variant="glass" icon title="更多" aria-label="更多" :on="open" @click="toggle"><Ellipsis class="ic" /></Btn></template>
+    </PopMenu>
+  </div>
+  <div v-if="!sv.repoInfo" class="sv-loading">正在读取仓库…</div>
+  <div v-else-if="sv.tab === 'info'" class="sv-scroll"><RepoInfo /></div>
+  <div v-else-if="sv.tab === 'acl'" class="sv-tab" style="padding-bottom: 8px"><RepoAcl /></div>
+  <div v-else-if="sv.tab === 'hook'" class="sv-tab" style="padding-bottom: 8px"><RepoHook /></div>
+  <div v-else class="sv-tab" style="padding-bottom: 8px"><RepoBackup /></div>
+</template>
