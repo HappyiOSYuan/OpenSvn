@@ -11,6 +11,10 @@ interface Window {
     /** Resolves to `{ ok }` or `{ err }` (a CommandError); never rejects for backend errors. */
     invoke(method: string, params?: Record<string, unknown>): Promise<{ ok: unknown } | { err: unknown }>;
     on(event: string, cb: (payload: unknown) => void): () => void;
+    /** The app's own version (package.json), not the backend's. */
+    appVersion(): Promise<string>;
+    /** Show a file or folder in Finder / Explorer. */
+    revealInFolder(target: string): Promise<void>;
     openDialog(opts: {
       directory?: boolean;
       multiple?: boolean;

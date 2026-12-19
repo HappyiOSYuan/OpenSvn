@@ -19,7 +19,8 @@ import { useCommitStore } from "../../stores/commit";
 import { useUiStore } from "../../stores/ui";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
-import { categoryOf, isCommitable } from "../../utils/wc";
+import { svnCancel } from "../../api/svn";
+import { categoryOf, checkoutPodName, isCommitable } from "../../utils/wc";
 
 /**
  * 状态舱（handoff 3.2）：画布底部居中、距底 14px 的反色玻璃药丸。
@@ -86,20 +87,31 @@ watch(
   },
 );
 watch(
-  () => [ui.checkout.phase, ui.checkout.filesDone] as const,
-  ([phase, done]) => {
+  () => [ui.checkout.phase, ui.checkout.filesDone, ui.checkout.currentFile] as const,
+  ([phase, done, file]) => {
     const id = "checkout";
     if (phase === "running" || phase === "cancelling") {
+      const cancelling = phase === "cancelling";
       pod.task({
         id,
         wcPath: null,
-        title: phase === "cancelling" ? "正在取消检出" : "正在检出",
-        sub: phase === "cancelling" ? "等 svn 结束当前文件" : `已下载 ${done} 个文件`,
-        sideText: phase === "cancelling" ? "正在取消…" : "正在检出…",
+        title: cancelling ? "正在取消检出" : `正在检出 ${checkoutPodName(ui.checkout.url, ui.checkout.dest)}`,
+        sub: cancelling ? "等 svn 结束当前文件" : file || `已下载 ${done} 个文件`,
+        sideText: cancelling ? "正在取消…" : "正在检出…",
+        buttons: cancelling ? [] : [{ label: "取消", kind: "secondary", run: () => void cancelCheckout() }],
       });
     } else pod.clear(id);
   },
 );
+async function cancelCheckout() {
+  if (ui.checkout.phase !== "running") return;
+  ui.checkout.phase = "cancelling";
+  try {
+    await svnCancel("checkout");
+  } catch {
+    /* the checkout promise settles on its own */
+  }
+}
 
 // ---- 空闲形态要用的数据 ----
 const cur = computed(() => ws.current);

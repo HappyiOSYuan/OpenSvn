@@ -7,6 +7,7 @@ import {
   Ellipsis,
   FileSearch,
   Folder,
+  FolderOpen,
   GitMerge,
   History,
   Plus,
@@ -40,7 +41,8 @@ import { usePodStore } from "../stores/pod";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
-import { conflictTag, plat, segEllipsis, trashName } from "../utils/conflict";
+import { conflictTag, fileManagerName, plat, segEllipsis, trashName } from "../utils/conflict";
+import { revealInFolder } from "../api/bridge";
 import { copyText } from "../utils/clipboard";
 import { badgeKind, CAT_LABEL, CAT_ORDER, categoryOf, splitPath, type Cat } from "../utils/wc";
 import "../styles/workspace.css";
@@ -242,6 +244,13 @@ function actOn(items: Item[]) {
 
 // Keep the selection valid after every list change; pick a default file when nothing is focused.
 function ensureFocus() {
+  // Search or filter matches nothing: the right side must not keep showing the previous file.
+  if (allItems.value.length > 0 && shown.value.length === 0) {
+    view.selected = [];
+    view.focus = null;
+    view.multiMode = false;
+    return;
+  }
   const known = new Set(allItems.value.map((i) => i.s.path));
   view.selected = view.selected.filter((p) => known.has(p));
   if (view.focus && !known.has(view.focus)) view.focus = view.selected[view.selected.length - 1] ?? null;
@@ -447,6 +456,15 @@ function runMenu(it: MenuItem) {
   it.run?.();
 }
 
+/** Absolute path of a changed item: the working copy path plus the relative path, with the working copy's own separator. */
+function absPath(rel: string): string {
+  const root = path.value.replace(/[/\\]+$/, "");
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  const tail = rel === "." || rel === "" ? "" : sep + rel.split(/[/\\]/).join(sep);
+  return root + tail;
+}
+const revealItem = (rel: string): MenuItem => ({ label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(absPath(rel)) });
+
 function menuFor(item: Item): MenuItem[] {
   const sel = selectedItems.value;
   if (sel.length >= 2 && sel.some((i) => i.s.path === item.s.path)) {
@@ -465,18 +483,21 @@ function menuFor(item: Item): MenuItem[] {
     return [
       { label: "加入", icon: Plus, run: () => askAdd([p]) },
       { label: `删除（移到${trashName()}）`, icon: Trash2, danger: true, run: () => askDelete([p]) },
+      revealItem(p),
     ];
   }
   if (item.cat === "conflict") {
     return [
       { label: "解决冲突", icon: GitMerge, run: () => goConflict(p) },
       { label: "查看此文件的历史", icon: History, run: () => goHistory(p) },
+      revealItem(p),
     ];
   }
   return [
     { label: "还原", icon: Undo2, run: () => askRevert([p]) },
     { label: "查看此文件的历史", icon: History, disabled: item.cat === "added", run: () => goHistory(p) },
     { label: "逐行追溯", icon: FileSearch, disabled: item.cat === "added", run: () => goHistory(p, true) },
+    revealItem(p),
   ];
 }
 function openRowMenu(item: Item, x: number, y: number) {
@@ -505,6 +526,7 @@ function openMore(e: MouseEvent) {
     right: true,
     items: [
       { label: "清理（cleanup）", sub: "解除中断留下的锁", icon: RotateCcw, run: askCleanup },
+      { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(path.value) },
       { label: "复制工作副本路径", icon: Copy, run: () => void copyText(path.value) },
     ],
   };
@@ -758,6 +780,16 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
       <FileStat :stat="snap?.stats[i.s.path]" />
     </div>
   </ConfirmDialog>
+
+  <!-- 更新失败：原因 -->
+  <Dialog :open="!!wc.updateFail?.open && wc.updateFail.path === path" title="更新失败" :icon="TriangleAlert" danger @close="wc.updateFail!.open = false">
+    <p class="dlg-desc" style="margin: 0">没有更新成功，下面是 svn 的输出。</p>
+    <pre class="state-code selectable">{{ wc.updateFail?.message }}</pre>
+    <template #footer>
+      <Btn variant="out" @click="wc.updateFail!.open = false">关闭</Btn>
+      <Btn variant="primary" @click="wc.updateFail!.open = false; wc.runUpdate(path)">重试</Btn>
+    </template>
+  </Dialog>
 
   <!-- 加入：确认 -->
   <Dialog :open="view.confirm?.kind === 'add'" :title="`加入 ${view.confirm?.files.length ?? 0} 个文件`" size="sm" :icon="Plus" :closable="!view.confirm?.busy" @close="view.confirm = null">

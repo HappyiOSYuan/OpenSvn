@@ -273,6 +273,14 @@ watch(
   },
   { immediate: true },
 );
+// `?blame=1`（工作区「逐行追溯」）：直接打开逐行追溯页签。
+watch(
+  () => [route.query.blame, target.value],
+  () => {
+    if (route.query.blame === "1" && target.value) hs.mode = "blame";
+  },
+  { immediate: true },
+);
 watch(() => [path.value, target.value, incCount.value, wantIncoming.value], () => void loadIncoming(), { immediate: true });
 
 // ---- selection ----

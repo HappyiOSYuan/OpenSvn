@@ -5,7 +5,6 @@ import router from "./router";
 import { boot } from "./boot";
 import "./styles/tokens.css";
 import "./styles/base.css";
-import "./styles/extra.css";
 import "./styles/global.css";
 import "./styles/pages.css";
 import "./styles/conflict.css";

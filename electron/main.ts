@@ -141,6 +141,12 @@ function registerIpc(): void {
     return core.invoke(method, safeParams);
   });
 
+  ipcMain.handle("app:version", (): string => app.getVersion());
+
+  ipcMain.handle("shell:reveal", (_event, target: unknown): void => {
+    if (typeof target === "string" && path.isAbsolute(target)) shell.showItemInFolder(target);
+  });
+
   ipcMain.handle("dialog:open", async (event, opts: unknown): Promise<string | string[] | null> => {
     const o = (opts && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
     const properties: NonNullable<OpenDialogOptions["properties"]> = [o.directory === true ? "openDirectory" : "openFile"];

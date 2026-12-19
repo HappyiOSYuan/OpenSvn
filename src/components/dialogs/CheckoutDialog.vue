@@ -4,11 +4,12 @@ import { openDialog as pickFolder } from "../../api/bridge";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../../api/runWithAuth";
-import { onSvnProgress, svnCancel, svnCheckout, toCommandError } from "../../api/svn";
+import { onSvnProgress, svnCheckout, toCommandError } from "../../api/svn";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
 import Seg from "../ui/Seg.vue";
 import { usePodStore } from "../../stores/pod";
+import { checkoutRepoName } from "../../utils/wc";
 import "../../styles/setup.css";
 import { useToastStore } from "../../stores/toast";
 import { useUiStore } from "../../stores/ui";
@@ -39,23 +40,10 @@ const REV_OPTIONS = [
   { value: "head" as const, label: "最新" },
   { value: "rev" as const, label: "指定版本号" },
 ];
-/** 状态舱标题：settle-center/trunk（从地址推出，推不出就只有目录名）。 */
-const podName = computed(() => {
-  const segs = c.url.replace(/[/\\]+$/, "").split("/").filter(Boolean);
-  const last = segs[segs.length - 1] ?? "";
-  const name = suggestedName(c.url) || destName.value;
-  return last && last !== name && name ? `${name}/${last}` : name || "新的工作副本";
-});
 const FAIL_NET = /E170013|E731001|E670002|E670003|Unable to connect|No such host|timed out/i;
 const failDesc = computed(() => (FAIL_NET.test(c.error) ? "没有连上服务器，本地目录里没有留下文件。" : "检出没有完成，下面是 svn 的输出。"));
 
-/** order-gateway from .../order-gateway/trunk or .../order-gateway/branches/x */
-function suggestedName(url: string): string {
-  const segs = url.replace(/[/\\]+$/, "").split("/").filter(Boolean);
-  if (segs.length && /^(trunk)$/i.test(segs[segs.length - 1])) segs.pop();
-  else if (segs.length > 1 && /^(branches|tags)$/i.test(segs[segs.length - 2])) segs.splice(-2);
-  return segs[segs.length - 1] ?? "";
-}
+const suggestedName = checkoutRepoName;
 function joinPath(dir: string, name: string) {
   const sep = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
   return dir.replace(/[/\\]+$/, "") + sep + name;
@@ -130,16 +118,6 @@ async function submit() {
   }
 }
 
-async function cancel() {
-  if (c.phase === "cancelling") return;
-  c.phase = "cancelling";
-  try {
-    await svnCancel("checkout");
-  } catch {
-    /* the checkout promise settles on its own */
-  }
-}
-
 function close() {
   if (!running.value) c.open = false;
 }
@@ -148,23 +126,6 @@ function retry() {
   void submit();
 }
 
-// 进行中：状态舱显示「正在检出 name/trunk」+ 当前文件 + 取消（StatusPod 里的同 id 条目由这里补上当前文件和取消按钮）。
-watch(
-  () => [c.phase, c.filesDone, c.currentFile] as const,
-  ([phase, done, file]) => {
-    if (phase !== "running" && phase !== "cancelling") return;
-    const cancelling = phase === "cancelling";
-    pod.task({
-      id: "checkout",
-      wcPath: null,
-      title: cancelling ? "正在取消检出" : `正在检出 ${podName.value}`,
-      sub: cancelling ? "等 svn 结束当前文件" : file || `已下载 ${done} 个文件`,
-      sideText: cancelling ? "正在取消…" : "正在检出…",
-      buttons: cancelling ? [] : [{ label: "取消", kind: "secondary", run: () => void cancel() }],
-    });
-  },
-  { flush: "post" },
-);
 // 对话框重新打开（再次检出）时清掉上一次的失败状态
 watch(
   () => c.open,

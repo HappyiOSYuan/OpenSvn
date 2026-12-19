@@ -50,10 +50,18 @@ const cols = computed(() => {
   const code = props.mode === "split" ? width.value / 2 - 54 - 12 : width.value - 104 - 12;
   return Math.max(16, Math.floor(code / charW.value));
 });
+/** The note wraps instead of truncating: estimate its lines (CJK 12px, others 6.6px per character) from the room the row has. */
+function noteHeight(text: string): number {
+  const room = Math.max(120, (props.mode === "split" ? width.value / 2 : width.value) - 60 - 12 - 20 - 22);
+  let w = 0;
+  for (const ch of text) w += ch.charCodeAt(0) > 0x2e80 ? 12 : 6.6;
+  const lines = Math.max(1, Math.ceil(w / room));
+  return lines === 1 ? H_NOTE : 10 + 17 * lines + 8;
+}
 const heights = computed(() =>
   rows.value.map((r) => {
     if (r.t === "hunk") return H_HUNK;
-    if (r.t === "note") return H_NOTE;
+    if (r.t === "note") return noteHeight(r.text);
     if ("line" in r) return H_LINE * wrapLines(r.line.text, cols.value);
     return H_LINE * Math.max(r.l ? wrapLines(r.l.text, cols.value) : 1, r.r ? wrapLines(r.r.text, cols.value) : 1);
   }),
@@ -160,7 +168,7 @@ const isHit = (i: number) => range.value.start + i === hit.value;
             <div v-if="r.t === 'hunk'" class="dv-row" :style="{ height: heightAt(i) }"><div class="hunk"><span class="hk-n">{{ r.label }}</span><span v-if="r.ctx" class="hk-c">{{ r.ctx }}</span></div></div>
             <div v-else-if="r.t === 'note'" class="dv-row note split">
               <div class="diff-pad" />
-              <div :class="['diff-note', r.kind]"><KeyRound v-if="r.kind === 'secret'" class="ic xs" /><Bug v-else class="ic xs" /><span class="trunc">{{ r.text }}</span></div>
+              <div :class="['diff-note', r.kind]"><KeyRound v-if="r.kind === 'secret'" class="ic xs" /><Bug v-else class="ic xs" /><span class="nt">{{ r.text }}</span></div>
             </div>
             <div v-else class="dv-row split" :style="{ height: heightAt(i) }">
               <div v-if="r.l" :class="cls(r.l.kind, r.l.mark)"><span class="ln">{{ r.l.no }}</span><span class="sign">{{ r.l.mark ? "!" : SIGN[r.l.kind] }}</span><span class="code"><span v-for="(g, j) in segs(r.l.text, r.l.pair)" :key="j" :class="segCls(g)">{{ g.t }}</span></span></div>
@@ -174,7 +182,7 @@ const isHit = (i: number) => range.value.start + i === hit.value;
           <template v-for="(r, i) in (visible as (InlineRow | NoteRow)[])" :key="range.start + i">
             <div v-if="r.t === 'hunk'" class="dv-row" :style="{ height: heightAt(i) }"><div class="hunk"><span class="hk-n">{{ r.label }}</span><span v-if="r.ctx" class="hk-c">{{ r.ctx }}</span></div></div>
             <div v-else-if="r.t === 'note'" class="dv-row note">
-              <div :class="['diff-note', r.kind]"><KeyRound v-if="r.kind === 'secret'" class="ic xs" /><Bug v-else class="ic xs" /><span class="trunc">{{ r.text }}</span></div>
+              <div :class="['diff-note', r.kind]"><KeyRound v-if="r.kind === 'secret'" class="ic xs" /><Bug v-else class="ic xs" /><span class="nt">{{ r.text }}</span></div>
             </div>
             <div v-else class="dv-row" :style="{ height: heightAt(i) }">
               <div :class="cls(r.line.kind, r.mark, isHit(i))">
