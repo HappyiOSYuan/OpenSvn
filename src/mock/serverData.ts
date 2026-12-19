@@ -20,6 +20,7 @@ import type {
   HookStatus,
   ServerNode,
   ServerStatus,
+  SshProbeResult,
   ServerToolsReport,
   UsersOverview,
 } from "../api/types";
@@ -51,6 +52,41 @@ export const node: ServerNode = {
   listen: "all",
   tools_dir: "",
 };
+
+/** A remote node for the demo data; `server_nodes` lists it after the local one. */
+export const sshNode: ServerNode = {
+  id: "ssh-5e0c91ab",
+  kind: "ssh",
+  name: "办公室服务器",
+  root: "/srv/svn",
+  port: 3690,
+  backup_dir: "/srv/svn-backups",
+  schedule: { enabled: false, time: "03:00", keep: 7, weekdays: [], last_run: null },
+  listen: "all",
+  tools_dir: "",
+  host: "svn.example.cn",
+  ssh_port: 22,
+  user: "deploy",
+  auth: "key",
+  key_path: "~/.ssh/id_ed25519",
+};
+
+const sshFingerprint = { algo: "ED25519", sha256: "dUAf/m4+I5wfEsrHWUtnVtoRTQA+q6dslopWavDl9IY" };
+
+const sshProbe = (trusted: boolean): SshProbeResult =>
+  trusted
+    ? {
+        steps: [
+          { key: "connect", ok: true },
+          { key: "auth", ok: true },
+          { key: "tools", ok: true, output: "svnadmin  1.14.2  /usr/bin/svnadmin\nsvnserve  1.14.2  /usr/bin/svnserve\nsvnlook  1.14.2  /usr/bin/svnlook" },
+          { key: "root", ok: true, output: "/srv/svn" },
+        ],
+        fingerprint: sshFingerprint,
+        os: "Linux",
+        root_found: "/srv/svn",
+      }
+    : { steps: [{ key: "connect", ok: false, kind: "ssh_host_unknown", message: "第一次连接 svn.example.cn，需要先确认它的指纹" }], fingerprint: sshFingerprint };
 
 export const tools: ServerToolsReport = {
   tools: [
@@ -287,6 +323,7 @@ const live = {
   hookCfg: hookConfig,
   seq: 1,
   permFixed: false,
+  sshTrusted: false,
 };
 const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 const mkHookFiles = (cfg: HookConfig): HookPreview["files"] => [
@@ -299,10 +336,24 @@ const mkHookFiles = (cfg: HookConfig): HookPreview["files"] => [
 export function serverMock(cmd: string, a: Record<string, any>): unknown | Promise<unknown> {
   switch (cmd) {
     case "server_nodes":
-      return [node];
+      return [node, sshNode];
     case "server_node_set":
+      if (a.node === sshNode.id) {
+        Object.assign(sshNode, a.patch);
+        return { ...sshNode };
+      }
       Object.assign(node, a.patch, { schedule: { ...node.schedule, ...(a.patch?.schedule ?? {}) } });
       return { ...node };
+    case "server_node_probe":
+      return sshProbe(live.sshTrusted);
+    case "server_node_add":
+      return { saved: live.sshTrusted, node: live.sshTrusted ? { ...sshNode } : null, probe: sshProbe(live.sshTrusted) };
+    case "server_node_trust":
+      live.sshTrusted = true;
+      return { trusted: true };
+    case "server_node_remove":
+      if (a.node === node.id) throw err("other", "本机节点不能删除");
+      return { removed: true };
     case "server_tools":
       return has("srv-local-nf")
         ? ({
@@ -312,7 +363,23 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
           } satisfies ServerToolsReport)
         : tools;
     case "server_status":
+      if (a.node === sshNode.id) {
+        return { ...status, state: "running", pid: 412, uptime_secs: 86400, started_at: null, local_url: "svn://svn.example.cn", lan_urls: [], lan_addresses: [], remote: true, manager: "systemd", message: "运行中（由 systemd 管理）", ssh: "deploy@svn.example.cn:22", fingerprint: sshFingerprint };
+      }
       return node.listen === "local" ? { ...live.status, lan_urls: [], lan_addresses: [] } : live.status;
+    case "server_start":
+    case "server_stop":
+    case "server_autostart":
+    case "server_firewall":
+      if (a.node === sshNode.id) throw err("remote_managed", "远程 svnserve 由服务器自己管理，OpenSvn 不在这里启动或停止它。");
+      return serverMockLocal(cmd, a);
+    default:
+      return serverMockLocal(cmd, a);
+  }
+}
+
+function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise<unknown> {
+  switch (cmd) {
     case "server_start":
       if (live.status.state === "port_in_use") throw err("port_in_use", `svnserve: E000048: Can't bind server socket: Address already in use`);
       return wait(500).then(() => (live.status = { ...status, state: "running", port: node.port }));
@@ -348,7 +415,7 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
     case "repo_admin_delete":
       if (a.confirm !== a.name) throw err("confirm_mismatch", "输入的仓库名和要删除的不一致，没有删除");
       live.repos = live.repos.filter((r) => r.name !== a.name);
-      return null;
+      return { backup: null };
     case "repo_admin_tree": {
       const dirs: Record<string, string[]> = { "/": ["branches", "tags", "trunk"], "/trunk": ["docs", "src", "tests"] };
       const base: string = a.path === "/" || !a.path ? "/" : String(a.path).replace(/\/+$/, "");

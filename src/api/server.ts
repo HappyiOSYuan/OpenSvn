@@ -1,5 +1,5 @@
-// Server management (PLAN P3, local node). Every call names the node; `local` is the only one
-// until the SSH batch. Passwords only ever appear in the result of usersAdd / usersResetPassword.
+// Server management (PLAN P3). Every call names the node: `local`, or `ssh-xxxxxxxx` for a remote
+// node reached over SSH. Passwords only ever appear in the result of usersAdd / usersResetPassword.
 import { invoke, listen, type UnlistenFn } from "./bridge";
 import { toCommandError } from "./svn";
 import type {
@@ -27,9 +27,14 @@ import type {
   ScheduledBackupResult,
   ServerAutostart,
   ServerFirewall,
+  RepoDeleteResult,
   ServerNode,
   ServerNodePatch,
   ServerStatus,
+  SshAddResult,
+  SshFingerprint,
+  SshNodeDraft,
+  SshProbeResult,
   ServerToolsReport,
   UsersOverview,
 } from "./types";
@@ -46,9 +51,20 @@ export const LOCAL_NODE = "local";
 
 // ---- node, tools, svnserve ----
 export const serverNodes = () => call<ServerNode[]>("server_nodes");
-export const serverNodeSet = (node: string, patch: ServerNodePatch) => call<ServerNode>("server_node_set", { node, patch });
+/** `secret`: a new key passphrase / password for a remote node (keychain only); an empty string clears it. */
+export const serverNodeSet = (node: string, patch: ServerNodePatch, secret?: string) =>
+  call<ServerNode>("server_node_set", secret === undefined ? { node, patch } : { node, patch, secret });
+/** Checks a draft and saves the node only when all four steps pass. First time: `saved` false and step 1 has kind "ssh_host_unknown" with the fingerprint; call `serverNodeTrust`, then this again. */
+export const serverNodeAdd = (draft: SshNodeDraft) => call<SshAddResult>("server_node_add", { ...draft });
+/** Four steps (connect, auth, tools, root) of a draft or a saved node; stops at the first failure. Nothing is saved. */
+export const serverNodeProbe = (target: { node: string } | SshNodeDraft) => call<SshProbeResult>("server_node_probe", { ...target });
+/** Trust a host key (OpenSvn's own list, not ~/.ssh/known_hosts). Also how a changed key is accepted after the user confirmed it. */
+export const serverNodeTrust = (host: string, sshPort: number, fingerprint: SshFingerprint) =>
+  call<{ trusted: boolean }>("server_node_trust", { host, sshPort, algo: fingerprint.algo, sha256: fingerprint.sha256 });
+/** Forgets the node and its keychain entry; the server is not touched. The local node is refused. */
+export const serverNodeRemove = (node: string) => call<{ removed: boolean }>("server_node_remove", { node });
 /** Rejects "tool_missing" only from the calls that need a tool; this one reports what is missing. */
-export const serverTools = (refresh = false) => call<ServerToolsReport>("server_tools", { refresh });
+export const serverTools = (refresh = false, node?: string) => call<ServerToolsReport>("server_tools", { refresh, node: node ?? null });
 export const serverStatus = (node: string) => call<ServerStatus>("server_status", { node });
 /** Rejects "port_in_use" or "external_svnserve" when the port is taken, "tool_missing" without svnserve. */
 export const serverStart = (node: string) => call<ServerStatus>("server_start", { node });
@@ -64,9 +80,9 @@ export const repoAdminInfo = (node: string, name: string) => call<AdminRepoInfo>
 /** "invalid_name" / "duplicate_name"; `standardLayout` makes trunk, branches and tags in r1. */
 export const repoAdminCreate = (node: string, name: string, standardLayout = false) =>
   call<AdminRepo>("repo_admin_create", { node, name, standardLayout });
-/** Moves the repository to the trash. `confirm` must equal `name` ("confirm_mismatch"). */
-export const repoAdminDelete = (node: string, name: string, confirm: string) =>
-  call<void>("repo_admin_delete", { node, name, confirm });
+/** Local: moves the repository to the trash. Remote (no trash): `backupFirst` (default true) makes a hotcopy in the backup directory first. `confirm` must equal `name` ("confirm_mismatch"). */
+export const repoAdminDelete = (node: string, name: string, confirm: string, backupFirst = true) =>
+  call<RepoDeleteResult>("repo_admin_delete", { node, name, confirm, backupFirst });
 /** The directories directly under `path` in HEAD (one level, no files); empty when the path does not exist. */
 export const repoAdminTree = (node: string, repo: string, path = "/") => call<AdminTreeEntry[]>("repo_admin_tree", { node, repo, path });
 /** Repository addresses for clients. Pass `local` + a username + the typed password to `svnCheckout`. */

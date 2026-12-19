@@ -142,6 +142,11 @@ pub mod test_support {
             schedule: Schedule::default(),
             listen: "all".into(),
             tools_dir: String::new(),
+            host: String::new(),
+            ssh_port: 22,
+            user: String::new(),
+            auth: "key".into(),
+            key_path: String::new(),
         };
         Env::new(Arc::new(LocalNode { trash_dir: Some(dir.join("trash")) }), cfg)
     }

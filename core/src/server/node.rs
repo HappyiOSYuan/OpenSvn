@@ -49,6 +49,14 @@ pub trait Node: Send + Sync {
     fn is_local(&self) -> bool {
         true
     }
+    /// Remote nodes: where `name` (svnadmin, ...) is installed, searched on the machine itself.
+    fn find_tool_path(&self, _name: &str) -> Option<String> {
+        None
+    }
+    /// The error for a missing Subversion tool (a remote node adds the install command).
+    fn missing_tool_error(&self, name: &str) -> CommandError {
+        super::tools::missing_error(name)
+    }
 
     fn exists(&self, path: &Path) -> bool;
     fn is_dir(&self, path: &Path) -> bool;
@@ -60,6 +68,11 @@ pub trait Node: Send + Sync {
     fn remove_file(&self, path: &Path) -> NodeResult<()>;
     fn remove_dir_all(&self, path: &Path) -> NodeResult<()>;
     fn rename(&self, from: &Path, to: &Path) -> NodeResult<()>;
+    /// Replace `to` with the content of `from` (and remove `from`). A remote node keeps the
+    /// inode, owner and mode of `to`.
+    fn replace(&self, from: &Path, to: &Path) -> NodeResult<()> {
+        self.rename(from, to)
+    }
     fn copy_file(&self, from: &Path, to: &Path) -> NodeResult<()>;
     /// Make a file executable (a no-op where there are no mode bits).
     fn set_executable(&self, path: &Path) -> NodeResult<()>;
