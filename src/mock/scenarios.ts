@@ -39,6 +39,8 @@ export const scenarios: ScenarioInfo[] = [
   { name: "ws-error-empty", board: "工作区：无输出拦截提示" },
   { name: "ws-updating", board: "工作区：更新中" },
   { name: "ws-updated-conflict", board: "工作区：更新完成（含冲突）" },
+  { name: "ws-update-failed", board: "工作区：更新失败（状态舱，设计稿 work-update-failed）" },
+  { name: "ws-update-detail", board: "工作区：更新失败原因（设计稿 work-update-detail）" },
   { name: "ws-revert-confirm", board: "工作区：还原确认对话框" },
   { name: "ws-revert-confirm-dark", board: "工作区：还原确认对话框（深色）", theme: "dark" },
   { name: "ws-delete-confirm", board: "工作区：删除未跟踪文件确认对话框" },

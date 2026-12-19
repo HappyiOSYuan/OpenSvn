@@ -14,6 +14,7 @@ import {
 } from "../api/svn";
 import type { CommandError, SvnStatus, UpdateResult } from "../api/types";
 import { categoryOf, isCommitable } from "../utils/wc";
+import { usePodStore } from "./pod";
 import { useToastStore } from "./toast";
 import { summarize, useWorkspaceStore } from "./workspace";
 
@@ -37,6 +38,10 @@ export const useWcStore = defineStore("wc", () => {
   const updating = ref<{ path: string; filesDone: number } | null>(null);
   /** The banner after an update: shown on the workspace page. */
   const updateResult = ref<{ path: string; result: UpdateResult; closed: boolean } | null>(null);
+
+  /** 更新失败的原因：状态舱「查看原因」打开工作区里的对话框。 */
+  const updateFail = ref<{ path: string; message: string; open: boolean } | null>(null);
+  const NET_RE = /E170013|E731001|E670002|E670003|E670008|Unable to connect|No such host|timed out|nodename nor servname/i;
 
   const snap = (path: string | null | undefined) => (path ? snaps.value[path] ?? null : null);
   const busy = (path: string | null | undefined) => (path ? phase.value[path] ?? "idle" : "idle");
@@ -121,6 +126,8 @@ export const useWcStore = defineStore("wc", () => {
     if (updating.value) return null;
     updating.value = { path, filesDone: 0 };
     updateResult.value = null;
+    updateFail.value = null;
+    usePodStore().clear(`update-fail:${path}`);
     let off: (() => void) | null = null;
     try {
       off = await onSvnProgress((p) => {
@@ -135,7 +142,21 @@ export const useWcStore = defineStore("wc", () => {
     } catch (e) {
       const err = toCommandError(e);
       if (err.kind !== "cancelled" && err.kind !== "auth_required" && err.kind !== "cert_untrusted") {
-        useToastStore().error(err.message);
+        const net = NET_RE.test(err.message);
+        const id = `update-fail:${path}`;
+        updateFail.value = { path, message: err.message, open: false };
+        usePodStore().result({
+          id,
+          wcPath: path,
+          tone: "err",
+          persistent: true,
+          title: net ? "更新失败：没能连接服务器" : "更新失败",
+          sub: net ? "工作副本没有变化" : "查看原因了解详情",
+          buttons: [
+            { label: "查看原因", kind: "link", run: () => { if (updateFail.value) updateFail.value.open = true; } },
+            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path); } },
+          ],
+        });
       }
       return null;
     } finally {
@@ -158,6 +179,7 @@ export const useWcStore = defineStore("wc", () => {
     errors,
     updating,
     updateResult,
+    updateFail,
     isBusy,
     snap,
     busy,

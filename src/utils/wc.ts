@@ -59,3 +59,20 @@ export function middleEllipsis(text: string, max = 32): string {
   const tail = Math.ceil((max - 1) * 0.62);
   return `${text.slice(0, max - 1 - tail)}…${text.slice(text.length - tail)}`;
 }
+
+/** order-gateway from .../order-gateway/trunk or .../order-gateway/branches/x */
+export function checkoutRepoName(url: string): string {
+  const segs = url.replace(/[/\\]+$/, "").split("/").filter(Boolean);
+  if (segs.length && /^(trunk)$/i.test(segs[segs.length - 1])) segs.pop();
+  else if (segs.length > 1 && /^(branches|tags)$/i.test(segs[segs.length - 2])) segs.splice(-2);
+  return segs[segs.length - 1] ?? "";
+}
+
+/** 状态舱标题里的检出名：order-gateway/trunk（从地址推出，推不出就用目录名）。 */
+export function checkoutPodName(url: string, dest: string): string {
+  const segs = url.replace(/[/\\]+$/, "").split("/").filter(Boolean);
+  const last = segs[segs.length - 1] ?? "";
+  const destName = dest.replace(/[/\\]+$/, "").split(/[/\\]/).pop() ?? "";
+  const name = checkoutRepoName(url) || destName;
+  return last && last !== name && name ? `${name}/${last}` : name || "新的工作副本";
+}

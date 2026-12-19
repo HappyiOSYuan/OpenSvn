@@ -5,6 +5,10 @@ import type { ConflictBlock, ConflictDetail, TreeConflict } from "../api/types";
 export function trashName(): string {
   return platformName.value === "macos" ? "废纸篓" : "回收站";
 }
+/** "访达" on macOS, "资源管理器" elsewhere. */
+export function fileManagerName(): string {
+  return platformName.value === "macos" ? "访达" : "资源管理器";
+}
 /** Replace the word 回收站 in a sentence with what this system calls it. */
 export function plat(text: string): string {
   return text.split("回收站").join(trashName());

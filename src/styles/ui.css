@@ -1,5 +1,5 @@
 /* 基础组件（handoff 第 3 节）：按钮、分段控件、chip、输入、对话框、菜单、空状态、错误卡、骨架、进度、提示条。
-   样式值来自原型 app.css / app2.css，改写成本工程的类名；旧类名（primary / danger / ghost / lg / icon 等）保留为别名。 */
+   样式值来自原型 app.css / app2.css，改写成本工程的类名。 */
 
 /* ---------- 按钮 ---------- */
 .btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 14px; border: 0; border-radius: 15px;
@@ -164,8 +164,6 @@ html.solid .dlg, html.solid .menu-pop, html.solid .pod { -webkit-backdrop-filter
 .dlg-leave-to .dlg { transform: scale(.97); }
 html.rm .dlg-enter-from .dlg, html.rm .dlg-leave-to .dlg { transform: none; }
 html.rm .dlg-enter-active, html.rm .dlg-leave-active { transition-duration: 120ms; }
-/* 兼容旧结构类名（还没改版的调用方） */
-.backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; }
 
 /* ---------- 菜单与弹出框（handoff 3.11） ---------- */
 .menu-btn { position: relative; display: inline-flex; }
@@ -174,9 +172,9 @@ html.rm .dlg-enter-active, html.rm .dlg-leave-active { transition-duration: 120m
   box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec), var(--shadow-f); transform-origin: top right; }
 .menu-pop.ctx-menu { position: fixed; top: auto; right: auto; z-index: 60; min-width: 176px; transform-origin: top left; }
 .menu-pop.left { right: auto; left: 0; transform-origin: top left; }
-.side-menu-item, .m-i { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 6px 10px; border: 0; background: transparent; border-radius: 10px; font: 13px var(--ui); color: var(--ink); text-align: left; position: relative; width: 100%; white-space: nowrap; }
-.side-menu-item:hover, .m-i:hover { background: var(--state); }
-.side-menu-item .ic, .m-i .ic { color: var(--ink-2); }
+.side-menu-item { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 6px 10px; border: 0; background: transparent; border-radius: 10px; font: 13px var(--ui); color: var(--ink); text-align: left; position: relative; width: 100%; white-space: nowrap; }
+.side-menu-item:hover { background: var(--state); }
+.side-menu-item .ic { color: var(--ink-2); }
 .side-menu-item.red, .side-menu-item.red .ic { color: var(--c-conf); }
 .side-menu-item[disabled] { opacity: .4; pointer-events: none; }
 .menu-check { width: 14px; display: inline-grid; place-items: center; flex-shrink: 0; }
@@ -263,3 +261,11 @@ html.rm .banner-enter-from { transform: none; }
 .field-in input::placeholder { color: var(--ink-3); }
 .field-in.filled { background: var(--glass-2); color: var(--pri-ink); }
 .field-in:focus-within { box-shadow: inset 0 0 0 2px var(--pri); background: var(--glass-2); }
+
+/* ---------- 文件状态徽标（18×18，字母由 StatusBadge 给） ---------- */
+.st-conflict { background: var(--c-conf-bg); color: var(--c-conf); }
+.st-modified { background: var(--c-mod-bg); color: var(--c-mod); }
+.st-added { background: var(--c-add-bg); color: var(--c-add); }
+.st-untracked, .st-missing { background: var(--c-unv-bg); color: var(--c-unv); }
+.st-deleted { background: var(--d-del); color: var(--c-conf); }
+.st-prop { background: var(--pri-c); color: var(--on-pri-c); }

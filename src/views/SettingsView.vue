@@ -53,7 +53,7 @@ onBeforeUnmount(() => media.removeEventListener("change", onMedia));
 async function refresh() {
   try {
     const info = await appInfo();
-    version.value = info.version;
+    version.value = (await window.opensvn?.appVersion?.().catch(() => "")) || info.version;
     detection.value = info.svn;
     svn.apply(info.svn);
   } catch {

@@ -31,3 +31,8 @@ export async function listen<T>(event: string, cb: (payload: T) => void): Promis
 export function openDialog(opts: OpenDialogOptions): Promise<string | string[] | null> {
   return bridge().openDialog(opts);
 }
+
+/** Show a file or folder in Finder / Explorer (selects it in its parent folder). */
+export async function revealInFolder(target: string): Promise<void> {
+  await bridge().revealInFolder(target);
+}

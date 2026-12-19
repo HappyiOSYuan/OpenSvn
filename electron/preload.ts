@@ -15,5 +15,7 @@ contextBridge.exposeInMainWorld("opensvn", {
       ipcRenderer.removeListener(channel, listener);
     };
   },
+  appVersion: (): Promise<string> => ipcRenderer.invoke("app:version"),
+  revealInFolder: (target: string) => ipcRenderer.invoke("shell:reveal", target),
   openDialog: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:open", opts),
 });

@@ -346,13 +346,46 @@ function skipCheck() {
 /** "查看位置": close the layer, show the file in the tree and the diff, and mark the line. */
 function locateFinding(f: PcFinding) {
   if (f.line == null || (f.kind !== "secret" && f.kind !== "debug")) return;
+  const card = document.querySelector<HTMLElement>(".pk-dlg");
+  const from = card ? { rect: card.getBoundingClientRect(), bg: getComputedStyle(card).backgroundColor } : null;
   cs.locate = { file: f.file, line: f.line, kind: f.kind, rule: f.rule };
   cs.focus = f.file;
   cs.stage = "idle";
+  if (from) void morphIntoPod(from.rect, from.bg);
   const open = new Set(shut.value);
   for (const k of shut.value) if (f.file.startsWith(k + "/")) open.delete(k);
   shut.value = open;
   void nextTick(() => document.querySelector(".cm-tree .cm-tr.sel")?.scrollIntoView({ block: "nearest" }));
+}
+/** 审阅层收进状态舱：共享元素，位置 / 尺寸 / 圆角 / 底色一起变（300ms 弹簧），随后 120ms 淡出；减弱动态效果时不做。 */
+async function morphIntoPod(rect: DOMRect, bg: string) {
+  if (document.documentElement.classList.contains("rm")) return;
+  await nextTick();
+  await new Promise((r) => requestAnimationFrame(r));
+  const podEl = document.querySelector<HTMLElement>(".pod");
+  if (!podEl) return;
+  const to = podEl.getBoundingClientRect();
+  const g = document.createElement("div");
+  g.setAttribute("aria-hidden", "true");
+  g.style.cssText = `position:fixed;z-index:70;pointer-events:none;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;border-radius:24px;background:${bg};backdrop-filter:blur(24px) saturate(1.7);-webkit-backdrop-filter:blur(24px) saturate(1.7)`;
+  document.body.appendChild(g);
+  podEl.style.opacity = "0";
+  const spring = getComputedStyle(document.documentElement).getPropertyValue("--spring").trim() || "ease-out";
+  const done = () => {
+    podEl.style.opacity = "";
+    g.remove();
+  };
+  try {
+    await g.animate(
+      [{}, { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px`, borderRadius: "22px", backgroundColor: getComputedStyle(podEl).backgroundColor }],
+      { duration: 300, easing: spring, fill: "forwards" },
+    ).finished;
+    podEl.style.opacity = "";
+    await g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "cubic-bezier(.2,0,0,1)" }).finished;
+  } catch {
+    /* animation cancelled */
+  }
+  done();
 }
 const locateProp = computed<DiffLocate | null>(() => {
   const l = cs.locate;
