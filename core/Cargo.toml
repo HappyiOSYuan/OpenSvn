@@ -24,3 +24,7 @@ tempfile = "3"
 similar = "3.3.0"
 notify = "8"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+getrandom = "0.4"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

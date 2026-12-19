@@ -312,6 +312,11 @@ fn svn_executable_lock() -> &'static RwLock<PathBuf> {
     SVN_EXECUTABLE.get_or_init(|| RwLock::new(PathBuf::from("svn")))
 }
 
+/// The `svn` executable in use (a bare `svn` when none was configured).
+pub fn configured_svn_executable() -> PathBuf {
+    svn_executable_lock().read().map(|p| p.clone()).unwrap_or_else(|_| PathBuf::from("svn"))
+}
+
 pub(super) fn current_svn_executable() -> Result<PathBuf, SvnError> {
     let executable = svn_executable_lock()
         .read()

@@ -1,6 +1,7 @@
 pub mod changelist;
 pub mod commands;
 pub mod rpc;
+pub mod server;
 pub mod snapshot;
 pub mod status_cache;
 pub mod svn;
