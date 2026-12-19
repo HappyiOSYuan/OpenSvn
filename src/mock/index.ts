@@ -595,6 +595,7 @@ function handler(cmd: string, payload: unknown): unknown {
       return state.status;
     }
     case "svn_status_cached":
+    case "svn_status_fast":
       return null;
     case "wc_watch":
       startLive(String(a.path));

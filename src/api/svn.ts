@@ -13,6 +13,7 @@ import type {
   ChangelistRemoveResult,
   ChangelistRenameResult,
   CachedStatus,
+  FastStatus,
   CommitResult,
   ConflictDetail,
   Credentials,
@@ -93,6 +94,8 @@ export const workspaceRemove = (path: string) => call<void>("workspace_remove", 
 export const svnStatus = (path: string) => call<SvnStatus[]>("svn_status", { path });
 /** The last full status when it is at most 24 hours old, else null. */
 export const svnStatusCached = (path: string) => call<CachedStatus | null>("svn_status_cached", { path });
+/** Targeted status of the paths wc.db marks as changed; null when wc.db cannot be used. Tracked items only. */
+export const svnStatusFast = (path: string) => call<FastStatus | null>("svn_status_fast", { path });
 /** Start / stop the `wc-status-delta` events of a working copy. */
 export const wcWatch = (path: string) => call<void>("wc_watch", { path });
 export const wcUnwatch = (path: string) => call<void>("wc_unwatch", { path });

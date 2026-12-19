@@ -115,6 +115,10 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             let a = args!(p, { path: String });
             encode(commands::svn_status_cached(ctx, a.path))
         }
+        "svn_status_fast" => {
+            let a = args!(p, { path: String });
+            encode(commands::svn_status_fast(a.path).await)
+        }
         "wc_watch" => {
             let a = args!(p, { path: String });
             encode(commands::wc_watch(ctx, a.path))

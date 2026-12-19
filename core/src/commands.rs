@@ -13,6 +13,7 @@ use tokio::process::Command;
 use crate::changelist::{self, AddResult, ChangelistInfo, DeleteResult, RemoveResult, RenameResult};
 use crate::rpc::Ctx;
 use crate::status_cache;
+use crate::wcdb;
 use crate::svn::auth_cache::{self, SavedAccount};
 use crate::svn::conflict::{self, ConflictDetail, ResolveChoice, ResolveResult, TreeResolveResult};
 use crate::svn::branches::{self, ListEntry, MergeFile, MergePrecheck, RepoBranches, RepoLayout};
@@ -284,6 +285,25 @@ pub async fn svn_status(ctx: &Ctx, path: String) -> Result<Vec<SvnStatus>, Comma
 /// The last full status when it is at most 24 hours old, else null.
 pub fn svn_status_cached(ctx: &Ctx, path: String) -> Result<Option<status_cache::CachedStatus>, CommandError> {
     Ok(status_cache::load(&ctx.config_dir, &path))
+}
+
+/// The tracked items wc.db marks as possibly changed, asked of svn with a targeted status.
+/// `queried`: the paths asked about (one not in `items` is clean). Null when wc.db cannot be used
+/// (unknown format, unreadable, more than 2000 candidates): the full status then does everything.
+/// It leaves the live-refresh table alone: the list is partial, untracked files are missing.
+pub async fn svn_status_fast(path: String) -> Result<Option<FastStatus>, CommandError> {
+    validate_wc_path(&path)?;
+    let root = PathBuf::from(&path);
+    let found = tokio::task::spawn_blocking(move || wcdb::candidates(&root)).await.map_err(|e| CommandError::other(e.to_string()))?;
+    let Ok(queried) = found else { return Ok(None) };
+    let items = if queried.is_empty() { Vec::new() } else { operations::status_targets(&path, &queried).await? };
+    Ok(Some(FastStatus { items, queried }))
+}
+
+#[derive(serde::Serialize)]
+pub struct FastStatus {
+    pub items: Vec<SvnStatus>,
+    pub queried: Vec<String>,
 }
 
 /// Start pushing `wc-status-delta` events for this working copy.

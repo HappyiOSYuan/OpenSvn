@@ -5,3 +5,4 @@ pub mod snapshot;
 pub mod status_cache;
 pub mod svn;
 pub mod watch;
+pub mod wcdb;
