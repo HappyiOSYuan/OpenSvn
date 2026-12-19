@@ -206,6 +206,28 @@ async fn external_svn_metadata_change_triggers_full_status() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn external_change_right_after_our_status_is_not_swallowed() {
+    let Some(mut fx) = Fx::new().await else { return };
+    // Our own full status has just ended; an external svn call follows at once.
+    commands::svn_status(&fx.ctx, fx.path()).await.unwrap();
+    svn(&["propset", "svn:eol-style", "native", "b.txt"], &fx.wc);
+    let d = fx.deltas_until(|d| d.iter().any(|x| upserted(std::slice::from_ref(x), "b.txt").is_some())).await;
+    assert!(upserted(&d, "b.txt").is_some(), "{d:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_after_full_status_does_not_loop() {
+    let Some(mut fx) = Fx::new().await else { return };
+    svn(&["propset", "svn:eol-style", "native", "a.txt"], &fx.wc);
+    let first = fx.deltas_until(|d| d.iter().any(|x| x["full"] == true)).await;
+    assert!(first.iter().any(|x| x["full"] == true), "{first:?}");
+    // Once idle, our own full status must not trigger another one, again and again.
+    let idle = fx.quiet_deltas(3000).await;
+    let fulls = idle.iter().filter(|x| x["full"] == true).count();
+    assert!(fulls <= 1, "full statuses keep coming: {idle:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn own_write_pauses_then_runs_one_full_status() {
     let Some(mut fx) = Fx::new().await else { return };
     let guard = fx.ctx.watch.begin_write(&fx.path());
