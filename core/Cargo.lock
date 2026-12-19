@@ -321,6 +321,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "opensvn-core"
 version = "1.7.0"
 dependencies = [
+ "getrandom",
+ "libc",
  "notify",
  "quick-xml",
  "rusqlite",

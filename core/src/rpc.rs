@@ -478,7 +478,10 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             let a = args!(p, { path: String });
             encode(commands::workspace_remove(ctx, a.path))
         }
-        other => Err(CommandError::other(format!("unknown method {other}"))),
+        other => match crate::server::api::dispatch(ctx, other, p).await {
+            Some(result) => result,
+            None => Err(CommandError::other(format!("unknown method {other}"))),
+        },
     }
 }
 
@@ -542,6 +545,8 @@ pub async fn run() -> i32 {
     let cleanup_dir = ctx.config_dir.clone();
     tokio::task::spawn_blocking(move || crate::snapshot::cleanup_all(&cleanup_dir));
 
+    crate::server::spawn_scheduler(ctx.clone());
+
     tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
         while let Some(line) = rx.recv().await {
@@ -584,6 +589,7 @@ pub async fn run() -> i32 {
     }
 
     ctx.watch.stop_all();
+    crate::server::shutdown();
     // The parent is gone: stop running svn operations (their children are killed on drop).
     for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge"] {
         cancel_op(op);

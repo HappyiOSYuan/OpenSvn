@@ -1,0 +1,848 @@
+// OpenSvn original code. svnserve's authz file: parse it, work out what a user may do, and
+// change it safely (checks, backup, temp file, atomic replace).
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use similar::TextDiff;
+
+use super::env::Env;
+use super::node::NodeResult;
+use super::repos;
+use super::timeutil::{parse_stamp_local, stamp_local, unix_now};
+use crate::svn::conflict::sha256_hex;
+use crate::svn::error::{CommandError, ErrorKind};
+
+/// Serializes writes to the shared passwd / authz files inside this process.
+pub static CONF_LOCK: Mutex<()> = Mutex::new(());
+
+pub const BACKUP_PREFIX: &str = "authz.bak-";
+pub const BACKUPS_KEPT: usize = 20;
+pub const DEFAULT_AUTHZ: &str = "[groups]\nadmins =\n\n[/]\n@admins = rw\n";
+
+// ------------------------------------------------------------------ the parsed file
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Rule {
+    /// `user`, `@group`, `&alias`, `*`, `$authenticated`, `$anonymous`, optionally `~`-negated.
+    pub principal: String,
+    /// `rw`, `r`, or empty for no access.
+    pub access: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Section {
+    pub repo: Option<String>,
+    pub path: String,
+    pub rules: Vec<Rule>,
+    /// 1-based line of the `[...]` header.
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Group {
+    pub name: String,
+    pub members: Vec<String>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ParseError {
+    pub line: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+pub struct Parsed {
+    pub groups: Vec<Group>,
+    pub aliases: Vec<(String, String)>,
+    pub sections: Vec<Section>,
+    pub errors: Vec<ParseError>,
+}
+
+enum Mode {
+    None,
+    Groups,
+    Aliases,
+    Rules(usize),
+}
+
+fn section_label(repo: &Option<String>, path: &str) -> String {
+    match repo {
+        Some(r) => format!("{r}:{path}"),
+        None => path.to_string(),
+    }
+}
+
+pub fn parse(text: &str) -> Parsed {
+    let mut parsed = Parsed::default();
+    let mut mode = Mode::None;
+    // The last `key = value` entry, so indented continuation lines can extend it.
+    let mut last: Option<(usize, String)> = None;
+    for (index, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let line_no = index + 1;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        if raw.starts_with([' ', '\t']) && last.is_some() && !trimmed.starts_with('[') {
+            // Continuation of the previous value (a long member list).
+            if let (Mode::Groups, Some((gi, _))) = (&mode, &last) {
+                let more: Vec<String> =
+                    trimmed.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                if let Some(g) = parsed.groups.get_mut(*gi) {
+                    g.members.extend(more);
+                }
+            }
+            continue;
+        }
+        last = None;
+        if let Some(inner) = trimmed.strip_prefix('[') {
+            let Some(name) = inner.strip_suffix(']') else {
+                parsed.errors.push(ParseError { line: line_no, message: "段标题缺少右方括号 ]".into() });
+                mode = Mode::None;
+                continue;
+            };
+            let name = name.trim();
+            if name == "groups" {
+                mode = Mode::Groups;
+            } else if name == "aliases" {
+                mode = Mode::Aliases;
+            } else if let Some((repo, path)) = split_section(name) {
+                if path.contains("//") || path.split('/').any(|c| c == "..") {
+                    parsed.errors.push(ParseError { line: line_no, message: format!("路径无效：{path}") });
+                }
+                parsed.sections.push(Section { repo, path, rules: vec![], line: line_no });
+                mode = Mode::Rules(parsed.sections.len() - 1);
+            } else {
+                parsed.errors.push(ParseError {
+                    line: line_no,
+                    message: format!("无法识别的段名：[{name}]（应为 [/路径] 或 [仓库:/路径]）"),
+                });
+                mode = Mode::None;
+            }
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once('=') else {
+            parsed.errors.push(ParseError { line: line_no, message: format!("这一行缺少 =：{trimmed}") });
+            continue;
+        };
+        let (key, value) = (key.trim().to_string(), value.trim().to_string());
+        if key.is_empty() {
+            parsed.errors.push(ParseError { line: line_no, message: "= 左边不能为空".into() });
+            continue;
+        }
+        match mode {
+            Mode::None => parsed.errors.push(ParseError { line: line_no, message: "这一行不在任何段里".into() }),
+            Mode::Groups => {
+                if key.starts_with('@') || key.contains(char::is_whitespace) {
+                    parsed.errors.push(ParseError { line: line_no, message: format!("组名无效：{key}") });
+                } else if parsed.groups.iter().any(|g| g.name == key) {
+                    parsed.errors.push(ParseError { line: line_no, message: format!("组 {key} 重复定义") });
+                } else {
+                    let members = value.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                    parsed.groups.push(Group { name: key, members, line: line_no });
+                    last = Some((parsed.groups.len() - 1, String::new()));
+                }
+            }
+            Mode::Aliases => parsed.aliases.push((key, value)),
+            Mode::Rules(si) => {
+                let access = match value.as_str() {
+                    "r" | "rw" | "" => value.clone(),
+                    other => {
+                        parsed.errors.push(ParseError {
+                            line: line_no,
+                            message: format!("权限只能是 r、rw 或留空，这里是「{other}」"),
+                        });
+                        continue;
+                    }
+                };
+                if let Some(section) = parsed.sections.get_mut(si) {
+                    section.rules.push(Rule { principal: key, access });
+                }
+            }
+        }
+    }
+    check_references(&mut parsed);
+    parsed
+}
+
+fn split_section(name: &str) -> Option<(Option<String>, String)> {
+    if name.starts_with('/') {
+        return Some((None, name.to_string()));
+    }
+    let (repo, path) = name.split_once(":/")?;
+    if repo.is_empty() || repo.contains(['[', ']', ':']) {
+        return None;
+    }
+    Some((Some(repo.to_string()), format!("/{path}")))
+}
+
+/// A rule or group member that names a group which is not defined is an error in svn.
+fn check_references(parsed: &mut Parsed) {
+    let defined: BTreeSet<&str> = parsed.groups.iter().map(|g| g.name.as_str()).collect();
+    let mut errors = Vec::new();
+    for g in &parsed.groups {
+        for m in &g.members {
+            if let Some(sub) = m.strip_prefix('@') {
+                if !defined.contains(sub) {
+                    errors.push(ParseError { line: g.line, message: format!("组 {} 里引用了没有定义的组 @{sub}", g.name) });
+                }
+            }
+        }
+    }
+    for s in &parsed.sections {
+        for r in &s.rules {
+            let name = r.principal.trim_start_matches('~');
+            if let Some(group) = name.strip_prefix('@') {
+                if !defined.contains(group) {
+                    errors.push(ParseError {
+                        line: s.line,
+                        message: format!("[{}] 里引用了没有定义的组 @{group}", section_label(&s.repo, &s.path)),
+                    });
+                }
+            }
+        }
+    }
+    parsed.errors.extend(errors);
+}
+
+// ------------------------------------------------------------------ effective access
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Effective {
+    /// `rw`, `r` or empty (no access).
+    pub access: String,
+    /// The section whose rules decided it, e.g. `/trunk` or `repo:/trunk`; none when nothing matched.
+    pub section: Option<String>,
+    /// The rules in that section that apply to the user.
+    pub matched: Vec<Rule>,
+}
+
+fn is_member(parsed: &Parsed, group: &str, user: &str, seen: &mut Vec<String>) -> bool {
+    if seen.iter().any(|g| g == group) {
+        return false;
+    }
+    seen.push(group.to_string());
+    let Some(g) = parsed.groups.iter().find(|g| g.name == group) else { return false };
+    g.members.iter().any(|m| {
+        if let Some(sub) = m.strip_prefix('@') {
+            is_member(parsed, sub, user, seen)
+        } else if let Some(alias) = m.strip_prefix('&') {
+            parsed.aliases.iter().any(|(n, v)| n == alias && v == user)
+        } else {
+            m == user
+        }
+    })
+}
+
+fn principal_matches(parsed: &Parsed, principal: &str, user: Option<&str>) -> bool {
+    if let Some(inner) = principal.strip_prefix('~') {
+        return !principal_matches(parsed, inner, user);
+    }
+    match principal {
+        "*" => true,
+        "$authenticated" => user.is_some(),
+        "$anonymous" => user.is_none(),
+        p => {
+            let Some(user) = user else { return false };
+            if let Some(group) = p.strip_prefix('@') {
+                is_member(parsed, group, user, &mut Vec::new())
+            } else if let Some(alias) = p.strip_prefix('&') {
+                parsed.aliases.iter().any(|(n, v)| n == alias && v == user)
+            } else {
+                p == user
+            }
+        }
+    }
+}
+
+fn parent_path(path: &str) -> String {
+    match path.rfind('/') {
+        Some(0) | None => "/".into(),
+        Some(i) => path[..i].to_string(),
+    }
+}
+
+fn clean_path(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for c in path.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+/// What `user` (None: anonymous) may do at `path` of repository `repo`, by svn's rules: the
+/// closest path with any rule that applies to the user decides; in that section the
+/// user's own entries, their groups' entries and `*` add up (the union).
+pub fn effective(parsed: &Parsed, user: Option<&str>, repo: &str, path: &str) -> Effective {
+    let mut current = clean_path(path);
+    loop {
+        for specific in [true, false] {
+            for section in &parsed.sections {
+                if section.path != current {
+                    continue;
+                }
+                let applies = match (&section.repo, specific) {
+                    (Some(r), true) => r == repo,
+                    (None, false) => true,
+                    _ => false,
+                };
+                if !applies {
+                    continue;
+                }
+                let matched: Vec<Rule> = section
+                    .rules
+                    .iter()
+                    .filter(|r| principal_matches(parsed, &r.principal, user))
+                    .cloned()
+                    .collect();
+                if matched.is_empty() {
+                    continue;
+                }
+                let access = if matched.iter().any(|r| r.access == "rw") {
+                    "rw"
+                } else if matched.iter().any(|r| r.access == "r") {
+                    "r"
+                } else {
+                    ""
+                };
+                return Effective {
+                    access: access.into(),
+                    section: Some(section_label(&section.repo, &section.path)),
+                    matched,
+                };
+            }
+        }
+        if current == "/" {
+            return Effective { access: String::new(), section: None, matched: vec![] };
+        }
+        current = parent_path(&current);
+    }
+}
+
+/// True when no account can write anywhere: everybody would be locked out of every commit.
+pub fn locked_out(parsed: &Parsed, passwd_users: &[String]) -> bool {
+    let mut users: BTreeSet<String> = passwd_users.iter().cloned().collect();
+    for g in &parsed.groups {
+        for m in &g.members {
+            if !m.starts_with('@') && !m.starts_with('&') {
+                users.insert(m.clone());
+            }
+        }
+    }
+    for s in &parsed.sections {
+        for r in &s.rules {
+            let p = r.principal.trim_start_matches('~');
+            if !p.starts_with(['@', '&', '$', '*']) {
+                users.insert(p.to_string());
+            }
+        }
+    }
+    // Somebody who is in no group and has no entry of their own: only `*` and
+    // `$authenticated` rules reach them.
+    users.insert("\u{1}anybody".into());
+    for s in &parsed.sections {
+        let repo = s.repo.clone().unwrap_or_default();
+        for u in &users {
+            if effective(parsed, Some(u), &repo, &s.path).access == "rw" {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// ------------------------------------------------------------------ text edits (keep comments)
+
+fn header_matches(line: &str, repo: &Option<String>, path: &str) -> bool {
+    let t = line.trim();
+    t.strip_prefix('[')
+        .and_then(|i| i.strip_suffix(']'))
+        .map(|name| split_section(name.trim()) == Some((repo.clone(), path.to_string())))
+        .unwrap_or(false)
+}
+
+fn is_header(line: &str) -> bool {
+    line.trim().starts_with('[')
+}
+
+/// Replace (or add, or with `None` remove) the section `[repo:path]`.
+pub fn set_section(text: &str, repo: &Option<String>, path: &str, rules: Option<&[Rule]>) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.iter().position(|l| header_matches(l, repo, path));
+    let body = |rules: &[Rule]| -> Vec<String> {
+        let mut out = vec![format!("[{}]", section_label(repo, path))];
+        out.extend(rules.iter().map(|r| format!("{} = {}", r.principal, r.access)));
+        out
+    };
+    let mut out: Vec<String> = Vec::new();
+    match start {
+        Some(start) => {
+            let mut end = start + 1;
+            while end < lines.len() && !is_header(lines[end]) {
+                end += 1;
+            }
+            // Keep the blank lines before the next section out of the replaced block.
+            let mut block_end = end;
+            while block_end > start + 1 && lines[block_end - 1].trim().is_empty() {
+                block_end -= 1;
+            }
+            out.extend(lines[..start].iter().map(|s| s.to_string()));
+            match rules {
+                Some(rules) => {
+                    out.extend(body(rules));
+                    out.extend(lines[block_end..].iter().map(|s| s.to_string()));
+                }
+                None => {
+                    out.extend(lines[end..].iter().map(|s| s.to_string()));
+                    while end >= lines.len() && out.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
+                        out.pop();
+                    }
+                }
+            }
+        }
+        None => {
+            out.extend(lines.iter().map(|s| s.to_string()));
+            if let Some(rules) = rules {
+                if out.last().map(|l| !l.trim().is_empty()).unwrap_or(false) {
+                    out.push(String::new());
+                }
+                out.extend(body(rules));
+            }
+        }
+    }
+    finish(out)
+}
+
+fn finish(lines: Vec<String>) -> String {
+    let mut text = lines.join("\n");
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
+/// Set a group's members (`None` removes the group), in the `[groups]` section.
+pub fn set_group(text: &str, name: &str, members: Option<&[String]>) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let groups_at = lines.iter().position(|l| l.trim() == "[groups]");
+    let new_line = members.map(|m| format!("{name} = {}", m.join(", ")));
+    let Some(gs) = groups_at else {
+        let Some(new_line) = new_line else { return text.to_string() };
+        let mut out = vec!["[groups]".to_string(), new_line, String::new()];
+        out.extend(lines.iter().map(|s| s.to_string()));
+        return finish(out);
+    };
+    let mut end = gs + 1;
+    while end < lines.len() && !is_header(lines[end]) {
+        end += 1;
+    }
+    // The entry of this group inside the section, with its continuation lines.
+    let mut found: Option<(usize, usize)> = None;
+    let mut i = gs + 1;
+    while i < end {
+        let l = lines[i];
+        let key = l.split_once('=').map(|(k, _)| k.trim());
+        if !l.starts_with([' ', '\t']) && key == Some(name) {
+            let mut stop = i + 1;
+            while stop < end && lines[stop].starts_with([' ', '\t']) && !lines[stop].trim().is_empty() {
+                stop += 1;
+            }
+            found = Some((i, stop));
+            break;
+        }
+        i += 1;
+    }
+    let mut out: Vec<String> = lines[..=gs].iter().map(|s| s.to_string()).collect();
+    match found {
+        Some((from, to)) => {
+            out.extend(lines[gs + 1..from].iter().map(|s| s.to_string()));
+            out.extend(new_line);
+            out.extend(lines[to..].iter().map(|s| s.to_string()));
+        }
+        None => {
+            // After the last non-blank line of the section.
+            let mut insert_at = end;
+            while insert_at > gs + 1 && lines[insert_at - 1].trim().is_empty() {
+                insert_at -= 1;
+            }
+            out.extend(lines[gs + 1..insert_at].iter().map(|s| s.to_string()));
+            out.extend(new_line);
+            out.extend(lines[insert_at..].iter().map(|s| s.to_string()));
+        }
+    }
+    finish(out)
+}
+
+// ------------------------------------------------------------------ reading and checking
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AuthzSnapshot {
+    pub path: String,
+    pub exists: bool,
+    pub text: String,
+    pub sha256: String,
+    pub parsed: Parsed,
+    /// Repositories whose `svnserve.conf` points at this file.
+    pub shared_by: Vec<String>,
+}
+
+pub fn read_current(env: &Env) -> NodeResult<(String, bool)> {
+    let path = env.authz_path();
+    if env.node.exists(&path) {
+        Ok((env.read_text(&path)?, true))
+    } else {
+        Ok((String::new(), false))
+    }
+}
+
+pub fn sha_of(text: &str) -> String {
+    sha256_hex(text.as_bytes())
+}
+
+pub fn get(env: &Env) -> NodeResult<AuthzSnapshot> {
+    let (text, exists) = read_current(env)?;
+    Ok(AuthzSnapshot {
+        path: env.authz_path().to_string_lossy().into_owned(),
+        exists,
+        sha256: sha_of(&text),
+        parsed: parse(&text),
+        shared_by: repos::shared_users(env, "authz-db", &env.authz_path()),
+        text,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Preview {
+    pub changed: bool,
+    /// Unified diff of the file.
+    pub diff: String,
+    pub errors: Vec<ParseError>,
+    /// What `svnauthz validate` said, when it found a problem.
+    pub validate_output: Option<String>,
+    /// Syntax is fine (own parse and, when there is one, `svnauthz validate`).
+    pub valid: bool,
+    pub locked_out: bool,
+    /// The file changed on the server after `base_sha256` was read.
+    pub changed_since_read: bool,
+    pub current_sha256: String,
+    pub new_sha256: String,
+    pub parsed: Parsed,
+}
+
+pub fn unified_diff(old: &str, new: &str) -> String {
+    TextDiff::from_lines(old, new)
+        .unified_diff()
+        .context_radius(3)
+        .header("conf/authz（当前）", "conf/authz（保存后）")
+        .to_string()
+}
+
+/// Run `svnauthz validate` on `text` through a temporary file next to the real one.
+fn svnauthz_validate(env: &Env, text: &str) -> Option<String> {
+    let dir = env.conf_dir();
+    if !env.node.is_dir(&dir) || super::tools::find(env.node.as_ref(), "svnauthz", false).is_none() {
+        return None;
+    }
+    let tmp = dir.join(format!(".authz.opensvn-check-{}", unix_now()));
+    env.node.write_atomic(&tmp, text.as_bytes()).ok()?;
+    let out = env.run_tool("svnauthz", &["validate", &tmp.to_string_lossy()]);
+    let _ = env.node.remove_file(&tmp);
+    match out {
+        Ok(o) if !o.success() => Some(o.failure_text().replace(&tmp.to_string_lossy().into_owned(), "authz")),
+        _ => None,
+    }
+}
+
+pub fn preview(env: &Env, new_text: &str, base_sha: Option<&str>) -> NodeResult<Preview> {
+    let (current, _) = read_current(env)?;
+    let current_sha = sha_of(&current);
+    let parsed = parse(new_text);
+    let validate_output = if parsed.errors.is_empty() { svnauthz_validate(env, new_text) } else { None };
+    let users = super::users::user_names(env).unwrap_or_default();
+    let is_locked = parsed.errors.is_empty() && locked_out(&parsed, &users);
+    Ok(Preview {
+        changed: current != new_text,
+        diff: if current == new_text { String::new() } else { unified_diff(&current, new_text) },
+        valid: parsed.errors.is_empty() && validate_output.is_none(),
+        errors: parsed.errors.clone(),
+        validate_output,
+        locked_out: is_locked,
+        changed_since_read: base_sha.map(|b| b != current_sha).unwrap_or(false),
+        current_sha256: current_sha,
+        new_sha256: sha_of(new_text),
+        parsed,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SaveResult {
+    pub sha256: String,
+    /// The backup of the file as it was (none when there was no file).
+    pub backup: Option<String>,
+}
+
+pub struct SaveOptions<'a> {
+    pub base_sha: Option<&'a str>,
+    pub check_lockout: bool,
+}
+
+fn invalid_error(p: &Preview) -> CommandError {
+    let mut lines: Vec<String> = p.errors.iter().map(|e| format!("第 {} 行：{}", e.line, e.message)).collect();
+    if let Some(v) = &p.validate_output {
+        lines.push(v.clone());
+    }
+    CommandError::with_kind(ErrorKind::AuthzInvalid, format!("权限文件有错误，没有保存：\n{}", lines.join("\n")))
+}
+
+/// Back up `path` as `<prefix><time>` next to it and keep the newest `keep`.
+pub fn backup_file(env: &Env, path: &Path, prefix: &str, keep: usize) -> NodeResult<Option<String>> {
+    if !env.node.exists(path) {
+        return Ok(None);
+    }
+    let dir = path.parent().ok_or_else(|| CommandError::other("路径无效"))?;
+    let base = stamp_local(unix_now());
+    let mut name = format!("{prefix}{base}");
+    let mut n = 2;
+    while env.node.exists(&dir.join(&name)) {
+        name = format!("{prefix}{base}-{n}");
+        n += 1;
+    }
+    env.node.copy_file(path, &dir.join(&name))?;
+    prune_backups(env, dir, prefix, keep);
+    Ok(Some(name))
+}
+
+fn prune_backups(env: &Env, dir: &Path, prefix: &str, keep: usize) {
+    let Ok(entries) = env.node.list_dir(dir) else { return };
+    let mut names: Vec<String> =
+        entries.into_iter().filter(|e| !e.is_dir && e.name.starts_with(prefix)).map(|e| e.name).collect();
+    // Time stamps sort as text; a `-n` suffix only breaks ties inside one second.
+    names.sort();
+    while names.len() > keep {
+        let old = names.remove(0);
+        let _ = env.node.remove_file(&dir.join(old));
+    }
+}
+
+/// The save pipeline: checks, concurrency, backup, temp file, validation, atomic replace.
+pub fn save_text(env: &Env, new_text: &str, options: SaveOptions) -> NodeResult<SaveResult> {
+    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other("权限文件锁已损坏"))?;
+    let (current, exists) = read_current(env)?;
+    let current_sha = sha_of(&current);
+    if let Some(base) = options.base_sha {
+        if base != current_sha {
+            return Err(CommandError::with_kind(
+                ErrorKind::AuthzChanged,
+                "权限文件在你打开之后被别人改过了。请重新载入，再重新做一遍修改。",
+            ));
+        }
+    }
+    let p = preview(env, new_text, None)?;
+    if !p.valid {
+        return Err(invalid_error(&p));
+    }
+    if options.check_lockout && p.locked_out {
+        return Err(CommandError::with_kind(
+            ErrorKind::AuthzLockedOut,
+            "保存后没有任何账号能写入任何路径，所有人都会被锁在外面。请至少让一个组或用户对 / 有读写权限。",
+        ));
+    }
+    env.node.mkdir_all(&env.conf_dir())?;
+    let backup = if exists { backup_file(env, &env.authz_path(), BACKUP_PREFIX, BACKUPS_KEPT)? } else { None };
+    // Write next to the target, check that copy, then replace the target in one step.
+    let tmp = env.conf_dir().join(format!("authz.opensvn-new-{}", unix_now()));
+    env.node.write_atomic(&tmp, new_text.as_bytes())?;
+    let tmp_text = env.read_text(&tmp)?;
+    if tmp_text != new_text {
+        let _ = env.node.remove_file(&tmp);
+        return Err(CommandError::other("临时文件内容和要保存的不一致，没有保存"));
+    }
+    if let Some(problem) = svnauthz_validate(env, &tmp_text) {
+        let _ = env.node.remove_file(&tmp);
+        return Err(CommandError::with_kind(ErrorKind::AuthzInvalid, format!("svnauthz validate 没有通过：{problem}")));
+    }
+    if let Err(e) = env.node.rename(&tmp, &env.authz_path()) {
+        let _ = env.node.remove_file(&tmp);
+        return Err(e);
+    }
+    let (after, _) = read_current(env)?;
+    if after != new_text {
+        return Err(CommandError::other("保存后重新读取的内容和预期不一致，请检查 conf/authz"));
+    }
+    Ok(SaveResult { sha256: sha_of(&after), backup })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AuthzBackup {
+    pub id: String,
+    pub time: Option<i64>,
+    pub size_bytes: usize,
+}
+
+pub fn backups(env: &Env) -> NodeResult<Vec<AuthzBackup>> {
+    let dir = env.conf_dir();
+    if !env.node.is_dir(&dir) {
+        return Ok(vec![]);
+    }
+    let mut out: Vec<AuthzBackup> = Vec::new();
+    for e in env.node.list_dir(&dir)? {
+        if e.is_dir || !e.name.starts_with(BACKUP_PREFIX) {
+            continue;
+        }
+        let size = env.node.read(&dir.join(&e.name)).map(|b| b.len()).unwrap_or(0);
+        out.push(AuthzBackup {
+            time: parse_stamp_local(&e.name[BACKUP_PREFIX.len()..]),
+            id: e.name,
+            size_bytes: size,
+        });
+    }
+    out.sort_by(|a, b| b.id.cmp(&a.id));
+    Ok(out)
+}
+
+pub fn valid_backup_id(id: &str) -> bool {
+    id.starts_with(BACKUP_PREFIX)
+        && id.len() <= 64
+        && id[BACKUP_PREFIX.len()..].chars().all(|c| c.is_ascii_digit() || c == '-')
+}
+
+/// The text of one backup (for the review before a rollback).
+pub fn backup_text(env: &Env, id: &str) -> NodeResult<String> {
+    if !valid_backup_id(id) {
+        return Err(CommandError::with_kind(ErrorKind::NotFound, "没有这份备份"));
+    }
+    let path = env.conf_dir().join(id);
+    if !env.node.exists(&path) {
+        return Err(CommandError::with_kind(ErrorKind::NotFound, "没有这份备份"));
+    }
+    env.read_text(&path)
+}
+
+pub fn rollback(env: &Env, id: &str, base_sha: Option<&str>) -> NodeResult<SaveResult> {
+    let text = backup_text(env, id)?;
+    save_text(env, &text, SaveOptions { base_sha, check_lockout: true })
+}
+
+// ------------------------------------------------------------------ protect-branch preset
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProtectParams {
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// The directory to protect, e.g. `/trunk`.
+    pub target: String,
+    pub admin_group: String,
+    /// Directories (or files) under the target that stay writable; a bare name means
+    /// `<target>/<name>`.
+    #[serde(default)]
+    pub writable: Vec<String>,
+    /// Groups that get `rw` on those; empty means everybody (`*`).
+    #[serde(default)]
+    pub restricted_groups: Vec<String>,
+}
+
+pub const PROTECT_SIDE_EFFECTS: [&str; 3] = [
+    "普通账号也改不了目标目录根上的任何属性，例如 svn:ignore、svn:externals。",
+    "以后在目标目录根新加的文件或目录，普通账号建不了，要管理员先加一条规则。",
+    "已经检出的工作副本不受影响，下次提交时生效。",
+];
+
+pub fn protect_path(target: &str) -> Result<String, CommandError> {
+    let t = target.trim();
+    if !t.starts_with('/') || t.contains(['\n', '\r', '[', ']', '=']) || t.split('/').any(|c| c == "..") {
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, "目录要写成 /trunk 这样的仓库内路径"));
+    }
+    let cleaned = clean_path(t);
+    if cleaned == "/" {
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, "请选择具体的目录，不能是仓库根 /"));
+    }
+    Ok(cleaned)
+}
+
+/// The new authz text with the protection rules applied to `base`.
+pub fn protect_text(base: &str, p: &ProtectParams) -> Result<String, CommandError> {
+    let target = protect_path(&p.target)?;
+    let parsed = parse(base);
+    let group_exists = |g: &str| parsed.groups.iter().any(|x| x.name == g);
+    if !group_exists(&p.admin_group) {
+        return Err(CommandError::with_kind(ErrorKind::NotFound, format!("管理员组 {} 不存在", p.admin_group)));
+    }
+    for g in &p.restricted_groups {
+        if !group_exists(g) {
+            return Err(CommandError::with_kind(ErrorKind::NotFound, format!("组 {g} 不存在")));
+        }
+    }
+    let mut text = set_section(
+        base,
+        &p.repo,
+        &target,
+        Some(&[
+            Rule { principal: format!("@{}", p.admin_group), access: "rw".into() },
+            Rule { principal: "*".into(), access: "r".into() },
+        ]),
+    );
+    for sub in &p.writable {
+        let sub = sub.trim();
+        let full = if sub.starts_with('/') { clean_path(sub) } else { clean_path(&format!("{target}/{sub}")) };
+        if full == target || !full.starts_with(&format!("{target}/")) {
+            return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("{sub} 不在 {target} 下面")));
+        }
+        if sub.contains(['\n', '\r', '[', ']', '=']) {
+            return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("路径无效：{sub}")));
+        }
+        let rules: Vec<Rule> = if p.restricted_groups.is_empty() {
+            vec![Rule { principal: "*".into(), access: "rw".into() }]
+        } else {
+            p.restricted_groups.iter().map(|g| Rule { principal: format!("@{g}"), access: "rw".into() }).collect()
+        };
+        text = set_section(&text, &p.repo, &full, Some(&rules));
+    }
+    Ok(text)
+}
+
+/// A list of edits to the rules, applied to the file text keeping everything else as it is.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RuleEdit {
+    #[serde(default)]
+    pub repo: Option<String>,
+    pub path: String,
+    /// The new rules of the section; null removes the section.
+    pub rules: Option<Vec<Rule>>,
+}
+
+pub fn apply_edits(base: &str, edits: &[RuleEdit]) -> Result<String, CommandError> {
+    let mut text = base.to_string();
+    for e in edits {
+        let path = clean_path(&e.path);
+        if e.path.contains(['\n', '\r', '[', ']']) {
+            return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("路径无效：{}", e.path)));
+        }
+        if let Some(rules) = &e.rules {
+            for r in rules {
+                if r.principal.is_empty()
+                    || r.principal.contains(['\n', '\r', '=', '#'])
+                    || !matches!(r.access.as_str(), "r" | "rw" | "")
+                {
+                    return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("规则无效：{}", r.principal)));
+                }
+            }
+        }
+        text = set_section(&text, &e.repo, &path, e.rules.as_deref());
+    }
+    Ok(text)
+}
+
+/// For tests and callers that need a quick map of group -> members.
+pub fn group_map(parsed: &Parsed) -> HashMap<String, Vec<String>> {
+    parsed.groups.iter().map(|g| (g.name.clone(), g.members.clone())).collect()
+}
