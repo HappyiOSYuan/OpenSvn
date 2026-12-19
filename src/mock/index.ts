@@ -296,6 +296,7 @@ function diffFor(file: string, revision: number | null, force: boolean): DiffFil
     }
   }
   if (revision != null) {
+    if (file === fx.F_PNG) return { ...fx.diffBinary, size: 49152, base_size: 47104 };
     if (file === fx.F_CLEARING) return fx.diffRevClearing;
     if (file === fx.F_EXPORTER) return fx.diffRevExporter;
     if (file === fx.F_RATE) return fx.diffRate;
@@ -315,8 +316,24 @@ function diffFor(file: string, revision: number | null, force: boolean): DiffFil
   return fx.genDiff(file, 6, 2);
 }
 
+/** 历史页的两个演示版本：一个改了二进制图片，一个是从 trunk 拉出分支。 */
+const BIN_REV = 4812;
+const COPY_REV = 4810;
+const copyEntry: SvnLogEntry = {
+  revision: COPY_REV,
+  author: "周明浩",
+  date: "2026-12-12T17:40:00",
+  message: "从 trunk 拉出 release-3.9",
+  changed_paths: [{ path: "/commerce/settlement/branches/release-3.9", action: "A", kind: "dir", copyfrom_path: "/commerce/settlement/trunk", copyfrom_rev: 4808 }],
+};
+function revFiles(rev: number) {
+  if (baseName === "history-binary" && rev === BIN_REV) return [{ path: fx.F_PNG, action: "M", kind: "file" }];
+  if (baseName === "history-copied" && rev === COPY_REV) return [{ path: "branches/release-3.9", action: "A", kind: "dir" }];
+  return fx.revisionFiles(rev);
+}
+
 function filterLog(a: Record<string, any>): SvnLogEntry[] {
-  let list = fx.log;
+  let list = baseName === "history-copied" ? [...fx.log, copyEntry].sort((x, y) => y.revision - x.revision) : fx.log;
   if (typeof a.target === "string" && a.target.includes("://")) {
     // The history of another branch (target is its URL): the unmerged revisions plus two already merged ones.
     const old = [3250, 3262].map((r) => ({ revision: r, author: "高远", date: "2026-12-12T10:00:00.000000Z", message: r === 3250 ? "从 trunk 拉出分支" : "同步 trunk 的最新改动", changed_paths: [] }));
@@ -332,7 +349,11 @@ function filterLog(a: Record<string, any>): SvnLogEntry[] {
     const cutoff = fx.refNow().getTime() - Number(a.sinceDays) * 86400000;
     list = list.filter((e) => new Date(e.date).getTime() >= cutoff);
   }
-  if (a.target) list = list.filter((e) => fx.revisionFiles(e.revision).some((f) => f.path === a.target));
+  // 日期范围按当地日期、含首尾两天
+  const dayStart = (d: string) => new Date(`${d}T00:00:00`).getTime();
+  if (a.startDate) list = list.filter((e) => new Date(e.date).getTime() >= dayStart(String(a.startDate)));
+  if (a.endDate) list = list.filter((e) => new Date(e.date).getTime() < dayStart(String(a.endDate)) + 86400000);
+  if (a.target) list = list.filter((e) => revFiles(e.revision).some((f) => f.path === a.target));
   if (a.before) list = list.filter((e) => e.revision < Number(a.before));
   return list.slice(0, Number(a.limit ?? 50));
 }
@@ -340,7 +361,9 @@ function filterLog(a: Record<string, any>): SvnLogEntry[] {
 const REALM = "<https://svn.internal.example.com:8443> Commerce Subversion";
 const CERT = {
   host: "svn.internal.example.com",
+  subject: "svn.internal.example.com",
   fingerprint: "a4:9f:2c:7e:18:d1:0b:55:6a:3f:c2:81:94:e0:17:4b:d3:20:8c:6e",
+  fingerprint_algo: "SHA-1",
   valid_from: "2026-01-01",
   valid_until: "2028-01-01",
   issuer: "Commerce Tech Internal Root Authority",
@@ -713,7 +736,7 @@ function handler(cmd: string, payload: unknown): unknown {
         case "svn_blame":
           return fx.blame;
         case "svn_revision_files":
-          return fx.revisionFiles(Number(a.revision));
+          return revFiles(Number(a.revision));
         default: {
           const n = a.path === fx.workspaces[0].path ? state.incoming : (fx.incomingByPath[a.path] ?? 0);
           return { base: state.revision, head: state.revision + n, count: n };
@@ -1486,6 +1509,41 @@ async function runPageScenario(router: Router) {
     case "history-incoming":
       await router.replace({ name: "history", query: { incoming: "1" } });
       break;
+    case "history-binary":
+    case "history-copied":
+      hs.mode = "diff";
+      hs.days = 0;
+      hs.selected = baseName === "history-binary" ? BIN_REV : COPY_REV;
+      await router.replace("/history");
+      break;
+    case "history-author-menu":
+    case "history-range":
+    case "history-range-set": {
+      hs.mode = "diff";
+      if (baseName === "history-range-set") {
+        hs.days = -1;
+        hs.from = "2026-12-05";
+        hs.to = "2026-12-12";
+      }
+      await router.replace("/history");
+      await waitFor(() => document.querySelector(".h2-log .h2-lg"));
+      await sleep(200);
+      const chips = document.querySelectorAll<HTMLElement>(".h2-bar .h2-fm .chip");
+      if (baseName === "history-author-menu") chips[1]?.click();
+      else if (baseName === "history-range") {
+        chips[2]?.click();
+        await sleep(60);
+        const items = document.querySelectorAll<HTMLElement>(".h2-fm .menu-pop .side-menu-item");
+        items[items.length - 1]?.click();
+        await sleep(60);
+        const [from, to] = document.querySelectorAll<HTMLInputElement>(".h2-range input");
+        for (const [el, v] of [[from, "2026-12-05"], [to, "2026-12-12"]] as const) {
+          el.value = v;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+      break;
+    }
     case "history-path":
     case "history-path-small":
       hs.mode = "diff";
@@ -1971,7 +2029,7 @@ export async function runScenario(router: Router) {
       ui.auth.open = true;
       break;
     case "set2-cert-mismatch":
-      ui.cert.info = { host: "https://10.20.8.14", fingerprint: "3B:9F:41:0C:7E:A2:55:D8:19:6B:E0:44:C3:7A:2F:91:08:BD:6E:52", valid_from: "2025-03-01", valid_until: "2027-02-28", issuer: "Yunhe IT Internal CA", failures: ["unknown-ca", "cn-mismatch"] };
+      ui.cert.info = { host: "https://10.20.8.14", subject: "svn.yunhe-internal.local", fingerprint: "3B:9F:41:0C:7E:A2:55:D8:19:6B:E0:44:C3:7A:2F:91:08:BD:6E:52", fingerprint_algo: "SHA-1", valid_from: "2025-03-01", valid_until: "2027-02-28", issuer: "Yunhe IT Internal CA", failures: ["unknown-ca", "cn-mismatch"] };
       ui.cert.open = true;
       break;
     case "set2-settings-detecting":

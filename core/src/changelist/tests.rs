@@ -133,3 +133,23 @@ async fn committing_a_group_takes_only_its_files_and_reports_what_is_left() {
     assert_eq!(remaining(&wc, "g").await.unwrap(), 1);
     assert_eq!(code(&wc, "c.txt"), "C");
 }
+
+// svn prints the `<changelist>` blocks of `status --xml` in APR hash order, which changes from
+// one svn process to the next: the list must come out in the same order every time.
+#[tokio::test]
+async fn group_order_does_not_depend_on_the_order_svn_prints_them() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let cfg = &fx.env.config_dir;
+    let wc = fx.seeded("wc", &[("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n"), ("d.txt", "d\n")]);
+    for (file, group) in [("a.txt", "丁"), ("b.txt", "乙"), ("c.txt", "甲"), ("d.txt", "丙")] {
+        add(cfg, &wc, group, &s(&[file])).await.unwrap();
+    }
+    let expected: Vec<String> = ["丁", "丙", "乙", "甲"].iter().map(|g| g.to_string()).collect();
+    for round in 0..40 {
+        let got: Vec<String> = list(cfg, &wc).await.unwrap().into_iter().map(|g| g.name).collect();
+        assert_eq!(got, expected, "round {round}");
+    }
+}

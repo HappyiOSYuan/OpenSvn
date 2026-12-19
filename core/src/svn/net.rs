@@ -278,6 +278,7 @@ pub fn parse_cert_prompt(text: &str) -> CertInfo {
         let line = line.trim().trim_start_matches('-').trim();
         if let Some(v) = line.strip_prefix("Hostname:") {
             cert.host = v.trim().to_string();
+            cert.subject = cert.host.clone();
         } else if let Some(v) = line.strip_prefix("Valid:") {
             let v = v.trim();
             let v = v.strip_prefix("from").unwrap_or(v).trim();
@@ -294,7 +295,18 @@ pub fn parse_cert_prompt(text: &str) -> CertInfo {
             cert.fingerprint = v.trim().to_string();
         }
     }
+    cert.fingerprint_algo = fingerprint_algo(&cert.fingerprint).to_string();
     cert
+}
+
+/// The hash a colon-separated fingerprint was made with, judged by its byte count
+/// (svn prints SHA-1, 20 bytes; newer builds may print SHA-256, 32 bytes).
+fn fingerprint_algo(fingerprint: &str) -> &'static str {
+    match fingerprint.split(':').filter(|b| !b.trim().is_empty()).count() {
+        20 => "SHA-1",
+        32 => "SHA-256",
+        _ => "",
+    }
 }
 
 /// Ask svn for the certificate of `url` (the interactive prompt prints it).
@@ -398,12 +410,15 @@ Certificate information:
             "83:26:48:66:D8:20:F5:D5:A2:D2:70:3B:7A:97:5E:2E:1E:7A:15:87"
         );
         assert_eq!(cert.failures, ["unknown-ca", "cn-mismatch", "expired"]);
+        assert_eq!(cert.subject, "svn.internal");
+        assert_eq!(cert.fingerprint_algo, "SHA-1");
     }
 
     #[test]
     fn missing_fields_stay_empty() {
         let cert = parse_cert_prompt("Certificate information:\n - Fingerprint: AA:BB\n");
         assert_eq!(cert.fingerprint, "AA:BB");
+        assert!(cert.subject.is_empty() && cert.fingerprint_algo.is_empty());
         assert!(cert.host.is_empty() && cert.issuer.is_empty() && cert.valid_from.is_empty());
         assert!(cert.failures.is_empty());
         assert_eq!(parse_cert_prompt("nothing useful"), CertInfo::default());

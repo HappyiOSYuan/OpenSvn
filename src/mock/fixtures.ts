@@ -4,6 +4,7 @@ import type {
   DiffFile,
   DiffLine,
   Hunk,
+  MessageEntry,
   RevisionFile,
   SvnLogEntry,
   SvnStatus,
@@ -232,7 +233,7 @@ export const diffRate: DiffFile = fromRaw(F_RATE, [
     ],
   },
 ]);
-export const diffBinary: DiffFile = { path: F_PNG, binary: true, too_large: null, added: 0, removed: 0, hunks: [], props: [] };
+export const diffBinary: DiffFile = { path: F_PNG, binary: true, too_large: null, added: 0, removed: 0, hunks: [], props: [], size: 47104 };
 export const diffTooLarge: DiffFile = { path: F_BIG, binary: false, too_large: 4404019, added: 0, removed: 0, hunks: [], props: [] };
 
 /** A plausible diff of `added` new and `removed` old lines (all added when the file is new). */
@@ -272,7 +273,7 @@ export const blame: BlameLine[] = BLAME_SRC.map(([revision, author, md, line, te
   text,
 }));
 
-export const messageHistory: string[] = log.slice(0, 5).map((e) => e.message);
+export const messageHistory: MessageEntry[] = log.slice(0, 5).map((e) => ({ message: e.message, revision: e.revision, date: e.date }));
 
 export const installLogLines: string[] = [
   "==> Downloading https://ghcr.io/v2/homebrew/core/apr/manifests/1.7.5",

@@ -63,7 +63,13 @@ pub struct CommandError {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct CertInfo {
     pub host: String,
+    /// Who the certificate was issued to: the `Hostname:` svn prints (the certificate's CN).
+    #[serde(default)]
+    pub subject: String,
     pub fingerprint: String,
+    /// `SHA-1` / `SHA-256`, from the length of the fingerprint; empty when there is none.
+    #[serde(default)]
+    pub fingerprint_algo: String,
     pub valid_from: String,
     pub valid_until: String,
     pub issuer: String,

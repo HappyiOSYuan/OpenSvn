@@ -230,12 +230,14 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
                 author: Option<String>,
                 since_days: Option<u32>,
                 target: Option<String>,
+                start_date: Option<String>,
+                end_date: Option<String>,
                 credentials: Option<crate::svn::net::Credentials>
             });
             encode(
                 commands::svn_log(
                     ctx, a.path, a.limit, a.before, a.search, a.author, a.since_days, a.target,
-                    a.credentials,
+                    a.start_date, a.end_date, a.credentials,
                 )
                 .await,
             )

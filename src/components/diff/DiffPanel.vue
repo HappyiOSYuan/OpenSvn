@@ -134,6 +134,13 @@ watch(
     <div v-else-if="diff?.binary" class="dp-ph">
       <FileIcon class="ic i" />
       <h4>二进制文件，无法显示差异</h4>
+      <div v-if="revision != null ? diff.size != null || diff.base_size != null : diff.size != null" class="kvs">
+        <template v-if="revision != null">
+          <span v-if="diff.base_size != null">r{{ revision - 1 }} 之前：<b class="mono">{{ formatSize(diff.base_size) }}</b></span>
+          <span v-if="diff.size != null">r{{ revision }}：<b class="mono">{{ formatSize(diff.size) }}</b></span>
+        </template>
+        <span v-else>工作副本：<b class="mono">{{ formatSize(diff.size!) }}</b></span>
+      </div>
     </div>
     <div v-else-if="diff?.too_large != null" class="dp-ph warn">
       <FileWarning class="ic i" />

@@ -88,6 +88,8 @@ html.rm .dpanel .diff-note { animation: fadeIn 120ms linear both; }
 .dp-ph .i.err { color: var(--c-conf); }
 .dp-ph h4 { margin: 0; font-size: 14px; font-weight: 650; color: var(--ink); }
 .dp-ph p { margin: 0 0 8px; max-width: 380px; font-size: 12.5px; line-height: 1.55; }
+.dp-ph .kvs { display: flex; gap: 18px; font-size: 12px; margin-top: 4px; flex-wrap: wrap; justify-content: center; }
+.dp-ph .kvs b { color: var(--ink); font-weight: 600; }
 .dp-ph .state-code { max-width: 520px; margin-bottom: 6px; }
 
 /* ---------- 属性差异 ---------- */

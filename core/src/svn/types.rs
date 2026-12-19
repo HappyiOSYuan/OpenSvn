@@ -49,6 +49,12 @@ pub struct SvnLogPath {
     /// `file` or `dir` (empty when svn does not say).
     #[serde(default)]
     pub kind: String,
+    /// Where this path was copied from (`copyfrom-path`), for a copy or a branch / tag creation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copyfrom_path: Option<String>,
+    /// The revision of the copy source (`copyfrom-rev`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copyfrom_rev: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

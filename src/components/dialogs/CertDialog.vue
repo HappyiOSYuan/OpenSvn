@@ -27,9 +27,10 @@ const warns = computed(() => (ui.cert.info?.failures ?? []).map((f) => WARN[f]).
     <p class="dlg-desc" style="margin-bottom: 6px">这台服务器的证书不是由受信任的机构签发的。公司内网的 svn 服务器常用自签名证书，确认是你们自己的服务器后再信任。</p>
     <div class="dg-kv">
       <div><span class="k">服务器</span><span class="v mono">{{ ui.cert.info?.host || "—" }}</span></div>
+      <div v-if="ui.cert.info?.subject"><span class="k">颁发给</span><span class="v mono">{{ ui.cert.info.subject }}</span></div>
       <div><span class="k">颁发者</span><span class="v mono">{{ ui.cert.info?.issuer || "—" }}</span></div>
       <div><span class="k">有效期</span><span class="v mono">{{ validity }}</span></div>
-      <div><span class="k">指纹</span><span class="v mono">{{ ui.cert.info?.fingerprint || "—" }}</span></div>
+      <div><span class="k">{{ ui.cert.info?.fingerprint_algo ? `指纹 ${ui.cert.info.fingerprint_algo}` : "指纹" }}</span><span class="v mono">{{ ui.cert.info?.fingerprint || "—" }}</span></div>
       <div v-for="w in warns" :key="w" class="dg-warn"><TriangleAlert /><span>{{ w }}</span></div>
     </div>
     <template #footer>

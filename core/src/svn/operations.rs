@@ -353,9 +353,11 @@ pub async fn diff(
     }
     let rev = revision.map(|r| r.to_string());
     let target = normalize_diff_target(file);
+    let working_size = || std::fs::metadata(Path::new(path).join(file)).ok().filter(|m| m.is_file()).map(|m| m.len());
     if revision.is_none() && file_looks_binary(&Path::new(path).join(file)) {
         let mut result = DiffFile::empty(file);
         result.binary = true;
+        result.size = working_size();
         return Ok(result);
     }
     // --force: svn may mark UTF-8 Chinese text as binary and refuse to diff it.
@@ -373,6 +375,9 @@ pub async fn diff(
     let mut files = parse_diff_output(&output);
     let mut result = if files.is_empty() { DiffFile::empty(file) } else { files.swap_remove(0) };
     result.path = file.to_string();
+    if result.binary && revision.is_none() {
+        result.size = working_size();
+    }
     Ok(result)
 }
 
@@ -399,6 +404,42 @@ pub async fn diff_at_url(
     let mut result = if files.is_empty() { DiffFile::empty(file) } else { files.swap_remove(0) };
     result.path = file.to_string();
     Ok(result)
+}
+
+/// The size of a file in the repository at `revision` (`svn list --xml`, which does
+/// not download it). `target` is the file's URL; None when it did not exist then.
+async fn repo_file_size(path: &str, target: &str, revision: u64, net: &NetSession) -> Option<u64> {
+    // The peg revision is explicit: the file may not exist at HEAD any more (or yet).
+    let at = format!("{target}@{revision}");
+    let rev = revision.to_string();
+    let args = net.build(&["list", "--xml", "-r", rev.as_str()], &[at.as_str()]);
+    super::parser::parse_list_size(&net.run(&args, Some(path)).await.ok()?)
+}
+
+/// What a revision's diff of a binary file can say about size: the file at `revision` and
+/// the file before it (`file` is relative to the working copy root, or a repository path
+/// starting with `/`; `base_url` is the branch / tag it lives in, when not the working copy).
+pub async fn binary_sizes_at(
+    path: &str,
+    file: &str,
+    revision: u64,
+    base_url: Option<&str>,
+    net: &NetSession,
+) -> (Option<u64>, Option<u64>) {
+    let target = match base_url {
+        Some(base) => super::branches::join_url(base, file),
+        None => {
+            let Ok(info) = info(path).await else { return (None, None) };
+            if file.starts_with('/') {
+                super::branches::join_url(&info.repository_root, file)
+            } else {
+                super::branches::join_url(&info.url, file)
+            }
+        }
+    };
+    let after = repo_file_size(path, &target, revision, net).await;
+    let before = if revision > 1 { repo_file_size(path, &target, revision - 1, net).await } else { None };
+    (after, before)
 }
 
 pub async fn diff_stats(path: &str) -> Result<Vec<DiffStat>, SvnError> {
@@ -601,6 +642,10 @@ pub struct LogQuery {
     pub since_days: Option<u32>,
     /// A file or directory inside the working copy (relative path); only its history is listed.
     pub target: Option<String>,
+    /// First day to list, `YYYY-MM-DD` (inclusive, local time).
+    pub start_date: Option<String>,
+    /// Last day to list, `YYYY-MM-DD` (inclusive, local time).
+    pub end_date: Option<String>,
 }
 
 const LOG_MAX_LIMIT: u32 = 1000;
@@ -654,6 +699,47 @@ fn clean_target(target: Option<&str>) -> Result<Option<String>, SvnError> {
     Ok(Some(t.to_string()))
 }
 
+/// `YYYY-MM-DD`, digits only (the value goes into an svn `-r {date}` argument).
+fn clean_day(day: Option<&str>) -> Result<Option<String>, SvnError> {
+    let Some(d) = day.map(str::trim).filter(|d| !d.is_empty()) else { return Ok(None) };
+    let ok = d.len() == 10
+        && d.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
+    if !ok {
+        return Err(SvnError::InvalidArguments(format!("无效的日期：{d}")));
+    }
+    Ok(Some(d.to_string()))
+}
+
+/// The repository revision svn picks for a date expression (the youngest one at or
+/// before it, 0 before the first commit). Asked on the repository root so that a
+/// path filter cannot change the answer.
+async fn revision_at(path: &str, root: &str, at: &str, net: &NetSession) -> Result<u64, SvnError> {
+    let args = net.build(&["info", "--show-item", "revision", "-r", at], &[root]);
+    let out = net.run(&args, Some(path)).await?;
+    out.trim().parse().map_err(|_| SvnError::ParseError(format!("读不到 {at} 对应的版本：{}", out.trim())))
+}
+
+/// The revision window of a date range: `(lowest, highest)`, both inclusive.
+async fn date_window(path: &str, query: &LogQuery, net: &NetSession) -> Result<(u64, Option<u64>), SvnError> {
+    let start = clean_day(query.start_date.as_deref())?;
+    let end = clean_day(query.end_date.as_deref())?;
+    if start.is_none() && end.is_none() {
+        return Ok((1, None));
+    }
+    let root = info(path).await?.repository_root;
+    let low = match &start {
+        // The revision at the start of the first day belongs to the day before.
+        Some(d) => revision_at(path, &root, &format!("{{{d}T00:00:00}}"), net).await? + 1,
+        None => 1,
+    };
+    let high = match &end {
+        Some(d) => revision_at(path, &root, &format!("{{{d}T23:59:59}}"), net).await?,
+        None => revision_at(path, &root, "HEAD", net).await?,
+    };
+    let high = Some(high);
+    Ok((low.max(1), high))
+}
+
 pub async fn log(
     path: &str,
     query: &LogQuery,
@@ -668,15 +754,21 @@ pub async fn log(
     let batch = if filtered { limit.max(LOG_FILTER_BATCH as usize) } else { limit };
     let target = clean_target(query.target.as_deref())?.map(|t| normalize_diff_target(&t));
     let targets: Vec<&str> = target.iter().map(String::as_str).collect();
+    let (low, high) = date_window(path, query, net).await?;
     let mut before = query.before;
     let mut page: Vec<SvnLogEntry> = Vec::new();
     loop {
-        let top = match before {
-            Some(0) | Some(1) => break,
-            Some(b) => (b - 1).to_string(),
-            None => "HEAD".to_string(),
+        let top = match (before, high) {
+            (Some(0) | Some(1), _) => break,
+            (Some(b), Some(h)) => (b - 1).min(h).to_string(),
+            (Some(b), None) => (b - 1).to_string(),
+            (None, Some(h)) => h.to_string(),
+            (None, None) => "HEAD".to_string(),
         };
-        let range = format!("{top}:1");
+        if top.parse::<u64>().is_ok_and(|t| t < low) {
+            break;
+        }
+        let range = format!("{top}:{low}");
         let count = batch.to_string();
         let mut verb = vec!["log", "--xml", "-v", "-l", count.as_str(), "-r", range.as_str()];
         if let Some(text) = search {

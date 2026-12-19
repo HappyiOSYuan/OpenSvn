@@ -13,7 +13,7 @@ export interface FilterItem {
   mono?: boolean;
   disabled?: boolean;
 }
-defineProps<{
+const props = defineProps<{
   icon: Component;
   label: string;
   mono?: boolean;
@@ -23,10 +23,13 @@ defineProps<{
   align?: "left" | "right";
   width?: number;
   title?: string;
+  /** 选这一项不关菜单，菜单内容换成 `panel` 插槽（如日期范围）。 */
+  panelValue?: string | number;
 }>();
 const emit = defineEmits<{ pick: [value: string | number] }>();
 
 const open = ref(false);
+const panel = ref(false);
 const root = ref<HTMLElement | null>(null);
 
 function onDoc(e: MouseEvent) {
@@ -39,6 +42,7 @@ function onKey(e: KeyboardEvent) {
   }
 }
 watch(open, (o) => {
+  if (!o) panel.value = false;
   if (o) {
     document.addEventListener("mousedown", onDoc, true);
     document.addEventListener("keydown", onKey, true);
@@ -54,7 +58,8 @@ onBeforeUnmount(() => {
 function pick(it: FilterItem) {
   if (it.disabled || it.value === undefined) return;
   emit("pick", it.value);
-  open.value = false;
+  if (props.panelValue !== undefined && it.value === props.panelValue) panel.value = true;
+  else open.value = false;
 }
 </script>
 
@@ -65,14 +70,17 @@ function pick(it: FilterItem) {
     </button>
     <Transition name="pop">
       <div v-if="open" :class="['menu-pop', align === 'left' && 'left']" :style="{ width: width ? `${width}px` : undefined }" role="menu">
-        <template v-for="(it, i) in items" :key="i">
-          <div v-if="it.type === 'h'" class="m-h">{{ it.label }}</div>
-          <div v-else-if="it.type === 'sep'" class="m-sep" />
-          <button v-else type="button" class="side-menu-item" role="menuitem" :disabled="it.disabled" @click="pick(it)">
-            <component :is="it.icon" v-if="it.icon" class="ic" />
-            <span class="m-t"><span :class="['h2-fm-t', { mono: it.mono }]">{{ it.label }}</span><span v-if="it.sub" class="m-s">{{ it.sub }}</span></span>
-            <span class="menu-check"><Check v-if="it.value !== undefined && it.value === selected" class="ic sm" /></span>
-          </button>
+        <slot v-if="panel" name="panel" :close="() => (open = false)" :back="() => (panel = false)" />
+        <template v-else>
+          <template v-for="(it, i) in items" :key="i">
+            <div v-if="it.type === 'h'" class="m-h">{{ it.label }}</div>
+            <div v-else-if="it.type === 'sep'" class="m-sep" />
+            <button v-else type="button" class="side-menu-item" role="menuitem" :disabled="it.disabled" @click="pick(it)">
+              <component :is="it.icon" v-if="it.icon" class="ic" />
+              <span class="m-t"><span :class="['h2-fm-t', { mono: it.mono }]">{{ it.label }}</span><span v-if="it.sub" class="m-s">{{ it.sub }}</span></span>
+              <span class="menu-check"><Check v-if="it.value !== undefined && it.value === selected" class="ic sm" /></span>
+            </button>
+          </template>
         </template>
       </div>
     </Transition>
