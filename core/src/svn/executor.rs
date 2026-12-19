@@ -45,9 +45,21 @@ pub enum SvnError {
     /// The working copy has unresolved conflicts that block the operation.
     #[error("{0}")]
     HasConflicts(String),
-    /// A changelist with this name already exists.
+    /// A changelist, branch or tag with this name already exists.
     #[error("{0}")]
     DuplicateName(String),
+    /// A branch or tag name with characters svn paths should not carry.
+    #[error("{0}")]
+    InvalidName(String),
+    /// The working copy has local changes that block a merge.
+    #[error("{0}")]
+    NotClean(String),
+    /// The working copy mixes revisions, which blocks a merge.
+    #[error("{0}")]
+    MixedRevisions(String),
+    /// A path (a parent directory, a source) does not exist in the repository.
+    #[error("{0}")]
+    PathNotFound(String),
 }
 
 pub async fn execute_svn(args: &[&str], path: Option<&str>) -> Result<String, SvnError> {

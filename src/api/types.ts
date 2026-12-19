@@ -17,8 +17,18 @@ export type ErrorKind =
   | "snapshot_failed"
   /** Unresolved conflicts block the operation (undo update). */
   | "has_conflicts"
-  /** A change group with this name already exists. */
+  /** A change group, branch or tag with this name already exists. */
   | "duplicate_name"
+  /** A branch or tag name that is empty or has forbidden characters (space and \\ : * ? " < > |). */
+  | "invalid_name"
+  /** Local changes block a merge. */
+  | "not_clean"
+  /** A mixed-revision working copy blocks a merge. */
+  | "mixed_revisions"
+  /** The server's authorization (authz) refused the commit. */
+  | "authz_denied"
+  /** A server pre-commit hook refused the commit; the hook's text is in `hook_output`. */
+  | "hook_rejected"
   | "other";
 
 export interface CertInfo {
@@ -36,6 +46,10 @@ export interface CommandError {
   message: string;
   realm?: string | null;
   cert?: CertInfo | null;
+  /** hook_rejected only: what the hook printed, as it is (svn's own prefix lines removed). */
+  hook_output?: string | null;
+  /** An interrupted switch / merge: the snapshot to undo it with. */
+  snapshot_id?: string | null;
 }
 
 export interface Credentials {
@@ -364,7 +378,35 @@ export interface PrecommitReport {
 }
 
 // ---- snapshots (time machine) ----
-export type SnapshotKind = "revert" | "delete_unversioned" | "conflict" | "tree_conflict" | "update" | "restore";
+export type SnapshotKind =
+  | "revert"
+  | "delete_unversioned"
+  | "conflict"
+  | "tree_conflict"
+  | "update"
+  | "switch"
+  | "merge"
+  | "restore";
+
+export interface SnapshotSwitchInfo {
+  from_url: string;
+  from_rev: number;
+  to_url: string;
+  /** 0 while the switch did not finish. */
+  to_rev: number;
+  local_changed: number;
+  incomplete: boolean;
+}
+
+export interface SnapshotMergeInfo {
+  source_url: string;
+  /** The revisions merged with -c; empty: everything eligible. */
+  revs: number[];
+  base_url: string;
+  base_rev: number;
+  status_before: string[];
+  incomplete: boolean;
+}
 
 export interface SnapshotUpdateInfo {
   from_rev: number;
@@ -390,12 +432,16 @@ export interface SnapshotSummary {
   changed_later_count: number;
   /** Files above the 50 MB limit (name and size only). */
   unsaved_count: number;
-  /** True only for the newest update snapshot that has not been undone. */
+  /** True only for the newest update / switch / merge snapshot (of its kind) that has not been undone. */
   undoable: boolean;
   undone: boolean;
   /** Paths of all files, for filtering by name. */
   paths: string[];
   update: SnapshotUpdateInfo | null;
+  /** switch snapshots only. */
+  switch?: SnapshotSwitchInfo | null;
+  /** merge snapshots only. */
+  merge?: SnapshotMergeInfo | null;
 }
 
 /** What a restore does to a file. */
@@ -570,4 +616,131 @@ export interface StashApplyResult {
   dropped: boolean;
   /** Files still in the stash. */
   remaining: number;
+}
+
+// ---- branches, tags, switch, merge ----
+
+export type RefKind = "trunk" | "branch" | "tag" | "other";
+
+export interface RepoLayout {
+  repo_root: string;
+  /** The URL before trunk / branches / tags; null when the working copy is on a non-standard path. */
+  project_root: string | null;
+  /** `name`: "trunk", the branch / tag name, or (other) the path inside the repository. */
+  current: { kind: RefKind; name: string; url: string };
+  branches_url: string | null;
+  tags_url: string | null;
+}
+
+export interface BranchItem {
+  kind: "trunk" | "branch" | "tag";
+  name: string;
+  url: string;
+  rev: number;
+  author: string;
+  /** ISO date from svn. */
+  date: string;
+}
+
+export interface RepoBranches {
+  project_root: string | null;
+  has_trunk: boolean;
+  has_branches_dir: boolean;
+  has_tags_dir: boolean;
+  items: BranchItem[];
+}
+
+export interface RepoListEntry {
+  name: string;
+  kind: "dir" | "file";
+  url: string;
+  size: number | null;
+  rev: number;
+  author: string;
+  date: string;
+}
+
+export interface BranchCreateParams {
+  path: string;
+  kind: "branch" | "tag";
+  from_url: string;
+  from_rev: "HEAD" | number;
+  to_url: string;
+  /** What is checked for forbidden characters; the last segment of `to_url` when absent. */
+  name?: string;
+  message: string;
+  /** Create missing parent directories too (svn copy --parents). */
+  parents?: boolean;
+  /** Branches only. */
+  switch_after?: boolean;
+  credentials?: Credentials;
+}
+
+export interface SwitchResult {
+  revision: number;
+  changed: number;
+  conflicts: string[];
+  /** The `switch` snapshot (null with skipSnapshot). */
+  snapshot_id: string | null;
+}
+
+export interface BranchCreateResult {
+  revision: number;
+  url: string;
+  switched?: SwitchResult;
+  /** The copy worked, the switch after it did not. */
+  switch_error?: CommandError;
+}
+
+export interface SwitchUndoResult {
+  revision: number;
+  files: RestoreFileResult[];
+  restored: number;
+  kept: number;
+  failed: number;
+  cancelled: boolean;
+  conflicts: string[];
+  new_snapshot_id: string | null;
+}
+
+export interface MergePrecheck {
+  local_changes: number;
+  conflicts: number;
+  mixed_revisions: boolean;
+  min_rev: number;
+  max_rev: number;
+}
+
+export interface MergePreviewFile {
+  path: string;
+  /** Content column: A, D, U, G, C, E, R; empty when only properties change. */
+  status: string;
+  /** Property column: U, G, C or empty. */
+  prop_status: string;
+  conflict: boolean;
+  prop: boolean;
+  /** Only svn:mergeinfo changes here. */
+  mergeinfo: boolean;
+}
+
+export interface MergePreview {
+  files: MergePreviewFile[];
+  skipped: string[];
+}
+
+export interface MergeResult {
+  changed: number;
+  conflicts: string[];
+  mergeinfo_changed: boolean;
+  snapshot_id: string | null;
+  suggested_message: string;
+}
+
+export interface MergeUndoResult {
+  reverted: number;
+  /** Untracked files / directories the merge left that were deleted. */
+  removed: string[];
+  failed: string[];
+  new_snapshot_id: string | null;
+  clean: boolean;
 }

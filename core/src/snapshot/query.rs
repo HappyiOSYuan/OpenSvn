@@ -7,7 +7,7 @@ use serde::Serialize;
 use similar::{ChangeTag, TextDiff};
 
 use super::capture::{file_state, proplist};
-use super::{list_manifests, load, Env, FileEntry, Manifest, UpdateInfo, ABSENT};
+use super::{list_manifests, load, Env, FileEntry, Manifest, MergeInfo, SwitchInfo, UpdateInfo, ABSENT};
 use crate::svn::diff::{DiffFile, DiffLine, Hunk, PropChange};
 use crate::svn::executor::{execute_svn, SvnError};
 use crate::svn::operations::{self as ops, normalize_diff_target, DIFF_SIZE_LIMIT};
@@ -26,12 +26,14 @@ pub struct SnapshotSummary {
     pub changed_later_count: u32,
     /// Files whose content was too big to store.
     pub unsaved_count: u32,
-    /// True only for the newest update snapshot that was not undone yet.
+    /// True only for the newest update / switch / merge snapshot (of its kind) that was not undone yet.
     pub undoable: bool,
     pub undone: bool,
     /// Paths of the files, for filtering by name.
     pub paths: Vec<String>,
     pub update: Option<UpdateInfo>,
+    pub switch: Option<SwitchInfo>,
+    pub merge: Option<MergeInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -111,6 +113,9 @@ pub fn restore_action(entry: &FileEntry) -> &'static str {
 }
 
 fn summarize(env: &Env, wc: &str, manifest: &Manifest, newest_update: Option<&str>) -> SnapshotSummary {
+    let newest_of = |kind: &str| -> bool {
+        list_manifests(&env.config_dir, wc).into_iter().find(|(_, m)| m.kind == kind).is_some_and(|(_, m)| m.id == manifest.id)
+    };
     SnapshotSummary {
         id: manifest.id.clone(),
         kind: manifest.kind.clone(),
@@ -121,10 +126,17 @@ fn summarize(env: &Env, wc: &str, manifest: &Manifest, newest_update: Option<&st
         bytes: manifest.bytes,
         changed_later_count: manifest.files.iter().filter(|e| changed_later(env, wc, e)).count() as u32,
         unsaved_count: manifest.files.iter().filter(|e| !e.stored).count() as u32,
-        undoable: manifest.kind == "update" && !manifest.undone && newest_update == Some(manifest.id.as_str()),
+        undoable: !manifest.undone
+            && match manifest.kind.as_str() {
+                "update" => newest_update == Some(manifest.id.as_str()),
+                "switch" | "merge" => newest_of(&manifest.kind),
+                _ => false,
+            },
         undone: manifest.undone,
         paths: manifest.files.iter().map(|e| e.path.clone()).collect(),
         update: manifest.update.clone(),
+        switch: manifest.switch.clone(),
+        merge: manifest.merge.clone(),
     }
 }
 
