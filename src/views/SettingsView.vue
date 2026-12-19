@@ -103,6 +103,11 @@ const quotaOptions = [
 const keepModel = computed(() => String(tm.retentionDays));
 const quotaModel = computed(() => String(tm.quotaMb));
 const usedText = computed(() => sizeText(tm.usage?.total_bytes ?? 0));
+const stashText = computed(() => sizeText(tm.usage?.stash_bytes ?? 0));
+const stashSub = computed(() => {
+  const u = tm.usage;
+  return u && u.stash_count > 0 ? `${u.stash_count} 条贮藏，不会自动清理，也不受上面的保留时长和空间上限限制，在抽屉里删除后才会释放空间` : "贮藏不会自动清理，也不受上面的保留时长和空间上限限制";
+});
 const usageSub = computed(() => {
   const u = tm.usage;
   return u && u.total_count > 0 ? `快照只存在这台电脑上，${u.workspaces.length} 个工作副本共 ${u.total_count} 条` : "快照只存在这台电脑上";
@@ -258,7 +263,14 @@ async function redetect() {
               <div class="st-l">当前已用</div>
               <div class="st-sub">{{ usageSub }}</div>
             </div>
-            <div class="st-v mono">{{ usedText }}</div>
+            <div class="st-v mono">快照 {{ usedText }}<template v-if="tm.usage?.stash_count">，贮藏 {{ stashText }}</template></div>
+          </div>
+          <div class="st-row">
+            <div>
+              <div class="st-l">贮藏</div>
+              <div class="st-sub">{{ stashSub }}</div>
+            </div>
+            <div class="st-v mono">{{ stashText }}</div>
           </div>
           <div class="st-row foot">
             <span class="st-sub st-snap-note">单个文件超过 50 MB 时不存快照</span>

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::capture::{self, norm, planned_from_status, plan_unversioned, revisions_of, Planned};
+use super::capture::{self, info_revisions_of, norm, planned_from_status, plan_unversioned, Planned};
 use super::query::{current_stats, modified_ms, restore_action, CurrentStats};
 use super::restore::{order, restore_one, save_current, select, status_of, RestoreFileResult};
 use super::{load, now_ms, snapshot_failed, write_manifest, Env, FileEntry, Manifest, STASH_KIND};
@@ -335,7 +335,7 @@ async fn collisions(wc: &str, entries: &[FileEntry]) -> Result<HashMap<String, &
     let current = ops::status(wc).await?;
     let tracked: Vec<String> =
         entries.iter().filter(|e| e.status_before != "unversioned").map(|e| e.path.clone()).collect();
-    let revisions = revisions_of(wc, &tracked).await;
+    let revisions = info_revisions_of(wc, &tracked).await;
     let mut out = HashMap::new();
     for e in entries {
         let full = Path::new(wc).join(&e.path);
@@ -351,8 +351,14 @@ async fn collisions(wc: &str, entries: &[FileEntry]) -> Result<HashMap<String, &
         };
         if changed_now {
             out.insert(e.path.clone(), "changed_now");
-        } else if let (Some(then), Some(now_rev)) = (e.base_rev, revisions.get(&e.path)) {
-            if then != *now_rev {
+        } else if let Some(now) = revisions.get(&e.path) {
+            // The last changed revision only moves when someone changed this file; the base
+            // revision moves with every update. Old stashes only have the base revision.
+            let differs = match (e.last_changed_rev, now.1) {
+                (Some(then), Some(now_changed)) => then != now_changed,
+                _ => e.base_rev.is_some_and(|then| then != now.0),
+            };
+            if differs {
                 out.insert(e.path.clone(), "base_changed");
             }
         }

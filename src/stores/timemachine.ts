@@ -68,6 +68,8 @@ export const useTmStore = defineStore("timemachine", () => {
   // ---- 抽屉 ----
   const open = ref(false);
   const step = ref<TmStep>("list");
+  /** 抽屉的分段：时光机 / 贮藏（贮藏的内容在 stash store 里）。 */
+  const tab = ref<"tm" | "stash">("tm");
   /** 步骤切换方向：向前从右进，返回从左进。 */
   const dir = ref<"fwd" | "back">("fwd");
   const path = ref<string | null>(null);
@@ -211,10 +213,12 @@ export const useTmStore = defineStore("timemachine", () => {
   const restorable = (d: SnapshotDetail) => d.files.filter((f) => f.stored).map((f) => f.path);
 
   // ---- 打开 / 关闭 ----
-  async function openDrawer(o: { snapId?: string | null; step?: "confirm" | "undo" } = {}) {
+  async function openDrawer(o: { snapId?: string | null; step?: "confirm" | "undo"; tab?: "tm" | "stash" } = {}) {
     const p = ws.currentPath;
     if (!p) return;
     pod.endUndo();
+    if (open.value && tab.value !== (o.tab ?? "tm")) dir.value = o.tab === "stash" ? "fwd" : "back";
+    tab.value = o.tab ?? "tm";
     open.value = true;
     step.value = "list";
     dir.value = "fwd";
@@ -720,6 +724,7 @@ export const useTmStore = defineStore("timemachine", () => {
   return {
     open,
     step,
+    tab,
     dir,
     path,
     list,
@@ -741,6 +746,7 @@ export const useTmStore = defineStore("timemachine", () => {
     deleting,
     deleteBusy,
     marks,
+    mark,
     current,
     detail,
     shown,

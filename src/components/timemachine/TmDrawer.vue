@@ -2,7 +2,11 @@
 import { Trash2 } from "lucide-vue-next";
 import { nextTick, ref, watch } from "vue";
 import { useTmStore } from "../../stores/timemachine";
+import { useStashStore } from "../../stores/stash";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
+import StashConfirm from "../stash/StashConfirm.vue";
+import StashList from "../stash/StashList.vue";
+import StashResult from "../stash/StashResult.vue";
 import TmConfirm from "./TmConfirm.vue";
 import TmList from "./TmList.vue";
 import TmResult from "./TmResult.vue";
@@ -16,6 +20,7 @@ import "../../styles/timemachine.css";
  * 非模态：打开时工作区仍可操作。Esc：步骤视图先回到列表，列表时关闭抽屉；恢复进行中无效。
  */
 const tm = useTmStore();
+const st = useStashStore();
 
 /** 关闭后再保留内容 300ms，让宽度收起的动画里内容还在。 */
 const rendered = ref(tm.open);
@@ -40,19 +45,25 @@ watch(
 );
 
 function onKey(e: KeyboardEvent) {
-  if (e.key !== "Escape" || tm.busy) return;
+  if (e.key !== "Escape" || tm.busy || st.busy) return;
   if (document.querySelector(".dlg-root")) return;
   e.stopPropagation();
-  if (tm.step !== "list") tm.back();
+  if (tm.tab === "stash") {
+    if (st.step !== "list") st.back();
+    else tm.close();
+  } else if (tm.step !== "list") tm.back();
   else tm.close();
 }
 </script>
 
 <template>
-  <aside :class="['tm-drawer', { open: tm.open }]" aria-label="时光机" :inert="!tm.open || undefined" @keydown="onKey">
+  <aside :class="['tm-drawer', { open: tm.open }]" aria-label="时光机和贮藏" :inert="!tm.open || undefined" @keydown="onKey">
     <div v-if="rendered" class="tm-in">
       <Transition :name="tm.dir === 'back' ? 'tm-stepb' : 'tm-stepf'" mode="out-in">
-        <TmList v-if="tm.step === 'list'" key="list" />
+        <StashConfirm v-if="tm.tab === 'stash' && st.step === 'confirm' && st.detail" key="s-confirm" />
+        <StashResult v-else-if="tm.tab === 'stash' && st.step === 'result' && st.result" key="s-result" />
+        <StashList v-else-if="tm.tab === 'stash'" key="s-list" />
+        <TmList v-else-if="tm.tab === 'tm' && tm.step === 'list'" key="list" />
         <TmConfirm v-else-if="tm.step === 'confirm' && tm.current && tm.detail" key="confirm" />
         <TmUndo v-else-if="tm.step === 'undo' && tm.current" key="undo" />
         <TmResult v-else-if="tm.step === 'result' && tm.result" key="result" />
@@ -70,5 +81,16 @@ function onKey(e: KeyboardEvent) {
     :busy="tm.deleteBusy"
     @confirm="tm.confirmDelete()"
     @close="tm.deleting = null"
+  />
+
+  <ConfirmDialog
+    :open="!!st.deleting"
+    title="删除这条贮藏？"
+    :desc="st.deleting ? `「${st.deleting.name}」（${whenLabel(st.deleting.created_at)}，${st.deleting.files_count} 个文件）删除后无法恢复，里面的改动会丢失。工作副本里的文件不受影响。` : ''"
+    :icon="Trash2"
+    confirm-label="删除贮藏"
+    :busy="st.deleteBusy"
+    @confirm="st.confirmDelete()"
+    @close="st.deleting = null"
   />
 </template>
