@@ -1,27 +1,177 @@
+/* 光场设计系统 token（DesignMockups/redesign-full/handoff.md 第 2 节）。
+   三个变量驱动全部材质：
+   --h   当前工作副本的色相（窗口根上设置，切换时 300ms 过渡）
+   --sc  种子彩度系数：分支和 trunk 为 1，tag 工作副本 0.28
+   --sat 现在 1 / 过去 0（时光机预览快照时整个窗口褪色）
+   颜色全部用 OKLCH 写（Chromium 111+ 支持，Electron 45 满足）。 */
+
+@property --h   { syntax: '<number>'; inherits: true; initial-value: 258; }
+@property --sc  { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --sat { syntax: '<number>'; inherits: true; initial-value: 1; }
+
 :root {
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-  --mono: "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
-  --blue: #0A66D6;
-  --ink: #101828;
-  --ink2: #344054;
-  --muted: #5D6B82;
-  --line: #E6EAF0;
-  --canvas: #FFFFFF;
-  --soft: #F6F8FB;
-  --sel: #EAF2FF;
-  --side-text: #1D2939;
-  --del-bg: #FFF0F0; --del-ln: #FFDCDC; --del-ink: #B42318;
-  --add-bg: #ECF8F0; --add-ln: #CDEFD8; --add-ink: #067647;
-  --warn-bg: #FEF3E2; --warn-bd: #F5DEC0; --warn-ink: #B54708;
-  --info-bg: #F0F6FF; --info-bd: #C7D7F2; --info-ink: #175CD3;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-out-exit: cubic-bezier(0.22, 1, 0.36, 1);
+  --k: calc(var(--sc) * var(--sat));          /* 材质彩度：光场、玻璃、阴影乘它 */
+
+  /* 字体 */
+  --ui: -apple-system, "SF Pro Text", "PingFang SC", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font: var(--ui);
+  --mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  /* 动效：进场 / 出场都是 ease-out 形，屏内移动用 ease-in-out，弹簧用 linear() 采样 */
+  --e-out: cubic-bezier(.05, .7, .1, 1);
+  --e-exit: cubic-bezier(.2, 0, 0, 1);
+  --e-move: cubic-bezier(.45, 0, .2, 1);
+  --spring: linear(0, 0.02, 0.073, 0.146, 0.231, 0.321, 0.411, 0.498, 0.579, 0.653, 0.719, 0.777, 0.826, 0.868, 0.903, 0.931, 0.954, 0.972, 0.986, 0.996, 1.004, 1.009, 1.012, 1.014, 1.015, 1.015, 1.014, 1.013, 1);
+  --spring-b: linear(0, 0.025, 0.09, 0.179, 0.282, 0.389, 0.494, 0.593, 0.682, 0.761, 0.828, 0.884, 0.93, 0.965, 0.992, 1.011, 1.025, 1.033, 1.037, 1.038, 1.037, 1.035, 1.032, 1.028, 1.024, 1.019, 1.016, 1.012, 1);
+
+  /* ---- 浅色 ---- */
+  --field:      oklch(0.925 calc(0.032 * var(--k)) var(--h));
+  --blob-a:     oklch(0.78 calc(0.12 * var(--k)) var(--h));
+  --blob-b:     oklch(0.86 calc(0.09 * var(--k)) calc(var(--h) + 28));
+  --blob-c:     oklch(0.97 calc(0.02 * var(--k)) calc(var(--h) - 24));
+  --blob-op: .9;
+  --glass-1:    oklch(0.99 calc(0.012 * var(--k)) var(--h) / .52);
+  --glass-2:    oklch(0.995 calc(0.01 * var(--k)) var(--h) / .80);
+  --glass-3:    oklch(0.985 calc(0.012 * var(--k)) var(--h) / .74);
+  --glass-3s:   oklch(0.99 calc(0.01 * var(--k)) var(--h) / .90);
+  --rim:        oklch(1 0 0 / .65);
+  --rim-2:      oklch(0.4 calc(0.03 * var(--k)) var(--h) / .10);
+  --spec:       oklch(1 0 0 / .85);
+  --light:      oklch(1 0 0 / .55);
+  --paper:      oklch(0.996 0.003 var(--h));
+  --paper-2:    oklch(0.978 calc(0.008 * var(--sc)) var(--h));
+  --paper-3:    oklch(0.958 calc(0.012 * var(--sc)) var(--h));
+  --line:       oklch(0.91 calc(0.01 * var(--sc)) var(--h));
+  --line-2:     oklch(0.86 calc(0.012 * var(--sc)) var(--h));
+  --ink:        oklch(0.22 calc(0.016 * var(--sc)) var(--h));
+  --ink-2:      oklch(0.39 calc(0.016 * var(--sc)) var(--h));
+  --ink-3:      oklch(0.50 calc(0.014 * var(--sc)) var(--h));
+  --pri:        oklch(0.50 calc(0.16 * var(--sc)) var(--h));
+  --pri-hi:     oklch(0.46 calc(0.17 * var(--sc)) var(--h));
+  --on-pri:     #fff;
+  --pri-c:      oklch(0.925 calc(0.045 * var(--sc)) var(--h));
+  --on-pri-c:   oklch(0.30 calc(0.10 * var(--sc)) var(--h));
+  --pri-ink:    oklch(0.47 calc(0.15 * var(--sc)) var(--h));
+  --state:      oklch(0.50 calc(0.16 * var(--sc)) var(--h) / .08);
+  --state-2:    oklch(0.50 calc(0.16 * var(--sc)) var(--h) / .13);
+  --sel:        oklch(0.935 calc(0.04 * var(--sc)) var(--h));
+  --shadow-p:   0 1px 2px oklch(0.3 calc(0.05 * var(--k)) var(--h) / .07), 0 10px 30px -6px oklch(0.3 calc(0.08 * var(--k)) var(--h) / .14);
+  --shadow-f:   0 2px 6px oklch(0.25 0.04 var(--h) / .12), 0 22px 48px -10px oklch(0.25 calc(0.08 * var(--k)) var(--h) / .32);
+  /* 状态舱：反色玻璃 */
+  --pod:        oklch(0.25 calc(0.03 * var(--k)) var(--h) / .80);
+  --pod-ink:    oklch(0.97 0.005 var(--h));
+  --pod-ink-2:  oklch(0.80 calc(0.02 * var(--sc)) var(--h));
+  --pod-pri:    oklch(0.84 calc(0.10 * var(--sc)) var(--h));
+  --pod-btn:    oklch(1 0 0 / .12);
+  --pod-ok:     oklch(0.82 0.14 152);
+  --pod-warn:   oklch(0.85 0.13 80);
+  --pod-err:    oklch(0.78 0.14 25);
+  /* 语义色：不随种子变 */
+  --c-conf: oklch(0.53 0.19 27);   --c-conf-bg: oklch(0.955 0.03 25);   --c-conf-c: oklch(0.90 0.06 25);
+  --c-mod:  oklch(0.52 0.12 62);   --c-mod-bg:  oklch(0.96 0.035 75);
+  --c-add:  oklch(0.50 0.13 150);  --c-add-bg:  oklch(0.955 0.04 150);
+  --c-unv:  oklch(0.48 0.01 260);  --c-unv-bg:  oklch(0.945 0.004 260);
+  --c-mis:  oklch(0.48 0.01 260);
+  --c-ok:   oklch(0.50 0.13 150);
+  --d-add: oklch(0.962 0.04 150); --d-del: oklch(0.963 0.032 22); --d-addw: oklch(0.885 0.085 150); --d-delw: oklch(0.895 0.065 22); --d-gut: oklch(0.975 0.006 var(--h));
+  --syn-k: oklch(0.47 0.19 330); --syn-s: oklch(0.50 0.17 32); --syn-t: oklch(0.42 0.10 235); --syn-c: oklch(0.52 0.03 240); --syn-n: oklch(0.45 0.13 280); --syn-a: oklch(0.50 0.10 75);
+  --scrim: oklch(0.25 0.03 var(--h) / .24);
+  --note-warn: oklch(0.42 0.1 62);
+
+  /* ---- 尺寸 ---- */
+  --r-win: 12px; --r-panel: 14px; --r-dlg: 22px; --r-pop: 16px; --r-input: 10px; --r-row: 8px;
+  --gap: 8px;
+
+  /* ---- 旧 token 别名：还没改版的页面还在用，随各页面改版后删除 ---- */
+  --blue: var(--pri);
+  --ink2: var(--ink-2);
+  --muted: var(--ink-3);
+  --canvas: var(--paper);
+  --soft: var(--paper-2);
+  --side-text: var(--ink);
+  --del-bg: var(--d-del);  --del-ln: var(--d-delw);  --del-ink: var(--c-conf);
+  --add-bg: var(--d-add);  --add-ln: var(--d-addw);  --add-ink: var(--c-add);
+  --warn-bg: var(--c-mod-bg);  --warn-bd: color-mix(in oklch, var(--c-mod) 22%, var(--c-mod-bg));  --warn-ink: var(--c-mod);
+  --info-bg: var(--pri-c);  --info-bd: color-mix(in oklch, var(--pri) 20%, var(--pri-c));  --info-ink: var(--on-pri-c);
+  --ease-out: var(--e-out);
+  --ease-out-exit: var(--e-exit);
+  --ic-color: var(--ink);
+  --tint-blue: var(--pri-ink); --tint-red: var(--c-conf); --tint-green: var(--c-add); --tint-amber: var(--c-mod);
+
   color-scheme: light;
+  transition: --h 300ms var(--e-move), --sc 300ms var(--e-move), --sat 300ms var(--e-move);
 }
+
+/* ---- 深色 ---- */
 html.dark {
-  --ink: #E6EAF2; --ink2: #C3CBD8; --muted: #98A2B3; --line: #263043; --canvas: #161D2A; --soft: #1B2333; --sel: #1B2B4A; --side-text: #E6EAF2;
-  --del-bg: #33191D; --del-ln: #4A2025; --del-ink: #FDA29B; --add-bg: #14301F; --add-ln: #1C4229; --add-ink: #75E0A7;
-  --warn-bg: #3A2A12; --warn-bd: #523B19; --warn-ink: #FEC84B;
-  --info-bg: #14233D; --info-bd: #243C66; --info-ink: #84ADFF;
+  --field:      oklch(0.19 calc(0.03 * var(--k)) var(--h));
+  --blob-a:     oklch(0.40 calc(0.12 * var(--k)) var(--h));
+  --blob-b:     oklch(0.32 calc(0.09 * var(--k)) calc(var(--h) + 28));
+  --blob-c:     oklch(0.24 calc(0.04 * var(--k)) calc(var(--h) - 24));
+  --blob-op: .75;
+  --glass-1:    oklch(0.25 calc(0.02 * var(--k)) var(--h) / .50);
+  --glass-2:    oklch(0.29 calc(0.025 * var(--k)) var(--h) / .78);
+  --glass-3:    oklch(0.26 calc(0.02 * var(--k)) var(--h) / .78);
+  --glass-3s:   oklch(0.245 calc(0.018 * var(--k)) var(--h) / .92);
+  --rim:        oklch(1 0 0 / .10);
+  --rim-2:      oklch(0 0 0 / .35);
+  --spec:       oklch(1 0 0 / .12);
+  --light:      oklch(1 0 0 / .07);
+  --paper:      oklch(0.195 0.008 var(--h));
+  --paper-2:    oklch(0.225 calc(0.01 * var(--sc)) var(--h));
+  --paper-3:    oklch(0.26 calc(0.012 * var(--sc)) var(--h));
+  --line:       oklch(0.29 calc(0.012 * var(--sc)) var(--h));
+  --line-2:     oklch(0.35 calc(0.014 * var(--sc)) var(--h));
+  --ink:        oklch(0.95 0.006 var(--h));
+  --ink-2:      oklch(0.82 calc(0.012 * var(--sc)) var(--h));
+  --ink-3:      oklch(0.71 calc(0.014 * var(--sc)) var(--h));
+  --pri:        oklch(0.80 calc(0.11 * var(--sc)) var(--h));
+  --pri-hi:     oklch(0.85 calc(0.10 * var(--sc)) var(--h));
+  --on-pri:     oklch(0.24 calc(0.06 * var(--sc)) var(--h));
+  --pri-c:      oklch(0.36 calc(0.08 * var(--sc)) var(--h));
+  --on-pri-c:   oklch(0.93 calc(0.03 * var(--sc)) var(--h));
+  --pri-ink:    oklch(0.82 calc(0.10 * var(--sc)) var(--h));
+  --state:      oklch(0.85 calc(0.08 * var(--sc)) var(--h) / .08);
+  --state-2:    oklch(0.85 calc(0.08 * var(--sc)) var(--h) / .14);
+  --sel:        oklch(0.32 calc(0.05 * var(--sc)) var(--h));
+  --shadow-p:   0 1px 2px oklch(0 0 0 / .3), 0 12px 32px -8px oklch(0 0 0 / .45);
+  --shadow-f:   0 2px 8px oklch(0 0 0 / .35), 0 24px 56px -10px oklch(0 0 0 / .6);
+  --pod:        oklch(0.34 calc(0.035 * var(--k)) var(--h) / .80);
+  --pod-ink:    oklch(0.97 0.005 var(--h));
+  --pod-ink-2:  oklch(0.83 calc(0.02 * var(--sc)) var(--h));
+  --pod-pri:    oklch(0.86 calc(0.10 * var(--sc)) var(--h));
+  --pod-btn:    oklch(1 0 0 / .10);
+  --c-conf: oklch(0.76 0.15 25);   --c-conf-bg: oklch(0.29 0.06 25);  --c-conf-c: oklch(0.36 0.09 25);
+  --c-mod:  oklch(0.83 0.12 78);   --c-mod-bg:  oklch(0.30 0.05 75);
+  --c-add:  oklch(0.80 0.14 152);  --c-add-bg:  oklch(0.29 0.05 150);
+  --c-unv:  oklch(0.76 0.01 260);  --c-unv-bg:  oklch(0.30 0.006 260);
+  --c-mis:  oklch(0.76 0.01 260);
+  --c-ok:   oklch(0.80 0.14 152);
+  --d-add: oklch(0.26 0.035 150); --d-del: oklch(0.265 0.04 22); --d-addw: oklch(0.37 0.08 150); --d-delw: oklch(0.38 0.08 22); --d-gut: oklch(0.215 0.008 var(--h));
+  --syn-k: oklch(0.78 0.14 340); --syn-s: oklch(0.78 0.12 40); --syn-t: oklch(0.82 0.10 220); --syn-c: oklch(0.66 0.02 240); --syn-n: oklch(0.80 0.10 290); --syn-a: oklch(0.82 0.10 80);
+  --scrim: oklch(0.05 0.01 var(--h) / .45);
+  --note-warn: var(--c-mod);
   color-scheme: dark;
+}
+
+/* ---- 实底回退（减少透明度 / 低端机）：光场隐藏，窗口底换成 paper-3，色调保留 ---- */
+html.solid {
+  --glass-1: var(--paper-2);
+  --glass-2: var(--paper);
+  --glass-3: var(--paper);
+  --glass-3s: var(--paper);
+  --pod: oklch(0.27 0.02 var(--h));
+}
+html.solid.dark { --pod: oklch(0.36 0.02 var(--h)); }
+html.solid, html.solid body { background: var(--paper-3); }
+
+/* ---- 主题切换：颜色 300ms 过渡（theme.ts 在切换时临时挂 theme-anim） ---- */
+html.theme-anim *, html.theme-anim *::before, html.theme-anim *::after {
+  transition: background-color 300ms var(--e-move), color 300ms var(--e-move), border-color 300ms var(--e-move), box-shadow 300ms var(--e-move), fill 300ms var(--e-move), stroke 300ms var(--e-move) !important;
+}
+
+/* ---- 减弱动态效果：位移、缩放、弹簧全部换成 120ms 淡入淡出（theme.ts 按系统设置挂 rm） ---- */
+html.rm *, html.rm *::before, html.rm *::after {
+  transition-duration: 120ms !important;
+  transition-timing-function: linear !important;
 }

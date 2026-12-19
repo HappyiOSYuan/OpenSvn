@@ -2,49 +2,79 @@
 import {
   ArrowDownToLine,
   Download,
-  FileDiff,
+  Files,
+  FolderGit2,
   FolderOpen,
-  GitCommitHorizontal,
+  GitBranch,
+  GitMerge,
   History,
-  Moon,
   Plus,
   Settings,
-  Sun,
+  Tag,
   TriangleAlert,
+  Upload,
 } from "lucide-vue-next";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import appIcon from "../../assets/app-icon.png";
+import Btn from "../ui/Btn.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import { openWorkspaceDialog } from "../../actions";
 import { useConflictStore } from "../../stores/conflict";
+import { usePodStore } from "../../stores/pod";
 import { useSettingsStore } from "../../stores/settings";
+import { useSvnStore } from "../../stores/svn";
 import { useUiStore } from "../../stores/ui";
 import { useWorkspaceStore } from "../../stores/workspace";
 
-defineProps<{ rail: boolean }>();
+/**
+ * 侧栏（handoff 3.1）：224 宽，960 下收成 60 宽的图标条（由 .app.small 的 CSS 完成，模板不变）。
+ * 工作副本行：色块 + 名称 + 分支 + 徽标；当前的浮成卡，内嵌四个视图入口和计数，指示块在入口之间滑动。
+ * 后台任务：色块外圈转，第二行写任务文字（来自状态舱 store 里属于该工作副本的进行中任务）。
+ */
+defineProps<{ rail?: boolean }>();
 
 const route = useRoute();
 const router = useRouter();
 const ws = useWorkspaceStore();
 const ui = useUiStore();
+const pod = usePodStore();
+const svn = useSvnStore();
 const settings = useSettingsStore();
 
 const hasWc = computed(() => ws.list.length > 0);
-const dark = ref(document.documentElement.classList.contains("dark"));
-const obs = new MutationObserver(() => (dark.value = document.documentElement.classList.contains("dark")));
-obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-onBeforeUnmount(() => obs.disconnect());
 
-const views = computed(() => [
-  { name: "workspace", label: "工作区", icon: FileDiff, count: ws.currentMeta?.changed },
-  { name: "commit", label: "提交", icon: GitCommitHorizontal, count: ws.currentMeta?.commitable },
-  { name: "history", label: "历史", icon: History, count: undefined as number | undefined },
-]);
+// 每个工作副本的色相：列表一变就补分配（按列表顺序取候选环），存本地
+watch(
+  () => ws.list.map((w) => w.path).join("\n"),
+  () => settings.ensureHues(ws.list),
+  { immediate: true },
+);
+const hueStyle = (path: string) => {
+  const { h, sc } = settings.hueOf(path);
+  return { "--wh": String(h), "--wsc": String(sc) };
+};
 
-function viewOn(name: string) {
-  return route.name === name;
+const VIEWS = [
+  { name: "workspace", label: "工作区", icon: Files },
+  { name: "commit", label: "提交", icon: Upload },
+  { name: "history", label: "历史", icon: History },
+  { name: "conflict", label: "冲突", icon: GitMerge },
+] as const;
+const viewIndex = computed(() => VIEWS.findIndex((v) => v.name === route.name));
+function countOf(name: string, path: string): number | undefined {
+  const m = ws.meta[path];
+  if (!m) return undefined;
+  if (name === "workspace") return m.changed || undefined;
+  if (name === "commit") return m.commitable || undefined;
+  if (name === "conflict") return m.conflicts || undefined;
+  return undefined;
 }
+function tileIcon(branch: string | null) {
+  if (branch?.startsWith("tags")) return Tag;
+  if (branch?.startsWith("branches")) return GitBranch;
+  return FolderGit2;
+}
+const taskText = (path: string) => pod.busyByPath[path];
 
 const cf = useConflictStore();
 /** Leaving a working copy with unsaved conflict choices asks first. */
@@ -67,7 +97,7 @@ function confirmLeave() {
 }
 function go(path: string) {
   ws.select(path);
-  if (!["workspace", "commit", "history"].includes(String(route.name))) void router.push("/workspace");
+  if (!VIEWS.some((v) => v.name === route.name)) void router.push("/workspace");
 }
 
 // "+" menu
@@ -86,98 +116,85 @@ function pickCheckout() {
   menuOpen.value = false;
   ui.openCheckout();
 }
+
+const checkingOut = computed(() => ui.checkout.phase === "running" || ui.checkout.phase === "cancelling");
+const coName = computed(() => ui.checkout.dest.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "新的工作副本");
+
+const det = computed(() => svn.detection);
+const envOk = computed(() => det.value?.kind === "found");
+const envText = computed(() => (det.value?.kind === "found" ? `svn ${det.value.version}` : "没有找到 svn"));
+const envTitle = computed(() => (det.value?.kind === "found" ? det.value.path : "没有找到 svn"));
 </script>
 
 <template>
-  <!-- 窄栏：窗口宽度 < 1100px -->
-  <aside v-if="rail" class="side rail">
-    <div class="side-drag" />
-    <img class="app-icon-img" :src="appIcon" alt="OpenSvn" width="30" height="30" style="margin: 14px 0 10px; border-radius: 8px" />
-    <div class="rail-group">
-      <template v-for="v in views" :key="v.name">
-        <button v-if="hasWc" type="button" :class="['rail-item', { on: viewOn(v.name) }]" :title="v.label" @click="router.push('/' + v.name)">
-          <component :is="v.icon" :class="['ic', { inv: viewOn(v.name) }]" />
-        </button>
-        <div v-else class="rail-item dis" :title="v.label"><component :is="v.icon" class="ic" /></div>
-      </template>
-    </div>
-    <div class="rail-sep" />
-    <div class="rail-group">
-      <button
-        v-for="w in ws.list"
-        :key="w.path"
-        type="button"
-        :class="['rail-wc', { on: w.path === ws.currentPath }]"
-        :title="w.name"
-        @click="selectWc(w.path)"
-      >
-        {{ w.name.slice(0, 1) }}<span v-if="ws.meta[w.path]?.conflicts" class="rail-dot" />
-      </button>
-      <button type="button" class="rail-item" title="添加或检出工作副本" @click.stop="menuOpen = !menuOpen">
-        <Plus class="ic" />
-      </button>
-    </div>
-    <div class="grow" />
-    <button type="button" :class="['rail-item', { on: route.name === 'settings' }]" title="设置" @click="router.push('/settings')">
-      <Settings :class="['ic', { inv: route.name === 'settings' }]" />
-    </button>
-    <div v-if="menuOpen" class="side-menu rail-menu" @click.stop>
-      <button type="button" class="side-menu-item" @click="pickOpen"><FolderOpen class="ic sm" />打开工作副本</button>
-      <button type="button" class="side-menu-item" @click="pickCheckout"><Download class="ic sm" />检出仓库</button>
-    </div>
-  </aside>
-
-  <!-- 完整侧栏 -->
-  <aside v-else class="side">
-    <div class="side-drag" />
-    <div class="brand">
-      <img class="app-icon-img" :src="appIcon" alt="" width="30" height="30" style="border-radius: 8px" />
-      <div><div class="brand-name">OpenSvn</div></div>
-    </div>
-    <div class="group-h">视图</div>
-    <template v-for="v in views" :key="v.name">
-      <button v-if="hasWc" type="button" :class="['nav', { on: viewOn(v.name) }]" @click="router.push('/' + v.name)">
-        <component :is="v.icon" :class="['ic', { inv: viewOn(v.name) }]" /><span>{{ v.label }}</span>
-        <span v-if="v.count" class="nav-n">{{ v.count }}</span>
-      </button>
-      <div v-else class="nav dis"><component :is="v.icon" class="ic" /><span>{{ v.label }}</span></div>
-    </template>
-    <div class="group-h row-between">
+  <aside class="side" aria-label="侧栏">
+    <div class="drag" />
+    <div class="side-h">
       <span>工作副本</span>
-      <button type="button" class="group-plus" title="添加或检出工作副本" aria-label="添加或检出工作副本" @click.stop="menuOpen = !menuOpen">
-        <Plus class="ic sm" />
-      </button>
+      <Btn variant="ghost" size="sm" icon title="添加或检出工作副本" aria-label="添加或检出工作副本" :aria-expanded="menuOpen" @click.stop="menuOpen = !menuOpen"><Plus /></Btn>
+      <Transition name="pop">
+        <div v-if="menuOpen" class="menu-pop left" style="top: 32px; left: 8px" role="menu" @click.stop>
+          <button type="button" class="side-menu-item" role="menuitem" @click="pickOpen"><FolderOpen class="ic" />打开工作副本</button>
+          <button type="button" class="side-menu-item" role="menuitem" @click="pickCheckout"><Download class="ic" />检出仓库</button>
+        </div>
+      </Transition>
     </div>
-    <div v-if="menuOpen" class="side-menu" @click.stop>
-      <button type="button" class="side-menu-item" @click="pickOpen"><FolderOpen class="ic sm" />打开工作副本</button>
-      <button type="button" class="side-menu-item" @click="pickCheckout"><Download class="ic sm" />检出仓库</button>
-    </div>
-    <div v-if="!hasWc" class="wc-empty">暂无工作副本</div>
-    <button
-      v-for="w in ws.list"
-      :key="w.path"
-      type="button"
-      :class="['wc', { on: w.path === ws.currentPath }]"
-      :title="w.path"
-      @click="selectWc(w.path)"
-    >
-      <div class="wc-name trunc">{{ w.name }}</div>
-      <div class="wc-meta">
-        <span class="mono trunc">{{ w.branch ?? "" }}</span>
-        <span class="wc-marks">
-          <span v-if="ws.meta[w.path]?.conflicts" class="wc-mark red"><TriangleAlert class="ic tint-red" />冲突 {{ ws.meta[w.path].conflicts }}</span>
-          <span v-if="ws.meta[w.path]?.incoming" class="wc-mark blue"><ArrowDownToLine class="ic tint-blue" />{{ ws.meta[w.path].incoming }}</span>
-        </span>
+
+    <div class="wcs">
+      <div v-if="!hasWc && !checkingOut" class="side-empty">暂无工作副本</div>
+      <div v-for="w in ws.list" :key="w.path" :class="['wc', { cur: w.path === ws.currentPath }]" :style="hueStyle(w.path)">
+        <button type="button" class="wc-row" :title="`${w.name}  ${w.branch ?? ''}`" :aria-current="w.path === ws.currentPath" @click="selectWc(w.path)">
+          <span :class="['wc-tile', { busy: taskText(w.path) !== undefined }]"><component :is="tileIcon(w.branch)" class="ic" /></span>
+          <span class="wc-t">
+            <div class="wc-n">{{ w.name }}</div>
+            <div v-if="taskText(w.path)" class="wc-b task">{{ taskText(w.path) }}</div>
+            <div v-else class="wc-b">{{ w.branch ?? "" }}</div>
+          </span>
+          <span class="wc-badges">
+            <span v-if="ws.meta[w.path]?.conflicts || pod.failedPaths.has(w.path)" class="bdg conf" :title="`${ws.meta[w.path]?.conflicts ?? 0} 个冲突`">
+              <GitMerge v-if="ws.meta[w.path]?.conflicts" class="ic" /><TriangleAlert v-else class="ic" />{{ ws.meta[w.path]?.conflicts || "" }}
+            </span>
+            <span v-if="ws.meta[w.path]?.incoming && taskText(w.path) === undefined" class="bdg inc" :title="`服务器有 ${ws.meta[w.path].incoming} 个新版本`">
+              <ArrowDownToLine class="ic" />{{ ws.meta[w.path].incoming }}
+            </span>
+          </span>
+          <span v-if="ws.meta[w.path]?.conflicts" class="pip" />
+        </button>
+        <div class="wc-nav">
+          <div>
+            <span class="nv-ind" :style="{ transform: `translateY(${Math.max(viewIndex, 0) * 32}px)`, opacity: w.path === ws.currentPath && viewIndex >= 0 ? 1 : 0 }" />
+            <button
+              v-for="v in VIEWS"
+              :key="v.name"
+              type="button"
+              :class="['nv', { on: w.path === ws.currentPath && route.name === v.name }]"
+              :title="v.label"
+              :tabindex="w.path === ws.currentPath ? 0 : -1"
+              @click="router.push('/' + v.name)"
+            >
+              <component :is="v.icon" class="ic" /><span>{{ v.label }}</span>
+              <span v-if="countOf(v.name, w.path)" :class="['ct', { red: v.name === 'conflict' }]">{{ countOf(v.name, w.path) }}</span>
+            </button>
+          </div>
+        </div>
       </div>
-    </button>
-    <div class="grow" />
-    <div class="side-foot">
-      <button type="button" :class="['foot-btn', { on: route.name === 'settings' }]" @click="router.push('/settings')">
-        <Settings :class="['ic sm', { inv: route.name === 'settings' }]" />设置
+      <!-- 检出进行中：侧栏先出现一张临时卡 -->
+      <div v-if="checkingOut" class="wc" style="--wh: 258; --wsc: 1">
+        <div class="wc-row" :title="`正在检出 ${coName}`">
+          <span class="wc-tile busy"><Download class="ic" /></span>
+          <span class="wc-t">
+            <div class="wc-n">{{ coName }}</div>
+            <div class="wc-b task">{{ ui.checkout.phase === "cancelling" ? "正在取消…" : "正在检出…" }}</div>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="side-f">
+      <button type="button" :class="['nv', { on: route.name === 'settings' }]" title="设置" @click="router.push('/settings')">
+        <Settings class="ic" /><span>设置</span>
       </button>
-      <button type="button" class="foot-btn" :title="dark ? '切换为浅色' : '切换为深色'" @click="settings.toggleTheme()">
-        <Moon v-if="dark" class="ic sm" /><Sun v-else class="ic sm" />主题
-      </button>
+      <div class="env" :title="envTitle"><i :class="['dot', { bad: !envOk }]" /><span>{{ envText }}</span></div>
     </div>
   </aside>
   <ConfirmDialog

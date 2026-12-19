@@ -5,9 +5,62 @@ import type { ThemeMode } from "../api/types";
 import { applyTheme } from "../theme";
 
 const THEME_KEY = "opensvn.theme";
+const HUE_KEY = "opensvn.wcHues";
+/** Seed hues handed out to working copies in order; they keep clear of the semantic colors (red 15-45, amber 55-95, green 135-165). */
+const HUE_RING = [258, 196, 300, 222, 330, 176, 280, 240];
+const HUE_MIN_GAP = 24;
+
+/** The two numbers that tint the whole window for one working copy (handoff 2.2). */
+export interface WcHue {
+  h: number;
+  /** 1 for trunk and branches, 0.28 for tags (a read-only snapshot looks muted). */
+  sc: number;
+}
+
+const hueGap = (a: number, b: number) => {
+  const d = Math.abs(a - b) % 360;
+  return Math.min(d, 360 - d);
+};
+
+function loadHues(): Record<string, WcHue> {
+  try {
+    return JSON.parse(localStorage.getItem(HUE_KEY) ?? "{}") as Record<string, WcHue>;
+  } catch {
+    return {};
+  }
+}
 
 export const useSettingsStore = defineStore("settings", () => {
   const theme = ref<ThemeMode>("system");
+  /** Hue per working copy path; kept in localStorage so a working copy keeps its color. */
+  const hues = ref<Record<string, WcHue>>(loadHues());
+
+  /** First candidate at least 24 degrees from every hue in use; when none is, the one farthest from its nearest neighbour. */
+  function pickHue(used: number[]): number {
+    const nearest = (c: number) => (used.length ? Math.min(...used.map((u) => hueGap(c, u))) : 360);
+    const free = HUE_RING.find((c) => nearest(c) >= HUE_MIN_GAP);
+    if (free !== undefined) return free;
+    return HUE_RING.reduce((best, c) => (nearest(c) > nearest(best) ? c : best), HUE_RING[0]);
+  }
+
+  /** Give every working copy in the list a hue (list order = assignment order). New ones get the next free hue. */
+  function ensureHues(list: { path: string; url: string | null; branch: string | null }[]) {
+    let changed = false;
+    for (const w of list) {
+      const tag = /(^|\/)tags\//.test(`${w.branch ?? ""}`) || /\/tags\//.test(`${w.url ?? ""}`);
+      const sc = tag ? 0.28 : 1;
+      const cur = hues.value[w.path];
+      if (!cur) {
+        hues.value[w.path] = { h: pickHue(Object.values(hues.value).map((x) => x.h)), sc };
+        changed = true;
+      } else if (cur.sc !== sc) {
+        hues.value[w.path] = { ...cur, sc };
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem(HUE_KEY, JSON.stringify(hues.value));
+  }
+  const hueOf = (path: string | null | undefined): WcHue => (path && hues.value[path]) || { h: 258, sc: 1 };
 
   async function load() {
     // Backend is the source of truth; localStorage only covers the first paint / missing backend.
@@ -40,5 +93,5 @@ export const useSettingsStore = defineStore("settings", () => {
     await setTheme(dark ? "light" : "dark");
   }
 
-  return { theme, load, setTheme, toggleTheme };
+  return { theme, load, setTheme, toggleTheme, hues, ensureHues, hueOf };
 });

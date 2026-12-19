@@ -1,31 +1,68 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from "vue";
 import { useRoute } from "vue-router";
 import DialogHost from "./components/dialogs/DialogHost.vue";
 import SideBar from "./components/layout/SideBar.vue";
+import StatusPod from "./components/layout/StatusPod.vue";
+import { usePodStore } from "./stores/pod";
+import { useSettingsStore } from "./stores/settings";
+import { useWorkspaceStore } from "./stores/workspace";
 
 const route = useRoute();
+const ws = useWorkspaceStore();
+const settings = useSettingsStore();
+const pod = usePodStore();
+
 const bare = computed(() => route.meta.bare === true);
+/** Pages that are not redesigned yet sit inside one paper panel; redesigned routes set meta.legacy = false and draw their own panels. */
+const legacy = computed(() => route.meta.legacy !== false && !bare.value);
 const mock = import.meta.env.MODE === "mock";
 
-// Below 1100px the sidebar collapses to a 56px icon rail (960x600 minimum window).
+// Below 1100px the sidebar collapses to a 60px icon rail (960x600 minimum window).
 const mq = window.matchMedia("(max-width: 1099px)");
 const rail = ref(mq.matches);
 const onMq = () => (rail.value = mq.matches);
 onMounted(() => mq.addEventListener("change", onMq));
 onBeforeUnmount(() => mq.removeEventListener("change", onMq));
+
+// 工作副本色相：设在窗口根上，切换时 --h / --sc 做 300ms 过渡（tokens.css）。欢迎页和向导没有工作副本，用 258。
+const withWc = computed(() => !bare.value && route.name !== "welcome" && !!ws.currentPath);
+watchEffect(() => {
+  const { h, sc } = withWc.value ? settings.hueOf(ws.currentPath) : { h: 258, sc: 1 };
+  const root = document.documentElement.style;
+  root.setProperty("--h", String(h));
+  root.setProperty("--sc", String(sc));
+});
+// 过去时（预览快照）：整个窗口褪色
+watchEffect(() => document.documentElement.style.setProperty("--sat", pod.isPast ? "0" : "1"));
+
+// 光场三团光只在换屏时漂移（transform，GPU 合成）
+const DRIFT: Record<string, [number, number][]> = {
+  workspace: [[0, 0], [0, 0], [0, 0]],
+  commit: [[760, 60], [-40, -30], [-120, 40]],
+  history: [[180, 330], [0, -60], [160, -80]],
+  conflict: [[420, 120], [-280, 0], [60, 40]],
+  settings: [[260, -40], [-200, -120], [0, 0]],
+  welcome: [[420, 260], [-160, -60], [-200, -120]],
+  setup: [[380, 240], [-120, -40], [-160, -100]],
+};
+const blob = (i: number) => {
+  const [x, y] = (DRIFT[String(route.name)] ?? DRIFT.workspace)[i];
+  return { transform: `translate(${x}px, ${y}px)` };
+};
 </script>
 
 <template>
-  <div :class="['app', { mock, small: rail }]">
-    <div v-if="mock" class="desk"><i class="b1" /><i class="b2" /><i class="b3" /></div>
-    <router-view v-if="bare" />
-    <template v-else>
-      <SideBar :rail="rail" />
-      <main class="canvas">
+  <div :class="['app', { mock, small: rail, bare }]">
+    <div class="lightfield" aria-hidden="true"><i :style="blob(0)" /><i :style="blob(1)" /><i :style="blob(2)" /></div>
+    <div class="win-drag" />
+    <SideBar v-if="!bare" :rail="rail" />
+    <div class="main-wrap">
+      <main :key="String(route.name)" :class="['page', { canvas: legacy }]">
         <router-view />
       </main>
-    </template>
+      <StatusPod v-if="!bare" />
+    </div>
     <DialogHost />
   </div>
 </template>

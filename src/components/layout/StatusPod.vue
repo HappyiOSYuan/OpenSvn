@@ -1,0 +1,309 @@
+<script setup lang="ts">
+import {
+  ArrowDownToLine,
+  CircleAlert,
+  CircleCheck,
+  History,
+  Info,
+  RefreshCw,
+  ScanSearch,
+  TriangleAlert,
+  Undo2,
+  Upload,
+  X,
+} from "lucide-vue-next";
+import { computed, onBeforeUnmount, ref, watch, watchEffect } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { usePodStore, type PodButton, type PodEntry } from "../../stores/pod";
+import { useCommitStore } from "../../stores/commit";
+import { useUiStore } from "../../stores/ui";
+import { useWcStore } from "../../stores/wc";
+import { useWorkspaceStore } from "../../stores/workspace";
+import { categoryOf, isCommitable } from "../../utils/wc";
+
+/**
+ * 状态舱（handoff 3.2）：画布底部居中、距底 14px 的反色玻璃药丸。
+ * 有条目时按优先级显示最高的一条（pod store）；没有条目时按页面画空闲形态：
+ * 工作区 / 历史 = 空闲展开（工作区 6 秒后收成安静）、提交 = 将提交 N 个文件、冲突 = 冲突数。
+ * 设置、欢迎、向导页不显示空闲形态。
+ */
+const pod = usePodStore();
+const ws = useWorkspaceStore();
+const wc = useWcStore();
+const ui = useUiStore();
+const cs = useCommitStore();
+const route = useRoute();
+const router = useRouter();
+
+// ---- 页面与工作副本同步给 store ----
+const page = computed(() => {
+  switch (String(route.name)) {
+    case "workspace":
+    case "commit":
+    case "history":
+    case "conflict":
+      return String(route.name) as "workspace" | "commit" | "history" | "conflict";
+    default:
+      return "hidden" as const;
+  }
+});
+watchEffect(() => {
+  pod.page = page.value;
+  pod.wcPath = ws.currentPath;
+});
+
+// ---- 把已有的进行中任务接进来：更新、检出 ----
+watch(
+  () => wc.updating,
+  (u, prev) => {
+    if (u) {
+      const head = wc.snap(u.path)?.incoming?.head;
+      pod.task({
+        id: `update:${u.path}`,
+        wcPath: u.path,
+        title: head ? `正在更新到 r${head}` : "正在更新",
+        sub: u.filesDone ? `已更新 ${u.filesDone} 个文件` : undefined,
+        sideText: head ? `正在更新到 r${head}` : "正在更新…",
+      });
+    } else if (prev) pod.clear(`update:${prev.path}`);
+  },
+  { deep: true },
+);
+watch(
+  () => wc.updateResult,
+  (r) => {
+    if (!r || r.closed) return;
+    const n = r.result.conflicts.length;
+    pod.result({
+      id: `update-result:${r.path}`,
+      wcPath: r.path,
+      tone: n ? "warn" : "ok",
+      persistent: n > 0,
+      title: n ? `已更新到 r${r.result.revision}，${n} 个文件有冲突` : `已更新到 r${r.result.revision}`,
+      sub: n ? undefined : `${r.result.changed} 个文件`,
+      buttons: n ? [{ label: "去解决", kind: "primary", run: () => void router.push("/conflict") }] : [],
+    });
+  },
+);
+watch(
+  () => [ui.checkout.phase, ui.checkout.filesDone] as const,
+  ([phase, done]) => {
+    const id = "checkout";
+    if (phase === "running" || phase === "cancelling") {
+      pod.task({
+        id,
+        wcPath: null,
+        title: phase === "cancelling" ? "正在取消检出" : "正在检出",
+        sub: phase === "cancelling" ? "等 svn 结束当前文件" : `已下载 ${done} 个文件`,
+        sideText: phase === "cancelling" ? "正在取消…" : "正在检出…",
+      });
+    } else pod.clear(id);
+  },
+);
+
+// ---- 空闲形态要用的数据 ----
+const cur = computed(() => ws.current);
+const branchShort = computed(() => (cur.value?.branch ?? "").split("/").pop() ?? "");
+const rev = computed(() => (ws.currentPath ? wc.snap(ws.currentPath)?.revision ?? cur.value?.revision ?? null : null));
+const incoming = computed(() => (ws.currentPath ? wc.snap(ws.currentPath)?.incoming?.count ?? ws.currentMeta?.incoming ?? 0 : 0));
+const commitN = computed(() => (ws.currentPath ? wc.commitableCount(ws.currentPath) : 0));
+const commitSummary = computed(() => {
+  const path = ws.currentPath;
+  const snap = path ? wc.snap(path) : null;
+  if (!snap || !path) return "";
+  const off = new Set(cs.unchecked[path] ?? []);
+  let mod = 0;
+  let add = 0;
+  let n = 0;
+  for (const s of snap.items) {
+    if (!isCommitable(categoryOf(s)) || off.has(s.path)) continue;
+    n++;
+    if (s.status_code === "added") add++;
+    else mod++;
+  }
+  const parts: string[] = [];
+  if (mod) parts.push(`修改 ${mod}`);
+  if (add) parts.push(`新增 ${add}`);
+  return n ? `${parts.join("，")}，提交到 ${branchShort.value || "当前分支"}` : "";
+});
+const commitCount = computed(() => {
+  const path = ws.currentPath;
+  const snap = path ? wc.snap(path) : null;
+  if (!snap || !path) return 0;
+  const off = new Set(cs.unchecked[path] ?? []);
+  return snap.items.filter((s) => isCommitable(categoryOf(s)) && !off.has(s.path)).length;
+});
+
+const entry = computed<PodEntry | null>(() => pod.current);
+// 冲突页的空闲形态是「冲突进度」，由冲突视图（后续任务）通过 pod.conflict() 提供；没有进度时不画。
+// 提交页的空闲形态等 CommitView 改版（route.meta.legacy === false）后再出：现在的提交页底栏自己写着「将提交 N 个文件」，叠上去会盖住它。
+const idlePages = computed(() => (page.value === "commit" ? route.meta.legacy === false : page.value === "workspace" || page.value === "history"));
+const shown = computed(() => entry.value !== null || (idlePages.value && cur.value !== null));
+const quietForm = computed(() => !entry.value && page.value === "workspace" && pod.quiet);
+/** Which content block is on: a change of key crossfades; the same key updates in place. */
+const key = computed(() => {
+  if (entry.value) return `e:${entry.value.id}:${entry.value.line2 ? "2" : "1"}`;
+  if (quietForm.value) return "quiet";
+  return `idle:${page.value}`;
+});
+
+const ICON: Record<string, unknown> = {
+  ok: CircleCheck,
+  warn: TriangleAlert,
+  err: CircleAlert,
+  info: Info,
+  spin: RefreshCw,
+  past: History,
+  scan: ScanSearch,
+};
+const iconOf = (e: PodEntry) => ICON[e.tone];
+const btnClass = (b: PodButton) => (b.kind === "primary" ? "pp" : b.kind === "link" ? "lk" : "pg");
+const assertive = computed(() => entry.value?.tone === "err");
+
+// ---- 撤销 ----
+const RING = 81.7;
+const undoOffset = computed(() => {
+  const u = entry.value?.undo;
+  return u ? RING * (1 - u.remaining / u.total) : 0;
+});
+const undoSeconds = computed(() => Math.ceil((entry.value?.undo?.remaining ?? 0) / 1000));
+function doUndo() {
+  const e = entry.value;
+  if (!e?.undo) return;
+  const run = e.undo.onUndo;
+  pod.clear(e.id);
+  run();
+}
+
+// ---- 空闲动作 ----
+function goUpdate() {
+  if (ws.currentPath) void wc.runUpdate(ws.currentPath);
+}
+const go = (p: string) => void router.push(p);
+
+// ---- 尺寸：舱体宽高跟着当前内容走（弹簧过渡），内容交接时新旧 crossfade ----
+const w = ref(0);
+const h = ref(44);
+let ro: ResizeObserver | null = null;
+let tracked: HTMLElement | null = null;
+function measure() {
+  if (!tracked) return;
+  w.value = tracked.offsetWidth;
+  h.value = tracked.offsetHeight;
+}
+function track(el: Element) {
+  tracked = el as HTMLElement;
+  ro?.disconnect();
+  if (typeof ResizeObserver !== "undefined") {
+    ro = new ResizeObserver(measure);
+    ro.observe(tracked);
+  }
+  measure();
+}
+onBeforeUnmount(() => ro?.disconnect());
+
+function onFocusOut(e: FocusEvent) {
+  const root = e.currentTarget as HTMLElement;
+  if (!root.contains(e.relatedTarget as Node | null)) pod.setFocus(false);
+}
+const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "inset-drawer" : page.value === "commit" ? "inset-commit" : ""));
+</script>
+
+<template>
+  <Transition name="podw">
+    <div v-if="shown" :class="['pod-wrap', inset]">
+      <div
+        :class="['pod', { q: quietForm }]"
+        :style="{ width: w + 'px', height: h + 'px' }"
+        role="status"
+        :aria-live="assertive ? 'assertive' : 'polite'"
+        tabindex="0"
+        @pointerenter="pod.setHover(true)"
+        @pointerleave="pod.setHover(false)"
+        @focusin="pod.setFocus(true)"
+        @focusout="onFocusOut"
+      >
+        <Transition name="podc" appear @enter="track">
+          <!-- 有条目：消息 / 进行中 / 撤销 / 两行 -->
+          <div v-if="entry" :key="key" :class="['pod-in']">
+            <template v-if="entry.undo">
+              <span class="pi ok"><CircleCheck /></span>
+              <span class="pt" style="max-width: 400px">{{ entry.title }}</span>
+              <span v-if="entry.sub" class="ps">{{ entry.sub }}</span>
+              <span class="sep" />
+              <button type="button" class="btn pp undo" :aria-label="`撤销，剩余 ${undoSeconds} 秒`" @click="doUndo">
+                <span class="ringbox">
+                  <Undo2 class="ic" />
+                  <svg class="ring" viewBox="0 0 30 30" aria-hidden="true">
+                    <circle cx="15" cy="15" r="13" class="rb" />
+                    <circle class="rc" cx="15" cy="15" r="13" :stroke-dasharray="RING" :stroke-dashoffset="undoOffset" />
+                  </svg>
+                </span>撤销
+              </button>
+              <button v-if="entry.undo.onView" type="button" class="btn lk" @click="entry.undo.onView?.()">查看快照</button>
+              <button type="button" class="btn ic" aria-label="关闭" @click="pod.clear(entry.id)"><X /></button>
+            </template>
+            <template v-else>
+              <span :class="['pi', entry.tone]">
+                <component :is="iconOf(entry)" v-if="entry.tone !== 'dot'" :class="['ic', { spin: entry.tone === 'spin' }]" />
+                <span v-else class="wcdot" />
+              </span>
+              <span v-if="entry.line2" class="pstack">
+                <span class="pt" style="max-width: 440px">{{ entry.title }}</span>
+                <span class="ps" style="max-width: 440px">{{ entry.line2 }}</span>
+              </span>
+              <template v-else>
+                <span class="pt" style="max-width: 440px">{{ entry.title }}</span>
+                <span v-if="entry.sub" class="ps" style="max-width: 320px">{{ entry.sub }}</span>
+              </template>
+              <template v-if="entry.buttons.length">
+                <span class="sep" />
+                <button v-for="b in entry.buttons" :key="b.label" type="button" :class="['btn', btnClass(b)]" :disabled="b.disabled" @click="b.run()">
+                  <component :is="b.icon" v-if="b.icon" class="ic" />{{ b.label }}
+                </button>
+              </template>
+              <span v-else style="width: 8px" />
+              <button v-if="entry.closable" type="button" class="btn ic" aria-label="关闭" @click="pod.clear(entry.id)"><X /></button>
+              <div v-if="entry.progress !== undefined" :class="['prog', { ind: entry.progress === null }]">
+                <i :style="entry.progress !== null ? { width: Math.max(0, entry.progress) + '%' } : undefined" />
+              </div>
+            </template>
+          </div>
+
+          <!-- 空闲：安静 -->
+          <div v-else-if="quietForm" :key="key" class="pod-in q">
+            <span class="wcdot" />
+            <span class="pt mono">{{ branchShort }}{{ rev ? `  r${rev}` : "" }}</span>
+            <span v-if="incoming" class="qn" :title="`服务器有 ${incoming} 个新版本`"><ArrowDownToLine class="ic" />{{ incoming }}</span>
+          </div>
+
+          <!-- 空闲：提交页 = 将提交 N 个文件 -->
+          <div v-else-if="page === 'commit'" :key="key" class="pod-in">
+            <span class="wcdot" />
+            <span class="pt">{{ commitCount ? `将提交 ${commitCount} 个文件` : "没有可提交的文件" }}</span>
+            <span v-if="commitSummary" class="ps">{{ commitSummary }}</span>
+            <span v-else style="width: 8px" />
+          </div>
+
+          <!-- 空闲：展开（工作区、历史） -->
+          <div v-else :key="key" class="pod-in">
+            <span class="wcdot" />
+            <span class="pt mono">{{ branchShort }}{{ rev ? `  r${rev}` : "" }}</span>
+            <span class="sep" />
+            <button v-if="incoming" type="button" class="btn lk" @click="go('/history')">服务器有 {{ incoming }} 个新版本</button>
+            <span v-else class="ps" style="padding-right: 6px">已是最新</span>
+            <button type="button" class="btn pg" :disabled="wc.isBusy" @click="goUpdate"><ArrowDownToLine class="ic" />更新</button>
+            <button type="button" class="btn pp" :disabled="!commitN" @click="go('/commit')"><Upload class="ic" />提交{{ commitN ? ` ${commitN}` : "" }}</button>
+          </div>
+        </Transition>
+      </div>
+    </div>
+  </Transition>
+</template>
+
+<style>
+.podw-enter-active { transition: opacity 200ms var(--e-out), transform 200ms var(--e-out); }
+.podw-leave-active { transition: opacity 160ms var(--e-exit), transform 160ms var(--e-exit); }
+.podw-enter-from, .podw-leave-to { opacity: 0; transform: translateY(8px); }
+html.rm .podw-enter-from, html.rm .podw-leave-to { transform: none; }
+</style>
