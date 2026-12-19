@@ -57,6 +57,7 @@ import { useConflictStore } from "../stores/conflict";
 import { usePodStore } from "../stores/pod";
 import { useStashStore } from "../stores/stash";
 import { useTmStore } from "../stores/timemachine";
+import { useSettingsStore } from "../stores/settings";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
@@ -71,6 +72,7 @@ import "../styles/changelist.css";
 const router = useRouter();
 const ws = useWorkspaceStore();
 const wc = useWcStore();
+const settings = useSettingsStore();
 const view = useWsViewStore();
 const pod = usePodStore();
 const cf = useConflictStore();
@@ -360,7 +362,11 @@ const conflictCard = computed(() => {
   const kind = d?.kind ?? k;
   return { title: kind === "tree" ? "树冲突：服务器和本地对这个路径的改动互相冲突" : kind === "property" ? "属性冲突" : kind === "binary" ? "二进制冲突" : "文本冲突" };
 });
-watch(snap, () => view.stamp++);
+// A live-refresh delta reloads the open diff only when it touched that file; any other change reloads it.
+watch(snap, (s) => {
+  if (s?.touched && !(view.focus && s.touched.includes(view.focus))) return;
+  view.stamp++;
+});
 watch(() => view.focus, () => (curDiff.value = null));
 const dirLabel = (d: string) => (d ? `\u200E${d}\u200E` : "工作副本根目录");
 
@@ -847,6 +853,8 @@ async function removeGroup(name: string) {
 
 // ---- lifecycle ----
 function onFocus() {
+  // With live refresh on, the file watcher keeps the list current.
+  if (settings.autoRefresh) return;
   if (path.value && !locked.value && phase.value === "idle" && !view.confirm) void wc.refresh(path.value, { quiet: true });
 }
 onMounted(() => window.addEventListener("focus", onFocus));

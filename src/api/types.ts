@@ -292,6 +292,23 @@ export interface AppSettings {
   snapshot_retention_days: 7 | 14 | 30;
   /** Space limit of one working copy's snapshots, in MB. */
   snapshot_quota_mb: 200 | 500 | 1024;
+  /** Watch working copies for file changes and re-check only the changed files. */
+  auto_refresh: boolean;
+}
+
+/** The last full status kept on disk (at most 24 hours old). */
+export interface CachedStatus {
+  items: SvnStatus[];
+  /** Unix time in milliseconds. */
+  saved_at: number;
+}
+
+/** Event `wc-status-delta`: what changed in a watched working copy. `full`: `upsert` is the whole table. */
+export interface WcStatusDelta {
+  path: string;
+  upsert: SvnStatus[];
+  remove: string[];
+  full: boolean;
 }
 export interface AppInfo {
   version: string;

@@ -32,6 +32,8 @@ function loadHues(): Record<string, WcHue> {
 
 export const useSettingsStore = defineStore("settings", () => {
   const theme = ref<ThemeMode>("system");
+  /** Watch working copies and re-check only the files that changed (settings page, 通用). */
+  const autoRefresh = ref(true);
   /** Hue per working copy path; kept in localStorage so a working copy keeps its color. */
   const hues = ref<Record<string, WcHue>>(loadHues());
 
@@ -71,6 +73,7 @@ export const useSettingsStore = defineStore("settings", () => {
       const s = await settingsGet();
       theme.value = s.theme;
       localStorage.setItem(THEME_KEY, s.theme);
+      autoRefresh.value = s.auto_refresh !== false;
     } catch {
       /* backend without settings_get yet: keep cached / default */
     }
@@ -88,10 +91,19 @@ export const useSettingsStore = defineStore("settings", () => {
     }
   }
 
+  async function setAutoRefresh(on: boolean) {
+    autoRefresh.value = on;
+    try {
+      await settingsSet({ auto_refresh: on });
+    } catch {
+      /* keep local choice */
+    }
+  }
+
   async function toggleTheme() {
     const dark = document.documentElement.classList.contains("dark");
     await setTheme(dark ? "light" : "dark");
   }
 
-  return { theme, load, setTheme, toggleTheme, hues, ensureHues, hueOf };
+  return { theme, autoRefresh, setAutoRefresh, load, setTheme, toggleTheme, hues, ensureHues, hueOf };
 });

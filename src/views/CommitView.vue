@@ -21,6 +21,7 @@ import { useConflictStore } from "../stores/conflict";
 import { useWsViewStore } from "../stores/wsView";
 import { usePodStore } from "../stores/pod";
 import { useToastStore } from "../stores/toast";
+import { useSettingsStore } from "../stores/settings";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useNarrow } from "../composables/useNarrow";
@@ -31,6 +32,7 @@ import "../styles/changelist.css";
 const router = useRouter();
 const ws = useWorkspaceStore();
 const wc = useWcStore();
+const settings = useSettingsStore();
 const cs = useCommitStore();
 const cl = useClStore();
 const cf = useConflictStore();
@@ -214,7 +216,10 @@ watch(
 );
 const curDiff = ref<DiffFile | null>(null);
 const stamp = ref(0);
-watch(snap, () => stamp.value++);
+watch(snap, (s) => {
+  if (s?.touched && !(cs.focus && s.touched.includes(cs.focus))) return;
+  stamp.value++;
+});
 const focusStat = computed(() => (focusItem.value ? snap.value?.stats[focusItem.value.s.path] ?? null : null));
 
 // ---- message ----
@@ -540,6 +545,7 @@ function onKey(e: KeyboardEvent) {
 }
 
 function onFocus() {
+  if (settings.autoRefresh) return;
   if (path.value && !locked.value && phase.value === "idle") void wc.refresh(path.value, { quiet: true });
 }
 onMounted(() => {

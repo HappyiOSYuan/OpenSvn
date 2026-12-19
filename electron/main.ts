@@ -9,12 +9,15 @@ const DEV_URL = "http://localhost:1420";
 const isDev = !app.isPackaged;
 const smokeDir = process.env.OPENSVN_SMOKE;
 
-/** The 56 backend commands the page may call (the only methods `core:invoke` forwards). */
+/** The 59 backend commands the page may call (the only methods `core:invoke` forwards). */
 const METHODS = new Set([
   "svn_detect",
   "svn_set_custom_path",
   "svn_install_brew",
   "svn_status",
+  "svn_status_cached",
+  "wc_watch",
+  "wc_unwatch",
   "svn_info",
   "svn_diff",
   "svn_diff_stats",
@@ -69,7 +72,7 @@ const METHODS = new Set([
   "workspace_remove",
 ]);
 
-const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished"]);
+const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished", "wc-status-delta"]);
 
 app.setName("OpenSvn");
 

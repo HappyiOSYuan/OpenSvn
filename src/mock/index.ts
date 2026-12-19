@@ -182,6 +182,7 @@ const state = {
   svnPath: null as string | null,
   retentionDays: 14 as AppSettings["snapshot_retention_days"],
   quotaMb: 500 as AppSettings["snapshot_quota_mb"],
+  autoRefresh: true,
   snapshots: (baseName === "tm-empty" ? [] : snapData.sampleSnapshots(baseName === "tm-unsaved")) as snapData.MockSnapshot[],
   /** Empty change groups (kept by OpenSvn only). */
   emptyGroups: cld.clEmpty(baseName),
@@ -199,6 +200,36 @@ const listeners = new Map<string, Set<(payload: unknown) => void>>();
 async function emit(event: string, payload: unknown) {
   await Promise.resolve();
   for (const cb of listeners.get(event) ?? []) cb(payload);
+}
+
+/** ?scenario=live: every 5 seconds one file changes behind the app's back and a `wc-status-delta` arrives. */
+let liveTimer: number | undefined;
+let liveTick = 0;
+function startLive(wcPath: string) {
+  if (baseName !== "live" || liveTimer !== undefined || wcPath !== fx.workspaces[0].path) return;
+  liveTimer = window.setInterval(() => {
+    const file = [fx.F_MAPPER, fx.F_UNTRACKED][liveTick % 2];
+    const round = Math.floor(liveTick / 2);
+    liveTick++;
+    const at = state.status.findIndex((x) => x.path === file);
+    // Odd rounds put the file back to clean; even rounds change it again.
+    if (at >= 0 && round % 2 === 1) {
+      state.status.splice(at, 1);
+      void emit("wc-status-delta", { path: wcPath, upsert: [], remove: [file], full: false });
+    } else if (at < 0) {
+      const item = fx.statusFirst.find((x) => x.path === file);
+      if (item) {
+        state.status.push(item);
+        void emit("wc-status-delta", { path: wcPath, upsert: [item], remove: [], full: false });
+      }
+    } else {
+      void emit("wc-status-delta", { path: wcPath, upsert: [state.status[at]], remove: [], full: false });
+    }
+  }, 5000);
+}
+function stopLive() {
+  window.clearInterval(liveTimer);
+  liveTimer = undefined;
 }
 
 const never = () => new Promise<never>(() => undefined);
@@ -360,12 +391,14 @@ function handler(cmd: string, payload: unknown): unknown {
         Object.assign(state, a.patch?.theme ? { theme: a.patch.theme } : {});
         if (a.patch?.snapshot_retention_days) state.retentionDays = a.patch.snapshot_retention_days;
         if (a.patch?.snapshot_quota_mb) state.quotaMb = a.patch.snapshot_quota_mb;
+        if (typeof a.patch?.auto_refresh === "boolean") state.autoRefresh = a.patch.auto_refresh;
       }
       return {
         theme: state.theme,
         svn_path: state.svnPath,
         snapshot_retention_days: state.retentionDays,
         snapshot_quota_mb: state.quotaMb,
+        auto_refresh: state.autoRefresh,
       } satisfies AppSettings;
     }
     case "snapshot_list":
@@ -511,6 +544,14 @@ function handler(cmd: string, payload: unknown): unknown {
       }
       return state.status;
     }
+    case "svn_status_cached":
+      return null;
+    case "wc_watch":
+      startLive(String(a.path));
+      return null;
+    case "wc_unwatch":
+      stopLive();
+      return null;
     case "svn_info": {
       const w = state.workspaces.find((x) => x.path === a.path) ?? fx.workspaces[0];
       return { path: w.path, url: w.url, repository_root: "svn://repo.internal/commerce", revision: w.path === fx.workspaces[0].path ? state.revision : w.revision, node_kind: "dir", schedule: "normal" };
