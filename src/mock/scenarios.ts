@@ -71,6 +71,11 @@ export const scenarios: ScenarioInfo[] = [
   { name: "settings-account-remove-confirm", board: "设置页：清除账号确认对话框" },
   // ---- 第 3 批：按路径看历史 / 已保存的账号 ----
   { name: "ws-context-menu", board: "工作区：文件右键菜单（设计稿无对应画板）" },
+  { name: "history-binary", board: "历史：二进制文件的提交（hist-binary）" },
+  { name: "history-copied", board: "历史：标签的创建提交（hist-copied）" },
+  { name: "history-author-menu", board: "历史：作者筛选菜单（hist-author-menu）" },
+  { name: "history-range", board: "历史：指定日期范围（设计稿无对应画板）" },
+  { name: "history-range-set", board: "历史：已按日期范围筛选（设计稿无对应画板）" },
   { name: "history-path", board: "历史：仅看某个文件（设计稿无对应画板）" },
   { name: "history-path-small", board: "历史：仅看某个文件（最小窗口）", size: [960, 600] },
   { name: "history-path-long", board: "历史：仅看某个文件（长路径）" },

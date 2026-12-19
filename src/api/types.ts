@@ -33,7 +33,11 @@ export type ErrorKind =
 
 export interface CertInfo {
   host: string;
+  /** 颁发给：证书上的名称（CN），读不到时为空。 */
+  subject?: string;
   fingerprint: string;
+  /** 指纹算法，`SHA-1` / `SHA-256`；读不到时为空。 */
+  fingerprint_algo?: string;
   valid_from: string;
   valid_until: string;
   issuer: string;
@@ -236,6 +240,10 @@ export interface DiffFile {
   removed: number;
   hunks: Hunk[];
   props: PropChange[];
+  /** 二进制文件：工作副本里的大小；看某个版本的差异时是那个版本里的大小。 */
+  size?: number | null;
+  /** 二进制文件、看某个版本的差异时：这个版本之前的大小。 */
+  base_size?: number | null;
 }
 export interface DiffStat {
   path: string;
@@ -276,6 +284,9 @@ export interface SvnLogPath {
   action: string;
   /** "file" | "dir" | "" (empty when svn does not say). */
   kind?: string;
+  /** 这个路径是从哪里复制来的（创建分支或标签、复制 / 移动）。 */
+  copyfrom_path?: string;
+  copyfrom_rev?: number;
 }
 export interface SvnLogEntry {
   revision: number;
@@ -283,6 +294,12 @@ export interface SvnLogEntry {
   date: string;
   message: string;
   changed_paths: SvnLogPath[];
+}
+/** 一条提交说明历史；老数据没有版本号和时间。 */
+export interface MessageEntry {
+  message: string;
+  revision?: number | null;
+  date?: string | null;
 }
 export interface RevisionFile {
   path: string;

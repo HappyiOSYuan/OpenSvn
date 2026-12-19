@@ -99,7 +99,7 @@ async function submit() {
     if ((c.phase as string) === "cancelling" || err.kind === "cancelled") {
       c.open = false;
       c.phase = "form";
-      pod.result({ id: "checkout-cancelled", wcPath: null, tone: "ok", title: "已取消检出", sub: "svn 已停止，已下载的部分文件可能还留在本地目录" });
+      pod.result({ id: "checkout-cancelled", wcPath: null, tone: "ok", title: "已取消检出", sub: "已下载的文件已删除" });
     } else {
       c.phase = "form";
       c.error =

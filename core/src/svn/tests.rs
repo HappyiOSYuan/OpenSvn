@@ -258,6 +258,7 @@ async fn diff_text_binary_large_and_chinese_name() {
     svn(&["propset", "svn:mime-type", "application/octet-stream", "img.bin"], wc_path);
     let b = ops::diff(&wc, "img.bin", None, false).await.unwrap();
     assert!(b.binary && b.hunks.is_empty());
+    assert_eq!((b.size, b.base_size), (Some(6), None));
 
     // Too large unless forced.
     let big = "x\n".repeat(1_100_000);
@@ -280,6 +281,34 @@ async fn diff_text_binary_large_and_chinese_name() {
     svn(&["commit", "-m", "m", "文档.txt"], wc_path);
     let r = ops::diff(&wc, "文档.txt", Some(2), false).await.unwrap();
     assert_eq!((r.added, r.removed), (2, 1));
+}
+
+#[tokio::test]
+async fn binary_sizes_before_and_after_a_revision() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.checkout("wc");
+    let wc_path = Path::new(&wc);
+    std::fs::create_dir(wc_path.join("img")).unwrap();
+    std::fs::write(wc_path.join("img/logo 1.bin"), [0u8, 1, 2, 3, 0, 255]).unwrap();
+    svn(&["add", "img"], wc_path);
+    svn(&["propset", "svn:mime-type", "application/octet-stream", "img/logo 1.bin"], wc_path);
+    svn(&["commit", "-m", "add the logo"], wc_path);
+    std::fs::write(wc_path.join("img/logo 1.bin"), [0u8; 40]).unwrap();
+    svn(&["commit", "-m", "bigger logo"], wc_path);
+    std::fs::remove_file(wc_path.join("img/logo 1.bin")).unwrap();
+    svn(&["delete", "img/logo 1.bin"], wc_path);
+    svn(&["commit", "-m", "drop the logo"], wc_path);
+
+    let file = "img/logo 1.bin";
+    assert_eq!(ops::binary_sizes_at(&wc, file, 1, None, &none()).await, (Some(6), None));
+    assert_eq!(ops::binary_sizes_at(&wc, file, 2, None, &none()).await, (Some(40), Some(6)));
+    assert_eq!(ops::binary_sizes_at(&wc, file, 3, None, &none()).await, (None, Some(40)));
+    // A repository path (outside the working copy root form), and a branch / tag URL.
+    assert_eq!(ops::binary_sizes_at(&wc, "/img/logo 1.bin", 2, None, &none()).await, (Some(40), Some(6)));
+    assert_eq!(ops::binary_sizes_at(&wc, file, 2, Some(&fx.url), &none()).await, (Some(40), Some(6)));
 }
 
 #[tokio::test]
@@ -426,6 +455,77 @@ async fn log_pages_search_and_filters() {
         .await
         .unwrap();
     assert!(none_left.is_empty());
+}
+
+#[tokio::test]
+async fn log_date_range_and_copyfrom() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.checkout("wc");
+    commit_as(&wc, "alice", "a.txt", "1\n", "r1");
+    commit_as(&wc, "bob", "a.txt", "2\n", "r2");
+    commit_as(&wc, "alice", "a.txt", "3\n", "r3");
+    commit_as(&wc, "bob", "a.txt", "4\n", "r4");
+    // Back-date the revisions (noon UTC keeps the same calendar day in any time zone).
+    let repo = fx.root.join("repo");
+    for (rev, date) in [
+        (1, "2026-03-10T12:00:00.000000Z"),
+        (2, "2026-03-11T12:00:00.000000Z"),
+        (3, "2026-03-11T13:00:00.000000Z"),
+        (4, "2026-03-13T12:00:00.000000Z"),
+    ] {
+        let value = fx.root.join(format!("date{rev}"));
+        std::fs::write(&value, date).unwrap();
+        let out = Command::new("svnadmin")
+            .args(["setrevprop", repo.to_str().unwrap(), "-r", &rev.to_string(), "svn:date", value.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let revs = |entries: &[super::types::SvnLogEntry]| entries.iter().map(|e| e.revision).collect::<Vec<_>>();
+    let range = |start: Option<&str>, end: Option<&str>, before: Option<u64>, limit: u32| ops::LogQuery {
+        start_date: start.map(Into::into),
+        end_date: end.map(Into::into),
+        before,
+        ..query(limit)
+    };
+    let run = |q: ops::LogQuery| {
+        let wc = wc.clone();
+        async move { ops::log(&wc, &q, &none()).await.unwrap() }
+    };
+    assert_eq!(revs(&run(range(Some("2026-03-11"), Some("2026-03-12"), None, 10)).await), [3, 2]);
+    assert_eq!(revs(&run(range(Some("2026-03-11"), None, None, 10)).await), [4, 3, 2]);
+    assert_eq!(revs(&run(range(None, Some("2026-03-11"), None, 10)).await), [3, 2, 1]);
+    assert_eq!(revs(&run(range(Some("2026-03-12"), None, None, 10)).await), [4]);
+    assert_eq!(revs(&run(range(Some("2026-03-10"), Some("2026-03-10"), None, 10)).await), [1]);
+    assert!(run(range(None, Some("2026-03-09"), None, 10)).await.is_empty());
+    assert!(run(range(Some("2026-03-14"), None, None, 10)).await.is_empty());
+    // Paging inside a range, and an author filter inside a range.
+    assert_eq!(revs(&run(range(Some("2026-03-10"), None, None, 2)).await), [4, 3]);
+    assert_eq!(revs(&run(range(Some("2026-03-10"), None, Some(3), 2)).await), [2, 1]);
+    assert_eq!(revs(&run(range(Some("2026-03-10"), Some("2026-03-11"), Some(3), 2)).await), [2, 1]);
+    let alice = ops::LogQuery { author: Some("alice".into()), ..range(Some("2026-03-11"), None, None, 10) };
+    assert_eq!(revs(&run(alice).await), [3]);
+    // Not a date: refused before svn is asked.
+    let bad = ops::log(&wc, &range(Some("2026-3-1"), None, None, 10), &none()).await;
+    assert!(bad.is_err());
+    let bad = ops::log(&wc, &range(None, Some("x'}"), None, 10), &none()).await;
+    assert!(bad.is_err());
+
+    // A copy shows where it came from.
+    std::fs::create_dir(Path::new(&wc).join("trunk")).unwrap();
+    svn(&["add", "trunk"], Path::new(&wc));
+    svn(&["commit", "-m", "make trunk dir"], Path::new(&wc));
+    svn(&["copy", "trunk", "tag1"], Path::new(&wc));
+    svn(&["commit", "-m", "make the tag"], Path::new(&wc));
+    let top = &run(query(1)).await[0];
+    let copied = top.changed_paths.iter().find(|p| p.path == "/tag1").unwrap();
+    assert_eq!(copied.copyfrom_path.as_deref(), Some("/trunk"));
+    assert_eq!(copied.copyfrom_rev, Some(top.revision - 1));
+    let plain = &run(ops::LogQuery { before: Some(top.revision), ..query(1) }).await[0];
+    assert!(plain.changed_paths.iter().all(|p| p.copyfrom_path.is_none()));
 }
 
 #[test]
@@ -609,6 +709,25 @@ async fn cancel_stops_checkout_and_cleans_destination() {
     assert!(!dest.exists());
     drop(handle);
     assert_eq!(cancel_op("test-cancel-checkout"), 0);
+
+    // A destination that already existed (empty) stays, emptied; one with files is never touched.
+    let empty = fx.root.join("was-empty");
+    std::fs::create_dir(&empty).unwrap();
+    let handle = register_cancel("test-cancel-checkout-2");
+    assert_eq!(cancel_op("test-cancel-checkout-2"), 1);
+    let err = ops::checkout(&fx.url, empty.to_str().unwrap(), None, &none(), Some(&handle), |_, _| {})
+        .await
+        .unwrap_err();
+    assert_eq!(CommandError::from(err).kind, ErrorKind::Cancelled);
+    assert!(empty.is_dir() && std::fs::read_dir(&empty).unwrap().next().is_none());
+    let busy = fx.root.join("has-files");
+    std::fs::create_dir(&busy).unwrap();
+    std::fs::write(busy.join("mine.txt"), "keep").unwrap();
+    let err = ops::checkout(&fx.url, busy.to_str().unwrap(), None, &none(), None, |_, _| {})
+        .await
+        .unwrap_err();
+    assert_eq!(CommandError::from(err).kind, ErrorKind::DestNotEmpty);
+    assert_eq!(std::fs::read_to_string(busy.join("mine.txt")).unwrap(), "keep");
 }
 
 #[tokio::test]
@@ -739,6 +858,23 @@ async fn incoming_ignores_revisions_already_in_a_mixed_revision_working_copy() {
     svn(&["update"], Path::new(&a));
     assert_eq!(ops::incoming_count(&a, &none()).await.unwrap().count, 0);
     assert!(ops::incoming_log(&a, None, &none()).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn status_tells_a_property_only_change_from_a_content_change() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.seeded("wc", &[("a.txt", "a\n"), ("b.txt", "b\n")]);
+    let wc_path = Path::new(&wc);
+    svn(&["propset", "svn:eol-style", "native", "a.txt"], wc_path);
+    std::fs::write(wc_path.join("b.txt"), "b2\n").unwrap();
+    let list = ops::status(&wc).await.unwrap();
+    let of = |name: &str| list.iter().find(|s| s.path == name).unwrap_or_else(|| panic!("{name}: {list:?}"));
+    // Only the properties changed: the item itself is normal, the property column says modified.
+    assert_eq!((of("a.txt").status_code.as_str(), of("a.txt").prop_status.as_str()), ("normal", "modified"));
+    assert_eq!((of("b.txt").status_code.as_str(), of("b.txt").prop_status.as_str()), ("modified", "none"));
 }
 
 #[test]

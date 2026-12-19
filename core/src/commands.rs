@@ -314,11 +314,24 @@ pub async fn svn_diff(
     credentials: Option<Credentials>,
 ) -> Result<DiffFile, CommandError> {
     validate_wc_path(&path)?;
-    if let (Some(base), Some(rev)) = (base_url.as_deref(), revision) {
+    let (result, call) = if let (Some(base), Some(rev)) = (base_url.as_deref(), revision) {
         let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
-        return call.finish(operations::diff_at_url(&path, base, &file, rev, &call.session).await).await;
+        (call.finish(operations::diff_at_url(&path, base, &file, rev, &call.session).await).await?, Some(call))
+    } else {
+        (operations::diff(&path, &file, revision, force).await?, None)
+    };
+    let mut result = result;
+    // A binary file in a revision's diff: say how big it was before and after.
+    if let (true, Some(rev)) = (result.binary, revision) {
+        let call = match call {
+            Some(call) => call,
+            None => NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await,
+        };
+        let (after, before) = operations::binary_sizes_at(&path, &file, rev, base_url.as_deref(), &call.session).await;
+        result.size = after;
+        result.base_size = before;
     }
-    Ok(operations::diff(&path, &file, revision, force).await?)
+    Ok(result)
 }
 
 pub async fn svn_diff_stats(path: String) -> Result<Vec<DiffStat>, CommandError> {
@@ -541,7 +554,7 @@ pub async fn svn_commit(
         .await?;
     // The commit succeeded; failing to remember the message must not fail it.
     if let Ok(dir) = config_dir(ctx) {
-        let _ = store::push_message(&dir, &message);
+        let _ = store::push_message(&dir, &message, Some(result.revision));
     }
     let mut result = result;
     if let Some(name) = &group {
@@ -562,11 +575,13 @@ pub async fn svn_log(
     author: Option<String>,
     since_days: Option<u32>,
     target: Option<String>,
+    start_date: Option<String>,
+    end_date: Option<String>,
     credentials: Option<Credentials>,
 ) -> Result<Vec<SvnLogEntry>, CommandError> {
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
-    let query = LogQuery { limit, before, search, author, since_days, target };
+    let query = LogQuery { limit, before, search, author, since_days, target, start_date, end_date };
     call.finish(operations::log(&path, &query, &call.session).await).await
 }
 
@@ -844,7 +859,7 @@ pub async fn changelist_delete(ctx: &Ctx, path: String, name: String) -> Result<
     Ok(changelist::delete(&ctx.config_dir, &path, &name).await?)
 }
 
-pub fn svn_message_history(ctx: &Ctx) -> Result<Vec<String>, CommandError> {
+pub fn svn_message_history(ctx: &Ctx) -> Result<Vec<store::MessageEntry>, CommandError> {
     Ok(store::message_history(&config_dir(ctx)?))
 }
 

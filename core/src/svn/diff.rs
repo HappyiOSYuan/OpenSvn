@@ -39,6 +39,13 @@ pub struct DiffFile {
     pub removed: u32,
     pub hunks: Vec<Hunk>,
     pub props: Vec<PropChange>,
+    /// Binary files only: the size in bytes of the working file, or of the file at the
+    /// revision when a revision was asked for. Absent when it cannot be known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// Binary files in a revision's diff only: the size before that revision.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_size: Option<u64>,
 }
 
 impl DiffFile {
@@ -51,6 +58,8 @@ impl DiffFile {
             removed: 0,
             hunks: Vec::new(),
             props: Vec::new(),
+            size: None,
+            base_size: None,
         }
     }
 }
