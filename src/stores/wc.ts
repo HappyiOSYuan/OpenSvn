@@ -10,6 +10,7 @@ import {
   svnInfo,
   svnStatus,
   svnStatusCached,
+  svnStatusFast,
   svnUpdate,
   onWcStatusDelta,
   toCommandError,
@@ -82,6 +83,23 @@ export const useWcStore = defineStore("wc", () => {
           phase.value[path] = "refreshing";
           const ws = useWorkspaceStore();
           ws.meta[path] = { ...(ws.meta[path] ?? { incoming: 0 }), ...summarize(cached.items) };
+        }
+      }
+      if (!hadSnap) {
+        // wc.db candidates, asked of svn: the tracked changes show before the full status ends.
+        let fullDone = false;
+        void request.then(() => (fullDone = true), () => (fullDone = true));
+        const fast = await svnStatusFast(path).catch(() => null);
+        if (fast && !fullDone && seqs[path] === seq) {
+          const base = snaps.value[path]?.items ?? [];
+          const back = new Set(fast.items.map((s) => s.path));
+          const queried = new Set(fast.queried);
+          const remove = base.filter((s) => queried.has(s.path) && !back.has(s.path)).map((s) => s.path);
+          const items = mergeDelta(base, { upsert: fast.items, remove, full: false });
+          snaps.value[path] = { items, stats: {}, revision: null, incoming: null, fromCache: true };
+          phase.value[path] = "refreshing";
+          const ws = useWorkspaceStore();
+          ws.meta[path] = { ...(ws.meta[path] ?? { incoming: 0 }), ...summarize(items) };
         }
       }
       const [fresh, info] = await request;
