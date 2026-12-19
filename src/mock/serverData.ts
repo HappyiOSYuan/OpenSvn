@@ -4,6 +4,7 @@ import type {
   AdminRepo,
   AuthzPreview,
   AuthzSaveResult,
+  AuthzSnapshot,
   BackupRestoreResult,
   CreatedCredential,
   AdminRepoInfo,
@@ -14,6 +15,8 @@ import type {
   BackupEntry,
   CommandError,
   HookConfig,
+  HookPreview,
+  HookSelftest,
   HookStatus,
   ServerNode,
   ServerStatus,
@@ -50,7 +53,7 @@ export const status: ServerStatus = {
   pid: 48213,
   port: 3690,
   root: ROOT,
-  started_at: 1_766_150_000,
+  started_at: 1_797_686_000,
   uptime_secs: 8040,
   local_url: "svn://127.0.0.1",
   lan_urls: ["svn://192.168.1.23"],
@@ -134,9 +137,9 @@ export const authzParsed: AuthzParsed = {
 };
 
 export const authzBackups: AuthzBackup[] = [
-  { id: "authz.bak-20261219-153204", time: 1_766_187_524, size_bytes: 214 },
-  { id: "authz.bak-20261219-100512", time: 1_766_167_512, size_bytes: 198 },
-  { id: "authz.bak-20261216-174820", time: 1_765_878_500, size_bytes: 180 },
+  { id: "authz.bak-20261219-153204", time: 1_797_723_524, size_bytes: 214 },
+  { id: "authz.bak-20261219-100512", time: 1_797_703_512, size_bytes: 198 },
+  { id: "authz.bak-20261216-174820", time: 1_797_414_500, size_bytes: 180 },
 ];
 
 export const hookConfig: HookConfig = {
@@ -157,10 +160,10 @@ export const hookStatus: HookStatus = {
 };
 
 export const backups: BackupEntry[] = [
-  { repo: "team-docs", id: "20261219-090000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261219-090000", time: 1_766_163_600, size_bytes: 86e6, revision: 412, how: "scheduled", ok: true, error: null },
-  { repo: "team-docs", id: "20261218-090000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261218-090000", time: 1_766_077_200, size_bytes: 85e6, revision: 405, how: "scheduled", ok: true, error: null },
-  { repo: "team-docs", id: "20261217-164000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261217-164000", time: 1_766_047_200, size_bytes: 85e6, revision: 399, how: "manual", ok: true, error: null },
-  { repo: "team-docs", id: "20261217-090000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261217-090000", time: 1_765_990_800, size_bytes: 0, revision: null, how: "scheduled", ok: false, error: "磁盘空间不足" },
+  { repo: "team-docs", id: "20261219-090000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261219-090000", time: 1_797_699_600, size_bytes: 86e6, revision: 412, how: "scheduled", ok: true, error: null },
+  { repo: "team-docs", id: "20261218-090000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261218-090000", time: 1_797_613_200, size_bytes: 85e6, revision: 405, how: "scheduled", ok: true, error: null },
+  { repo: "team-docs", id: "20261217-164000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261217-164000", time: 1_797_583_200, size_bytes: 85e6, revision: 399, how: "manual", ok: true, error: null },
+  { repo: "team-docs", id: "20261217-090000", path: "/Users/linzhiyuan/SvnBackups/team-docs/20261217-090000", time: 1_797_526_800, size_bytes: 0, revision: null, how: "scheduled", ok: false, error: "磁盘空间不足" },
 ];
 
 export function err(kind: CommandError["kind"], message: string): CommandError {
@@ -172,119 +175,301 @@ export const demoPassword = "Kp7ruXe29qLm4Tzc";
 
 const DEMO_SHA = "7d1c0f5e9a3b4c2d8e6f0a1b3c5d7e9f1a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d";
 
+const scenario = (() => {
+  const n = new URLSearchParams(window.location.search).get("scenario") ?? "";
+  return n.replace(/-(dark|small)$/, "");
+})();
+const has = (k: string) => scenario === k || scenario.startsWith(`${k}-`);
+
+// ---- authz: a small parser / writer so the demo table really edits ----
+const RANK: Record<string, number> = { "": 0, r: 1, rw: 2 };
+function parseAuthz(text: string): AuthzParsed {
+  const out: AuthzParsed = { groups: [], aliases: [], sections: [], errors: [] };
+  let cur: AuthzSection | "groups" | null = null;
+  text.split("\n").forEach((raw, i) => {
+    const line = raw.trim();
+    const no = i + 1;
+    if (!line || line.startsWith("#")) return;
+    const sec = line.match(/^\[(.*)\]$/);
+    if (sec) {
+      if (sec[1] === "groups") cur = "groups";
+      else {
+        cur = { repo: null, path: sec[1], rules: [], line: no };
+        out.sections.push(cur);
+      }
+      return;
+    }
+    const kv = line.match(/^([^=]+?)\s*=\s*(.*)$/);
+    if (!kv || cur === null) {
+      out.errors.push({ line: no, message: `svnauthz: E220003: Malformed line '${line}'` });
+      return;
+    }
+    if (cur === "groups") out.groups.push({ name: kv[1], members: kv[2].split(",").map((x) => x.trim()).filter(Boolean), line: no });
+    else cur.rules.push({ principal: kv[1], access: kv[2].trim() as AuthzRule["access"] });
+  });
+  const known = new Set(out.groups.map((g) => g.name));
+  out.sections.forEach((sc) =>
+    sc.rules.forEach((r) => {
+      if (r.principal.startsWith("@") && !known.has(r.principal.slice(1))) out.errors.push({ line: sc.line, message: `svnauthz: E220003: An authz rule refers to group '${r.principal.slice(1)}', which is undefined` });
+    }),
+  );
+  return out;
+}
+function writeAuthz(p: AuthzParsed): string {
+  const L = ["[groups]", ...p.groups.map((g) => `${g.name} = ${g.members.join(", ")}`), ""];
+  for (const sc of p.sections) {
+    if (!sc.rules.length) continue;
+    L.push(`[${sc.path}]`, ...sc.rules.map((r) => `${r.principal} = ${r.access}`.replace(/ $/, "")), "");
+  }
+  while (L[L.length - 1] === "") L.pop();
+  return `${L.join("\n")}\n`;
+}
+const parent = (p: string) => (p === "/" ? null : p.lastIndexOf("/") === 0 ? "/" : p.slice(0, p.lastIndexOf("/")));
+function lineDiff(a: string, b: string): string {
+  const x = a.split("\n");
+  const y = b.split("\n");
+  const dp = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
+  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) dp[i][j] = x[i] === y[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const ops: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) ops.push(` ${x[i++]}`), j++;
+    else if (j < y.length && (i >= x.length || dp[i][j + 1] > dp[i + 1][j])) ops.push(`+${y[j++]}`);
+    else ops.push(`-${x[i++]}`);
+  }
+  const keep = ops.map((o, k) => o[0] !== " " || ops.slice(Math.max(0, k - 2), k + 3).some((q) => q[0] !== " "));
+  const out: string[] = [];
+  ops.forEach((o, k) => {
+    if (keep[k]) out.push(o);
+    else if (out.length && out[out.length - 1] !== "@@") out.push("@@");
+  });
+  return out.some((o) => o[0] !== " " && o !== "@@") ? `--- a/conf/authz\n+++ b/conf/authz\n${out.join("\n")}\n` : "";
+}
+
 /** Mutable demo state: svnserve runs until the demo stops it. */
-const live = { status: { ...status }, hook: { ...hookStatus } };
+const live = {
+  status: has("srv-local-stopped") || has("srv-local-setup") ? { ...status, state: "stopped" as const, pid: null, started_at: null, uptime_secs: null } : has("srv-local-busy") ? { ...status, state: "port_in_use" as const, pid: null, started_at: null, uptime_secs: null } : { ...status },
+  hook: { ...hookStatus } as HookStatus,
+  users: JSON.parse(JSON.stringify(users)) as UsersOverview,
+  authz: authzText,
+  backups: backups.map((b) => ({ ...b })),
+  repos: has("srv-local-setup") ? ([] as AdminRepo[]) : repos.map((r) => ({ ...r })),
+  hookCfg: hookConfig,
+  seq: 1,
+};
+const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+const mkHookFiles = (cfg: HookConfig): HookPreview["files"] => [
+  { name: "pre-commit", role: "chain", content: ["#!/bin/sh", "# 由 OpenSvn 改写：按顺序运行下面的检查，任何一个拒绝，提交就被拒绝", 'DIR="$(dirname "$0")"', '"$DIR/opensvn-merge-guard.sh" "$1" "$2" || exit 1', "exit 0"].join("\n") },
+  { name: "opensvn-merge-guard.sh", role: "guard", content: ["#!/bin/sh", "# 由 OpenSvn 生成：只允许管理员合并", 'REPOS="$1"', 'TXN="$2"', "exit 0"].join("\n") },
+  { name: "opensvn-merge-guard.conf", role: "config", content: ["# 只允许管理员合并：由 OpenSvn 管理", `ADMINS="${cfg.admins.join(" ")}"`, `TARGETS="${cfg.protected.join(" ")}"`, `MESSAGE="${cfg.message}"`].join("\n") },
+];
 
 /** The demo answer of a server-management method, or `undefined` when it is not one. */
-export function serverMock(cmd: string, a: Record<string, any>): unknown {
+export function serverMock(cmd: string, a: Record<string, any>): unknown | Promise<unknown> {
   switch (cmd) {
     case "server_nodes":
       return [node];
     case "server_node_set":
-      return { ...node, ...a.patch, schedule: { ...node.schedule, ...(a.patch?.schedule ?? {}) } };
+      Object.assign(node, a.patch, { schedule: { ...node.schedule, ...(a.patch?.schedule ?? {}) } });
+      return { ...node };
     case "server_tools":
-      return tools;
+      return has("srv-local-nf")
+        ? ({
+            tools: tools.tools.map((t) => ({ ...t, found: null })),
+            missing: ["svnadmin", "svnserve", "svnlook"],
+            install: { method: "brew", command: "brew install subversion", url: null, note: "已检测到 Homebrew。安装在你自己的 Homebrew 目录里，不需要管理员密码，装好后 svn、svnadmin、svnserve 都在。" },
+          } satisfies ServerToolsReport)
+        : tools;
     case "server_status":
       return live.status;
     case "server_start":
-      live.status = { ...status, state: "running" };
-      return live.status;
+      if (live.status.state === "port_in_use") throw err("port_in_use", `svnserve: E000048: Can't bind server socket: Address already in use`);
+      return wait(500).then(() => (live.status = { ...status, state: "running", port: node.port }));
     case "server_stop":
       live.status = { ...status, state: "stopped", pid: null, started_at: null, uptime_secs: null };
       return live.status;
     case "server_autostart":
       return {
         platform: "macos",
-        plist_text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>com.opensvn.svnserve</string>\n</dict>\n</plist>\n",
-        plist_path: "/Users/linzhiyuan/Library/LaunchAgents/com.opensvn.svnserve.plist",
-        install_commands: ["launchctl bootstrap gui/501 '/Users/linzhiyuan/Library/LaunchAgents/com.opensvn.svnserve.plist'"],
-        remove_commands: ["launchctl bootout gui/501/com.opensvn.svnserve"],
-        note: "登录后自动运行，不需要管理员密码。",
+        plist_text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>cn.opensvn.svnserve</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>/opt/homebrew/bin/svnserve</string>\n    <string>-d</string><string>--foreground</string>\n    <string>-r</string><string>/Users/linzhiyuan/SvnRepos</string>\n  </array>\n  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n",
+        plist_path: "/Users/linzhiyuan/Library/LaunchAgents/cn.opensvn.svnserve.plist",
+        install_commands: ["launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/cn.opensvn.svnserve.plist"],
+        remove_commands: ["launchctl bootout gui/$(id -u)/cn.opensvn.svnserve"],
+        note: "在 macOS 里登记一个启动项：登录这台 Mac 后自动运行，不用开 OpenSvn。OpenSvn 只生成配置，由你保存并在终端里确认。",
       };
     case "server_firewall":
       return {
         platform: "macos",
         settings_url: "x-apple.systempreferences:com.apple.preference.security?Firewall",
-        install_commands: [],
+        install_commands: ["sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add /opt/homebrew/bin/svnserve", "sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp /opt/homebrew/bin/svnserve"],
         remove_commands: [],
-        note: "打开「系统设置 > 网络 > 防火墙」。",
+        note: "macOS 防火墙开启时会挡住别的电脑连到 svnserve。放行要输入这台 Mac 的登录密码，OpenSvn 不会替你执行。",
       };
     case "repo_admin_list":
-      return repos;
+      return live.repos;
     case "repo_admin_info":
-      return repoInfo(a.name);
-    case "repo_admin_create":
-      return { ...repos[0], name: a.name, youngest: a.standardLayout ? 1 : 0, last_author: null, last_message: null, last_date: null };
+      return { ...repoInfo(a.name), ...(live.repos.find((r) => r.name === a.name) ?? {}) };
+    case "repo_admin_create": {
+      if (live.repos.some((r) => r.name === a.name)) throw err("duplicate_name", `已经有叫 ${a.name} 的仓库`);
+      const r: AdminRepo = { name: a.name, path: `${ROOT}/${a.name}`, size_bytes: 24e3, youngest: a.standardLayout ? 1 : 0, last_date: a.standardLayout ? "2026-12-19T07:41:00Z" : null, last_author: a.standardLayout ? "linzhiyuan" : null, last_message: a.standardLayout ? "建立标准目录 trunk、branches、tags" : null, uuid: "9e4b2c71-5a08-4d3f-b61e-2c7a0f8d93b5" };
+      return wait(400).then(() => (live.repos.push(r), r));
+    }
     case "repo_admin_delete":
       if (a.confirm !== a.name) throw err("confirm_mismatch", "输入的仓库名和要删除的不一致，没有删除");
+      live.repos = live.repos.filter((r) => r.name !== a.name);
       return null;
     case "repo_admin_url":
       return { local: `svn://127.0.0.1/${a.name}`, lan: [`svn://192.168.1.23/${a.name}`] };
     case "users_list":
-      return users;
-    case "users_add":
+      return live.users;
+    case "users_add": {
+      if (live.users.users.some((u) => u.name === a.name)) throw err("duplicate_name", "已经有这个用户");
+      live.users.users.push({ name: a.name, groups: [] });
+      return { name: a.name, password: a.password ?? demoPassword } satisfies CreatedCredential;
+    }
     case "users_reset_password":
       return { name: a.name, password: a.password ?? demoPassword } satisfies CreatedCredential;
     case "users_remove":
-    case "users_group_add":
-    case "users_group_remove":
-    case "users_group_set_members":
+      live.users.users = live.users.users.filter((u) => u.name !== a.name);
+      live.users.groups.forEach((g) => (g.members = g.members.filter((m) => m !== a.name)));
       return null;
-    case "authz_get":
-      return { path: users.authz.path, exists: true, text: authzText, sha256: DEMO_SHA, parsed: authzParsed, shared_by: users.authz.used_by };
+    case "users_group_add":
+      live.users.groups.push({ name: a.name, members: [] });
+      return null;
+    case "users_group_remove":
+      live.users.groups = live.users.groups.filter((g) => g.name !== a.name);
+      return null;
+    case "users_group_set_members": {
+      const g = live.users.groups.find((x) => x.name === a.name);
+      if (g) g.members = [...a.members];
+      live.users.users.forEach((u) => (u.groups = live.users.groups.filter((x) => x.members.includes(u.name)).map((x) => x.name)));
+      const p = parseAuthz(live.authz);
+      p.groups = live.users.groups.map((x, i) => ({ name: x.name, members: x.members, line: i + 2 }));
+      live.authz = writeAuthz(p);
+      return null;
+    }
+    case "authz_get": {
+      const parsed = parseAuthz(live.authz);
+      return { path: live.users.authz.path, exists: true, text: live.authz, sha256: DEMO_SHA + live.seq, parsed, shared_by: has("srv-acl-shared") ? live.users.authz.used_by : [] } satisfies AuthzSnapshot;
+    }
     case "authz_parse":
-      return authzParsed;
-    case "authz_preview":
+      return parseAuthz(a.text);
+    case "authz_apply_edits": {
+      const p = parseAuthz(a.baseText ?? live.authz);
+      for (const e of a.edits as { path: string; rules: AuthzRule[] | null }[]) {
+        const at = p.sections.findIndex((x) => x.path === e.path);
+        if (e.rules === null) {
+          if (at >= 0) p.sections.splice(at, 1);
+        } else if (at >= 0) p.sections[at].rules = e.rules;
+        else p.sections.push({ repo: null, path: e.path, rules: e.rules, line: 0 });
+      }
+      p.sections.sort((x, y) => (x.path === "/" ? -1 : y.path === "/" ? 1 : x.path.localeCompare(y.path)));
+      return writeAuthz(p);
+    }
+    case "authz_preview": {
+      const parsed = parseAuthz(a.text);
+      const root = parsed.sections.find((x) => x.path === "/");
+      const locked = !root || !root.rules.some((r) => r.access === "rw" && !r.principal.startsWith("~"));
+      const changedSince = has("srv-acl-review-other") && live.seq === 1;
       return {
-        changed: a.text !== authzText,
-        diff: "",
-        errors: [],
-        validate_output: null,
-        valid: true,
-        locked_out: false,
-        changed_since_read: false,
-        current_sha256: DEMO_SHA,
-        new_sha256: DEMO_SHA,
-        parsed: authzParsed,
+        changed: a.text !== live.authz,
+        diff: lineDiff(live.authz, a.text),
+        errors: parsed.errors,
+        validate_output: parsed.errors[0]?.message ?? null,
+        valid: parsed.errors.length === 0,
+        locked_out: locked,
+        changed_since_read: changedSince,
+        current_sha256: DEMO_SHA + live.seq,
+        new_sha256: DEMO_SHA + (live.seq + 1),
+        parsed,
       } satisfies AuthzPreview;
+    }
     case "authz_save":
-    case "authz_rollback":
-      return { sha256: DEMO_SHA, backup: authzBackups[0].id } satisfies AuthzSaveResult;
+    case "authz_rollback": {
+      const text = cmd === "authz_save" ? a.text : authzText;
+      return wait(has("srv-acl-saving") ? 60_000 : 500).then(() => {
+        live.authz = text;
+        live.seq++;
+        return { sha256: DEMO_SHA + live.seq, backup: "conf/.opensvn-backup/authz.bak-20261219-154102" } satisfies AuthzSaveResult;
+      });
+    }
     case "authz_backups":
       return authzBackups;
     case "authz_backup_text":
-      return authzText;
-    case "authz_effective":
-      return { user: a.user ?? null, repo: a.repo ?? "", path: a.path, access: "rw", section: "/trunk", matched: [rule("@dev", "rw")] };
-    case "authz_apply_edits":
-      return authzText;
-    case "authz_protect_preview":
-      return {
-        text: authzText,
-        preview: serverMock("authz_preview", { text: authzText }),
-        side_effects: ["普通账号也改不了目标目录根上的任何属性，例如 svn:ignore、svn:externals。"],
+      return authzText.replace("@ci = rw", "@ci = rw\n@dev = r");
+    case "authz_effective": {
+      const p = parseAuthz(live.authz);
+      const groups = live.users.users.find((u) => u.name === a.user)?.groups.map((g) => `@${g}`) ?? [];
+      for (let path: string | null = a.path; path; path = parent(path)) {
+        const sec = p.sections.find((x) => x.path === path);
+        const hit = sec?.rules.filter((r) => [...groups, a.user, "*"].includes(r.principal)) ?? [];
+        if (hit.length) return { user: a.user ?? null, repo: a.repo ?? "", path: a.path, access: hit.reduce((m, r) => (RANK[r.access] > RANK[m] ? r.access : m), "" as AuthzRule["access"]), section: path, matched: hit };
+      }
+      return { user: a.user ?? null, repo: a.repo ?? "", path: a.path, access: "", section: null, matched: [] };
+    }
+    case "authz_protect_preview": {
+      const p = parseAuthz(a.baseText ?? live.authz);
+      const target: string = a.target;
+      const upsert = (path: string, rules: AuthzRule[]) => {
+        const at = p.sections.findIndex((x) => x.path === path);
+        if (at >= 0) p.sections[at].rules = rules;
+        else p.sections.push({ repo: null, path, rules, line: 0 });
       };
+      const restricted: string[] = a.restrictedGroups ?? [];
+      upsert(target, [rule(`@${a.adminGroup}`, "rw"), ...restricted.map((g) => rule(`@${g}`, "r"))]);
+      for (const w of (a.writable ?? []) as string[]) upsert(w.startsWith("/") ? w : `${target}/${w}`, restricted.map((g) => rule(`@${g}`, "rw")));
+      p.sections.sort((x, y) => (x.path === "/" ? -1 : y.path === "/" ? 1 : x.path.localeCompare(y.path)));
+      const text = writeAuthz(p);
+      return {
+        text,
+        preview: serverMock("authz_preview", { text }),
+        side_effects: [
+          `普通账号也改不了 ${target} 根目录上的任何属性，例如 svn:ignore、svn:externals。${(a.writable ?? []).length ? "以后在这个根目录新加的文件或目录，普通账号建不了，要管理员先加一条规则。" : ""}已经检出的工作副本不受影响，下次提交时生效。`,
+        ],
+      };
+    }
     case "hook_status":
       return live.hook;
     case "hook_preview":
-      return { platform: "unix", files: [], existing_pre_commit: null, config: a.config };
+      return { platform: "unix", files: mkHookFiles(a.config), existing_pre_commit: null, config: a.config } satisfies HookPreview;
     case "hook_install":
-      live.hook = { ...hookStatus, installed: true, config: a.config, files: ["opensvn-merge-guard.sh", "opensvn-merge-guard.conf", "pre-commit"] };
-      return live.hook;
+      return wait(900).then(() => {
+        live.hookCfg = a.config;
+        live.hook = { ...hookStatus, installed: true, config: a.config, svnlook: "/opt/homebrew/bin/svnlook", files: mkHookFiles(a.config).map((f) => f.name) };
+        return live.hook;
+      });
     case "hook_selftest":
-      return { method: "svnmucc", ok: true, cases: [], notes: [] };
+      return wait(700).then(() => {
+        const fail = has("srv-hook-fail");
+        const cases: HookSelftest["cases"] = [
+          { name: "测试事务：普通账号把分支合并到 /trunk", user: "lin.zy", expected: "reject", actual: fail ? null : "reject", ok: !fail, detail: fail ? "合并检查：读不到 hooks/opensvn-merge-guard.conf（Permission denied）" : null },
+          { name: "测试事务：管理员把分支合并到 /trunk", user: "zhou.mh", expected: "allow", actual: fail ? null : "allow", ok: !fail, detail: null },
+          { name: "测试事务：普通账号的一般提交", user: "lin.zy", expected: "allow", actual: fail ? null : "allow", ok: !fail, detail: null },
+        ];
+        return { method: "svnmucc", ok: !fail, cases, notes: fail ? ["svn: E165001: Commit blocked by pre-commit hook (exit code 1) with output:", "opensvn-merge-guard.sh: cannot open opensvn-merge-guard.conf: Permission denied"] : [] } satisfies HookSelftest;
+      });
     case "hook_uninstall":
       live.hook = { ...hookStatus };
       return live.hook;
     case "backup_list":
-      return backups.filter((b) => !a.repo || b.repo === a.repo);
+      return live.backups.filter((b) => !a.repo || b.repo === a.repo);
     case "backup_create":
-      return { ...backups[0], id: "20261219-153900", how: "manual" };
+      return wait(has("srv-bak-running") ? 60_000 : 900).then(() => {
+        if (has("srv-bak-failed")) {
+          live.backups.unshift({ ...backups[0], id: "20261219-154100", ok: false, size_bytes: 0, revision: null, how: "manual", time: 1_797_725_000, error: `svnadmin: E000028: Can't write to file '${node.backup_dir}/${a.repo}/20261219-154100/db/revs/0/312': No space left on device` });
+          throw err("other", "磁盘空间不足");
+        }
+        const e: BackupEntry = { ...backups[0], repo: a.repo, id: "20261219-153900", how: "manual", time: 1_797_725_000 };
+        live.backups.unshift(e);
+        return e;
+      });
     case "backup_delete":
+      live.backups = live.backups.filter((b) => !(b.repo === a.repo && b.id === a.id));
       return null;
     case "backup_restore":
       if (a.confirm !== a.repo) throw err("confirm_mismatch", "输入的仓库名和要恢复的不一致，没有恢复");
-      return { revision_before: 412, revision_after: 405, restarted: true } satisfies BackupRestoreResult;
+      return wait(800).then(() => ({ revision_before: 412, revision_after: 405, restarted: true }) satisfies BackupRestoreResult);
     default:
       return undefined;
   }

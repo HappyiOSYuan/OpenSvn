@@ -1,0 +1,98 @@
+<script setup lang="ts">
+import { ArchiveRestore, CalendarClock, CircleAlert, CircleCheck, DatabaseBackup, Ellipsis, Folder, FolderOpen, HardDriveUpload, History, LoaderCircle, Trash2 } from "lucide-vue-next";
+import { computed } from "vue";
+import { openDialog, revealInFolder } from "../../api/bridge";
+import { platformName } from "../../platform";
+import { useServerStore } from "../../stores/server";
+import { fullDateTime, formatSize } from "../../utils/format";
+import Btn from "../ui/Btn.vue";
+import Seg from "../ui/Seg.vue";
+import PopMenu from "./PopMenu.vue";
+
+const sv = useServerStore();
+const sched = computed(() => sv.node?.schedule);
+const finder = computed(() => (platformName.value === "windows" ? "资源管理器" : "访达"));
+const SCHED = [
+  { value: "off", label: "不定时" },
+  { value: "day", label: "每天" },
+];
+const KEEP = [
+  { value: "7", label: "最近 7 份" },
+  { value: "14", label: "14 份" },
+  { value: "0", label: "全部" },
+];
+const schedVal = computed(() => (sched.value?.enabled ? "day" : "off"));
+const keepVal = computed(() => String(sched.value?.keep ?? 7));
+const when = (t: number | null) => (t ? fullDateTime(new Date(t * 1000).toISOString()) : "");
+async function pickDir() {
+  const p = await openDialog({ directory: true, title: "选择备份目录", defaultPath: sv.node?.backup_dir });
+  if (typeof p === "string") await sv.setBackupDir(p);
+}
+const running = computed(() => sv.bakRunning !== null);
+const runText = computed(() => (typeof sv.bakRunning === "object" && sv.bakRunning ? sv.bakRunning.line : ""));
+const moreItems = [
+  { key: "reveal", label: "", icon: FolderOpen },
+  { type: "sep" as const },
+  { key: "del", label: "删除这份备份", icon: Trash2, red: true },
+];
+</script>
+
+<template>
+  <div class="paper" style="flex: 1">
+    <div class="bk-top">
+      <span class="li-ic pri" style="width: 34px; height: 34px; border-radius: 10px"><DatabaseBackup /></span>
+      <span class="t"><b>备份 {{ sv.curRepo }}</b><span>用 svnadmin hotcopy 完整复制仓库，连同钩子和 conf 里的 passwd、authz。恢复时把目录整个换回去，几十秒就能完成</span></span>
+      <Btn variant="primary" :loading="running" @click="sv.backupNow()"><HardDriveUpload v-if="!running" class="ic sm inv" />{{ running ? "正在备份…" : "立即备份" }}</Btn>
+    </div>
+    <div class="bk-set">
+      <div>
+        <div class="l"><Folder class="ic sm" />备份目录</div>
+        <div class="v"><span class="mono">{{ sv.node?.backup_dir }}</span><Btn variant="link" size="xs" @click="pickDir">更改</Btn></div>
+        <div class="sub">每个仓库一个子目录，每份备份是仓库的完整副本。</div>
+      </div>
+      <div>
+        <div class="l"><CalendarClock class="ic sm" />定时备份</div>
+        <div class="v">
+          <Seg :model-value="schedVal" :options="SCHED" @update:model-value="(v) => sv.setSchedule({ enabled: v === 'day' })" />
+          <input v-if="sched?.enabled" class="input mono" style="width: 92px; height: 28px" type="time" :value="sched.time" aria-label="备份时间" @change="sv.setSchedule({ time: ($event.target as HTMLInputElement).value })" />
+        </div>
+        <div class="sub">只在 OpenSvn 运行时生效。到点时没打开，会在下次打开时补做一次。</div>
+      </div>
+      <div>
+        <div class="l"><History class="ic sm" />保留</div>
+        <div class="v"><Seg :model-value="keepVal" :options="KEEP" @update:model-value="(v) => sv.setSchedule({ keep: Number(v) })" /></div>
+        <div class="sub">超出的从最早的开始删。手动备份不计入，不会被自动删。</div>
+      </div>
+    </div>
+    <div style="flex: 1; overflow: auto">
+      <table class="tbl">
+        <thead><tr><th>时间</th><th class="r">版本</th><th class="r">大小</th><th class="hide-min">方式</th><th>状态</th><th class="r" /></tr></thead>
+        <tbody>
+          <tr v-if="running" class="run">
+            <td>现在</td><td class="r num" /><td class="r num" /><td class="hide-min">手动</td>
+            <td><span class="st-ok" style="color: var(--pri-ink)"><LoaderCircle class="ic spin" />正在复制{{ runText ? `：${runText.slice(0, 40)}` : "" }}</span></td><td />
+          </tr>
+          <tr v-for="b in sv.backups" :key="b.id" :class="{ new: sv.freshBackup === b.id, dim: !b.ok }">
+            <td>{{ when(b.time) }}</td>
+            <td class="r num">{{ b.ok && b.revision != null ? `r${b.revision}` : "" }}</td>
+            <td class="r num">{{ b.ok ? formatSize(b.size_bytes) : "" }}</td>
+            <td class="hide-min">{{ b.how === "manual" ? "手动" : "定时" }}</td>
+            <td>
+              <span v-if="b.ok" class="st-ok"><CircleCheck class="ic" />完整</span>
+              <span v-else class="st-bad" role="button" style="cursor: pointer" @click="sv.dlg = { kind: 'bakWhy', entry: b }"><CircleAlert class="ic" />没有完成：{{ (b.error ?? "").split("\n")[0].slice(0, 24) }}</span>
+            </td>
+            <td class="r">
+              <span class="row-acts">
+                <Btn v-if="b.ok" variant="out" size="xs" @click="sv.dlg = { kind: 'restore', entry: b }"><ArchiveRestore class="ic" />恢复…</Btn>
+                <PopMenu :items="moreItems.map((m, i) => (i === 0 ? { ...m, label: `在${finder}中显示` } : m))" align="right" :width="220" @pick="(k) => (k === 'reveal' ? revealInFolder(b.path) : (sv.dlg = { kind: 'bakDelete', entry: b }))">
+                  <template #default="{ toggle }"><Btn variant="ghost" size="xs" icon title="更多" aria-label="更多" @click="toggle"><Ellipsis class="ic" /></Btn></template>
+                </PopMenu>
+              </span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div v-if="!sv.backups.length && !running" class="li"><span class="t"><span>这个仓库还没有备份。点「立即备份」做第一份。</span></span></div>
+    </div>
+  </div>
+</template>

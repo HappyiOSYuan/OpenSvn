@@ -70,7 +70,7 @@ export const usePodStore = defineStore("pod", () => {
   let seq = 0;
 
   // ---- 页面与工作副本（StatusPod.vue 从路由和工作副本 store 写进来）----
-  const page = ref<"workspace" | "commit" | "history" | "conflict" | "hidden">("hidden");
+  const page = ref<"workspace" | "commit" | "history" | "conflict" | "server" | "hidden">("hidden");
   const wcPath = ref<string | null>(null);
   /** 时光机抽屉是否打开（打开时状态舱让开抽屉宽度）。 */
   const drawerOpen = ref(false);

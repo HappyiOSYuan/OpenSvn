@@ -1,0 +1,178 @@
+// Demo scenarios of the server pages (npm run dev:mock, ?scenario=srv-...). The data side is in serverData.ts.
+import type { Router } from "vue-router";
+import { useServerStore } from "../stores/server";
+
+export const serverScenarios: { name: string; board: string; theme?: "light" | "dark"; size?: [number, number] }[] = [
+  { name: "srv-local", board: "服务端：本机概览，svnserve 运行中（DesignMockups/server local-win 的 macOS 版）" },
+  { name: "srv-local-dark", board: "服务端：本机概览（深色）", theme: "dark" },
+  { name: "srv-local-small", board: "服务端：本机概览（最小窗口）", size: [960, 600] },
+  { name: "srv-local-stopped", board: "服务端：svnserve 已停止（local-stopped）" },
+  { name: "srv-local-busy", board: "服务端：端口被占用（local-busy）" },
+  { name: "srv-local-nf", board: "服务端：找不到 svnserve（local-nf）" },
+  { name: "srv-local-setup", board: "服务端：第一次设置（local-setup）" },
+  { name: "srv-local-conf", board: "服务端：更改端口或根目录（local-conf）" },
+  { name: "srv-autostart", board: "服务端：登录后自动运行（local-autostart）" },
+  { name: "srv-firewall", board: "服务端：防火墙放行（local-fw）" },
+  { name: "srv-repo-info", board: "服务端：仓库概况（repo-info-local）" },
+  { name: "srv-repo-info-dark", board: "服务端：仓库概况（深色）", theme: "dark" },
+  { name: "srv-repo-stopped", board: "服务端：仓库页，svnserve 已停止（repo-stopped）" },
+  { name: "srv-repo-new", board: "服务端：新建仓库（repo-new）" },
+  { name: "srv-repo-new-dup", board: "服务端：新建仓库，重名（repo-new-dup）" },
+  { name: "srv-repo-new-bad", board: "服务端：新建仓库，非法字符（repo-new-bad）" },
+  { name: "srv-repo-del", board: "服务端：删除仓库（repo-del-typed）" },
+  { name: "srv-acl", board: "服务端：用户与权限（acl-local）" },
+  { name: "srv-acl-dark", board: "服务端：用户与权限（深色）", theme: "dark" },
+  { name: "srv-acl-small", board: "服务端：用户与权限（最小窗口）", size: [960, 600] },
+  { name: "srv-acl-user", board: "服务端：选中用户，多出实际权限列（acl-user）" },
+  { name: "srv-acl-groups", board: "服务端：组与成员（group-sel）" },
+  { name: "srv-acl-dirty", board: "服务端：权限有改动（acl-dirty）" },
+  { name: "srv-acl-raw", board: "服务端：权限原文（acl-raw）" },
+  { name: "srv-acl-raw-err", board: "服务端：权限原文有错（acl-raw-err）" },
+  { name: "srv-acl-review", board: "服务端：保存权限审阅（acl-review）" },
+  { name: "srv-acl-review-lock", board: "服务端：保存会锁死管理员，不能保存（acl-review-lock）" },
+  { name: "srv-acl-review-other", board: "服务端：文件被别人改过（acl-review-other）" },
+  { name: "srv-acl-saving", board: "服务端：保存中（acl-saving）" },
+  { name: "srv-acl-rollback", board: "服务端：回滚到一份备份（acl-rollback）" },
+  { name: "srv-acl-shared", board: "服务端：权限文件被多个仓库共用" },
+  { name: "srv-protect", board: "服务端：保护分支（protect）" },
+  { name: "srv-user-add", board: "服务端：新建用户（user-add）" },
+  { name: "srv-user-add-dup", board: "服务端：新建用户，重名（user-add-dup）" },
+  { name: "srv-user-created", board: "服务端：已创建用户（user-created）" },
+  { name: "srv-user-reset", board: "服务端：重置密码（user-reset）" },
+  { name: "srv-user-del", board: "服务端：删除用户（user-del）" },
+  { name: "srv-group-add", board: "服务端：新建组（group-add）" },
+  { name: "srv-connect", board: "服务端：以此账号连接客户端（connect-new）" },
+  { name: "srv-hook", board: "服务端：钩子，未安装（hook）" },
+  { name: "srv-hook-dark", board: "服务端：钩子（深色）", theme: "dark" },
+  { name: "srv-hook-install", board: "服务端：安装钩子审阅（hook-install）" },
+  { name: "srv-hook-ok", board: "服务端：钩子已安装，自检通过（hook-ok）" },
+  { name: "srv-hook-fail", board: "服务端：钩子自检没通过（hook-fail）" },
+  { name: "srv-hook-uninstall", board: "服务端：卸载钩子（hook-uninstall）" },
+  { name: "srv-bak", board: "服务端：备份（bak）" },
+  { name: "srv-bak-dark", board: "服务端：备份（深色）", theme: "dark" },
+  { name: "srv-bak-small", board: "服务端：备份（最小窗口）", size: [960, 600] },
+  { name: "srv-bak-running", board: "服务端：备份中（bak-running）" },
+  { name: "srv-bak-failed", board: "服务端：备份失败（bak-failed）" },
+  { name: "srv-bak-restore", board: "服务端：从备份恢复（bak-restore）" },
+];
+
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+async function waitFor(cond: () => unknown, ms = 4000) {
+  for (let i = 0; i < ms / 20 && !cond(); i++) await sleep(20);
+}
+
+export async function runServerScenario(router: Router, name: string) {
+  const sv = useServerStore();
+  const inRepo = !["srv-local", "srv-local-stopped", "srv-local-busy", "srv-local-nf", "srv-local-setup", "srv-local-conf", "srv-autostart", "srv-firewall"].includes(name);
+  await router.push(inRepo ? "/server/repo/team-docs" : "/server");
+  await waitFor(() => sv.loaded);
+  if (!inRepo) {
+    if (name === "srv-local-conf") sv.dlg = { kind: "conf" };
+    if (name === "srv-autostart") sv.dlg = { kind: "autostart" };
+    if (name === "srv-firewall") sv.dlg = { kind: "firewall" };
+    return;
+  }
+  await waitFor(() => sv.repoInfo);
+  const tab = name.startsWith("srv-hook") ? "hook" : name.startsWith("srv-bak") ? "bak" : name.startsWith("srv-repo-info") || name === "srv-repo-stopped" || name.startsWith("srv-repo-") ? "info" : "acl";
+  sv.tab = tab;
+  await waitFor(() => sv.users && sv.snapshot);
+  if (tab === "hook") await waitFor(() => sv.hook);
+  if (tab === "bak") await waitFor(() => sv.backups.length);
+  const dirtyTrunk = async () => sv.setCell("/trunk", "@dev", "r");
+  switch (name) {
+    case "srv-repo-new":
+      sv.dlg = { kind: "newRepo", name: "coupon-rules" };
+      break;
+    case "srv-repo-new-dup":
+      sv.dlg = { kind: "newRepo", name: "team-docs" };
+      break;
+    case "srv-repo-new-bad":
+      sv.dlg = { kind: "newRepo", name: "优惠券 rules" };
+      break;
+    case "srv-repo-del":
+      sv.dlg = { kind: "delRepo" };
+      await sleep(300);
+      (document.getElementById("dr-typed") as HTMLInputElement | null)?.dispatchEvent(new Event("input"));
+      break;
+    case "srv-acl-user":
+      sv.selectPerson("lin.zy");
+      break;
+    case "srv-acl-groups":
+      sv.peopleView = "groups";
+      sv.selectPerson("@dev");
+      break;
+    case "srv-acl-dirty":
+      await dirtyTrunk();
+      break;
+    case "srv-acl-raw":
+      await sv.setRaw(true);
+      break;
+    case "srv-acl-raw-err":
+      await sv.setRaw(true);
+      await sv.setWorkText(sv.workText.replace("[/branches]\n@dev", "[/branches]\n@deve"));
+      break;
+    case "srv-acl-review":
+    case "srv-acl-review-other":
+      await dirtyTrunk();
+      await sv.openReview();
+      break;
+    case "srv-acl-review-lock":
+      await sv.setCell("/", "@admins", "r");
+      await sv.openReview();
+      break;
+    case "srv-acl-saving":
+      await dirtyTrunk();
+      await sv.openReview();
+      void sv.saveAuthz();
+      break;
+    case "srv-acl-rollback":
+      await sv.openReview({ id: "authz.bak-20261219-100512", time: 1_766_167_512 });
+      break;
+    case "srv-protect":
+      sv.dlg = { kind: "protect" };
+      break;
+    case "srv-user-add":
+      sv.dlg = { kind: "userAdd" };
+      break;
+    case "srv-user-add-dup":
+      sv.dlg = { kind: "userAdd" };
+      await sleep(200);
+      sv.dlg = { kind: "userAdd" };
+      break;
+    case "srv-user-created":
+      sv.dlg = { kind: "userCreated", cred: { name: "he.qing", password: "Kp7-ruXe-29qL" }, groups: ["dev"] };
+      break;
+    case "srv-user-reset":
+      sv.selectPerson("xu.jn");
+      sv.dlg = { kind: "userReset", user: "xu.jn" };
+      break;
+    case "srv-user-del":
+      sv.selectPerson("wang.lei");
+      sv.dlg = { kind: "userDel", user: "wang.lei" };
+      break;
+    case "srv-group-add":
+      sv.dlg = { kind: "groupAdd" };
+      break;
+    case "srv-connect":
+      sv.dlg = { kind: "connect", user: "he.qing", password: "Kp7-ruXe-29qL" };
+      break;
+    case "srv-hook-install":
+      sv.dlg = { kind: "hookInstall" };
+      break;
+    case "srv-hook-ok":
+    case "srv-hook-fail":
+      await sv.installHook();
+      break;
+    case "srv-hook-uninstall":
+      await sv.installHook();
+      sv.dlg = { kind: "hookUninstall" };
+      break;
+    case "srv-bak-running":
+    case "srv-bak-failed":
+      void sv.backupNow();
+      break;
+    case "srv-bak-restore":
+      sv.dlg = { kind: "restore", entry: sv.backups[1] ?? sv.backups[0] };
+      break;
+  }
+}
