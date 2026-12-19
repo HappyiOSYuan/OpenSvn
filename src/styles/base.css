@@ -53,7 +53,7 @@ html.dark .app.mock { background: #0B0F17; }
 .rail-dot { position: absolute; right: -2px; top: -2px; width: 8px; height: 8px; border-radius: 50%; background: #D92D20; box-shadow: 0 0 0 2px #EEF2F7; }
 
 /* 实色画布 */
-.canvas { position: relative; flex: 1; min-width: 0; margin: 8px 8px 8px 0; background: var(--canvas); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden;
+.canvas { position: relative; flex: 1; min-width: 0; margin: 8px; background: var(--canvas); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden;
   box-shadow: 0 1px 2px rgba(16,24,40,.06), 0 8px 24px rgba(16,24,40,.08); }
 .top { height: 52px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 14px 0 18px; border-bottom: 1px solid var(--line); }
 .top-l { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
