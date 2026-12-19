@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { CircleAlert, Download, FolderOpen, RefreshCw, Terminal, TriangleAlert, CircleCheck, Copy, Check } from "lucide-vue-next";
+import {
+  Check, CircleAlert, CircleCheck, Copy, Download, ExternalLink, FolderOpen, LoaderCircle, RefreshCw, RotateCcw, Terminal, TriangleAlert, X,
+} from "lucide-vue-next";
 import { openDialog as open } from "../api/bridge";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import appIcon from "../assets/app-icon.png";
 import { svnSetCustomPath, toCommandError } from "../api/svn";
 import Btn from "../components/ui/Btn.vue";
-import CodeBlock from "../components/ui/CodeBlock.vue";
 import Seg from "../components/ui/Seg.vue";
 import { proceed } from "../boot";
 import { useSvnStore } from "../stores/svn";
 import { copyText } from "../utils/clipboard";
+import "../styles/setup.css";
 
 const svn = useSvnStore();
 const router = useRouter();
@@ -18,14 +19,23 @@ const router = useRouter();
 const BREW_INSTALL = "brew install subversion";
 const BREW_SCRIPT = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
 
-type Screen = "checking" | "brew" | "installing" | "failed" | "nobrew" | "linux" | "too_old" | "windows" | "manual";
+type Screen = "checking" | "brew" | "installing" | "failed" | "nobrew" | "linux" | "too_old" | "windows" | "manual" | "manualBad" | "done";
+
+/** 用户做了一次操作（安装、重新检测、手动指定）之后找到了 svn：先显示「svn 已就绪」，点「开始使用」再进工作区。 */
+const ready = ref(false);
+/** 手动指定的文件不是可用的 svn：路径和 svn 给出的输出原文。 */
+const bad = ref<{ path: string; out: string } | null>(null);
+/** 在 Windows 上重新检测过一次仍没找到。 */
+const rechecked = ref(false);
 
 const screen = computed<Screen>(() => {
   if (svn.detecting) return "checking";
   if (svn.installPhase === "running") return "installing";
   if (svn.installPhase === "failed") return "failed";
+  if (bad.value) return "manualBad";
   const d = svn.detection;
   if (!d) return "manual";
+  if (ready.value && d.kind === "found") return "done";
   if (d.kind === "too_old") return "too_old";
   if (d.kind === "not_found") {
     if (d.os === "windows") return "windows";
@@ -37,15 +47,44 @@ const screen = computed<Screen>(() => {
 
 const notFound = computed(() => (svn.detection?.kind === "not_found" ? svn.detection : null));
 const tooOld = computed(() => (svn.detection?.kind === "too_old" ? svn.detection : null));
+const found = computed(() => (svn.detection?.kind === "found" ? svn.detection : null));
 const isMac = /Mac/i.test(navigator.platform) || /Mac OS/i.test(navigator.userAgent);
-const upgradeCommand = computed(() =>
-  isMac ? BREW_INSTALL : (notFound.value?.install_hint.command ?? "sudo apt install subversion"),
+const isWin = /Win/i.test(navigator.platform);
+const upgradeCommand = computed(() => (isMac ? BREW_INSTALL : (notFound.value?.install_hint.command ?? "sudo apt install subversion")));
+
+/** 步骤条：0 检测 svn / 1 安装或指定 / 3 全部完成 */
+const STEPS = ["检测 svn", "安装或指定", "完成"];
+const stepAt = computed(() => (screen.value === "checking" ? 0 : screen.value === "done" ? 3 : 1));
+
+// ---- 检测位置（逐行点亮，只是界面节奏；检测本身由后端一次完成） ----
+const SCAN_WIN = [
+  "PATH 环境变量",
+  "C:\\Program Files\\SlikSvn\\bin\\svn.exe",
+  "C:\\Program Files\\TortoiseSVN\\bin\\svn.exe",
+  "C:\\Program Files (x86)\\Subversion\\bin\\svn.exe",
+];
+const SCAN_MAC = ["PATH 环境变量", "/opt/homebrew/bin/svn", "/usr/local/bin/svn", "/usr/bin/svn"];
+const SCAN_LINUX = ["PATH 环境变量", "/usr/local/bin/svn", "/usr/bin/svn"];
+const scanPaths = computed(() => (isWin ? SCAN_WIN : isMac ? SCAN_MAC : SCAN_LINUX));
+const scanAt = ref(0);
+let scanTimer = 0;
+watch(
+  screen,
+  (s) => {
+    window.clearInterval(scanTimer);
+    scanAt.value = 0;
+    if (s !== "checking") return;
+    scanTimer = window.setInterval(() => {
+      if (scanAt.value < scanPaths.value.length - 1) scanAt.value++;
+    }, 420);
+  },
+  { immediate: true },
 );
 
-// Linux distro switcher
+// ---- Linux 发行版 ----
 const DISTROS = [
-  { value: "debian", label: "Ubuntu / Debian", cmd: "sudo apt install subversion" },
-  { value: "fedora", label: "Fedora", cmd: "sudo dnf install subversion" },
+  { value: "debian", label: "Debian / Ubuntu", cmd: "sudo apt install subversion" },
+  { value: "fedora", label: "Fedora / RHEL", cmd: "sudo dnf install subversion" },
   { value: "arch", label: "Arch", cmd: "sudo pacman -S subversion" },
 ] as const;
 type DistroKey = (typeof DISTROS)[number]["value"];
@@ -58,18 +97,19 @@ function distroKey(id: string | null | undefined): DistroKey {
 const distro = ref<DistroKey>(distroKey(notFound.value?.linux_distro));
 watch(notFound, (n) => (distro.value = distroKey(n?.linux_distro)));
 const distroCmd = computed(() => DISTROS.find((d) => d.value === distro.value)!.cmd);
-const distroName = computed(() => {
-  const id = notFound.value?.linux_distro;
-  return id ? id.charAt(0).toUpperCase() + id.slice(1) : "";
-});
 
-const pathError = ref("");
 const busy = ref(false);
 
 async function redetect() {
-  pathError.value = "";
+  bad.value = null;
+  ready.value = false;
   svn.resetInstall();
   await svn.detect();
+  if (svn.detection?.kind === "found") ready.value = true;
+  else if (svn.detection?.kind === "not_found" && svn.detection.os === "windows") rechecked.value = true;
+}
+
+async function start() {
   await proceed(router);
 }
 
@@ -78,289 +118,267 @@ function openDownload() {
 }
 
 async function pickPath() {
-  pathError.value = "";
   const picked = await open({ multiple: false, directory: false, title: "选择 svn 可执行文件" });
   if (typeof picked !== "string") return;
   try {
     svn.apply(await svnSetCustomPath(picked));
-    await proceed(router);
+    bad.value = null;
+    ready.value = true;
   } catch (e) {
-    pathError.value = toCommandError(e).message;
+    bad.value = { path: picked, out: toCommandError(e).message };
   }
 }
 
 async function install() {
-  pathError.value = "";
+  bad.value = null;
   busy.value = true;
   const code = await svn.startInstall();
   busy.value = false;
   if (code === 0) await redetect();
 }
 
-// install log auto-scroll
+// ---- 安装日志 ----
 const logEl = ref<HTMLElement | null>(null);
-watch(
-  () => svn.installLog.length,
-  async () => {
-    await nextTick();
-    if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight;
-  },
-);
-watch(screen, async (s) => {
-  if (s === "installing" || s === "failed") {
-    await nextTick();
-    if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight;
-  }
+async function toBottom() {
+  await nextTick();
+  if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight;
+}
+watch(() => svn.installLog.length, toBottom);
+watch(screen, (s) => {
+  if (s === "installing" || s === "failed") void toBottom();
 });
 
-const copied = ref(false);
-let copyTimer = 0;
-async function copyLog() {
-  await copyText(svn.installLog.map((l) => l.line).join("\n"));
-  copied.value = true;
-  window.clearTimeout(copyTimer);
-  copyTimer = window.setTimeout(() => (copied.value = false), 1500);
-}
-onBeforeUnmount(() => window.clearTimeout(copyTimer));
+/** 依赖进度：brew 先打印「Installing dependencies for subversion: a, b, c」，每个依赖倒出（Pouring）一次。读不到就用不定进度。 */
+const deps = computed(() => {
+  const lines = svn.installLog.map((l) => l.line);
+  const head = lines.find((l) => /^==> Installing dependencies for subversion:/.test(l));
+  if (!head) return null;
+  const total = head.split(":")[1]?.split(",").filter((x) => x.trim()).length ?? 0;
+  if (!total) return null;
+  const done = lines.filter((l) => /^==> Pouring (?!subversion--)/.test(l)).length;
+  return { total, done: Math.min(done, total) };
+});
 
-function isErrLine(i: number, stream: string) {
-  return stream === "stderr" && svn.installPhase === "failed" && i >= svn.installLog.length - 4;
+function logClass(line: string) {
+  if (/^Error/i.test(line)) return "e";
+  if (/^==>/.test(line) || line.startsWith("$")) return "h";
+  return "";
 }
+
+const copiedKey = ref("");
+let copyTimer = 0;
+async function copy(key: string, text: string) {
+  await copyText(text);
+  copiedKey.value = key;
+  window.clearTimeout(copyTimer);
+  copyTimer = window.setTimeout(() => (copiedKey.value = ""), 1500);
+}
+const logText = () => svn.installLog.map((l) => l.line).join("\n");
+onBeforeUnmount(() => {
+  window.clearTimeout(copyTimer);
+  window.clearInterval(scanTimer);
+});
 </script>
 
 <template>
-  <div class="wiz-shell">
-    <Transition name="card">
+  <div class="su-wrap">
+    <div :key="screen + (rechecked && screen === 'windows' ? 'again' : '')" class="su">
+      <div class="su-steps" aria-label="进度">
+        <template v-for="(label, i) in STEPS" :key="label">
+          <b v-if="i > 0" />
+          <span :class="{ done: i < stepAt, on: i === stepAt }">
+            <i><Check v-if="i < stepAt" />
+              <template v-else>{{ i + 1 }}</template></i>{{ label }}
+          </span>
+        </template>
+      </div>
+
       <!-- 检测中 -->
-      <div v-if="screen === 'checking'" key="checking" class="wiz-card compact">
-        <div class="wiz-body">
-          <div class="wiz-head center">
-            <img class="wiz-logo app-icon-img" :src="appIcon" alt="" />
-            <div>
-              <div class="wiz-title">正在检测 svn 环境</div>
-              <div class="wiz-desc">正在查找本机已安装的 svn 可执行文件并验证版本。</div>
-            </div>
-          </div>
-          <div class="progress-wrap">
-            <div class="progress-track"><div class="progress-bar indet" /></div>
-            <div class="progress-meta">
-              <span class="progress-status"><RefreshCw class="ic sm tint-blue spin" />正在检查系统常用位置与命令行路径…</span>
-            </div>
+      <template v-if="screen === 'checking'">
+        <div class="su-ic"><LoaderCircle class="spin" /></div>
+        <h1>正在检测 svn 环境</h1>
+        <p class="su-p">OpenSvn 调用你电脑上的 svn 命令行工具完成所有操作，先找一下它在哪里。</p>
+        <div class="su-scan">
+          <div v-for="(p, i) in scanPaths" :key="p" :class="['su-sc', { run: i === scanAt, wait: i > scanAt }]">
+            <span class="su-sc-i"><X v-if="i < scanAt" /><LoaderCircle v-else-if="i === scanAt" class="spin" /></span>
+            <span class="mono">{{ p }}</span>
+            <span class="su-sc-r">{{ i < scanAt ? "没有" : i === scanAt ? "检查中" : "" }}</span>
           </div>
         </div>
-      </div>
+      </template>
 
       <!-- macOS 已装 Homebrew -->
-      <div v-else-if="screen === 'brew'" key="brew" class="wiz-card">
-        <div class="wiz-body">
-          <div class="wiz-head">
-            <img class="wiz-logo app-icon-img" :src="appIcon" alt="" />
-            <div>
-              <div class="wiz-title">未找到 svn</div>
-              <div class="wiz-desc">OpenSvn 需要本机安装 1.8 及以上版本的 svn 命令行工具。</div>
-            </div>
+      <template v-else-if="screen === 'brew'">
+        <div class="su-ic warn"><Terminal /></div>
+        <h1>未找到 svn</h1>
+        <p class="su-p">已检测到 Homebrew，可直接安装。安装在你自己的 Homebrew 目录里，不需要管理员密码。</p>
+        <div class="su-card">
+          <div class="su-cmd">
+            <span class="mono">{{ BREW_INSTALL }}</span>
+            <Btn size="xs" @click="copy('brew', BREW_INSTALL)"><Check v-if="copiedKey === 'brew'" class="ic sm" /><Copy v-else class="ic sm" />{{ copiedKey === "brew" ? "已复制" : "复制" }}</Btn>
           </div>
-          <div class="panel-box">
-            <div class="panel-title"><CircleCheck class="ic sm tint-green" />已检测到 Homebrew，可直接安装</div>
-            <div class="cmd-box">
-              <span class="cmd-prefix"><Terminal class="ic sm" /><span class="cmd-code">{{ BREW_INSTALL }}</span></span>
-            </div>
-            <div class="panel-note">点击下方按钮将在应用内执行上述命令并显示安装日志，不需要管理员密码。</div>
-            <div><Btn variant="primary" size="lg" :loading="busy" @click="install"><Download class="ic inv" />一键安装</Btn></div>
-          </div>
-          <div v-if="pathError" class="wiz-err"><CircleAlert class="ic sm tint-red" />{{ pathError }}</div>
+          <div class="su-note">在 OpenSvn 里运行，安装过程的输出会显示在下面。大约需要 1 到 3 分钟。</div>
         </div>
-        <div class="wiz-foot">
-          <Btn @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn>
-          <Btn @click="redetect"><RefreshCw class="ic sm" />重新检测</Btn>
+        <div class="su-acts">
+          <Btn variant="primary" size="big" :loading="busy" @click="install"><Download v-if="!busy" class="ic inv" />一键安装</Btn>
+          <Btn variant="out" size="big" @click="redetect"><RefreshCw class="ic" />重新检测</Btn>
         </div>
-      </div>
+        <div class="su-alt"><Btn variant="link" @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn></div>
+      </template>
 
       <!-- 安装中 -->
-      <div v-else-if="screen === 'installing'" key="installing" class="wiz-card wide">
-        <div class="wiz-body">
-          <div class="wiz-head">
-            <img class="wiz-logo app-icon-img" :src="appIcon" alt="" />
-            <div>
-              <div class="wiz-title">正在安装 svn</div>
-              <div class="wiz-desc">正在执行 brew install subversion，安装完成后将自动重新检测。</div>
-            </div>
-          </div>
-          <div class="progress-wrap">
-            <div class="progress-meta">
-              <span class="progress-status"><RefreshCw class="ic sm tint-blue spin" />正在安装 subversion…</span>
-              <span class="muted">请勿关闭窗口</span>
-            </div>
-            <div class="progress-track"><div class="progress-bar indet" /></div>
-          </div>
-          <div ref="logEl" class="log-box">
-            <div v-for="(l, i) in svn.installLog" :key="i" :class="['log-line', { cmd: l.line.startsWith('$') || i === svn.installLog.length - 1 }]">{{ l.line }}</div>
-          </div>
+      <template v-else-if="screen === 'installing'">
+        <div class="su-ic"><Download /></div>
+        <h1>正在安装 svn</h1>
+        <p class="su-p">正在通过 Homebrew 安装 subversion 及其依赖。可以离开这个页面，安装会在后台继续。</p>
+        <div class="su-prog">
+          <div class="su-prog-l"><i v-if="deps" :style="{ width: `${(deps.done / deps.total) * 100}%` }" /><i v-else class="indet" /></div>
+          <span v-if="deps" class="mono">{{ deps.done }} / {{ deps.total }} 个依赖</span>
         </div>
-        <div class="wiz-foot">
-          <Btn disabled><FolderOpen class="ic sm" />手动指定 svn 路径</Btn>
-          <div class="btn-row">
-            <Btn disabled><RefreshCw class="ic sm" />重新检测</Btn>
-            <Btn variant="primary" disabled><Download class="ic sm" />正在安装…</Btn>
-          </div>
+        <div ref="logEl" class="su-log">
+          <div v-for="(l, i) in svn.installLog" :key="i" :class="logClass(l.line)">{{ l.line }}</div>
+          <div><span class="caret" /></div>
         </div>
-      </div>
+        <div class="su-acts"><Btn variant="out" size="big" loading>安装中…</Btn></div>
+      </template>
 
       <!-- 安装失败 -->
-      <div v-else-if="screen === 'failed'" key="failed" class="wiz-card wide">
-        <div class="wiz-body">
-          <div class="wiz-head">
-            <div class="status-badge red"><CircleAlert class="ic tint-red" /></div>
-            <div>
-              <div class="wiz-title">安装失败</div>
-              <div class="wiz-desc">执行 brew install subversion 时发生错误，请查看日志后重试或检查网络连接。</div>
-            </div>
-          </div>
-          <div ref="logEl" class="log-box">
-            <template v-for="(l, i) in svn.installLog" :key="i">
-              <div v-if="i > 0" :class="['log-line', { err: isErrLine(i, l.stream) }]">{{ l.line }}</div>
-            </template>
-          </div>
+      <template v-else-if="screen === 'failed'">
+        <div class="su-ic red"><CircleAlert /></div>
+        <h1>安装失败</h1>
+        <p class="su-p">Homebrew 没能完成安装，下面是它的输出。常见原因是 Homebrew 目录的权限被改过，在终端里运行 <span class="mono">brew doctor</span> 可以看到具体建议。</p>
+        <div ref="logEl" class="su-log">
+          <template v-for="(l, i) in svn.installLog" :key="i">
+            <div v-if="i > 0" :class="logClass(l.line) || (l.stream === 'stderr' ? 'e' : '')">{{ l.line }}</div>
+          </template>
         </div>
-        <div class="wiz-foot">
-          <Btn @click="copyLog"><Check v-if="copied" class="ic sm" /><Copy v-else class="ic sm" />{{ copied ? "已复制" : "复制日志" }}</Btn>
-          <Btn variant="primary" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn>
+        <div class="su-acts">
+          <Btn variant="primary" size="big" @click="install"><RotateCcw class="ic inv" />重试</Btn>
+          <Btn variant="out" size="big" @click="copy('log', logText())"><Check v-if="copiedKey === 'log'" class="ic" /><Copy v-else class="ic" />{{ copiedKey === "log" ? "已复制" : "复制日志" }}</Btn>
         </div>
-      </div>
+        <div class="su-alt"><Btn variant="link" @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn></div>
+      </template>
 
       <!-- macOS 未装 Homebrew -->
-      <div v-else-if="screen === 'nobrew'" key="nobrew" class="wiz-card wide">
-        <div class="wiz-body">
-          <div class="wiz-head">
-            <img class="wiz-logo app-icon-img" :src="appIcon" alt="" />
-            <div>
-              <div class="wiz-title">未找到 svn</div>
-              <div class="wiz-desc">本机未找到 svn，也未检测到 Homebrew。请选择以下方式完成配置。</div>
+      <template v-else-if="screen === 'nobrew'">
+        <div class="su-ic warn"><Terminal /></div>
+        <h1>未找到 svn</h1>
+        <p class="su-p">这台 Mac 上没有 svn，也没有 Homebrew。选一种方式安装，装好后点「重新检测」。</p>
+        <div class="su-opts">
+          <div class="su-card">
+            <div class="su-oh"><b>先装 Homebrew，再装 svn</b><span class="su-tag">推荐</span></div>
+            <p>在「终端」里依次运行这两条命令，第一条会要求输入这台电脑的登录密码。</p>
+            <div class="su-cmd">
+              <span class="mono">{{ BREW_SCRIPT }}</span>
+              <Btn size="xs" icon aria-label="复制命令" @click="copy('script', BREW_SCRIPT)"><Check v-if="copiedKey === 'script'" /><Copy v-else /></Btn>
+            </div>
+            <div class="su-cmd">
+              <span class="mono">{{ BREW_INSTALL }}</span>
+              <Btn size="xs" icon aria-label="复制命令" @click="copy('brew', BREW_INSTALL)"><Check v-if="copiedKey === 'brew'" /><Copy v-else /></Btn>
             </div>
           </div>
-          <div class="panel-box">
-            <div class="panel-title"><Terminal class="ic sm" />在终端安装 Homebrew 与 svn</div>
-            <div class="panel-note">安装 Homebrew 需要管理员密码，应用不代为执行。请复制以下命令到终端运行，完成后返回重新检测。</div>
-            <CodeBlock :code="BREW_SCRIPT" wrap />
-            <CodeBlock :code="BREW_INSTALL" />
+          <div class="su-card">
+            <div class="su-oh"><b>已经装过 svn</b></div>
+            <p>比如用 MacPorts 装的，或者公司统一分发的版本。直接告诉 OpenSvn 它在哪里。</p>
+            <Btn variant="link" @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn>
           </div>
-          <div class="panel-box">
-            <div class="panel-row">
-              <div>
-                <div class="panel-title">手动指定 svn 路径</div>
-                <div class="panel-note">如果已通过其他方式安装了 svn，可直接选择可执行文件。</div>
-              </div>
-              <Btn @click="pickPath"><FolderOpen class="ic sm" />选择路径</Btn>
-            </div>
-          </div>
-          <div v-if="pathError" class="wiz-err"><CircleAlert class="ic sm tint-red" />{{ pathError }}</div>
         </div>
-        <div class="wiz-foot end">
-          <Btn variant="primary" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn>
-        </div>
-      </div>
+        <div class="su-acts"><Btn variant="primary" size="big" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn></div>
+      </template>
 
       <!-- Linux -->
-      <div v-else-if="screen === 'linux'" key="linux" class="wiz-card">
-        <div class="wiz-body">
-          <div class="wiz-head">
-            <img class="wiz-logo app-icon-img" :src="appIcon" alt="" />
-            <div>
-              <div class="wiz-title">未找到 svn</div>
-              <div class="wiz-desc">
-                {{ distroName ? `已识别当前系统为 ${distroName}。` : "" }}安装需要管理员权限，请复制对应命令到终端执行。
-              </div>
-            </div>
+      <template v-else-if="screen === 'linux'">
+        <div class="su-ic warn"><Terminal /></div>
+        <h1>未找到 svn</h1>
+        <p class="su-p">用系统的包管理器安装，需要管理员密码，请在终端里运行。</p>
+        <div class="su-card">
+          <Seg v-model="distro" :options="DISTROS.map((d) => ({ value: d.value, label: d.label }))" />
+          <div class="su-cmd" style="margin-top: 12px">
+            <span class="mono">{{ distroCmd }}</span>
+            <Btn size="xs" @click="copy('distro', distroCmd)"><Check v-if="copiedKey === 'distro'" class="ic sm" /><Copy v-else class="ic sm" />{{ copiedKey === "distro" ? "已复制" : "复制" }}</Btn>
           </div>
-          <div class="panel-box">
-            <div class="panel-row">
-              <span class="panel-title">选择发行版</span>
-              <Seg v-model="distro" :options="DISTROS.map((d) => ({ value: d.value, label: d.label }))" />
-            </div>
-            <CodeBlock :code="distroCmd" prompt />
-            <div class="panel-note">在终端安装完成后，点击下方「重新检测」即可继续。</div>
-          </div>
-          <div v-if="pathError" class="wiz-err"><CircleAlert class="ic sm tint-red" />{{ pathError }}</div>
         </div>
-        <div class="wiz-foot">
-          <Btn @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn>
-          <Btn variant="primary" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn>
-        </div>
-      </div>
+        <div class="su-acts"><Btn variant="primary" size="big" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn></div>
+        <div class="su-alt"><Btn variant="link" @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn></div>
+      </template>
 
       <!-- 版本过低 -->
-      <div v-else-if="screen === 'too_old'" key="too_old" class="wiz-card">
-        <div class="wiz-body">
-          <div class="wiz-head">
-            <div class="status-badge amber"><TriangleAlert class="ic tint-amber" /></div>
-            <div>
-              <div class="wiz-title">svn 版本过低</div>
-              <div class="wiz-desc">OpenSvn 要求 svn 1.8 及以上版本，当前找到的版本不兼容，请升级后重试。</div>
-            </div>
+      <template v-else-if="screen === 'too_old'">
+        <div class="su-ic warn"><TriangleAlert /></div>
+        <h1>svn 版本过低</h1>
+        <p class="su-p">找到的是 <span class="mono">{{ tooOld?.path }}</span>，版本 <span class="mono">{{ tooOld?.version }}</span>。OpenSvn 要求 1.8 或更高，旧版本不支持部分 XML 输出。</p>
+        <div class="su-card">
+          <div class="su-cmd">
+            <span class="mono">{{ upgradeCommand }}</span>
+            <Btn size="xs" @click="copy('up', upgradeCommand)"><Check v-if="copiedKey === 'up'" class="ic sm" /><Copy v-else class="ic sm" />{{ copiedKey === "up" ? "已复制" : "复制" }}</Btn>
           </div>
-          <div class="kv-box">
-            <div class="kv-row"><span class="kv-k">当前路径</span><span class="kv-v mono">{{ tooOld?.path }}</span></div>
-            <div class="kv-row"><span class="kv-k">当前版本</span><span class="kv-v"><span class="mono">{{ tooOld?.version }}</span><span class="pill amber">要求 ≥ 1.8</span></span></div>
-          </div>
-          <div class="panel-box">
-            <div class="panel-title"><Terminal class="ic sm" />升级方法</div>
-            <div class="panel-note">在终端运行以下命令安装新版 svn，完成后点击「重新检测」。</div>
-            <CodeBlock :code="upgradeCommand" />
-          </div>
-          <div v-if="pathError" class="wiz-err"><CircleAlert class="ic sm tint-red" />{{ pathError }}</div>
         </div>
-        <div class="wiz-foot">
-          <Btn @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn>
-          <Btn variant="primary" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn>
+        <div class="su-acts">
+          <Btn v-if="isMac" variant="primary" size="big" :loading="busy" @click="install"><Download v-if="!busy" class="ic inv" />一键安装新版本</Btn>
+          <Btn :variant="isMac ? 'out' : 'primary'" size="big" @click="redetect"><RefreshCw :class="['ic', { inv: !isMac }]" />重新检测</Btn>
         </div>
-      </div>
+        <div class="su-alt"><Btn variant="link" @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn></div>
+      </template>
 
-      <!-- Windows：未找到 svn -->
-      <div v-else-if="screen === 'windows'" key="windows" class="wiz-card">
-        <div class="wiz-body">
-          <div class="wiz-head">
-            <div class="status-badge red"><CircleAlert class="ic tint-red" /></div>
-            <div>
-              <div class="wiz-title">未找到 svn 命令行工具</div>
-              <div class="wiz-desc">OpenSvn 需要 svn 1.8 及以上的命令行工具（svn.exe）。任意来源的都可以。</div>
-            </div>
+      <!-- Windows：未找到 / 仍未找到 -->
+      <template v-else-if="screen === 'windows'">
+        <div class="su-ic warn"><Terminal /></div>
+        <h1>{{ rechecked ? "仍未找到 svn 命令行工具" : "未找到 svn 命令行工具" }}</h1>
+        <p class="su-p">{{ rechecked ? "已经查过下面这些位置。如果刚装完，可能要重新打开 OpenSvn 才能读到新的 PATH。" : "OpenSvn 需要 svn.exe 才能工作。推荐安装 SlikSVN，它只包含命令行工具，体积小。" }}</p>
+        <div v-if="rechecked" class="su-scan" style="margin-bottom: 14px">
+          <div v-for="p in SCAN_WIN" :key="p" class="su-sc">
+            <span class="su-sc-i"><X /></span><span class="mono">{{ p }}</span><span class="su-sc-r">没有</span>
           </div>
-          <div class="panel-box">
-            <div class="panel-title">推荐：安装 SlikSVN</div>
-            <div class="panel-note">免费的纯命令行版，只有几 MB，不会往资源管理器里加右键菜单。按默认位置安装后，回来点「重新检测」。</div>
-          </div>
-          <div class="panel-box">
-            <div class="panel-title">其他方式</div>
-            <div class="panel-note">已经装了 TortoiseSVN：重新运行它的安装程序，勾选「command line client tools」。也可以用 VisualSVN、Scoop、Chocolatey 等安装的 svn：只要 svn 在 PATH 里就能自动找到，否则点「手动指定 svn 路径」选择 svn.exe。</div>
-          </div>
-          <div v-if="pathError" class="wiz-err"><CircleAlert class="ic sm tint-red" />{{ pathError }}</div>
         </div>
-        <div class="wiz-foot">
-          <Btn @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn>
-          <span style="display: flex; gap: 8px">
-            <Btn @click="openDownload"><Download class="ic sm" />打开 SlikSVN 下载页</Btn>
-            <Btn variant="primary" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn>
-          </span>
+        <div class="su-opts">
+          <div class="su-card">
+            <div class="su-oh"><b>安装 SlikSVN</b><span class="su-tag">推荐</span></div>
+            <p>下载 64 位安装包，按默认选项安装即可。安装程序会请求管理员权限，OpenSvn 不会替你执行。</p>
+            <Btn variant="ton" @click="openDownload"><ExternalLink class="ic sm" />打开 SlikSVN 下载页</Btn>
+          </div>
+          <div class="su-card">
+            <div class="su-oh"><b>已装 TortoiseSVN</b></div>
+            <p>TortoiseSVN 默认不装命令行工具。重新运行它的安装程序，选「修改」，勾选 command line client tools。</p>
+            <Btn variant="link" @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn>
+          </div>
         </div>
-      </div>
+        <div class="su-acts"><Btn variant="primary" size="big" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn></div>
+      </template>
+
+      <!-- 手动指定的不是 svn -->
+      <template v-else-if="screen === 'manualBad'">
+        <div class="su-ic red"><CircleAlert /></div>
+        <h1>这个文件不是可用的 svn</h1>
+        <p class="su-p">运行 <span class="mono">--version</span> 没有得到 svn 的版本信息。请选择 svn 可执行文件本身，不是它所在的文件夹或快捷方式。</p>
+        <div class="su-card">
+          <div class="su-kv"><span class="su-kk">你选择的</span><span class="mono">{{ bad?.path }}</span></div>
+          <div class="su-raw-l">输出</div>
+          <div class="su-raw">{{ bad?.out }}</div>
+        </div>
+        <div class="su-acts">
+          <Btn variant="primary" size="big" @click="pickPath"><FolderOpen class="ic inv" />重新选择</Btn>
+          <Btn variant="out" size="big" @click="redetect"><RefreshCw class="ic" />重新检测</Btn>
+        </div>
+      </template>
+
+      <!-- 完成 -->
+      <template v-else-if="screen === 'done'">
+        <div class="su-ic ok"><CircleCheck /></div>
+        <h1>svn 已就绪</h1>
+        <p class="su-p"><span class="mono">{{ found?.path }}</span>，版本 <span class="mono">{{ found?.version }}</span></p>
+        <div class="su-acts"><Btn variant="primary" size="big" @click="start">开始使用</Btn></div>
+      </template>
 
       <!-- 检测本身失败 -->
-      <div v-else key="manual" class="wiz-card">
-        <div class="wiz-body">
-          <div class="wiz-head">
-            <div class="status-badge red"><CircleAlert class="ic tint-red" /></div>
-            <div>
-              <div class="wiz-title">无法检测 svn</div>
-              <div class="wiz-desc">{{ svn.error || "检测 svn 环境时出错，请重试，或手动指定 svn 路径。" }}</div>
-            </div>
-          </div>
-          <div v-if="pathError" class="wiz-err"><CircleAlert class="ic sm tint-red" />{{ pathError }}</div>
+      <template v-else>
+        <div class="su-ic red"><CircleAlert /></div>
+        <h1>无法检测 svn</h1>
+        <p class="su-p">{{ svn.error || "检测 svn 环境时出错，请重试，或手动指定 svn 路径。" }}</p>
+        <div class="su-acts">
+          <Btn variant="primary" size="big" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn>
+          <Btn variant="out" size="big" @click="pickPath"><FolderOpen class="ic" />手动指定 svn 路径</Btn>
         </div>
-        <div class="wiz-foot">
-          <Btn @click="pickPath"><FolderOpen class="ic sm" />手动指定 svn 路径</Btn>
-          <Btn variant="primary" @click="redetect"><RefreshCw class="ic inv" />重新检测</Btn>
-        </div>
-      </div>
-    </Transition>
+      </template>
+    </div>
   </div>
 </template>

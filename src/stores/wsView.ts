@@ -13,7 +13,11 @@ export const useWsViewStore = defineStore("wsView", () => {
   const search = ref("");
   /** null = automatic (inline for narrow windows and conflicted files). */
   const diffMode = ref<"split" | "inline" | null>(null);
-  const confirm = ref<{ kind: "revert" | "delete"; files: string[]; busy: boolean } | null>(null);
+  const confirm = ref<{ kind: "revert" | "delete" | "add" | "cleanup"; files: string[]; busy: boolean } | null>(null);
+  /** Multi-select mode (entered by clicking a status badge): every row shows a check box. */
+  const multiMode = ref(false);
+  /** Collapsed groups of the file list. */
+  const fold = ref<Partial<Record<Cat, boolean>>>({});
   const flistH = ref<number | null>(Number(localStorage.getItem(SPLIT_KEY)) || null);
   /** Bumped to make the diff reload (after refresh, update, revert...). */
   const stamp = ref(0);
@@ -30,7 +34,9 @@ export const useWsViewStore = defineStore("wsView", () => {
     filter.value = "all";
     search.value = "";
     confirm.value = null;
+    multiMode.value = false;
+    fold.value = {};
   }
 
-  return { selected, focus, anchor, filter, search, diffMode, confirm, flistH, stamp, setFlistH, reset };
+  return { selected, focus, anchor, filter, search, diffMode, confirm, multiMode, fold, flistH, stamp, setFlistH, reset };
 });
