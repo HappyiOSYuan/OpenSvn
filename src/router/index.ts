@@ -6,6 +6,8 @@ import CommitView from "../views/CommitView.vue";
 import HistoryView from "../views/HistoryView.vue";
 import ConflictView from "../views/ConflictView.vue";
 import SettingsView from "../views/SettingsView.vue";
+import ServerView from "../views/ServerView.vue";
+import ServerRepoView from "../views/ServerRepoView.vue";
 import { useWorkspaceStore } from "../stores/workspace";
 
 const router = createRouter({
@@ -19,6 +21,8 @@ const router = createRouter({
     { path: "/history", name: "history", component: HistoryView, meta: { legacy: false } },
     { path: "/conflict", name: "conflict", component: ConflictView, meta: { legacy: false } },
     { path: "/settings", name: "settings", component: SettingsView, meta: { legacy: false } },
+    { path: "/server", name: "server", component: ServerView, meta: { legacy: false } },
+    { path: "/server/repo/:name", name: "server-repo", component: ServerRepoView, meta: { legacy: false } },
   ],
 });
 

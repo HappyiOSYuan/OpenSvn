@@ -28,6 +28,7 @@ import { scenarios } from "./scenarios";
 import * as cld from "./clData";
 import * as brd from "./branchData";
 import { serverMock } from "./serverData";
+import { runServerScenario } from "./serverScenarios";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
 
@@ -908,6 +909,9 @@ export function installMock() {
     document.head.appendChild(css);
   }
   localStorage.setItem("opensvn.theme", state.theme);
+  // 服务端场景：除了「第一次设置」，本机节点都已经设置过
+  if (baseName === "srv-local-setup") localStorage.removeItem("opensvn.server.setup");
+  else if (scenarioName.startsWith("srv-")) localStorage.setItem("opensvn.server.setup", "1");
   const draftKey = `opensvn.draft.${fx.workspaces[0].path}`;
   if (isCommitScenario(baseName) && baseName !== "commit-history") localStorage.setItem(draftKey, COMMIT_MESSAGE);
   else localStorage.removeItem(draftKey);
@@ -1982,6 +1986,10 @@ async function runPageScenario(router: Router) {
 export async function runScenario(router: Router) {
   if (scenarioName.startsWith("settings") || scenarioName.startsWith("set2-settings")) await router.replace("/settings");
   await boot(router);
+  if (scenarioName.startsWith("srv-")) {
+    await runServerScenario(router, baseName);
+    return;
+  }
   await runPageScenario(router);
   if (baseName === "settings-account-remove-confirm") {
     await waitFor(() => document.querySelector(".acc-clear"));

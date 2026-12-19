@@ -165,6 +165,11 @@ pub fn all_codes(text: &str) -> Vec<String> {
 /// authentication causes win over the first code.
 fn classify(text: &str, first: Option<String>) -> (ErrorKind, Option<String>) {
     let codes = all_codes(text);
+    // svnserve answers a write by an account without any write access with E170001
+    // "Authorization failed" inside a failed commit: that is a refusal, not a login prompt.
+    if text.contains("Commit failed") && text.contains("Authorization failed") && codes.iter().any(|c| c == "E170001") {
+        return (ErrorKind::AuthzDenied, Some("E170001".to_string()));
+    }
     for wanted in [ErrorKind::CertUntrusted, ErrorKind::AuthRequired] {
         if let Some(code) = codes.iter().find(|c| kind_for_code(c) == wanted) {
             return (wanted, Some(code.clone()));
@@ -278,6 +283,19 @@ mod tests {
         assert_eq!(error.kind, ErrorKind::Locked);
         assert_eq!(error.code.as_deref(), Some("E155004"));
         assert!(error.message.starts_with("svn: E155004: Working copy"));
+    }
+
+    #[test]
+    fn svnserve_read_only_commit_is_authz_denied() {
+        let text = "svn: E170001: Commit failed (details follow):\nsvn: E170001: Authorization failed\n";
+        let error = CommandError::from(SvnError::CommandFailed(text.into()));
+        assert_eq!(error.kind, ErrorKind::AuthzDenied);
+        assert_eq!(error.code.as_deref(), Some("E170001"));
+        // The same code without a commit (a bad password) still asks for a login.
+        let login = "svn: E170001: Authentication error from server: Password incorrect\n";
+        assert_eq!(CommandError::from(SvnError::CommandFailed(login.into())).kind, ErrorKind::AuthRequired);
+        let read = "svn: E170013: Unable to connect to a repository at URL 'svn://x/r'\nsvn: E170001: Authorization failed\n";
+        assert_eq!(CommandError::from(SvnError::CommandFailed(read.into())).kind, ErrorKind::AuthRequired);
     }
 
     #[test]

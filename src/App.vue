@@ -28,10 +28,23 @@ const onMq = () => (rail.value = mq.matches);
 onMounted(() => mq.addEventListener("change", onMq));
 onBeforeUnmount(() => mq.removeEventListener("change", onMq));
 
+// ⌘1 / ⌘2（Ctrl+1 / Ctrl+2）：工作副本 / 服务端
+function onModeKey(e: KeyboardEvent) {
+  if (bare.value || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || (e.key !== "1" && e.key !== "2")) return;
+  e.preventDefault();
+  const wantServer = e.key === "2";
+  if (wantServer === inServer.value) return;
+  void router.push(wantServer ? "/server" : ws.list.length ? "/workspace" : "/welcome");
+}
+onMounted(() => window.addEventListener("keydown", onModeKey));
+onBeforeUnmount(() => window.removeEventListener("keydown", onModeKey));
+
 // 工作副本色相：设在窗口根上，切换时 --h / --sc 做 300ms 过渡（tokens.css）。欢迎页和向导没有工作副本，用 258。
 const withWc = computed(() => !bare.value && route.name !== "welcome" && !!ws.currentPath);
+// 服务端模式：整块光场换成节点色相（本机青绿 176）
+const inServer = computed(() => String(route.name ?? "").startsWith("server"));
 watchEffect(() => {
-  const { h, sc } = withWc.value ? settings.hueOf(ws.currentPath) : { h: 258, sc: 1 };
+  const { h, sc } = inServer.value ? { h: 176, sc: 1 } : withWc.value ? settings.hueOf(ws.currentPath) : { h: 258, sc: 1 };
   const root = document.documentElement.style;
   root.setProperty("--h", String(h));
   root.setProperty("--sc", String(sc));
@@ -54,6 +67,8 @@ const DRIFT: Record<string, [number, number][]> = {
   history: [[180, 330], [0, -60], [160, -80]],
   conflict: [[420, 120], [-280, 0], [60, 40]],
   settings: [[260, -40], [-200, -120], [0, 0]],
+  server: [[300, -60], [-120, -40], [80, 40]],
+  "server-repo": [[620, 40], [-60, -90], [-80, 60]],
   welcome: [[420, 260], [-160, -60], [-200, -120]],
   setup: [[380, 240], [-120, -40], [-160, -100]],
 };
