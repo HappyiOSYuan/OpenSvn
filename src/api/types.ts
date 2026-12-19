@@ -328,6 +328,12 @@ export interface AppSettings {
 }
 
 /** The last full status kept on disk (at most 24 hours old). */
+export interface FastStatus {
+  items: SvnStatus[];
+  /** Paths asked about; one not in `items` is clean. */
+  queried: string[];
+}
+
 export interface CachedStatus {
   items: SvnStatus[];
   /** Unix time in milliseconds. */
