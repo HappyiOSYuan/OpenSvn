@@ -21,6 +21,9 @@ use crate::svn::net::{self, Credentials, NetCall};
 use crate::svn::operations::{
     BlameLine, CheckoutResult, CommitResult, IncomingCount, LogQuery, RevisionFile, UpdateResult,
 };
+use crate::snapshot::query::{SnapshotDetail, SnapshotSummary};
+use crate::snapshot::restore::{RestoreResult, UndoResult};
+use crate::snapshot::{self, ClearReport, Env as SnapshotEnv, Usage};
 use crate::svn::precommit::PrecommitReport;
 use crate::svn::store::{self, Settings, WorkspaceEntry};
 use crate::svn::types::{SvnInfo, SvnLogEntry, SvnStatus};
@@ -299,9 +302,39 @@ pub async fn svn_precommit_check(
     Ok(operations::precommit_check(&path, &files, Some(&cancel)).await?)
 }
 
-pub async fn svn_revert(path: String, files: Vec<String>) -> Result<(), CommandError> {
+fn snapshot_env(ctx: &Ctx) -> SnapshotEnv {
+    SnapshotEnv::new(ctx.config_dir.clone())
+}
+
+/// The id of the snapshot an operation saved first (None: nothing to save, or `skip_snapshot`).
+#[derive(Serialize)]
+pub struct SnapshotRef {
+    pub snapshot_id: Option<String>,
+}
+
+/// An operation's own result plus the id of the snapshot saved before it.
+#[derive(Serialize)]
+pub struct WithSnapshot<T: Serialize> {
+    #[serde(flatten)]
+    pub value: T,
+    pub snapshot_id: Option<String>,
+}
+
+fn with_snapshot<T: Serialize>((value, snapshot_id): (T, Option<String>)) -> WithSnapshot<T> {
+    WithSnapshot { value, snapshot_id }
+}
+
+/// Stores the content that would be lost first. A snapshot that cannot be written fails the
+/// call with kind `snapshot_failed` and nothing is reverted; `skip_snapshot` reverts anyway.
+pub async fn svn_revert(
+    ctx: &Ctx,
+    path: String,
+    files: Vec<String>,
+    skip_snapshot: bool,
+) -> Result<SnapshotRef, CommandError> {
     validate_wc_path(&path)?;
-    Ok(operations::revert(&path, &files).await?)
+    let snapshot_id = snapshot::protect::revert(&snapshot_env(ctx), &path, &files, skip_snapshot).await?;
+    Ok(SnapshotRef { snapshot_id })
 }
 
 pub async fn svn_add(path: String, files: Vec<String>) -> Result<(), CommandError> {
@@ -315,9 +348,15 @@ pub async fn svn_cleanup(path: String) -> Result<(), CommandError> {
 }
 
 /// Moves untracked files to the system trash; refuses anything svn tracks.
-pub async fn svn_delete_unversioned(path: String, files: Vec<String>) -> Result<(), CommandError> {
+pub async fn svn_delete_unversioned(
+    ctx: &Ctx,
+    path: String,
+    files: Vec<String>,
+    skip_snapshot: bool,
+) -> Result<SnapshotRef, CommandError> {
     validate_wc_path(&path)?;
-    Ok(operations::delete_unversioned(&path, &files).await?)
+    let snapshot_id = snapshot::protect::delete_unversioned(&snapshot_env(ctx), &path, &files, skip_snapshot).await?;
+    Ok(SnapshotRef { snapshot_id })
 }
 
 /// What svn left for a conflicted item: kind, revisions, and the blocks / properties /
@@ -330,20 +369,31 @@ pub async fn svn_conflict_detail(path: String, file: String) -> Result<ConflictD
 /// Resolve every block of a text conflict with `choices`, write the file, then
 /// `svn resolve --accept working`. `fingerprint` comes from `svn_conflict_detail`.
 pub async fn svn_resolve_blocks(
+    ctx: &Ctx,
     path: String,
     file: String,
     fingerprint: String,
     choices: Vec<ResolveChoice>,
-) -> Result<(), CommandError> {
+    skip_snapshot: bool,
+) -> Result<SnapshotRef, CommandError> {
     validate_wc_path(&path)?;
-    Ok(conflict::resolve_blocks(&path, &file, &fingerprint, &choices).await?)
+    let snapshot_id =
+        snapshot::protect::resolve_blocks(&snapshot_env(ctx), &path, &file, &fingerprint, &choices, skip_snapshot)
+            .await?;
+    Ok(SnapshotRef { snapshot_id })
 }
 
 /// `svn resolve --accept <accept>` for text and property conflicts. `theirs-full` and
 /// `base` first move a copy of the local version to the system trash.
-pub async fn svn_resolve(path: String, files: Vec<String>, accept: String) -> Result<ResolveResult, CommandError> {
+pub async fn svn_resolve(
+    ctx: &Ctx,
+    path: String,
+    files: Vec<String>,
+    accept: String,
+    skip_snapshot: bool,
+) -> Result<WithSnapshot<ResolveResult>, CommandError> {
     validate_wc_path(&path)?;
-    Ok(conflict::resolve(&path, &files, &accept).await?)
+    Ok(with_snapshot(snapshot::protect::resolve(&snapshot_env(ctx), &path, &files, &accept, skip_snapshot).await?))
 }
 
 /// Set a property to `value` (multi-line kept) and mark its conflict resolved.
@@ -355,12 +405,16 @@ pub async fn svn_resolve_prop(path: String, target: String, name: String, value:
 /// `choice` is `keep` or `accept_delete`; accepting the delete first moves a copy
 /// of the local item to the system trash.
 pub async fn svn_resolve_tree(
+    ctx: &Ctx,
     path: String,
     file: String,
     choice: String,
-) -> Result<TreeResolveResult, CommandError> {
+    skip_snapshot: bool,
+) -> Result<WithSnapshot<TreeResolveResult>, CommandError> {
     validate_wc_path(&path)?;
-    Ok(conflict::resolve_tree(&path, &file, &choice).await?)
+    Ok(with_snapshot(
+        snapshot::protect::resolve_tree(&snapshot_env(ctx), &path, &file, &choice, skip_snapshot).await?,
+    ))
 }
 
 #[derive(Serialize, Clone)]
@@ -378,26 +432,38 @@ struct SvnProgress {
 
 /// Streams each output line as an `svn-progress` event
 /// `{ op: "update", line, files_done }`; `svn_cancel("update")` stops it.
+///
+/// Every file with local changes is stored as a snapshot first (kind `update`), so the update can
+/// be undone with `snapshot_undo_update`; a snapshot that cannot be written fails the call with
+/// kind `snapshot_failed` and nothing is updated, `skip_snapshot` updates anyway.
 pub async fn svn_update(
     ctx: &Ctx,
     path: String,
     credentials: Option<Credentials>,
-) -> Result<UpdateResult, CommandError> {
+    skip_snapshot: bool,
+) -> Result<WithSnapshot<UpdateResult>, CommandError> {
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
     let cancel = register_cancel("update");
     let mut files_done = 0u32;
-    let result = operations::update(&path, &call.session, Some(&cancel), |line| {
-        if operations::is_status_line(line) {
-            files_done += 1;
-        }
-        let _ = ctx.emit(
-            "svn-progress",
-            SvnProgress { op: "update", line: line.to_string(), files_done, phase: None, files_total: None },
-        );
-    })
+    let result = snapshot::protect::update(
+        &snapshot_env(ctx),
+        &path,
+        &call.session,
+        Some(&cancel),
+        |line| {
+            if operations::is_status_line(line) {
+                files_done += 1;
+            }
+            let _ = ctx.emit(
+                "svn-progress",
+                SvnProgress { op: "update", line: line.to_string(), files_done, phase: None, files_total: None },
+            );
+        },
+        skip_snapshot,
+    )
     .await;
-    call.finish(result).await
+    call.finish(result).await.map(with_snapshot)
 }
 
 pub async fn svn_incoming_count(
@@ -528,9 +594,10 @@ pub async fn svn_checkout(
     Ok(result)
 }
 
-/// Stops the running `"checkout"`, `"update"` or `"precommit"`. Returns whether one was running.
+/// Stops the running `"checkout"`, `"update"`, `"precommit"`, `"restore"` or `"undo_update"`.
+/// Returns whether one was running.
 pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
-    if !matches!(op.as_str(), "checkout" | "update" | "precommit") {
+    if !matches!(op.as_str(), "checkout" | "update" | "precommit" | "restore" | "undo_update") {
         return Err(format!("未知的操作：{op}").into());
     }
     Ok(cancel_op(&op) > 0)
@@ -546,6 +613,84 @@ pub fn svn_trust_cert(
     permanent: bool,
 ) -> Result<(), CommandError> {
     Ok(net::trust_cert(config_dir_opt(ctx).as_deref(), &host, &fingerprint, permanent)?)
+}
+
+// ---- snapshots (time machine) --------------------------------------------------
+
+pub fn snapshot_list(ctx: &Ctx, path: String) -> Result<Vec<SnapshotSummary>, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(snapshot::query::list(&snapshot_env(ctx), &path))
+}
+
+pub async fn snapshot_detail(ctx: &Ctx, path: String, id: String) -> Result<SnapshotDetail, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(snapshot::query::detail(&snapshot_env(ctx), &path, &id).await?)
+}
+
+/// `mode`: `then` (the snapshot against the base revision of that time) or `current` (the current
+/// file against the snapshot). Same structure as `svn_diff`.
+pub async fn snapshot_preview(
+    ctx: &Ctx,
+    path: String,
+    id: String,
+    file: String,
+    mode: String,
+) -> Result<DiffFile, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(snapshot::query::preview(&snapshot_env(ctx), &path, &id, &file, &mode).await?)
+}
+
+/// `choices[file]` is `keep` (default) or `overwrite` for files changed after the operation;
+/// overwriting saves the current content as a new snapshot first. `svn_cancel("restore")` stops it.
+pub async fn snapshot_restore(
+    ctx: &Ctx,
+    path: String,
+    id: String,
+    files: Vec<String>,
+    choices: std::collections::HashMap<String, String>,
+) -> Result<RestoreResult, CommandError> {
+    validate_wc_path(&path)?;
+    let cancel = register_cancel("restore");
+    Ok(snapshot::restore::restore(&snapshot_env(ctx), &path, &id, &files, &choices, Some(&cancel)).await?)
+}
+
+/// Undo the newest update of the working copy. Fails with kind `has_conflicts` while conflicts
+/// are open. Streams `svn-progress` events with `op: "undo_update"`;
+/// `svn_cancel("undo_update")` stops it.
+pub async fn snapshot_undo_update(
+    ctx: &Ctx,
+    path: String,
+    id: String,
+    credentials: Option<Credentials>,
+) -> Result<UndoResult, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let cancel = register_cancel("undo_update");
+    let mut files_done = 0u32;
+    let result = snapshot::restore::undo_update(&snapshot_env(ctx), &path, &id, &call.session, Some(&cancel), |line| {
+        if operations::is_status_line(line) {
+            files_done += 1;
+        }
+        let _ = ctx.emit(
+            "svn-progress",
+            SvnProgress { op: "undo_update", line: line.to_string(), files_done, phase: None, files_total: None },
+        );
+    })
+    .await;
+    call.finish(result).await
+}
+
+pub fn snapshot_delete(ctx: &Ctx, path: String, id: String) -> Result<(), CommandError> {
+    validate_wc_path(&path)?;
+    Ok(snapshot::delete_snapshot(&ctx.config_dir, &path, &id)?)
+}
+
+pub fn snapshot_clear_all(ctx: &Ctx) -> Result<ClearReport, CommandError> {
+    Ok(snapshot::clear_all(&ctx.config_dir)?)
+}
+
+pub fn snapshot_usage(ctx: &Ctx) -> Result<Usage, CommandError> {
+    Ok(snapshot::usage(&ctx.config_dir))
 }
 
 pub fn svn_message_history(ctx: &Ctx) -> Result<Vec<String>, CommandError> {

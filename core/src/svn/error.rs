@@ -19,6 +19,10 @@ pub enum ErrorKind {
     DestNotEmpty,
     Binary,
     Cancelled,
+    /// The local snapshot could not be written; the operation was not run.
+    SnapshotFailed,
+    /// Unresolved conflicts block the operation (undo update).
+    HasConflicts,
     Other,
 }
 
@@ -150,6 +154,12 @@ impl From<SvnError> for CommandError {
             }
             SvnError::Cancelled => {
                 CommandError::plain(ErrorKind::Cancelled, None, error.to_string())
+            }
+            SvnError::SnapshotFailed(message) => {
+                CommandError::plain(ErrorKind::SnapshotFailed, None, message)
+            }
+            SvnError::HasConflicts(message) => {
+                CommandError::plain(ErrorKind::HasConflicts, None, message)
             }
             SvnError::Binary(message) => CommandError::plain(ErrorKind::Binary, None, message),
             SvnError::DestNotEmpty(message) => {

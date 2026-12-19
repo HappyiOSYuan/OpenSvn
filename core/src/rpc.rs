@@ -116,8 +116,8 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             encode(commands::svn_precommit_check(a.path, a.files).await)
         }
         "svn_revert" => {
-            let a = args!(p, { path: String, files: Vec<String> });
-            encode(commands::svn_revert(a.path, a.files).await)
+            let a = args!(p, { path: String, files: Vec<String>, skip_snapshot: Option<bool> });
+            encode(commands::svn_revert(ctx, a.path, a.files, a.skip_snapshot.unwrap_or(false)).await)
         }
         "svn_add" => {
             let a = args!(p, { path: String, files: Vec<String> });
@@ -128,8 +128,8 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             encode(commands::svn_cleanup(a.path).await)
         }
         "svn_delete_unversioned" => {
-            let a = args!(p, { path: String, files: Vec<String> });
-            encode(commands::svn_delete_unversioned(a.path, a.files).await)
+            let a = args!(p, { path: String, files: Vec<String>, skip_snapshot: Option<bool> });
+            encode(commands::svn_delete_unversioned(ctx, a.path, a.files, a.skip_snapshot.unwrap_or(false)).await)
         }
         "svn_conflict_detail" => {
             let a = args!(p, { path: String, file: String });
@@ -140,25 +140,40 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
                 path: String,
                 file: String,
                 fingerprint: String,
-                choices: Vec<crate::svn::conflict::ResolveChoice>
+                choices: Vec<crate::svn::conflict::ResolveChoice>,
+                skip_snapshot: Option<bool>
             });
-            encode(commands::svn_resolve_blocks(a.path, a.file, a.fingerprint, a.choices).await)
+            encode(
+                commands::svn_resolve_blocks(
+                    ctx,
+                    a.path,
+                    a.file,
+                    a.fingerprint,
+                    a.choices,
+                    a.skip_snapshot.unwrap_or(false),
+                )
+                .await,
+            )
         }
         "svn_resolve" => {
-            let a = args!(p, { path: String, files: Vec<String>, accept: String });
-            encode(commands::svn_resolve(a.path, a.files, a.accept).await)
+            let a = args!(p, { path: String, files: Vec<String>, accept: String, skip_snapshot: Option<bool> });
+            encode(commands::svn_resolve(ctx, a.path, a.files, a.accept, a.skip_snapshot.unwrap_or(false)).await)
         }
         "svn_resolve_prop" => {
             let a = args!(p, { path: String, target: String, name: String, value: String });
             encode(commands::svn_resolve_prop(a.path, a.target, a.name, a.value).await)
         }
         "svn_resolve_tree" => {
-            let a = args!(p, { path: String, file: String, choice: String });
-            encode(commands::svn_resolve_tree(a.path, a.file, a.choice).await)
+            let a = args!(p, { path: String, file: String, choice: String, skip_snapshot: Option<bool> });
+            encode(commands::svn_resolve_tree(ctx, a.path, a.file, a.choice, a.skip_snapshot.unwrap_or(false)).await)
         }
         "svn_update" => {
-            let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
-            encode(commands::svn_update(ctx, a.path, a.credentials).await)
+            let a = args!(p, {
+                path: String,
+                credentials: Option<crate::svn::net::Credentials>,
+                skip_snapshot: Option<bool>
+            });
+            encode(commands::svn_update(ctx, a.path, a.credentials, a.skip_snapshot.unwrap_or(false)).await)
         }
         "svn_incoming_count" => {
             let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
@@ -240,6 +255,41 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             let a = args!(p, { realm: String, username: String });
             encode(commands::svn_auth_remove(a.realm, a.username).await)
         }
+        "snapshot_list" => {
+            let a = args!(p, { path: String });
+            encode(commands::snapshot_list(ctx, a.path))
+        }
+        "snapshot_detail" => {
+            let a = args!(p, { path: String, id: String });
+            encode(commands::snapshot_detail(ctx, a.path, a.id).await)
+        }
+        "snapshot_preview" => {
+            let a = args!(p, { path: String, id: String, file: String, mode: String });
+            encode(commands::snapshot_preview(ctx, a.path, a.id, a.file, a.mode).await)
+        }
+        "snapshot_restore" => {
+            let a = args!(p, {
+                path: String,
+                id: String,
+                files: Vec<String>,
+                choices: Option<std::collections::HashMap<String, String>>
+            });
+            encode(commands::snapshot_restore(ctx, a.path, a.id, a.files, a.choices.unwrap_or_default()).await)
+        }
+        "snapshot_undo_update" => {
+            let a = args!(p, {
+                path: String,
+                id: String,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::snapshot_undo_update(ctx, a.path, a.id, a.credentials).await)
+        }
+        "snapshot_delete" => {
+            let a = args!(p, { path: String, id: String });
+            encode(commands::snapshot_delete(ctx, a.path, a.id))
+        }
+        "snapshot_clear_all" => encode(commands::snapshot_clear_all(ctx)),
+        "snapshot_usage" => encode(commands::snapshot_usage(ctx)),
         "settings_get" => encode(commands::settings_get(ctx)),
         "settings_set" => {
             let a = args!(p, { patch: Value });
@@ -281,6 +331,10 @@ pub async fn run() -> i32 {
     let (tx, mut rx) = unbounded_channel::<String>();
     let ctx = Ctx { config_dir, out: tx };
 
+    // Old snapshots go at start-up (retention days and space limit from the settings).
+    let cleanup_dir = ctx.config_dir.clone();
+    tokio::task::spawn_blocking(move || crate::snapshot::cleanup_all(&cleanup_dir));
+
     tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
         while let Some(line) = rx.recv().await {
@@ -320,7 +374,7 @@ pub async fn run() -> i32 {
     }
 
     // The parent is gone: stop running svn operations (their children are killed on drop).
-    for op in ["checkout", "update"] {
+    for op in ["checkout", "update", "restore", "undo_update"] {
         cancel_op(op);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;

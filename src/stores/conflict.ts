@@ -267,7 +267,7 @@ export const useConflictStore = defineStore("conflict", () => {
   }
 
   // ---- saving ----
-  async function run(wc: string, file: string, st: FileState, job: () => Promise<{ trashed?: boolean } | void>, tag: string) {
+  async function run(wc: string, file: string, st: FileState, job: () => Promise<{ trashed?: boolean; snapshot_id?: string | null } | void>, tag: string) {
     st.save = "saving";
     st.saveError = "";
     st.stale = false;

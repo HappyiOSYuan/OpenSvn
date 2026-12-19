@@ -193,6 +193,53 @@ fn update_streams_progress_events() {
 }
 
 #[test]
+fn revert_saves_a_snapshot_that_restore_writes_back() {
+    if !have_svn() {
+        eprintln!("skipping: svn not installed");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, wc) = working_copy(root.path());
+    let path = wc.to_str().unwrap();
+    let cfg = tempfile::tempdir().unwrap();
+    let mut core = Core::start(cfg.path());
+
+    let r = core.call(1, "svn_revert", json!({ "path": path, "files": ["a.txt"] }));
+    let id = r["ok"]["snapshot_id"].as_str().expect("snapshot_id").to_string();
+    assert_eq!(std::fs::read_to_string(wc.join("a.txt")).unwrap(), "hello\n");
+
+    let r = core.call(2, "snapshot_list", json!({ "path": path }));
+    assert_eq!(r["ok"][0]["id"], id.as_str());
+    assert_eq!(r["ok"][0]["title"], "还原 1 个文件");
+    assert_eq!(r["ok"][0]["files_count"], 1);
+
+    let r = core.call(3, "snapshot_detail", json!({ "path": path, "id": id }));
+    assert_eq!(r["ok"]["files"][0]["restore_action"], "write");
+    let r = core.call(4, "snapshot_preview", json!({ "path": path, "id": id, "file": "a.txt", "mode": "then" }));
+    assert_eq!(r["ok"]["added"], 1);
+
+    let r = core.call(5, "snapshot_restore", json!({ "path": path, "id": id, "files": ["a.txt"], "choices": {} }));
+    assert_eq!(r["ok"]["restored"], 1, "{r}");
+    assert_eq!(std::fs::read_to_string(wc.join("a.txt")).unwrap(), "hello\nworld\n");
+
+    let r = core.call(6, "snapshot_usage", json!({}));
+    assert_eq!(r["ok"]["total_count"], 1);
+    let r = core.call(7, "snapshot_delete", json!({ "path": path, "id": id }));
+    assert!(r["ok"].is_null() && r.get("err").is_none(), "{r}");
+    let r = core.call(8, "snapshot_clear_all", json!({}));
+    assert_eq!(r["ok"]["removed"], 0);
+
+    // Locking the snapshot directory makes the next revert fail before it touches anything.
+    std::fs::write(cfg.path().join("snapshots"), "x").ok();
+    let _ = std::fs::remove_dir_all(cfg.path().join("snapshots"));
+    std::fs::write(cfg.path().join("snapshots"), "x").unwrap();
+    let r = core.call(9, "svn_revert", json!({ "path": path, "files": ["a.txt"] }));
+    assert_eq!(r["err"]["kind"], "snapshot_failed", "{r}");
+    let r = core.call(10, "svn_revert", json!({ "path": path, "files": ["a.txt"], "skipSnapshot": true }));
+    assert!(r["ok"]["snapshot_id"].is_null(), "{r}");
+}
+
+#[test]
 fn exits_when_stdin_closes() {
     let cfg = tempfile::tempdir().unwrap();
     let mut core = Core::start(cfg.path());

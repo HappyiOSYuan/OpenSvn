@@ -84,6 +84,23 @@ pub struct Settings {
     pub theme: String,
     #[serde(default)]
     pub svn_path: Option<String>,
+    /// How long local snapshots are kept: 7, 14 or 30 days.
+    #[serde(default = "default_retention_days")]
+    pub snapshot_retention_days: u32,
+    /// Space limit of the snapshots of one working copy: 200, 500 or 1024 MB.
+    #[serde(default = "default_quota_mb")]
+    pub snapshot_quota_mb: u64,
+}
+
+pub const SNAPSHOT_RETENTION_CHOICES: [u32; 3] = [7, 14, 30];
+pub const SNAPSHOT_QUOTA_CHOICES: [u64; 3] = [200, 500, 1024];
+
+fn default_retention_days() -> u32 {
+    14
+}
+
+fn default_quota_mb() -> u64 {
+    500
 }
 
 fn default_theme() -> String {
@@ -92,7 +109,12 @@ fn default_theme() -> String {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: default_theme(), svn_path: None }
+        Settings {
+            theme: default_theme(),
+            svn_path: None,
+            snapshot_retention_days: default_retention_days(),
+            snapshot_quota_mb: default_quota_mb(),
+        }
     }
 }
 
@@ -102,6 +124,12 @@ pub fn load_settings(dir: &Path) -> Settings {
     let mut settings: Settings = read_json(&dir.join(SETTINGS_FILE));
     if !matches!(settings.theme.as_str(), "system" | "light" | "dark") {
         settings.theme = default_theme();
+    }
+    if !SNAPSHOT_RETENTION_CHOICES.contains(&settings.snapshot_retention_days) {
+        settings.snapshot_retention_days = default_retention_days();
+    }
+    if !SNAPSHOT_QUOTA_CHOICES.contains(&settings.snapshot_quota_mb) {
+        settings.snapshot_quota_mb = default_quota_mb();
     }
     let legacy = dir.join(LEGACY_SVN_PATH_FILE);
     if legacy.is_file() {
@@ -137,6 +165,18 @@ pub fn apply_settings_patch(
         match theme.as_str() {
             Some(t @ ("system" | "light" | "dark")) => next.theme = t.to_string(),
             _ => return Err("theme 只能是 system、light 或 dark".into()),
+        }
+    }
+    if let Some(days) = map.get("snapshot_retention_days") {
+        match days.as_u64().and_then(|d| u32::try_from(d).ok()) {
+            Some(d) if SNAPSHOT_RETENTION_CHOICES.contains(&d) => next.snapshot_retention_days = d,
+            _ => return Err("snapshot_retention_days 只能是 7、14 或 30".into()),
+        }
+    }
+    if let Some(quota) = map.get("snapshot_quota_mb") {
+        match quota.as_u64() {
+            Some(q) if SNAPSHOT_QUOTA_CHOICES.contains(&q) => next.snapshot_quota_mb = q,
+            _ => return Err("snapshot_quota_mb 只能是 200、500 或 1024".into()),
         }
     }
     if let Some(path) = map.get("svn_path") {
@@ -340,7 +380,10 @@ mod tests {
     fn settings_default_roundtrip_and_patch() {
         let dir = tempfile::tempdir().unwrap();
         let defaults = load_settings(dir.path());
-        assert_eq!(defaults, Settings { theme: "system".into(), svn_path: None });
+        assert_eq!(
+            defaults,
+            Settings { theme: "system".into(), svn_path: None, snapshot_retention_days: 14, snapshot_quota_mb: 500 }
+        );
         let next = apply_settings_patch(
             &defaults,
             &serde_json::json!({ "theme": "dark", "svn_path": " /opt/svn " }),
@@ -355,6 +398,14 @@ mod tests {
         assert!(apply_settings_patch(&loaded, &serde_json::json!({ "theme": "pink" })).is_err());
         assert!(apply_settings_patch(&loaded, &serde_json::json!({ "svn_path": 3 })).is_err());
         assert!(apply_settings_patch(&loaded, &serde_json::json!("x")).is_err());
+        let tuned = apply_settings_patch(
+            &loaded,
+            &serde_json::json!({ "snapshot_retention_days": 30, "snapshot_quota_mb": 1024 }),
+        )
+        .unwrap();
+        assert_eq!((tuned.snapshot_retention_days, tuned.snapshot_quota_mb), (30, 1024));
+        assert!(apply_settings_patch(&loaded, &serde_json::json!({ "snapshot_retention_days": 5 })).is_err());
+        assert!(apply_settings_patch(&loaded, &serde_json::json!({ "snapshot_quota_mb": "500" })).is_err());
     }
 
     #[test]
@@ -369,7 +420,7 @@ mod tests {
 
         // settings.json already has a path: it wins, the old file is still removed.
         let dir = tempfile::tempdir().unwrap();
-        save_settings(dir.path(), &Settings { theme: "light".into(), svn_path: Some("/new".into()) }).unwrap();
+        save_settings(dir.path(), &Settings { theme: "light".into(), svn_path: Some("/new".into()), ..Settings::default() }).unwrap();
         std::fs::write(dir.path().join(LEGACY_SVN_PATH_FILE), "/old").unwrap();
         let settings = load_settings(dir.path());
         assert_eq!((settings.theme.as_str(), settings.svn_path.as_deref()), ("light", Some("/new")));

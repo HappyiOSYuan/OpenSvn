@@ -15,8 +15,16 @@ import type {
   PrecommitReport,
   ResolveAccept,
   ResolveResult,
+  RestoreChoice,
+  RestoreResult,
   RevisionFile,
   SavedAccount,
+  SnapshotClearReport,
+  SnapshotDetail,
+  SnapshotPreviewMode,
+  SnapshotRef,
+  SnapshotSummary,
+  SnapshotUsage,
   SvnDetection,
   SvnInfo,
   SvnLogEntry,
@@ -24,6 +32,7 @@ import type {
   SvnStatus,
   TreeChoice,
   TreeResolveResult,
+  UndoUpdateResult,
   UpdateResult,
   WorkspaceEntry,
 } from "./types";
@@ -63,34 +72,45 @@ export const svnInfo = (path: string) => call<SvnInfo>("svn_info", { path });
 export const svnDiff = (path: string, file: string, revision?: number | null, force = false) =>
   call<DiffFile>("svn_diff", { path, file, revision: revision ?? null, force });
 export const svnDiffStats = (path: string) => call<DiffStat[]>("svn_diff_stats", { path });
-export const svnRevert = (path: string, files: string[]) => call<void>("svn_revert", { path, files });
+/**
+ * Saves a snapshot of what would be lost first (`snapshot_id`); rejects with kind "snapshot_failed"
+ * and changes nothing when that fails. `skipSnapshot` runs it without one ("不存快照，仍要还原").
+ */
+export const svnRevert = (path: string, files: string[], skipSnapshot = false) =>
+  call<SnapshotRef>("svn_revert", { path, files, skipSnapshot });
 export const svnAdd = (path: string, files: string[]) => call<void>("svn_add", { path, files });
 /** Local rule check of the files about to be committed. Cancel it with svnCancel("precommit"). */
 export const svnPrecommitCheck = (path: string, files: string[]) =>
   call<PrecommitReport>("svn_precommit_check", { path, files });
 export const svnCleanup = (path: string) => call<void>("svn_cleanup", { path });
-export const svnDeleteUnversioned = (path: string, files: string[]) =>
-  call<void>("svn_delete_unversioned", { path, files });
+/** Moves to the trash; saves a snapshot first (files above 50 MB only get their name and size recorded). */
+export const svnDeleteUnversioned = (path: string, files: string[], skipSnapshot = false) =>
+  call<SnapshotRef>("svn_delete_unversioned", { path, files, skipSnapshot });
 
 // ---- conflicts ----
 export const svnConflictDetail = (path: string, file: string) =>
   call<ConflictDetail>("svn_conflict_detail", { path, file });
 /** Every block needs a choice. Rejects with kind "other" when the file changed since svnConflictDetail. */
-export const svnResolveBlocks = (path: string, file: string, fingerprint: string, choices: BlockChoice[]) =>
-  call<void>("svn_resolve_blocks", { path, file, fingerprint, choices });
+export const svnResolveBlocks = (
+  path: string,
+  file: string,
+  fingerprint: string,
+  choices: BlockChoice[],
+  skipSnapshot = false,
+) => call<SnapshotRef>("svn_resolve_blocks", { path, file, fingerprint, choices, skipSnapshot });
 /** With `theirs-full` or `base` a copy of the local version is moved to the system trash first. */
-export const svnResolve = (path: string, files: string[], accept: ResolveAccept) =>
-  call<ResolveResult>("svn_resolve", { path, files, accept });
+export const svnResolve = (path: string, files: string[], accept: ResolveAccept, skipSnapshot = false) =>
+  call<ResolveResult>("svn_resolve", { path, files, accept, skipSnapshot });
 /** `svn propset` (multi-line value kept) then `resolve --accept working`. */
 export const svnResolveProp = (path: string, target: string, name: string, value: string) =>
   call<void>("svn_resolve_prop", { path, target, name, value });
-export const svnResolveTree = (path: string, file: string, choice: TreeChoice) =>
-  call<TreeResolveResult>("svn_resolve_tree", { path, file, choice });
+export const svnResolveTree = (path: string, file: string, choice: TreeChoice, skipSnapshot = false) =>
+  call<TreeResolveResult>("svn_resolve_tree", { path, file, choice, skipSnapshot });
 export const svnMessageHistory = () => call<string[]>("svn_message_history");
 
 // ---- network commands (all accept optional credentials) ----
-export const svnUpdate = (path: string, credentials?: Credentials) =>
-  call<UpdateResult>("svn_update", { path, credentials: credentials ?? null });
+export const svnUpdate = (path: string, credentials?: Credentials, skipSnapshot = false) =>
+  call<UpdateResult>("svn_update", { path, credentials: credentials ?? null, skipSnapshot });
 export const svnIncomingCount = (path: string, credentials?: Credentials) =>
   call<IncomingCount>("svn_incoming_count", { path, credentials: credentials ?? null });
 export const svnCommit = (path: string, files: string[], message: string, credentials?: Credentials) =>
@@ -129,13 +149,34 @@ export const svnCheckout = (
   revision?: number | null,
   credentials?: Credentials,
 ) => call<{ revision: number }>("svn_checkout", { url, dest, revision: revision ?? null, credentials: credentials ?? null });
-/** Resolves with whether an operation was running. `op` is e.g. "checkout" or "precommit". */
+/** Resolves with whether an operation was running. `op` is "checkout", "update", "precommit", "restore" or "undo_update". */
 export const svnCancel = (op: string) => call<boolean>("svn_cancel", { op });
 export const svnTrustCert = (host: string, fingerprint: string, permanent: boolean) =>
   call<void>("svn_trust_cert", { host, fingerprint, permanent });
 
 export const svnAuthList = () => call<SavedAccount[]>("svn_auth_list");
 export const svnAuthRemove = (realm: string, username: string) => call<void>("svn_auth_remove", { realm, username });
+
+// ---- snapshots (time machine) ----
+/** The working copy's snapshots, newest first. */
+export const snapshotList = (path: string) => call<SnapshotSummary[]>("snapshot_list", { path });
+export const snapshotDetail = (path: string, id: string) => call<SnapshotDetail>("snapshot_detail", { path, id });
+/** `then`: the snapshot against the base revision of that time; `current`: the current file against the snapshot. */
+export const snapshotPreview = (path: string, id: string, file: string, mode: SnapshotPreviewMode) =>
+  call<DiffFile>("snapshot_preview", { path, id, file, mode });
+/**
+ * Writes the files back. A file changed after the operation is skipped ("keep", the default) unless
+ * `choices[file]` is "overwrite", which saves the current content as a new snapshot first.
+ * Cancel with svnCancel("restore").
+ */
+export const snapshotRestore = (path: string, id: string, files: string[], choices: Record<string, RestoreChoice> = {}) =>
+  call<RestoreResult>("snapshot_restore", { path, id, files, choices });
+/** Only the newest update snapshot; rejects with kind "has_conflicts" while conflicts are open. Cancel with svnCancel("undo_update"). */
+export const snapshotUndoUpdate = (path: string, id: string, credentials?: Credentials) =>
+  call<UndoUpdateResult>("snapshot_undo_update", { path, id, credentials: credentials ?? null });
+export const snapshotDelete = (path: string, id: string) => call<void>("snapshot_delete", { path, id });
+export const snapshotClearAll = () => call<SnapshotClearReport>("snapshot_clear_all");
+export const snapshotUsage = () => call<SnapshotUsage>("snapshot_usage");
 
 // ---- events ----
 export const onInstallLog = (cb: (line: InstallLogLine) => void): Promise<UnlistenFn> =>
