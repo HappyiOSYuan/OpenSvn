@@ -35,6 +35,24 @@ pub enum ErrorKind {
     AuthzDenied,
     /// A server hook (pre-commit) refused the commit; see `hook_output`.
     HookRejected,
+    /// Server management: svnadmin / svnserve / svnlook was not found on the node.
+    ToolMissing,
+    /// Server management: the port is taken by something that is not svnserve.
+    PortInUse,
+    /// Server management: an svnserve OpenSvn did not start is already listening.
+    ExternalSvnserve,
+    /// Server management: the operation needs svnserve stopped or the repository idle.
+    ServerBusy,
+    /// Server management: the confirmation name does not match.
+    ConfirmMismatch,
+    /// Server management: the authz text does not parse or validate.
+    AuthzInvalid,
+    /// Server management: saving would leave nobody able to write anything.
+    AuthzLockedOut,
+    /// Server management: the file changed on the server since it was read.
+    AuthzChanged,
+    /// Server management: the item is still referenced (a group used by rules).
+    InUse,
     Other,
 }
 
@@ -77,6 +95,11 @@ pub struct CertInfo {
 }
 
 impl CommandError {
+    /// An error of a given kind with a ready-made message (server management).
+    pub fn with_kind(kind: ErrorKind, message: impl Into<String>) -> Self {
+        CommandError::plain(kind, None, message.into())
+    }
+
     pub fn other(message: impl Into<String>) -> Self {
         CommandError {
             kind: ErrorKind::Other,

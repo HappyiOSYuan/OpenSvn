@@ -29,6 +29,24 @@ export type ErrorKind =
   | "authz_denied"
   /** A server pre-commit hook refused the commit; the hook's text is in `hook_output`. */
   | "hook_rejected"
+  /** Server management: svnadmin / svnserve / svnlook not found on the node. */
+  | "tool_missing"
+  /** Server management: the port is held by something that is not svnserve. */
+  | "port_in_use"
+  /** Server management: an svnserve OpenSvn did not start answers on the port. */
+  | "external_svnserve"
+  /** Server management: stop svnserve (or wait for the running backup / restore) first. */
+  | "server_busy"
+  /** Server management: the confirmation name does not match. */
+  | "confirm_mismatch"
+  /** Server management: the authz text has errors (the message lists them). */
+  | "authz_invalid"
+  /** Server management: saving would leave nobody able to write anything. */
+  | "authz_locked_out"
+  /** Server management: the authz file changed on the server after it was read. */
+  | "authz_changed"
+  /** Server management: the group is still used by rules or other groups. */
+  | "in_use"
   | "other";
 
 export interface CertInfo {
@@ -768,4 +786,350 @@ export interface MergeUndoResult {
   failed: string[];
   new_snapshot_id: string | null;
   clean: boolean;
+}
+
+// ---- server management (PLAN P3, local node) ----
+
+export interface ServerSchedule {
+  enabled: boolean;
+  /** Local time, HH:MM. */
+  time: string;
+  /** Scheduled backups kept per repository; 0 keeps all. */
+  keep: number;
+  /** Local date (YYYY-MM-DD) the schedule last ran. */
+  last_run?: string | null;
+}
+
+export interface ServerNode {
+  /** `local` is the only node of the first batch. */
+  id: string;
+  kind: string;
+  name: string;
+  root: string;
+  port: number;
+  backup_dir: string;
+  schedule: ServerSchedule;
+}
+
+/** The patch of `serverNodeSet`; every field is optional. */
+export interface ServerNodePatch {
+  name?: string;
+  root?: string;
+  port?: number;
+  backup_dir?: string;
+  schedule?: { enabled?: boolean; time?: string; keep?: number };
+}
+
+export interface ServerToolInfo {
+  name: string;
+  path: string;
+  version: string;
+}
+
+export interface ServerToolEntry {
+  name: string;
+  required: boolean;
+  found: ServerToolInfo | null;
+}
+
+export interface ServerInstallNote {
+  /** `brew` | `official_packages` */
+  method: string;
+  command: string | null;
+  url: string | null;
+  note: string;
+}
+
+export interface ServerToolsReport {
+  tools: ServerToolEntry[];
+  /** Required tools that were not found. */
+  missing: string[];
+  install: ServerInstallNote | null;
+}
+
+/** `running` (started by OpenSvn), `stopped`, `external` (another svnserve answers), `port_in_use`. */
+export type ServerState = "running" | "stopped" | "external" | "port_in_use";
+
+export interface ServerStatus {
+  state: ServerState;
+  pid: number | null;
+  port: number;
+  root: string;
+  /** Unix seconds. */
+  started_at: number | null;
+  uptime_secs: number | null;
+  local_url: string;
+  lan_urls: string[];
+  lan_addresses: string[];
+}
+
+export interface ServerAutostart {
+  platform: "macos" | "windows" | "unsupported";
+  plist_text: string;
+  plist_path: string;
+  install_commands: string[];
+  remove_commands: string[];
+  note: string;
+}
+
+export interface ServerFirewall {
+  platform: "macos" | "windows" | "unsupported";
+  /** macOS: opens the system settings page. */
+  settings_url: string;
+  install_commands: string[];
+  remove_commands: string[];
+  note: string;
+}
+
+export interface AdminRepo {
+  name: string;
+  path: string;
+  size_bytes: number;
+  youngest: number | null;
+  /** UTC; null while the repository has no commit. */
+  last_date: string | null;
+  last_author: string | null;
+  last_message: string | null;
+  uuid: string | null;
+}
+
+export interface AdminRepoInfo extends AdminRepo {
+  fs_format: number | null;
+  anon_access: string | null;
+  auth_access: string | null;
+  password_db: string | null;
+  authz_db: string | null;
+  has_hooks: string[];
+}
+
+export interface AdminRepoUrls {
+  local: string;
+  lan: string[];
+}
+
+export interface RepoUser {
+  name: string;
+  groups: string[];
+}
+
+export interface RepoGroup {
+  name: string;
+  members: string[];
+}
+
+export interface ConfFileUse {
+  path: string;
+  exists: boolean;
+  /** Repositories whose svnserve.conf points at this file. */
+  used_by: string[];
+}
+
+export interface UsersOverview {
+  users: RepoUser[];
+  groups: RepoGroup[];
+  passwd: ConfFileUse;
+  authz: ConfFileUse;
+  /** passwd keeps passwords as plain text. */
+  plain_text_passwords: boolean;
+}
+
+/** An account as created or reset: the password is in this one reply only. */
+export interface CreatedCredential {
+  name: string;
+  password: string;
+}
+
+export interface AuthzRule {
+  /** `user`, `@group`, `&alias`, `*`, `$authenticated`, `$anonymous`, optionally `~`-negated. */
+  principal: string;
+  /** `rw`, `r`, or empty for no access. */
+  access: "rw" | "r" | "";
+}
+
+export interface AuthzSection {
+  repo: string | null;
+  path: string;
+  rules: AuthzRule[];
+  line: number;
+}
+
+export interface AuthzParseError {
+  line: number;
+  message: string;
+}
+
+export interface AuthzParsed {
+  groups: { name: string; members: string[]; line: number }[];
+  aliases: [string, string][];
+  sections: AuthzSection[];
+  errors: AuthzParseError[];
+}
+
+export interface AuthzSnapshot {
+  path: string;
+  exists: boolean;
+  text: string;
+  sha256: string;
+  parsed: AuthzParsed;
+  shared_by: string[];
+}
+
+export interface AuthzPreview {
+  changed: boolean;
+  /** Unified diff of the file. */
+  diff: string;
+  errors: AuthzParseError[];
+  /** What `svnauthz validate` printed, when it found a problem. */
+  validate_output: string | null;
+  valid: boolean;
+  /** Nobody could write anywhere after saving. */
+  locked_out: boolean;
+  /** The file changed on the server after `baseSha256` was read. */
+  changed_since_read: boolean;
+  current_sha256: string;
+  new_sha256: string;
+  parsed: AuthzParsed;
+}
+
+export interface AuthzSaveResult {
+  sha256: string;
+  /** conf/authz.bak-<time>, or null when there was no file. */
+  backup: string | null;
+}
+
+export interface AuthzBackup {
+  id: string;
+  /** Unix seconds. */
+  time: number | null;
+  size_bytes: number;
+}
+
+export interface AuthzEffective {
+  user: string | null;
+  repo: string;
+  path: string;
+  /** `rw`, `r`, or empty for no access. */
+  access: "rw" | "r" | "";
+  /** The section whose rules decided it; null when nothing matched. */
+  section: string | null;
+  matched: AuthzRule[];
+}
+
+export interface AuthzRuleEdit {
+  repo?: string | null;
+  path: string;
+  /** null removes the section. */
+  rules: AuthzRule[] | null;
+}
+
+export interface ProtectBranchParams {
+  repo?: string | null;
+  /** The directory to protect, e.g. `/trunk`. */
+  target: string;
+  adminGroup: string;
+  /** Subdirectories (or files) that stay writable; a bare name means `<target>/<name>`. */
+  writable?: string[];
+  /** Groups that get rw on those; empty means everybody. */
+  restrictedGroups?: string[];
+  /** Start from this text instead of the file on the server. */
+  baseText?: string;
+  baseSha256?: string;
+}
+
+export interface ProtectBranchPreview {
+  /** The new authz text (nothing is written). */
+  text: string;
+  preview: AuthzPreview;
+  side_effects: string[];
+}
+
+export interface HookConfig {
+  /** Accounts allowed to merge; letters, digits and . _ @ - only. */
+  admins: string[];
+  /** Protected paths in the repository, e.g. /trunk. */
+  protected: string[];
+  /** What the refused user sees, as it is. */
+  message: string;
+}
+
+export interface HookFile {
+  name: string;
+  content: string;
+  /** `guard` | `config` | `chain` */
+  role: string;
+}
+
+export interface HookStatus {
+  platform: "unix" | "windows";
+  installed: boolean;
+  config: HookConfig | null;
+  svnlook: string | null;
+  /** The repository's own pre-commit kept after the merge check (pre-commit.local). */
+  chained_original: string | null;
+  /** A pre-commit that OpenSvn has not chained yet. */
+  existing_pre_commit: string | null;
+  files: string[];
+  backups: string[];
+}
+
+export interface HookPreview {
+  platform: "unix" | "windows";
+  files: HookFile[];
+  existing_pre_commit: string | null;
+  config: HookConfig;
+}
+
+export interface HookSelftestCase {
+  name: string;
+  user: string;
+  expected: "reject" | "allow";
+  actual: string | null;
+  ok: boolean;
+  detail: string | null;
+}
+
+export interface HookSelftest {
+  /** `svnmucc` (test transactions) or `static` (files only). */
+  method: "svnmucc" | "static";
+  ok: boolean;
+  cases: HookSelftestCase[];
+  notes: string[];
+}
+
+export interface BackupEntry {
+  repo: string;
+  /** Directory name = local time stamp, YYYYMMDD-HHMMSS. */
+  id: string;
+  path: string;
+  /** Unix seconds. */
+  time: number | null;
+  size_bytes: number;
+  revision: number | null;
+  how: "manual" | "scheduled";
+  ok: boolean;
+  error: string | null;
+}
+
+export interface BackupRestoreResult {
+  revision_before: number | null;
+  revision_after: number | null;
+  /** svnserve was running and OpenSvn started it again. */
+  restarted: boolean;
+}
+
+/** `svn-progress` events of a backup or restore carry these extras (op `backup` / `restore`). */
+export interface BackupProgress {
+  op: "backup" | "restore";
+  repo: string;
+  line: string;
+  files_done: number;
+  phase: "start" | "copy" | "done";
+}
+
+/** The `server-backup` event: one scheduled backup finished. */
+export interface ScheduledBackupResult {
+  repo: string;
+  ok: boolean;
+  id: string | null;
+  error: string | null;
 }

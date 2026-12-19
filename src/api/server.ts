@@ -1,0 +1,134 @@
+// Server management (PLAN P3, local node). Every call names the node; `local` is the only one
+// until the SSH batch. Passwords only ever appear in the result of usersAdd / usersResetPassword.
+import { invoke, listen, type UnlistenFn } from "./bridge";
+import { toCommandError } from "./svn";
+import type {
+  AdminRepo,
+  AdminRepoInfo,
+  AdminRepoUrls,
+  AuthzBackup,
+  AuthzEffective,
+  AuthzParsed,
+  AuthzPreview,
+  AuthzRuleEdit,
+  AuthzSaveResult,
+  AuthzSnapshot,
+  BackupEntry,
+  BackupProgress,
+  CreatedCredential,
+  HookConfig,
+  HookPreview,
+  HookSelftest,
+  HookStatus,
+  ProtectBranchParams,
+  ProtectBranchPreview,
+  BackupRestoreResult,
+  ScheduledBackupResult,
+  ServerAutostart,
+  ServerFirewall,
+  ServerNode,
+  ServerNodePatch,
+  ServerStatus,
+  ServerToolsReport,
+  UsersOverview,
+} from "./types";
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (e) {
+    throw toCommandError(e);
+  }
+}
+
+export const LOCAL_NODE = "local";
+
+// ---- node, tools, svnserve ----
+export const serverNodes = () => call<ServerNode[]>("server_nodes");
+export const serverNodeSet = (node: string, patch: ServerNodePatch) => call<ServerNode>("server_node_set", { node, patch });
+/** Rejects "tool_missing" only from the calls that need a tool; this one reports what is missing. */
+export const serverTools = (refresh = false) => call<ServerToolsReport>("server_tools", { refresh });
+export const serverStatus = (node: string) => call<ServerStatus>("server_status", { node });
+/** Rejects "port_in_use" or "external_svnserve" when the port is taken, "tool_missing" without svnserve. */
+export const serverStart = (node: string) => call<ServerStatus>("server_start", { node });
+/** Only the svnserve OpenSvn started; rejects "external_svnserve" for any other. */
+export const serverStop = (node: string) => call<ServerStatus>("server_stop", { node });
+/** Text and commands to start svnserve at login; nothing is executed. */
+export const serverAutostart = (node: string) => call<ServerAutostart>("server_autostart", { node });
+export const serverFirewall = (node: string) => call<ServerFirewall>("server_firewall", { node });
+
+// ---- repositories ----
+export const repoAdminList = (node: string) => call<AdminRepo[]>("repo_admin_list", { node });
+export const repoAdminInfo = (node: string, name: string) => call<AdminRepoInfo>("repo_admin_info", { node, name });
+/** "invalid_name" / "duplicate_name"; `standardLayout` makes trunk, branches and tags in r1. */
+export const repoAdminCreate = (node: string, name: string, standardLayout = false) =>
+  call<AdminRepo>("repo_admin_create", { node, name, standardLayout });
+/** Moves the repository to the trash. `confirm` must equal `name` ("confirm_mismatch"). */
+export const repoAdminDelete = (node: string, name: string, confirm: string) =>
+  call<void>("repo_admin_delete", { node, name, confirm });
+/** Repository addresses for clients. Pass `local` + a username + the typed password to `svnCheckout`. */
+export const repoAdminUrl = (node: string, name: string) => call<AdminRepoUrls>("repo_admin_url", { node, name });
+
+// ---- users and groups ----
+export const usersList = (node: string) => call<UsersOverview>("users_list", { node });
+/** Without `password` a 16 character one is generated. The password is in this result only. */
+export const usersAdd = (node: string, name: string, password?: string) =>
+  call<CreatedCredential>("users_add", { node, name, password: password ?? null });
+export const usersResetPassword = (node: string, name: string, password?: string) =>
+  call<CreatedCredential>("users_reset_password", { node, name, password: password ?? null });
+export const usersRemove = (node: string, name: string) => call<void>("users_remove", { node, name });
+export const usersGroupAdd = (node: string, name: string) => call<void>("users_group_add", { node, name });
+/** Rejects "in_use" while rules or other groups still name the group. */
+export const usersGroupRemove = (node: string, name: string) => call<void>("users_group_remove", { node, name });
+export const usersGroupSetMembers = (node: string, name: string, members: string[]) =>
+  call<void>("users_group_set_members", { node, name, members });
+
+// ---- authz ----
+export const authzGet = (node: string) => call<AuthzSnapshot>("authz_get", { node });
+export const authzParse = (text: string) => call<AuthzParsed>("authz_parse", { text });
+/** Diff and the checks of a save; writes nothing. */
+export const authzPreview = (node: string, text: string, baseSha256?: string) =>
+  call<AuthzPreview>("authz_preview", { node, text, baseSha256: baseSha256 ?? null });
+/** Rejects "authz_invalid", "authz_locked_out" or "authz_changed"; the old file is backed up first. */
+export const authzSave = (node: string, text: string, baseSha256?: string) =>
+  call<AuthzSaveResult>("authz_save", { node, text, baseSha256: baseSha256 ?? null });
+export const authzBackups = (node: string) => call<AuthzBackup[]>("authz_backups", { node });
+export const authzBackupText = (node: string, id: string) => call<string>("authz_backup_text", { node, id });
+export const authzRollback = (node: string, id: string, baseSha256?: string) =>
+  call<AuthzSaveResult>("authz_rollback", { node, id, baseSha256: baseSha256 ?? null });
+/** What `user` (omit for anonymous) may do at `path`; svn's rules. */
+export const authzEffective = (node: string, path: string, user?: string, repo?: string) =>
+  call<AuthzEffective>("authz_effective", { node, path, user: user ?? null, repo: repo ?? null });
+/** The file text with the rule sections replaced / removed; comments and the rest are kept. Nothing is written. */
+export const authzApplyEdits = (node: string, edits: AuthzRuleEdit[], baseText?: string) =>
+  call<string>("authz_apply_edits", { node, edits, baseText: baseText ?? null });
+/** The protect-branch rules as new authz text with the review checks. Nothing is written. */
+export const authzProtectPreview = (node: string, params: ProtectBranchParams) =>
+  call<ProtectBranchPreview>("authz_protect_preview", { node, ...params });
+
+// ---- merge guard hook ----
+export const hookStatus = (node: string, repo: string) => call<HookStatus>("hook_status", { node, repo });
+export const hookPreview = (node: string, repo: string, config: HookConfig) =>
+  call<HookPreview>("hook_preview", { node, repo, config });
+export const hookInstall = (node: string, repo: string, config: HookConfig) =>
+  call<HookStatus>("hook_install", { node, repo, config });
+export const hookSelftest = (node: string, repo: string) => call<HookSelftest>("hook_selftest", { node, repo });
+export const hookUninstall = (node: string, repo: string) => call<HookStatus>("hook_uninstall", { node, repo });
+
+// ---- backups ----
+export const backupList = (node: string, repo?: string) => call<BackupEntry[]>("backup_list", { node, repo: repo ?? null });
+/** Progress arrives as `svn-progress` events with op "backup" (see onBackupProgress). */
+export const backupCreate = (node: string, repo: string) => call<BackupEntry>("backup_create", { node, repo });
+export const backupDelete = (node: string, repo: string, id: string) => call<void>("backup_delete", { node, repo, id });
+/** Dangerous. `confirm` must equal `repo`; rejects "server_busy" while an svnserve OpenSvn did not start is running. */
+export const backupRestore = (node: string, repo: string, id: string, confirm: string) =>
+  call<BackupRestoreResult>("backup_restore", { node, repo, id, confirm });
+
+// ---- events ----
+/** Progress of a backup or restore (the other `svn-progress` ops are ignored). */
+export const onBackupProgress = (cb: (p: BackupProgress) => void): Promise<UnlistenFn> =>
+  listen<BackupProgress>("svn-progress", (p) => {
+    if (p.op === "backup" || p.op === "restore") cb(p);
+  });
+export const onScheduledBackup = (cb: (r: ScheduledBackupResult) => void): Promise<UnlistenFn> =>
+  listen<ScheduledBackupResult>("server-backup", cb);

@@ -1,0 +1,995 @@
+// End-to-end tests: real repositories in temp directories, a real svnserve on a free port,
+// the real svn / svnmucc clients.
+
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::{json, Value};
+
+use super::authz::{self, SaveOptions};
+use super::backup;
+use super::config;
+use super::env::test_support::{env_in, free_port};
+use super::env::Env;
+use super::hooks::{self, HookConfig};
+use super::repos;
+use super::svnserve::{self, Manager, PortState};
+use super::users;
+use crate::rpc::Ctx;
+use crate::svn::error::ErrorKind;
+
+const ADMIN_PW: &str = "Adm1n-pass-77";
+const DEV_PW: &str = "D3v-pass-4242";
+
+fn tool(name: &str) -> String {
+    super::tools::find(&super::node::LocalNode::new(), name, false)
+        .unwrap_or_else(|| panic!("{name} is needed for these tests"))
+        .path
+}
+
+/// Run an svn client tool; (success, stdout + stderr).
+fn client(tool_name: &str, user: Option<(&str, &str)>, args: &[&str]) -> (bool, String) {
+    let mut cmd = Command::new(tool(tool_name));
+    cmd.env("LC_ALL", "en_US.UTF-8").arg("--non-interactive").arg("--no-auth-cache");
+    if let Some((u, p)) = user {
+        cmd.args(["--username", u, "--password", p]);
+    }
+    let out = cmd.args(args).output().unwrap();
+    (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+fn url(env: &Env, repo: &str) -> String {
+    format!("svn://127.0.0.1:{}/{repo}", env.cfg.port)
+}
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    env: Env,
+    manager: Manager,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_in(dir.path(), free_port());
+    Fixture { dir, env, manager: Manager::new() }
+}
+
+const TEAM_AUTHZ: &str = "[groups]\nadmins = root1\ndev = dev1\n\n[/]\n@admins = rw\n@dev = rw\n";
+
+/// A repository `proj` with the standard layout, users root1 / dev1, svnserve running.
+fn team(f: &Fixture) {
+    repos::create(&f.env, "proj", true).unwrap();
+    users::add_user(&f.env, "root1", Some(ADMIN_PW)).unwrap();
+    users::add_user(&f.env, "dev1", Some(DEV_PW)).unwrap();
+    authz::save_text(&f.env, TEAM_AUTHZ, SaveOptions { base_sha: None, check_lockout: true }).unwrap();
+    f.manager.start(&f.env).unwrap();
+    let admin = Some(("root1", ADMIN_PW));
+    let u = url(&f.env, "proj");
+    let (ok, text) = client(
+        "svnmucc",
+        admin,
+        &["-m", "seed", "put", "/dev/null", &format!("{u}/trunk/a.txt"), "mkdir", &format!("{u}/trunk/src")],
+    );
+    assert!(ok, "{text}");
+    let (ok, text) = client(
+        "svnmucc",
+        admin,
+        &["-m", "branch", "cp", "HEAD", &format!("{u}/trunk"), &format!("{u}/branches/b1")],
+    );
+    assert!(ok, "{text}");
+    let (ok, text) = client("svnmucc", admin, &["-m", "feature", "put", "/dev/null", &format!("{u}/branches/b1/feature.txt")]);
+    assert!(ok, "{text}");
+}
+
+/// Check out trunk as `user`, merge branches/b1 into it, commit. (success, output)
+fn merge_commit(f: &Fixture, user: (&str, &str), wc_name: &str) -> (bool, String) {
+    let wc = f.dir.path().join(wc_name);
+    let wc_s = wc.to_string_lossy().into_owned();
+    let u = url(&f.env, "proj");
+    let (ok, text) = client("svn", Some(user), &["checkout", &format!("{u}/trunk"), &wc_s]);
+    assert!(ok, "{text}");
+    let (ok, text) = client("svn", Some(user), &["merge", &format!("{u}/branches/b1"), &wc_s]);
+    assert!(ok, "{text}");
+    client("svn", Some(user), &["commit", "-m", "merge b1", &wc_s])
+}
+
+fn youngest(env: &Env, repo: &str) -> u64 {
+    let out = env.run_tool_ok("svnlook", &["youngest", &env.repo_path(repo).to_string_lossy()]).unwrap();
+    out.trim().parse().unwrap()
+}
+
+fn parsed(text: &str) -> authz::Parsed {
+    let p = authz::parse(text);
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    p
+}
+
+// ------------------------------------------------------------------ repositories and svnserve
+
+#[test]
+fn create_repo_start_svnserve_and_list_with_a_passwd_user() {
+    let f = fixture();
+    let made = repos::create(&f.env, "team-docs", true).unwrap();
+    assert_eq!(made.youngest, Some(1));
+    assert!(made.uuid.as_deref().map(|u| u.len() == 36).unwrap_or(false));
+    assert!(made.last_date.as_deref().unwrap().ends_with('Z'));
+    assert_eq!(made.last_message.as_deref(), Some(repos::LAYOUT_MESSAGE));
+    assert!(made.size_bytes > 0);
+    let conf = f.env.read_text(&f.env.repo_path("team-docs").join("conf/svnserve.conf")).unwrap();
+    assert!(conf.contains("anon-access = none") && conf.contains("auth-access = write"));
+    assert!(conf.contains("password-db = ../../conf/passwd") && conf.contains("authz-db = ../../conf/authz"));
+    assert!(f.env.passwd_path().exists() && f.env.authz_path().exists());
+
+    // Bad and duplicate names.
+    assert_eq!(repos::create(&f.env, "team-docs", false).unwrap_err().kind, ErrorKind::DuplicateName);
+    assert_eq!(repos::create(&f.env, "TEAM-DOCS", false).unwrap_err().kind, ErrorKind::DuplicateName);
+    for bad in ["a b", ".x", "conf", "中文", "a/b", ""] {
+        assert_eq!(repos::create(&f.env, bad, false).unwrap_err().kind, ErrorKind::InvalidName, "{bad}");
+    }
+    // A repository without layout starts at r0 with no author.
+    let plain = repos::create(&f.env, "plain", false).unwrap();
+    assert_eq!((plain.youngest, plain.last_author.clone(), plain.last_date.clone()), (Some(0), None, None));
+    assert_eq!(repos::list(&f.env).unwrap().len(), 2);
+
+    // A user who can read.
+    users::add_user(&f.env, "alice", Some("alice-pw-1")).unwrap();
+    users::add_group(&f.env, "staff").unwrap();
+    users::set_members(&f.env, "staff", &["alice".to_string()]).unwrap();
+    let text = "[groups]\nadmins =\nstaff = alice\n\n[/]\n@admins = rw\n@staff = rw\n";
+    authz::save_text(&f.env, text, SaveOptions { base_sha: None, check_lockout: true }).unwrap();
+
+    let before = f.manager.status(&f.env);
+    assert_eq!(before.state, "stopped");
+    let started = f.manager.start(&f.env).unwrap();
+    assert_eq!(started.state, "running");
+    assert!(started.pid.is_some() && started.started_at.is_some());
+    assert_eq!(started.local_url, format!("svn://127.0.0.1:{}", f.env.cfg.port));
+    // Starting again is harmless.
+    assert_eq!(f.manager.start(&f.env).unwrap().pid, started.pid);
+
+    let (ok, text) = client("svn", Some(("alice", "alice-pw-1")), &["ls", &url(&f.env, "team-docs")]);
+    assert!(ok, "{text}");
+    assert!(text.contains("trunk/") && text.contains("branches/") && text.contains("tags/"));
+    let (ok, text) = client("svn", Some(("alice", "wrong")), &["ls", &url(&f.env, "team-docs")]);
+    assert!(!ok && text.contains("E170001"), "{text}");
+    let (ok, _) = client("svn", None, &["ls", &url(&f.env, "team-docs")]);
+    assert!(!ok, "anonymous access is off");
+
+    let stopped = f.manager.stop(&f.env).unwrap();
+    assert_eq!(stopped.state, "stopped");
+    let (ok, _) = client("svn", Some(("alice", "alice-pw-1")), &["ls", &url(&f.env, "team-docs")]);
+    assert!(!ok);
+}
+
+#[test]
+fn delete_asks_for_the_name_and_goes_to_the_trash() {
+    let f = fixture();
+    repos::create(&f.env, "old", false).unwrap();
+    let e = repos::delete(&f.env, "old", "other").unwrap_err();
+    assert_eq!(e.kind, ErrorKind::ConfirmMismatch);
+    assert!(f.env.repo_path("old").exists());
+    repos::delete(&f.env, "old", "old").unwrap();
+    assert!(!f.env.repo_path("old").exists());
+    assert!(f.dir.path().join("trash").read_dir().unwrap().count() == 1, "moved, not deleted");
+    assert_eq!(repos::delete(&f.env, "old", "old").unwrap_err().kind, ErrorKind::NotFound);
+}
+
+#[test]
+fn port_taken_by_others_or_by_another_svnserve() {
+    let f = fixture();
+    repos::create(&f.env, "r", false).unwrap();
+    // Something that is not svnserve.
+    let listener = std::net::TcpListener::bind(("0.0.0.0", f.env.cfg.port)).unwrap();
+    assert_eq!(svnserve::probe_port(f.env.cfg.port), PortState::Other);
+    assert_eq!(f.manager.status(&f.env).state, "port_in_use");
+    let e = f.manager.start(&f.env).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::PortInUse);
+    drop(listener);
+
+    // An svnserve OpenSvn did not start.
+    let mut external = Command::new(tool("svnserve"))
+        .args(["-d", "--foreground", "-r"])
+        .arg(f.env.root())
+        .args(["--listen-port", &f.env.cfg.port.to_string(), "--listen-host", "127.0.0.1"])
+        .spawn()
+        .unwrap();
+    for _ in 0..50 {
+        if svnserve::probe_port(f.env.cfg.port) == PortState::Svnserve {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(svnserve::probe_port(f.env.cfg.port), PortState::Svnserve);
+    assert_eq!(f.manager.status(&f.env).state, "external");
+    assert_eq!(f.manager.start(&f.env).unwrap_err().kind, ErrorKind::ExternalSvnserve);
+    assert_eq!(f.manager.stop(&f.env).unwrap_err().kind, ErrorKind::ExternalSvnserve);
+
+    // Restoring a backup while it runs is refused.
+    let noop = |_p: backup::Progress| {};
+    let b = backup::create(&f.env, "r", "manual", &noop).unwrap();
+    let e = backup::restore(&f.env, &f.manager, "r", &b.id, "r", &noop).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::ServerBusy);
+    let _ = external.kill();
+    let _ = external.wait();
+}
+
+#[test]
+fn shared_files_are_reported_per_repository() {
+    let f = fixture();
+    repos::create(&f.env, "a", false).unwrap();
+    repos::create(&f.env, "b", false).unwrap();
+    let mut both = repos::shared_users(&f.env, "password-db", &f.env.passwd_path());
+    both.sort();
+    assert_eq!(both, vec!["a", "b"]);
+    // b gets its own authz file.
+    let conf = f.env.repo_path("b").join("conf/svnserve.conf");
+    let text = f.env.read_text(&conf).unwrap().replace("../../conf/authz", "authz");
+    std::fs::write(&conf, text).unwrap();
+    assert_eq!(repos::shared_users(&f.env, "authz-db", &f.env.authz_path()), vec!["a"]);
+    let overview = users::overview(&f.env).unwrap();
+    assert_eq!(overview.authz.used_by, vec!["a"]);
+    assert!(overview.plain_text_passwords);
+    assert_eq!(repos::info(&f.env, "a").unwrap().auth_access.as_deref(), Some("write"));
+}
+
+// ------------------------------------------------------------------ users
+
+#[test]
+fn passwords_are_shown_once_and_never_listed() {
+    let f = fixture();
+    let created = users::add_user(&f.env, "lin.zy", None).unwrap();
+    assert_eq!(created.password.len(), 16);
+    let secret = created.password.clone();
+    let typed = users::add_user(&f.env, "xu.jn", Some("My-typed-pw-9")).unwrap();
+    assert_eq!(typed.password, "My-typed-pw-9");
+    // The file holds them in plain text.
+    let file = f.env.read_text(&f.env.passwd_path()).unwrap();
+    assert!(file.contains(&secret));
+
+    let listing = serde_json::to_string(&users::overview(&f.env).unwrap()).unwrap();
+    assert!(listing.contains("lin.zy") && !listing.contains(&secret) && !listing.contains("My-typed-pw-9"));
+    // Errors never carry a password either.
+    let dup = users::add_user(&f.env, "LIN.ZY", Some("Another-pw-5")).unwrap_err();
+    assert_eq!(dup.kind, ErrorKind::DuplicateName);
+    let bad = users::add_user(&f.env, "bad name", Some("Another-pw-5")).unwrap_err();
+    let weak = users::add_user(&f.env, "ok.name", Some(" lead")).unwrap_err();
+    for e in [&dup, &bad, &weak] {
+        let text = serde_json::to_string(e).unwrap();
+        assert!(!text.contains("Another-pw-5") && !text.contains(&secret) && !text.contains("lead"), "{text}");
+    }
+    // The saved authz and its backups do not contain passwords.
+    let snap = serde_json::to_string(&authz::get(&f.env).unwrap()).unwrap();
+    assert!(!snap.contains(&secret));
+
+    let reset = users::reset_password(&f.env, "lin.zy", None).unwrap();
+    assert_ne!(reset.password, secret);
+    assert!(!f.env.read_text(&f.env.passwd_path()).unwrap().contains(&secret));
+    assert_eq!(users::reset_password(&f.env, "nobody", None).unwrap_err().kind, ErrorKind::NotFound);
+    // Each change left a backup of the file before it.
+    let backups = std::fs::read_dir(f.env.conf_dir())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("passwd.bak-"))
+        .count();
+    assert!(backups >= 2);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(f.env.passwd_path()).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "passwd is private");
+    }
+}
+
+#[test]
+fn groups_and_membership() {
+    let f = fixture();
+    repos::ensure_node_conf(&f.env).unwrap();
+    users::add_user(&f.env, "zhou.mh", Some("pw-zhou-1")).unwrap();
+    users::add_user(&f.env, "lin.zy", Some("pw-lin-1")).unwrap();
+    users::set_members(&f.env, "admins", &["zhou.mh".into()]).unwrap();
+    users::add_group(&f.env, "dev").unwrap();
+    assert_eq!(users::add_group(&f.env, "dev").unwrap_err().kind, ErrorKind::DuplicateName);
+    assert_eq!(users::add_group(&f.env, "bad name").unwrap_err().kind, ErrorKind::InvalidName);
+    users::set_members(&f.env, "dev", &["lin.zy".into(), "zhou.mh".into()]).unwrap();
+    assert_eq!(users::set_members(&f.env, "dev", &["ghost".into()]).unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(users::set_members(&f.env, "nogroup", &[]).unwrap_err().kind, ErrorKind::NotFound);
+    let overview = users::overview(&f.env).unwrap();
+    let zhou = overview.users.iter().find(|u| u.name == "zhou.mh").unwrap();
+    assert_eq!(zhou.groups, vec!["admins", "dev"]);
+
+    // A group that rules mention cannot be deleted.
+    let text = format!("{}\n[/trunk]\n@dev = rw\n", f.env.read_text(&f.env.authz_path()).unwrap());
+    authz::save_text(&f.env, &text, SaveOptions { base_sha: None, check_lockout: true }).unwrap();
+    let e = users::remove_group(&f.env, "dev").unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InUse);
+    assert!(e.message.contains("/trunk"));
+    users::remove_group(&f.env, "admins").unwrap_err();
+    // Removing a user takes them out of the groups.
+    users::remove_user(&f.env, "lin.zy").unwrap();
+    let after = users::overview(&f.env).unwrap();
+    assert!(after.users.iter().all(|u| u.name != "lin.zy"));
+    assert_eq!(after.groups.iter().find(|g| g.name == "dev").unwrap().members, vec!["zhou.mh"]);
+}
+
+// ------------------------------------------------------------------ authz
+
+#[test]
+fn parse_and_effective_permissions() {
+    let text = "\
+[groups]
+admins = zhou.mh, gao.yuan
+dev = lin.zy, chen.sq, @admins
+ci = ci-build
+
+[/]
+@admins = rw
+@dev = r
+@ci = r
+* =
+
+[/trunk]
+@dev = rw
+
+[/trunk/secret]
+@dev =
+lin.zy = r
+
+[proj:/trunk]
+chen.sq = r
+
+[/tags]
+@ci = rw
+$authenticated = r
+";
+    let p = parsed(text);
+    assert_eq!(p.groups.len(), 3);
+    assert_eq!(p.sections.len(), 5);
+    let acc = |user: Option<&str>, repo: &str, path: &str| authz::effective(&p, user, repo, path).access;
+    // The closest section with a matching rule decides.
+    assert_eq!(acc(Some("zhou.mh"), "other", "/"), "rw");
+    assert_eq!(acc(Some("lin.zy"), "other", "/"), "r");
+    assert_eq!(acc(Some("lin.zy"), "other", "/trunk"), "rw");
+    assert_eq!(acc(Some("lin.zy"), "other", "/trunk/src/a.c"), "rw", "inherits from /trunk");
+    // Nested groups: dev contains @admins, so admins also get dev's rw on /trunk (union with their rw at /).
+    assert_eq!(acc(Some("gao.yuan"), "other", "/trunk"), "rw");
+    // Same section: the user entry and the group entry add up (union).
+    assert_eq!(acc(Some("lin.zy"), "other", "/trunk/secret"), "r");
+    assert_eq!(acc(Some("chen.sq"), "other", "/trunk/secret/x"), "", "@dev = (no access) and no entry of his own");
+    // A user no rule at /trunk names falls back to the parent.
+    assert_eq!(acc(Some("ci-build"), "other", "/trunk"), "r");
+    // `*` with no access, and an unknown user.
+    assert_eq!(acc(Some("nobody"), "other", "/"), "");
+    assert_eq!(acc(None, "other", "/"), "");
+    // repo-specific sections win at the same path; only for that repo.
+    assert_eq!(acc(Some("chen.sq"), "proj", "/trunk"), "r");
+    assert_eq!(acc(Some("chen.sq"), "other", "/trunk"), "rw");
+    // $authenticated and the union with @ci = rw.
+    assert_eq!(acc(Some("ci-build"), "other", "/tags"), "rw");
+    assert_eq!(acc(Some("nobody"), "other", "/tags/v1"), "r");
+    assert_eq!(acc(None, "other", "/tags"), "");
+    let why = authz::effective(&p, Some("lin.zy"), "other", "/trunk/secret");
+    assert_eq!(why.section.as_deref(), Some("/trunk/secret"));
+    assert_eq!(why.matched.len(), 2);
+    // `~` negation.
+    let p2 = parsed("[groups]\ng = a\n\n[/]\n~@g = r\n");
+    assert_eq!(authz::effective(&p2, Some("b"), "", "/x").access, "r");
+    assert_eq!(authz::effective(&p2, Some("a"), "", "/x").access, "");
+}
+
+#[test]
+fn parse_reports_errors_with_line_numbers() {
+    let p = authz::parse("[groups]\ndev = a\n\n[/]\n@ghost = rw\nbob = write\nnoequals\n[bad\n");
+    let msgs: Vec<String> = p.errors.iter().map(|e| format!("{}:{}", e.line, e.message)).collect();
+    assert!(msgs.iter().any(|m| m.contains("@ghost")), "{msgs:?}");
+    assert!(p.errors.iter().any(|e| e.line == 6), "bad access value");
+    assert!(p.errors.iter().any(|e| e.line == 7), "missing =");
+    assert!(p.errors.iter().any(|e| e.line == 8), "unclosed header");
+    assert!(parsed("# only a comment\n").sections.is_empty());
+    // Long member lists continue on indented lines.
+    let p = parsed("[groups]\ng = a,\n  b,\n  c\n\n[/]\n@g = r\n");
+    assert_eq!(p.groups[0].members, vec!["a", "b", "c"]);
+}
+
+#[test]
+fn text_edits_keep_comments_and_other_sections() {
+    let base = "# top\n[groups]\nadmins = a\n# keep me\ndev = b\n\n[/]\n@admins = rw\n\n[/trunk]\n@dev = r\n\n[/tags]\n@dev = rw\n";
+    let replaced = authz::set_section(base, &None, "/trunk", Some(&[authz::Rule { principal: "@dev".into(), access: "rw".into() }]));
+    assert!(replaced.contains("[/trunk]\n@dev = rw\n\n[/tags]"));
+    assert!(replaced.contains("# keep me") && replaced.starts_with("# top"));
+    let added = authz::set_section(base, &Some("repo".into()), "/x", Some(&[authz::Rule { principal: "*".into(), access: "r".into() }]));
+    assert!(added.ends_with("\n\n[repo:/x]\n* = r\n"));
+    let removed = authz::set_section(base, &None, "/trunk", None);
+    assert!(!removed.contains("/trunk") && removed.contains("[/tags]"));
+    parsed(&removed);
+    let removed_last = authz::set_section(base, &None, "/tags", None);
+    assert!(removed_last.ends_with("@dev = r\n"));
+    let g = authz::set_group(base, "dev", Some(&["b".into(), "c".into()]));
+    assert!(g.contains("dev = b, c\n") && g.contains("# keep me"));
+    let g2 = authz::set_group(base, "ops", Some(&[]));
+    assert!(g2.contains("dev = b\nops = \n\n[/]"), "{g2}");
+    assert!(!authz::set_group(base, "dev", None).contains("dev = b"));
+    assert!(authz::set_group("[/]\n* = r\n", "g", Some(&["a".into()])).starts_with("[groups]\ng = a\n\n[/]"));
+    let edits: Vec<authz::RuleEdit> = serde_json::from_value(json!([
+        { "path": "/trunk", "rules": [{ "principal": "@dev", "access": "" }] },
+        { "path": "/tags", "rules": null }
+    ]))
+    .unwrap();
+    let out = authz::apply_edits(base, &edits).unwrap();
+    assert!(out.contains("[/trunk]\n@dev = \n") && !out.contains("/tags"));
+}
+
+#[test]
+fn locked_out_detection() {
+    let users = vec!["zhou.mh".to_string()];
+    let locked = |t: &str| authz::locked_out(&parsed(t), &users);
+    assert!(locked("[groups]\nadmins =\n\n[/]\n@admins = rw\n"), "an empty group helps nobody");
+    assert!(locked("[groups]\nadmins = zhou.mh\n\n[/]\n@admins = r\n* = r\n"), "everybody read-only");
+    assert!(locked("[/]\n* =\n"));
+    assert!(!locked("[groups]\nadmins = zhou.mh\n\n[/]\n@admins = rw\n"));
+    assert!(!locked("[/]\n* = rw\n"));
+    assert!(!locked("[/]\n$authenticated = rw\n"));
+    assert!(!locked("[/]\n* = r\n\n[/trunk]\nzhou.mh = rw\n"), "write on one path is enough");
+    assert!(!locked("[groups]\na = x\ng = @a\n\n[/]\n@g = rw\n"), "nested group with a member");
+}
+
+#[test]
+fn save_flow_checks_backs_up_and_rolls_back() {
+    let f = fixture();
+    repos::ensure_node_conf(&f.env).unwrap();
+    users::add_user(&f.env, "zhou.mh", Some("pw-zhou-1")).unwrap();
+    fn opts(sha: Option<&str>) -> SaveOptions<'_> {
+        SaveOptions { base_sha: sha, check_lockout: true }
+    }
+    let good = "[groups]\nadmins = zhou.mh\n\n[/]\n@admins = rw\n";
+    let snap0 = authz::get(&f.env).unwrap();
+    let saved = authz::save_text(&f.env, good, opts(Some(&snap0.sha256))).unwrap();
+    assert!(saved.backup.as_deref().unwrap().starts_with("authz.bak-"));
+    assert_eq!(f.env.read_text(&f.env.authz_path()).unwrap(), good);
+    assert_eq!(saved.sha256, authz::sha_of(good));
+
+    // The review: a diff and the three checks, without writing.
+    let better = "[groups]\nadmins = zhou.mh\n\n[/]\n@admins = rw\n\n[/trunk]\nzhou.mh = rw\n";
+    let pv = authz::preview(&f.env, better, Some(&saved.sha256)).unwrap();
+    assert!(pv.changed && pv.valid && !pv.locked_out && !pv.changed_since_read);
+    assert!(pv.diff.contains("+[/trunk]") && pv.diff.contains("+zhou.mh = rw"), "{}", pv.diff);
+    assert_eq!(f.env.read_text(&f.env.authz_path()).unwrap(), good, "preview does not write");
+
+    // Syntax errors.
+    let e = authz::save_text(&f.env, "[/]\n@ghost = rw\n", opts(None)).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::AuthzInvalid);
+    assert!(e.message.contains("@ghost"));
+    // Locked out.
+    let e = authz::save_text(&f.env, "[groups]\nadmins = zhou.mh\n\n[/]\n@admins = r\n", opts(None)).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::AuthzLockedOut);
+    let pv = authz::preview(&f.env, "[/]\n* = r\n", None).unwrap();
+    assert!(pv.locked_out);
+    // Somebody else changed the file after it was read.
+    std::fs::write(f.env.authz_path(), format!("{good}# edited elsewhere\n")).unwrap();
+    let e = authz::save_text(&f.env, better, opts(Some(&saved.sha256))).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::AuthzChanged);
+    assert!(authz::preview(&f.env, better, Some(&saved.sha256)).unwrap().changed_since_read);
+    assert!(f.env.read_text(&f.env.authz_path()).unwrap().contains("edited elsewhere"), "the file was left alone");
+
+    // Rollback to the first saved state: the file before it is backed up as well.
+    let before_rollback = f.env.read_text(&f.env.authz_path()).unwrap();
+    let list = authz::backups(&f.env).unwrap();
+    assert!(!list.is_empty());
+    let oldest_with_groups = list
+        .iter()
+        .find(|b| authz::backup_text(&f.env, &b.id).unwrap().contains("admins =\n"))
+        .expect("the default file was backed up");
+    authz::rollback(&f.env, &oldest_with_groups.id, None).unwrap_err(); // that file is locked out
+    let first_good = list.iter().find(|b| authz::backup_text(&f.env, &b.id).unwrap() == good);
+    assert!(first_good.is_none(), "good was never backed up, it was the current file when edited");
+    authz::save_text(&f.env, better, opts(None)).unwrap();
+    let list = authz::backups(&f.env).unwrap();
+    let target = list.iter().find(|b| authz::backup_text(&f.env, &b.id).unwrap() == before_rollback).unwrap();
+    let rolled = authz::rollback(&f.env, &target.id, None).unwrap();
+    assert_eq!(f.env.read_text(&f.env.authz_path()).unwrap(), before_rollback);
+    let backed = authz::backup_text(&f.env, rolled.backup.as_deref().unwrap()).unwrap();
+    assert_eq!(backed, better, "the file before the rollback was backed up too");
+    assert_eq!(authz::rollback(&f.env, "../../etc/passwd", None).unwrap_err().kind, ErrorKind::NotFound);
+    assert!(authz::backups(&f.env).unwrap()[0].time.is_some());
+}
+
+#[test]
+fn only_twenty_backups_are_kept() {
+    let f = fixture();
+    repos::ensure_node_conf(&f.env).unwrap();
+    users::add_user(&f.env, "a", Some("pw-a-1")).unwrap();
+    for i in 0..25 {
+        let text = format!("[groups]\nadmins = a\n\n[/]\n@admins = rw\n# {i}\n");
+        authz::save_text(&f.env, &text, SaveOptions { base_sha: None, check_lockout: true }).unwrap();
+    }
+    assert_eq!(authz::backups(&f.env).unwrap().len(), authz::BACKUPS_KEPT);
+}
+
+#[test]
+fn protect_preset_text() {
+    let base = TEAM_AUTHZ;
+    let params = authz::ProtectParams {
+        repo: None,
+        target: "/trunk".into(),
+        admin_group: "admins".into(),
+        writable: vec!["src".into(), "/trunk/docs".into()],
+        restricted_groups: vec!["dev".into()],
+    };
+    let text = authz::protect_text(base, &params).unwrap();
+    let p = parsed(&text);
+    let eff = |u: &str, path: &str| authz::effective(&p, Some(u), "proj", path).access;
+    assert_eq!(eff("root1", "/trunk"), "rw");
+    assert_eq!(eff("dev1", "/trunk"), "r");
+    assert_eq!(eff("dev1", "/trunk/README.md"), "r");
+    assert_eq!(eff("dev1", "/trunk/src/a.c"), "rw");
+    assert_eq!(eff("dev1", "/trunk/docs"), "rw");
+    assert_eq!(eff("stranger", "/trunk"), "r");
+    assert_eq!(eff("dev1", "/branches/x"), "rw", "other paths are untouched");
+    assert!(authz::preview(&Fixture_env(), &text, None).is_ok());
+    // Applying it twice changes nothing more.
+    assert_eq!(authz::protect_text(&text, &params).unwrap(), text);
+    // Bad input.
+    let mut bad = params.clone();
+    bad.admin_group = "ghost".into();
+    assert_eq!(authz::protect_text(base, &bad).unwrap_err().kind, ErrorKind::NotFound);
+    let mut bad = params.clone();
+    bad.target = "trunk".into();
+    assert_eq!(authz::protect_text(base, &bad).unwrap_err().kind, ErrorKind::InvalidName);
+    let mut bad = params.clone();
+    bad.target = "/".into();
+    assert!(authz::protect_text(base, &bad).is_err());
+    let mut bad = params;
+    bad.writable = vec!["../etc".into()];
+    assert!(authz::protect_text(base, &bad).is_err());
+    assert_eq!(authz::PROTECT_SIDE_EFFECTS.len(), 3);
+}
+
+#[allow(non_snake_case)]
+fn Fixture_env() -> Env {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_in(dir.path(), 1);
+    // Keep the directory for the length of the process; the test only needs it to exist.
+    std::mem::forget(dir);
+    env
+}
+
+#[test]
+fn protect_branch_stops_ordinary_merges_but_not_admins() {
+    let f = fixture();
+    team(&f);
+    let base = authz::get(&f.env).unwrap();
+    let params = authz::ProtectParams {
+        repo: None,
+        target: "/trunk".into(),
+        admin_group: "admins".into(),
+        writable: vec!["src".into()],
+        restricted_groups: vec!["dev".into()],
+    };
+    let text = authz::protect_text(&base.text, &params).unwrap();
+    let pv = authz::preview(&f.env, &text, Some(&base.sha256)).unwrap();
+    assert!(pv.valid && !pv.locked_out && pv.diff.contains("+[/trunk]"));
+    authz::save_text(&f.env, &text, SaveOptions { base_sha: Some(&base.sha256), check_lockout: true }).unwrap();
+
+    // svnserve reads authz on every connection: an ordinary merge commit is refused...
+    let (ok, out) = merge_commit(&f, ("dev1", DEV_PW), "wc-dev");
+    assert!(!ok && out.contains("E220004"), "{out}");
+    // ...an administrator's succeeds...
+    let (ok, out) = merge_commit(&f, ("root1", ADMIN_PW), "wc-admin");
+    assert!(ok, "{out}");
+    // ...and an ordinary commit in a directory left writable still works.
+    let u = url(&f.env, "proj");
+    let (ok, out) = client("svnmucc", Some(("dev1", DEV_PW)), &["-m", "work", "put", "/dev/null", &format!("{u}/trunk/src/x.txt")]);
+    assert!(ok, "{out}");
+    let (ok, out) = client("svnmucc", Some(("dev1", DEV_PW)), &["-m", "root", "put", "/dev/null", &format!("{u}/trunk/y.txt")]);
+    assert!(!ok && out.contains("E220004"), "{out}");
+}
+
+#[test]
+fn read_only_authz_refuses_commits() {
+    let f = fixture();
+    team(&f);
+    let u = url(&f.env, "proj");
+    let put = |user: (&str, &str), name: &str| client("svnmucc", Some(user), &["-m", "x", "put", "/dev/null", &format!("{u}/trunk/{name}")]);
+    assert!(put(("dev1", DEV_PW), "one.txt").0);
+    // dev becomes read-only; the administrator keeps write access.
+    // (dev can still write in /branches, so the refusal comes from the path rule: E220004.)
+    let ro = "[groups]\nadmins = root1\ndev = dev1\n\n[/]\n@admins = rw\n@dev = r\n\n[/branches]\n@dev = rw\n";
+    authz::save_text(&f.env, ro, SaveOptions { base_sha: None, check_lockout: true }).unwrap();
+    let (ok, out) = put(("dev1", DEV_PW), "two.txt");
+    assert!(!ok && out.contains("E220004"), "{out}");
+    assert!(put(("root1", ADMIN_PW), "three.txt").0);
+    // With no write access anywhere svnserve refuses the whole commit up front (E170001).
+    let all_ro = "[groups]\nadmins = root1\ndev = dev1\n\n[/]\n@admins = rw\n@dev = r\n";
+    authz::save_text(&f.env, all_ro, SaveOptions { base_sha: None, check_lockout: true }).unwrap();
+    let (ok, out) = put(("dev1", DEV_PW), "two.txt");
+    assert!(!ok && (out.contains("E220004") || out.contains("E170001")), "{out}");
+    // Reading still works.
+    assert!(client("svn", Some(("dev1", DEV_PW)), &["ls", &u]).0);
+    // Rolling back brings write access back.
+    let backups = authz::backups(&f.env).unwrap();
+    let original = backups.iter().find(|b| authz::backup_text(&f.env, &b.id).unwrap() == TEAM_AUTHZ).unwrap();
+    authz::rollback(&f.env, &original.id, None).unwrap();
+    assert!(put(("dev1", DEV_PW), "four.txt").0);
+}
+
+// ------------------------------------------------------------------ hooks
+
+fn merge_guard_config() -> HookConfig {
+    HookConfig {
+        admins: vec!["root1".into()],
+        protected: vec!["/trunk".into()],
+        message: "只有管理员可以合并到 trunk。$(touch PWNED) 'quoted' `x`".into(),
+    }
+}
+
+#[test]
+fn merge_guard_hook_end_to_end() {
+    let f = fixture();
+    team(&f);
+    let hooks_dir = f.env.repo_path("proj").join("hooks");
+    // The repository already has a pre-commit of its own.
+    let legacy = "#!/bin/sh\ncase \"$(/usr/bin/env svnlook log -t \"$2\" \"$1\" 2>/dev/null)\" in *BADMSG*) echo legacy-hook-says-no >&2; exit 1;; esac\nexit 0\n";
+    let original = legacy.replace("/usr/bin/env svnlook", &tool("svnlook"));
+    std::fs::write(hooks_dir.join("pre-commit"), &original).unwrap();
+    f.env.node.set_executable(&hooks_dir.join("pre-commit")).unwrap();
+
+    let st = hooks::status(&f.env, "proj").unwrap();
+    assert!(!st.installed && st.existing_pre_commit.as_deref() == Some("pre-commit"));
+    let cfg = merge_guard_config();
+    let pv = hooks::preview(&f.env, "proj", &cfg).unwrap();
+    assert_eq!(pv.files.len(), 3);
+    assert!(pv.files[0].content.starts_with("#!/bin/sh"));
+    assert_eq!(pv.existing_pre_commit.as_deref(), Some("pre-commit"));
+    assert!(!hooks_dir.join("opensvn-merge-guard.sh").exists(), "preview writes nothing");
+
+    let st = hooks::install(&f.env, "proj", &cfg).unwrap();
+    assert!(st.installed);
+    assert_eq!(st.config.as_ref().unwrap(), &cfg);
+    assert_eq!(st.chained_original.as_deref(), Some("pre-commit.local"));
+    assert!(st.backups.iter().any(|b| b.starts_with("pre-commit.bak-")));
+    assert_eq!(std::fs::read_to_string(hooks_dir.join("pre-commit.local")).unwrap(), original);
+    // The message is data, never code.
+    let (back, _) = hooks::parse_unix_conf(&std::fs::read_to_string(hooks_dir.join("opensvn-merge-guard.conf")).unwrap()).unwrap();
+    assert_eq!(back.message, cfg.message);
+
+    // An ordinary account merging into trunk: refused by the hook, message as it is.
+    let (ok, out) = merge_commit(&f, ("dev1", DEV_PW), "wc-dev");
+    assert!(!ok && out.contains("E165001"), "{out}");
+    assert!(out.contains(&cfg.message), "{out}");
+    assert!(!f.env.root().join("PWNED").exists() && !Path::new("PWNED").exists());
+    // An administrator merging: fine.
+    let (ok, out) = merge_commit(&f, ("root1", ADMIN_PW), "wc-admin");
+    assert!(ok, "{out}");
+    // Ordinary commits are not touched, and the original hook still runs after the guard.
+    let u = url(&f.env, "proj");
+    let put = |msg: &str, name: &str| client("svnmucc", Some(("dev1", DEV_PW)), &["-m", msg, "put", "/dev/null", &format!("{u}/trunk/{name}")]);
+    assert!(put("plain work", "p1.txt").0);
+    let (ok, out) = put("this is BADMSG", "p2.txt");
+    assert!(!ok && out.contains("legacy-hook-says-no"), "{out}");
+    // A cherry-pick into a subdirectory (mergeinfo on trunk/src), and a copy from another branch.
+    let (ok, out) = client("svnmucc", Some(("dev1", DEV_PW)), &["-m", "pick", "propset", "svn:mergeinfo", "/branches/b1/feature.txt:3", &format!("{u}/trunk/src")]);
+    assert!(!ok && out.contains("E165001"), "{out}");
+    let (ok, out) = client("svnmucc", Some(("dev1", DEV_PW)), &["-m", "copy", "cp", "HEAD", &format!("{u}/branches/b1/feature.txt"), &format!("{u}/trunk/copied.txt")]);
+    assert!(!ok && out.contains("E165001"), "{out}");
+    // Moving inside trunk, and working in a branch, are fine.
+    let (ok, out) = client("svnmucc", Some(("dev1", DEV_PW)), &["-m", "move", "mv", &format!("{u}/trunk/p1.txt"), &format!("{u}/trunk/p1-moved.txt")]);
+    assert!(ok, "{out}");
+    let (ok, out) = client("svnmucc", Some(("dev1", DEV_PW)), &["-m", "sync", "propset", "svn:mergeinfo", "/trunk:2", &format!("{u}/branches/b1")]);
+    assert!(ok, "mergeinfo outside the protected path is allowed: {out}");
+
+    // Self test: three test transactions, no new revisions.
+    let rev = youngest(&f.env, "proj");
+    let report = hooks::selftest(&f.env, "proj").unwrap();
+    assert_eq!(report.method, "svnmucc");
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.cases.len(), 3);
+    let verdicts: Vec<&str> = report.cases.iter().map(|c| c.actual.as_deref().unwrap()).collect();
+    assert_eq!(verdicts, vec!["reject", "allow", "allow"]);
+    assert_eq!(youngest(&f.env, "proj"), rev, "the self test makes no revision");
+
+    // A config the server cannot read: every commit is refused, and the self test says so.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let conf = hooks_dir.join("opensvn-merge-guard.conf");
+        std::fs::set_permissions(&conf, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let report = hooks::selftest(&f.env, "proj").unwrap();
+        assert!(!report.ok, "{report:?}");
+        std::fs::set_permissions(&conf, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    // Uninstall: everything as before.
+    let st = hooks::uninstall(&f.env, "proj").unwrap();
+    assert!(!st.installed && st.files.is_empty() && st.chained_original.is_none());
+    assert_eq!(std::fs::read_to_string(hooks_dir.join("pre-commit")).unwrap(), original);
+    assert!(!hooks_dir.join("pre-commit.local").exists() && !hooks_dir.join("opensvn-merge-guard.sh").exists());
+    let (ok, out) = put("this is BADMSG", "p3.txt");
+    assert!(!ok && out.contains("legacy-hook-says-no"), "the original hook is back: {out}");
+    let (ok, out) = merge_commit(&f, ("dev1", DEV_PW), "wc-dev2");
+    assert!(ok, "after uninstall an ordinary merge goes through: {out}");
+}
+
+#[test]
+fn hook_without_a_previous_pre_commit() {
+    let f = fixture();
+    team(&f);
+    let hooks_dir = f.env.repo_path("proj").join("hooks");
+    let st = hooks::install(&f.env, "proj", &merge_guard_config()).unwrap();
+    assert!(st.installed && st.chained_original.is_none() && st.existing_pre_commit.is_none());
+    // Installing again keeps the chain and does not move anything.
+    let st = hooks::install(&f.env, "proj", &merge_guard_config()).unwrap();
+    assert!(st.installed && st.chained_original.is_none());
+    let (ok, out) = merge_commit(&f, ("dev1", DEV_PW), "wc-dev");
+    assert!(!ok && out.contains("E165001"), "{out}");
+    hooks::uninstall(&f.env, "proj").unwrap();
+    assert!(!hooks_dir.join("pre-commit").exists());
+    // Uninstalling twice is harmless.
+    assert!(!hooks::uninstall(&f.env, "proj").unwrap().installed);
+    // A pre-commit.local OpenSvn did not make is never overwritten.
+    std::fs::write(hooks_dir.join("pre-commit"), "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::write(hooks_dir.join("pre-commit.local"), "mine").unwrap();
+    assert!(hooks::install(&f.env, "proj", &merge_guard_config()).is_err());
+    assert_eq!(std::fs::read_to_string(hooks_dir.join("pre-commit.local")).unwrap(), "mine");
+    // The self test of a repository without the hook says there is nothing to test.
+    std::fs::remove_file(hooks_dir.join("pre-commit.local")).unwrap();
+    std::fs::remove_file(hooks_dir.join("pre-commit")).unwrap();
+    assert!(!hooks::selftest(&f.env, "proj").unwrap().ok);
+}
+
+// ------------------------------------------------------------------ backups
+
+#[test]
+fn backup_restore_and_prune() {
+    let f = fixture();
+    team(&f);
+    let noop = |_p: backup::Progress| {};
+    let events = std::sync::Mutex::new(Vec::<String>::new());
+    let collect = |p: backup::Progress| events.lock().unwrap().push(format!("{}:{}", p.op, p.phase));
+    let rev_at_backup = youngest(&f.env, "proj");
+    let b = backup::create(&f.env, "proj", "manual", &collect).unwrap();
+    assert!(b.ok && b.revision == Some(rev_at_backup) && b.how == "manual" && b.size_bytes > 0);
+    assert!(Path::new(&b.path).join("format").exists());
+    assert!(b.path.contains("backups") && b.path.contains("proj"));
+    let seen = events.lock().unwrap().clone();
+    assert_eq!(seen.first().map(String::as_str), Some("backup:start"));
+    assert_eq!(seen.last().map(String::as_str), Some("backup:done"));
+    assert!(seen.iter().any(|s| s == "backup:copy"), "hotcopy prints progress lines");
+    assert_eq!(backup::list(&f.env, Some("proj")).unwrap().len(), 1);
+
+    // More commits, then restore.
+    let u = url(&f.env, "proj");
+    for i in 0..2 {
+        assert!(client("svnmucc", Some(("root1", ADMIN_PW)), &["-m", "more", "put", "/dev/null", &format!("{u}/trunk/more{i}.txt")]).0);
+    }
+    assert_eq!(youngest(&f.env, "proj"), rev_at_backup + 2);
+    let e = backup::restore(&f.env, &f.manager, "proj", &b.id, "wrong", &noop).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::ConfirmMismatch);
+    assert_eq!(youngest(&f.env, "proj"), rev_at_backup + 2, "nothing changed");
+    let pid_before = f.manager.status(&f.env).pid;
+    let result = backup::restore(&f.env, &f.manager, "proj", &b.id, "proj", &noop).unwrap();
+    assert_eq!(result.revision_before, Some(rev_at_backup + 2));
+    assert_eq!(result.revision_after, Some(rev_at_backup));
+    assert!(result.restarted);
+    assert_eq!(youngest(&f.env, "proj"), rev_at_backup);
+    let status = f.manager.status(&f.env);
+    assert_eq!(status.state, "running");
+    assert_ne!(status.pid, pid_before, "svnserve was stopped and started again");
+    assert!(f.dir.path().join("trash").read_dir().unwrap().count() == 1, "the replaced repository is in the trash");
+    assert!(client("svn", Some(("dev1", DEV_PW)), &["ls", &u]).0, "the restored repository is served");
+    assert!(repos::list_names(&f.env).unwrap() == vec!["proj"], "no leftovers in the root");
+
+    // A failed restore (bad backup) leaves the repository alone.
+    let broken = backup::list(&f.env, Some("proj")).unwrap().remove(0);
+    std::fs::remove_file(Path::new(&broken.path).join("format")).unwrap();
+    let e = backup::restore(&f.env, &f.manager, "proj", &broken.id, "proj", &noop).unwrap_err();
+    assert!(e.message.contains("仓库保持原样"), "{}", e.message);
+    assert_eq!(youngest(&f.env, "proj"), rev_at_backup);
+    assert!(repos::list_names(&f.env).unwrap() == vec!["proj"]);
+    assert_eq!(f.manager.status(&f.env).state, "running");
+
+    // Scheduled copies are pruned to the newest N; manual ones stay.
+    for _ in 0..3 {
+        backup::create(&f.env, "proj", "scheduled", &noop).unwrap();
+    }
+    let all = backup::list(&f.env, Some("proj")).unwrap();
+    assert!(all.windows(2).all(|w| w[0].id > w[1].id), "newest first");
+    assert_eq!(backup::prune_scheduled(&f.env, "proj", 2).unwrap(), 1);
+    let left = backup::list(&f.env, Some("proj")).unwrap();
+    assert_eq!(left.iter().filter(|b| b.how == "scheduled").count(), 2);
+    assert!(left.iter().any(|b| b.how == "manual"));
+    assert_eq!(backup::prune_scheduled(&f.env, "proj", 0).unwrap(), 0, "0 keeps all");
+    let last = left.last().unwrap();
+    backup::delete(&f.env, "proj", &last.id).unwrap();
+    assert!(!Path::new(&last.path).exists());
+    assert_eq!(backup::delete(&f.env, "proj", &last.id).unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(backup::delete(&f.env, "proj", "../x").unwrap_err().kind, ErrorKind::InvalidName);
+    assert_eq!(backup::list(&f.env, Some("../x")).unwrap_err().kind, ErrorKind::InvalidName);
+}
+
+#[test]
+fn backup_errors_are_reported() {
+    let f = fixture();
+    repos::create(&f.env, "r", false).unwrap();
+    // The backup directory is a file, so nothing can be created in it.
+    std::fs::write(f.dir.path().join("backups"), "not a directory").unwrap();
+    assert!(backup::create(&f.env, "r", "manual", &|_| {}).is_err());
+    assert_eq!(backup::create(&f.env, "ghost", "manual", &|_| {}).unwrap_err().kind, ErrorKind::NotFound);
+}
+
+#[test]
+fn daily_schedule_runs_once_a_day() {
+    let f = fixture();
+    repos::create(&f.env, "a", false).unwrap();
+    repos::create(&f.env, "b", false).unwrap();
+    let config_dir = f.dir.path().join("config");
+    let now = super::timeutil::unix_now();
+    let mut cfg = f.env.cfg.clone();
+    assert!(!backup::is_due(&cfg, now), "off by default");
+    cfg.schedule.enabled = true;
+    cfg.schedule.time = "00:00".into();
+    cfg.schedule.keep = 1;
+    assert!(backup::is_due(&cfg, now));
+    // Stored in the config dir, as the real scheduler reads it.
+    config::set(
+        &config_dir,
+        "local",
+        &config::NodePatch {
+            root: Some(cfg.root.clone()),
+            backup_dir: Some(cfg.backup_dir.clone()),
+            schedule: Some(config::SchedulePatch { enabled: Some(true), time: Some("00:00".into()), keep: Some(1) }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let env = Env::new(f.env.node.clone(), config::get(&config_dir, "local").unwrap());
+    let results = backup::run_due(&config_dir, &env, now, &|_| {});
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().all(|r| r.ok), "{results:?}");
+    let listed = backup::list(&env, None).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|b| b.how == "scheduled"));
+    // Done for today.
+    let env = Env::new(f.env.node.clone(), config::get(&config_dir, "local").unwrap());
+    assert!(!backup::is_due(&env.cfg, now));
+    assert!(backup::run_due(&config_dir, &env, now, &|_| {}).is_empty());
+    assert_eq!(backup::list(&env, None).unwrap().len(), 2);
+}
+
+// ------------------------------------------------------------------ rpc layer
+
+async fn call(ctx: &Ctx, method: &str, params: Value) -> Result<Value, crate::svn::error::CommandError> {
+    super::api::dispatch(ctx, method, params).await.expect("a server method")
+}
+
+#[tokio::test]
+async fn rpc_methods_take_camel_case_params() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = Ctx::for_test(dir.path().join("config"));
+    assert!(super::api::dispatch(&ctx, "svn_status", json!({})).await.is_none());
+    let port = free_port();
+
+    let nodes = call(&ctx, "server_nodes", json!({})).await.unwrap();
+    assert_eq!(nodes[0]["id"], "local");
+    let root = dir.path().join("repos");
+    let set = call(
+        &ctx,
+        "server_node_set",
+        json!({ "node": "local", "patch": {
+            "root": root, "port": port, "backup_dir": dir.path().join("backups"),
+            "schedule": { "enabled": false, "time": "04:15", "keep": 3 } } }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(set["port"], port);
+    assert_eq!(set["schedule"]["time"], "04:15");
+    assert_eq!(call(&ctx, "server_status", json!({ "node": "ops" })).await.unwrap_err().kind, ErrorKind::NotFound);
+
+    let tools = call(&ctx, "server_tools", json!({})).await.unwrap();
+    assert!(tools["missing"].as_array().unwrap().is_empty(), "{tools}");
+    let auto = call(&ctx, "server_autostart", json!({ "node": "local" })).await.unwrap();
+    assert!(auto["platform"].is_string());
+    call(&ctx, "server_firewall", json!({ "node": "local" })).await.unwrap();
+
+    let made = call(&ctx, "repo_admin_create", json!({ "node": "local", "name": "demo", "standardLayout": true })).await.unwrap();
+    assert_eq!(made["youngest"], 1);
+    let created = call(&ctx, "users_add", json!({ "node": "local", "name": "xu.jn" })).await.unwrap();
+    let secret = created["password"].as_str().unwrap().to_string();
+    let listing = call(&ctx, "users_list", json!({ "node": "local" })).await.unwrap();
+    assert!(!listing.to_string().contains(&secret));
+    assert_eq!(listing["users"][0]["name"], "xu.jn");
+    let g = call(&ctx, "users_group_set_members", json!({ "node": "local", "name": "admins", "members": ["xu.jn"] })).await.unwrap();
+    assert!(g.is_null());
+
+    let snap = call(&ctx, "authz_get", json!({ "node": "local" })).await.unwrap();
+    assert_eq!(snap["parsed"]["groups"][0]["members"][0], "xu.jn");
+    let eff = call(&ctx, "authz_effective", json!({ "node": "local", "user": "xu.jn", "repo": "demo", "path": "/trunk" })).await.unwrap();
+    assert_eq!(eff["access"], "rw");
+    let anon = call(&ctx, "authz_effective", json!({ "node": "local", "path": "/" })).await.unwrap();
+    assert_eq!(anon["access"], "");
+    let edited = call(
+        &ctx,
+        "authz_apply_edits",
+        json!({ "node": "local", "edits": [{ "path": "/trunk", "rules": [{ "principal": "*", "access": "r" }] }] }),
+    )
+    .await
+    .unwrap();
+    let preview = call(&ctx, "authz_preview", json!({ "node": "local", "text": edited, "baseSha256": snap["sha256"] })).await.unwrap();
+    assert_eq!(preview["valid"], true);
+    assert!(preview["diff"].as_str().unwrap().contains("+[/trunk]"));
+    let saved = call(&ctx, "authz_save", json!({ "node": "local", "text": edited, "baseSha256": snap["sha256"] })).await.unwrap();
+    assert!(saved["backup"].is_string());
+    let stale = call(&ctx, "authz_save", json!({ "node": "local", "text": edited, "baseSha256": snap["sha256"] })).await.unwrap_err();
+    assert_eq!(stale.kind, ErrorKind::AuthzChanged);
+    let protect = call(
+        &ctx,
+        "authz_protect_preview",
+        json!({ "node": "local", "target": "/trunk", "adminGroup": "admins", "writable": ["src"], "restrictedGroups": [] }),
+    )
+    .await
+    .unwrap();
+    assert!(protect["text"].as_str().unwrap().contains("[/trunk/src]"));
+    assert_eq!(protect["side_effects"].as_array().unwrap().len(), 3);
+    assert_eq!(call(&ctx, "authz_backups", json!({ "node": "local" })).await.unwrap().as_array().unwrap().len(), 2);
+    let parsed = call(&ctx, "authz_parse", json!({ "text": "[/]\n* = r\n" })).await.unwrap();
+    assert_eq!(parsed["sections"][0]["rules"][0]["access"], "r");
+
+    let cfg = json!({ "admins": ["xu.jn"], "protected": ["/trunk"], "message": "请联系管理员" });
+    let hp = call(&ctx, "hook_preview", json!({ "node": "local", "repo": "demo", "config": cfg })).await.unwrap();
+    assert_eq!(hp["files"].as_array().unwrap().len(), 3);
+    let hs = call(&ctx, "hook_install", json!({ "node": "local", "repo": "demo", "config": cfg })).await.unwrap();
+    assert_eq!(hs["installed"], true);
+    let st = call(&ctx, "hook_selftest", json!({ "node": "local", "repo": "demo" })).await.unwrap();
+    assert_eq!(st["ok"], true, "{st}");
+    assert_eq!(call(&ctx, "hook_uninstall", json!({ "node": "local", "repo": "demo" })).await.unwrap()["installed"], false);
+
+    let b = call(&ctx, "backup_create", json!({ "node": "local", "repo": "demo" })).await.unwrap();
+    assert_eq!(b["revision"], 1);
+    let mut saw_progress = false;
+    while let Ok(line) = rx.try_recv() {
+        let v: Value = serde_json::from_str(&line).unwrap();
+        if v["event"] == "svn-progress" && v["payload"]["op"] == "backup" {
+            saw_progress = true;
+            assert!(!line.contains(&secret));
+        }
+    }
+    assert!(saw_progress);
+    let id = b["id"].as_str().unwrap();
+    assert_eq!(call(&ctx, "backup_list", json!({ "node": "local", "repo": "demo" })).await.unwrap().as_array().unwrap().len(), 1);
+    let e = call(&ctx, "backup_restore", json!({ "node": "local", "repo": "demo", "id": id, "confirm": "nope" })).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::ConfirmMismatch);
+    call(&ctx, "backup_delete", json!({ "node": "local", "repo": "demo", "id": id })).await.unwrap();
+
+    let urls = call(&ctx, "repo_admin_url", json!({ "node": "local", "name": "demo" })).await.unwrap();
+    assert!(urls["local"].as_str().unwrap().ends_with(&format!(":{port}/demo")));
+    let info = call(&ctx, "repo_admin_info", json!({ "node": "local", "name": "demo" })).await.unwrap();
+    assert!(info["fs_format"].is_number());
+    let e = call(&ctx, "repo_admin_delete", json!({ "node": "local", "name": "demo", "confirm": "x" })).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::ConfirmMismatch);
+    let listing = call(&ctx, "repo_admin_list", json!({ "node": "local" })).await.unwrap();
+    assert_eq!(listing[0]["name"], "demo");
+    let started = call(&ctx, "server_start", json!({ "node": "local" })).await.unwrap();
+    assert_eq!(started["state"], "running");
+    let stopped = call(&ctx, "server_stop", json!({ "node": "local" })).await.unwrap();
+    assert_eq!(stopped["state"], "stopped");
+}
+
+#[test]
+fn address_parsing() {
+    let ifconfig = "lo0: flags=8049<UP>\n\tinet 127.0.0.1 netmask 0xff000000\n\tinet6 ::1 prefixlen 128\nen0: flags=8863\n\tinet 192.168.1.23 netmask 0xffffff00 broadcast 192.168.1.255\n\tinet 169.254.3.4 netmask 0xffff0000\n\tinet 10.0.0.5 netmask 0xff000000\n";
+    assert_eq!(svnserve::parse_ifconfig(ifconfig), vec!["192.168.1.23", "10.0.0.5"]);
+    let ipconfig = "Ethernet adapter:\n   IPv4 Address. . . . . . . . . . . : 192.168.1.50\n   Subnet Mask . . . : 255.255.255.0\n   IPv4 地址 . . . . . . . . . . . . : 10.1.2.3(首选)\n";
+    assert_eq!(svnserve::parse_ipconfig(ipconfig), vec!["192.168.1.50", "10.1.2.3"]);
+    assert!(svnserve::is_svn_greeting("( success ( 2 2 ( ) ( edit-pipeline svndiff1 ) ) )"));
+    assert!(!svnserve::is_svn_greeting("HTTP/1.1 400"));
+    assert_eq!(svnserve::base_url("127.0.0.1", 3690), "svn://127.0.0.1");
+    assert_eq!(svnserve::base_url("127.0.0.1", 3691), "svn://127.0.0.1:3691");
+}
+
+#[test]
+fn tools_are_found_with_versions() {
+    let node = super::node::LocalNode::new();
+    let report = super::tools::report(&node, true);
+    assert!(report.missing.is_empty(), "{:?}", report.missing);
+    let svnserve = report.tools.iter().find(|t| t.name == "svnserve").unwrap().found.clone().unwrap();
+    assert!(svnserve.version.starts_with('1'), "{}", svnserve.version);
+    assert!(Path::new(&svnserve.path).is_absolute());
+}
