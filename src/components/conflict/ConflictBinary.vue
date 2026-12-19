@@ -55,9 +55,9 @@ function onCardKey(e: KeyboardEvent) {
 function submit() {
   if (st.value.binChoice && !saving.value) confirming.value = true;
 }
-async function run() {
-  await cf.saveBinary(props.path, props.file);
-  confirming.value = false;
+async function run(skip = false) {
+  await cf.saveBinary(props.path, props.file, skip);
+  if (!st.value?.snapFail) confirming.value = false;
 }
 function reopen() {
   void cf.load(props.path, props.file, true);
@@ -112,6 +112,19 @@ function reopen() {
       </div>
     </div>
 
-    <ConflictConfirm :open="confirming" :icon="FileIcon" :title="text.title" :desc="text.desc" :confirm-label="text.label" :busy="saving" @confirm="run" @close="confirming = false" />
+    <ConflictConfirm
+      :open="confirming"
+      :icon="FileIcon"
+      :title="text.title"
+      :desc="text.desc"
+      :confirm-label="text.label"
+      :busy="saving"
+      :snap-note="st.binChoice === 'theirs' ? '覆盖前也会把你的版本存为快照，之后可以在工作区顶栏「时光机」里恢复。' : undefined"
+      :snap-err="st?.snapFail"
+      skip-label="不存快照，仍要覆盖"
+      @confirm="run(false)"
+      @skip="run(true)"
+      @close="confirming = false"
+    />
   </div>
 </template>

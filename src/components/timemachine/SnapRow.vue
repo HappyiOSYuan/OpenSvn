@@ -1,0 +1,88 @@
+<script setup lang="ts">
+import { Check, Clock, FileWarning, Trash2, TriangleAlert, Undo2 } from "lucide-vue-next";
+import { computed } from "vue";
+import type { SnapshotFile, SnapshotSummary } from "../../api/types";
+import { useTmStore } from "../../stores/timemachine";
+import { useWcStore } from "../../stores/wc";
+import { useWorkspaceStore } from "../../stores/workspace";
+import { categoryOf } from "../../utils/wc";
+import Btn from "../ui/Btn.vue";
+import { badgeOf, fileNameOf, hm, kindPrefix, KIND_ICON, sizeText } from "./tmUtil";
+
+/** 一条快照：未展开是三行的行，展开后浮成卡（文件行 + 底栏）。 */
+const props = defineProps<{ s: SnapshotSummary }>();
+const tm = useTmStore();
+const wc = useWcStore();
+const ws = useWorkspaceStore();
+
+const conflictN = computed(() => (wc.snap(ws.currentPath)?.items ?? []).filter((x) => categoryOf(x) === "conflict").length);
+const names = computed(() => {
+  const s = props.s;
+  if (s.kind === "update" && s.update) return `更新前 r${s.update.from_rev}，${s.update.local_changed} 个文件有本地改动`;
+  return s.paths.map(fileNameOf).join("，");
+});
+const mono = computed(() => !(props.s.kind === "update" && props.s.update));
+const checkedN = computed(() => {
+  const d = tm.details[props.s.id];
+  const sel = new Set(tm.checked[props.s.id] ?? []);
+  return d ? d.files.filter((f) => f.stored && sel.has(f.path)).length : 0;
+});
+const isChecked = (f: SnapshotFile) => (tm.checked[props.s.id] ?? []).includes(f.path);
+
+function fileKey(e: KeyboardEvent, f: SnapshotFile) {
+  if (e.key === " ") {
+    e.preventDefault();
+    if (f.stored) tm.toggleCheck(props.s.id, f.path);
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    tm.selectFile(f.path);
+  }
+}
+</script>
+
+<template>
+  <div :class="['snap', { open: tm.expanded === s.id }]" :data-snap="s.id">
+    <div class="snap-r" role="button" tabindex="0" :data-id="s.id" :aria-expanded="tm.expanded === s.id" @click="tm.expand(s.id)">
+      <span class="si"><component :is="KIND_ICON[s.kind]" /></span>
+      <div class="tm-sb">
+        <div class="t1"><span class="trunc">{{ s.title }}</span><span class="tm">{{ hm(s.created_at) }}</span></div>
+        <div :class="['t2 trunc', { prose: !mono }]">{{ names }}</div>
+        <div class="t3">
+          <span>{{ kindPrefix(s) }}{{ s.files_count }} 个文件，{{ sizeText(s.bytes) }}</span>
+          <span v-if="s.unsaved_count" class="tag mod sm"><FileWarning class="ic" />{{ s.unsaved_count }} 个未存快照</span>
+          <span v-else-if="s.changed_later_count" class="tag mod sm"><Clock class="ic" />{{ s.changed_later_count }} 个文件后来改过</span>
+        </div>
+      </div>
+    </div>
+    <div class="snap-x">
+      <div>
+        <template v-if="tm.details[s.id]">
+          <div
+            v-for="f in tm.details[s.id].files"
+            :key="f.path"
+            :class="['sf', { sel: tm.expanded === s.id && tm.pvFile === f.path, uns: !f.stored }]"
+            tabindex="0"
+            :title="f.path"
+            @click="tm.selectFile(f.path)"
+            @keydown="fileKey($event, f)"
+          >
+            <span v-if="!s.undoable" :class="['cb', { on: f.stored && isChecked(f), dis: !f.stored }]" role="checkbox" :aria-checked="f.stored && isChecked(f)" :aria-disabled="!f.stored" @click.stop="f.stored && tm.toggleCheck(s.id, f.path)"><Check v-if="f.stored && isChecked(f)" class="ic" /></span>
+            <span :class="['badge', badgeOf(f)[0]]">{{ badgeOf(f)[1] }}</span>
+            <span class="nm trunc">{{ fileNameOf(f.path) }}</span>
+            <span class="sf-m">
+              <span v-if="f.changed_later" class="lt"><Clock class="ic" />后来改过</span>
+              <span class="muted">{{ sizeText(f.size) }}</span>
+            </span>
+          </div>
+          <div v-if="s.undoable && conflictN" class="snap-warn"><TriangleAlert class="ic" />有 {{ conflictN }} 个冲突还没解决，解决后才能撤销更新。</div>
+          <div class="snap-f">
+            <Btn variant="ghost" size="xs" @click="tm.askDelete(s)"><Trash2 />删除</Btn>
+            <span class="tm-sp" />
+            <Btn v-if="s.undoable" variant="primary" size="xs" :disabled="conflictN > 0" @click="tm.goUndo()"><Undo2 />撤销更新</Btn>
+            <Btn v-else variant="primary" size="xs" :disabled="checkedN === 0" @click="tm.goConfirm()">恢复所选（{{ checkedN }}）</Btn>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+</template>

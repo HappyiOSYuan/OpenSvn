@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { Trash2 } from "lucide-vue-next";
+import { nextTick, ref, watch } from "vue";
+import { useTmStore } from "../../stores/timemachine";
+import ConfirmDialog from "../ui/ConfirmDialog.vue";
+import TmConfirm from "./TmConfirm.vue";
+import TmList from "./TmList.vue";
+import TmResult from "./TmResult.vue";
+import TmUndo from "./TmUndo.vue";
+import { whenLabel } from "./tmUtil";
+import "../../styles/timemachine.css";
+
+/**
+ * 时光机抽屉（redesign-full 3.10，tm handoff 2）：352 宽（960：300），画布让位不覆盖。
+ * 列表、恢复确认、撤销更新、结果在抽屉里换步（向前从右进 16px，返回从左进）。
+ * 非模态：打开时工作区仍可操作。Esc：步骤视图先回到列表，列表时关闭抽屉；恢复进行中无效。
+ */
+const tm = useTmStore();
+
+/** 关闭后再保留内容 300ms，让宽度收起的动画里内容还在。 */
+const rendered = ref(tm.open);
+let hideTimer = 0;
+let lastFocus: HTMLElement | null = null;
+watch(
+  () => tm.open,
+  async (o) => {
+    window.clearTimeout(hideTimer);
+    if (o) {
+      rendered.value = true;
+      lastFocus = document.activeElement as HTMLElement | null;
+      await nextTick();
+      // 打开时焦点进入搜索框；没有搜索框（空列表）就留在抽屉上
+      window.setTimeout(() => document.querySelector<HTMLElement>(".tm-search input")?.focus({ preventScroll: true }), 120);
+    } else {
+      hideTimer = window.setTimeout(() => (rendered.value = false), 320);
+      const back = document.querySelector<HTMLElement>("[data-tm-button]") ?? lastFocus;
+      back?.focus?.({ preventScroll: true });
+    }
+  },
+);
+
+function onKey(e: KeyboardEvent) {
+  if (e.key !== "Escape" || tm.busy) return;
+  if (document.querySelector(".dlg-root")) return;
+  e.stopPropagation();
+  if (tm.step !== "list") tm.back();
+  else tm.close();
+}
+</script>
+
+<template>
+  <aside :class="['tm-drawer', { open: tm.open }]" aria-label="时光机" :inert="!tm.open || undefined" @keydown="onKey">
+    <div v-if="rendered" class="tm-in">
+      <Transition :name="tm.dir === 'back' ? 'tm-stepb' : 'tm-stepf'" mode="out-in">
+        <TmList v-if="tm.step === 'list'" key="list" />
+        <TmConfirm v-else-if="tm.step === 'confirm' && tm.current && tm.detail" key="confirm" />
+        <TmUndo v-else-if="tm.step === 'undo' && tm.current" key="undo" />
+        <TmResult v-else-if="tm.step === 'result' && tm.result" key="result" />
+        <TmList v-else key="list2" />
+      </Transition>
+    </div>
+  </aside>
+
+  <ConfirmDialog
+    :open="!!tm.deleting"
+    title="删除这条快照？"
+    :desc="tm.deleting ? `「${tm.deleting.title}」（${whenLabel(tm.deleting.created_at)}）删除后，里面的 ${tm.deleting.files_count} 个文件无法再从时光机恢复。工作副本里的文件不受影响。` : ''"
+    :icon="Trash2"
+    confirm-label="删除快照"
+    :busy="tm.deleteBusy"
+    @confirm="tm.confirmDelete()"
+    @close="tm.deleting = null"
+  />
+</template>

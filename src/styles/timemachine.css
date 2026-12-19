@@ -1,0 +1,175 @@
+/* 时光机（redesign-full 3.10、4.4、5；DesignMockups/timemachine-full/handoff.md）：抽屉、快照行、预览、恢复确认与结果。
+   样式值来自原型 app.css / app2.css 的「时光机」两节，类名前缀 tm-，快照行沿用 .snap。 */
+
+.tm-sp { flex: 1; }
+.tm-ml { margin-left: auto; }
+.a-c { color: var(--c-add); font-weight: 600; }
+.d-c { color: var(--c-conf); font-weight: 600; }
+
+/* ---------- 抽屉：画布让位而不是盖住 ---------- */
+.tm-drawer { width: 0; margin-left: -8px; flex: none; border-radius: 14px; overflow: hidden; background: var(--glass-1); box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec); position: relative;
+  transition: width 280ms var(--e-move), margin-left 280ms var(--e-move); }
+.tm-drawer.open { width: 352px; margin-left: 0; }
+.app.small .tm-drawer.open { width: 300px; }
+.tm-in { position: absolute; top: 0; bottom: 0; right: 0; width: 352px; display: flex; flex-direction: column; }
+.app.small .tm-in { width: 300px; }
+.tm-drawer.open > .tm-in { animation: tmDrIn 280ms var(--e-out) both; }
+@keyframes tmDrIn { from { opacity: 0; transform: translateX(24px); } }
+.tm-step { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
+/* 抽屉换步：新视图从右（返回时从左）进 16px，旧的 120ms 淡出 */
+.tm-stepf-enter-active, .tm-stepb-enter-active { transition: opacity 240ms var(--e-out), transform 240ms var(--e-out); }
+.tm-stepf-leave-active, .tm-stepb-leave-active { transition: opacity 120ms var(--e-exit); }
+.tm-stepf-enter-from { opacity: 0; transform: translateX(16px); }
+.tm-stepb-enter-from { opacity: 0; transform: translateX(-16px); }
+.tm-stepf-leave-to, .tm-stepb-leave-to { opacity: 0; }
+
+.tm-h { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 8px 0 14px; flex: none; }
+.tm-h h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.tm-h .tm-hi { width: 17px; height: 17px; color: var(--ink-2); flex: none; }
+.tm-h .tm-ct { color: var(--ink-3); font-size: 12px; }
+.tm-h .btn.ic { flex: none; }
+.tm-ht { min-width: 0; padding-left: 2px; }
+.tm-hs { font-size: 12px; color: var(--ink-3); }
+.tm-search { padding: 0 12px 6px; flex: none; }
+.tm-search .field-in { background: var(--glass-2); }
+.tm-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding-bottom: 8px; outline: none; }
+.tm-pad { padding-top: 4px; }
+.tm-day { padding: 10px 16px 4px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+
+/* ---------- 快照行：无边框的三行，展开后才浮成卡 ---------- */
+.snap { margin: 2px 8px; border-radius: 14px; transition: background-color 200ms var(--e-move), box-shadow 220ms var(--e-move), margin 220ms var(--e-move); }
+.snap-r { display: flex; gap: 10px; padding: 9px 10px; border-radius: 14px; cursor: default; outline: none; }
+.snap:not(.open) .snap-r:hover { background: var(--light); }
+.snap-r:focus-visible { box-shadow: 0 0 0 2px var(--pri); }
+.snap .si { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--glass-2); box-shadow: inset 0 0 0 .5px var(--rim); color: var(--ink-2); }
+.snap .si svg { width: 15px; height: 15px; }
+.tm-sb { min-width: 0; flex: 1; }
+.snap .t1 { display: flex; gap: 8px; font-size: 13px; font-weight: 650; }
+.snap .t1 .tm { margin-left: auto; font: 11.5px var(--mono); color: var(--ink-3); font-weight: 400; flex: none; }
+.snap .t2 { font: 11.5px var(--mono); color: var(--ink-3); }
+.snap .t2.prose { font: 11.5px var(--ui); }
+.snap .t3 { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; flex-wrap: wrap; }
+.snap.open { background: var(--paper); box-shadow: 0 0 0 .5px var(--rim-2), 0 1px 2px oklch(0.3 0.05 var(--h) / .08), 0 10px 26px -8px oklch(0.3 0.08 var(--h) / .25); margin: 6px 8px; }
+.tm-sk { display: flex; flex-direction: column; gap: 6px; flex: 1; padding-top: 2px; }
+.snap-x { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 280ms var(--spring); }
+.snap.open .snap-x { grid-template-rows: 1fr; }
+.snap-x > div { min-height: 0; overflow: hidden; }
+.sf { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; font-size: 12px; cursor: default; outline: none; }
+.sf:hover { background: var(--state); }
+.sf.sel { background: var(--sel); }
+.sf:focus-visible { box-shadow: inset 0 0 0 2px var(--pri); }
+.sf .nm { font-weight: 600; min-width: 0; }
+.sf.uns { color: var(--ink-3); }
+.sf.uns .nm { font-weight: 500; }
+.sf-m { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
+.sf-m .lt { display: inline-flex; align-items: center; gap: 3px; color: var(--c-mod); }
+.sf-m .lt .ic { width: 12px; height: 12px; }
+.sf-m .muted { font-size: 11.5px; }
+.snap-warn { display: flex; gap: 6px; align-items: flex-start; margin: 4px 10px 8px; padding: 7px 9px; border-radius: 9px; background: var(--c-mod-bg); color: var(--c-mod); font-size: 11.5px; }
+.snap-warn .ic { width: 13px; height: 13px; flex: none; margin-top: 1px; }
+.snap-f { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--paper-2); border-radius: 0 0 14px 14px; }
+.snap-f .btn.ghost { color: var(--ink-2); }
+/* 删除一条快照：原位收起 */
+.snap-leave-active { transition: opacity 160ms var(--e-exit), max-height 220ms var(--e-move), margin 220ms var(--e-move); overflow: hidden; }
+.snap-leave-from { max-height: 400px; }
+.snap-leave-to { opacity: 0; max-height: 0; margin-top: 0; margin-bottom: 0; }
+.snap-enter-active { animation: tmRowIn 240ms var(--e-out) both; }
+@keyframes tmRowIn { from { opacity: 0; transform: translateY(5px); } }
+
+/* 空态 */
+.tm-empty { padding: 40px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.tm-icbox { width: 44px; height: 44px; margin: 0 auto 4px; border-radius: 13px; display: grid; place-items: center; background: var(--glass-2); box-shadow: inset 0 0 0 .5px var(--rim); color: var(--ink-2); }
+.tm-icbox svg { width: 20px; height: 20px; }
+.tm-empty h4 { margin: 0; font-size: 14px; }
+.tm-empty p { margin: 0; font-size: 12px; color: var(--ink-3); line-height: 1.6; }
+.tm-empty.q { padding: 30px 20px; }
+
+/* 底栏：用量 */
+.tm-foot { padding: 10px 14px 12px; flex: none; font-size: 12px; color: var(--ink-3); border-top: .5px solid var(--rim-2); }
+.tm-use-t { display: flex; align-items: center; gap: 6px; }
+.tm-use-t b { color: var(--ink); font-weight: 600; }
+.tm-keep { margin-left: 8px; }
+.tm-use { height: 4px; border-radius: 2px; background: oklch(0.5 0.02 var(--h) / .15); margin-top: 6px; overflow: hidden; }
+.tm-use i { display: block; height: 100%; background: var(--pri); border-radius: 2px; transition: width 240ms var(--e-out); }
+.tm-f { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px 12px; flex: none; border-top: .5px solid var(--rim-2); }
+
+/* ---------- 步骤视图：确认、撤销更新、结果 ---------- */
+.rf { margin: 6px 12px; padding: 10px 12px; border-radius: 12px; background: var(--c-mod-bg); cursor: default; transition: box-shadow 160ms var(--e-move); }
+.rf.focus { box-shadow: 0 0 0 1.5px var(--c-mod); }
+.rf .t { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; min-width: 0; }
+.rf p { margin: 6px 0 8px; font-size: 12px; color: var(--ink-2); }
+.rf-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.rf.plain { background: var(--paper); box-shadow: 0 0 0 .5px var(--rim-2); }
+.rf.plain .t .ic { width: 15px; height: 15px; color: var(--ink-2); flex: none; }
+.rf-note { margin: 8px 0 0; animation: tmNoteIn 160ms var(--e-out) both; }
+@keyframes tmNoteIn { from { opacity: 0; } }
+.rfl { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; font-size: 12px; }
+.rfl.flush { padding: 0; }
+.rfl .act { margin-left: auto; color: var(--ink-3); flex: none; }
+.rfl .act.bad { color: var(--c-conf); font-weight: 600; }
+.ok-c, .err-c { display: inline-flex; }
+.ok-c .ic, .err-c .ic { width: 15px; height: 15px; }
+.ok-c { color: var(--c-add); } .err-c { color: var(--c-conf); }
+.tm-notes { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.tm-note { margin-bottom: 0; }
+.res { display: flex; gap: 12px; align-items: flex-start; padding: 14px; }
+.res-ic { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; flex: none; }
+.res-ic.red { background: var(--c-conf-bg); color: var(--c-conf); }
+.res-ic.warn { background: var(--c-mod-bg); color: var(--c-mod); }
+.res-ic svg { width: 18px; height: 18px; }
+.res h4 { margin: 2px 0 4px; font-size: 14px; }
+.res p { margin: 0; font-size: 12px; color: var(--ink-2); line-height: 1.55; }
+.tm-raw { padding: 4px 14px 0; }
+.tm-raw-l { font-size: 11.5px; color: var(--ink-3); margin-bottom: 4px; }
+.tm-raw .state-code { max-height: 160px; overflow: auto; margin: 0; }
+
+/* ---------- 主画布：预览（过去时） ---------- */
+.tm-pv { flex: 1; min-width: 0; }
+.tm-mini { height: 150px; flex: none; border-bottom: 1px solid var(--line); overflow: auto; padding: 4px 0; scrollbar-width: thin; }
+.tm-mini .ws-row { cursor: default; }
+.tm-mini-none { padding: 10px 16px; font-size: 12px; color: var(--ink-3); }
+.pv-bar { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--line); background: var(--paper-2); animation: tmFade 160ms var(--e-out) both; flex: none; }
+.pv-bar .k1 { font-size: 12px; font-weight: 650; color: var(--pri-ink); white-space: nowrap; }
+.pv-bar.warn .k1 { color: var(--c-mod); white-space: normal; }
+.pv-bar .pv-i { display: inline-flex; color: var(--c-mod); }
+.pv-bar .pv-i .ic { width: 15px; height: 15px; }
+.pv-name { font-size: 12px; font-weight: 600; min-width: 0; flex: 0 1 auto; }
+.pv-when { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+@keyframes tmFade { from { opacity: 0; } }
+.tm-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tm-body.pending { opacity: .6; transition: opacity 160ms var(--e-out); }
+.tm-body .dv-heads .dcol-h:last-child { color: var(--pri-ink); }
+.legend { display: flex; gap: 16px; padding: 7px 14px; font-size: 12px; color: var(--ink-3); border-bottom: 1px solid var(--line); flex: none; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend span::before { content: ""; width: 10px; height: 10px; border-radius: 3px; }
+.legend .lg-d::before { background: var(--d-delw); }
+.legend .lg-a::before { background: var(--d-addw); }
+.tm-cols { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 600; flex: none; }
+.tm-cols > div { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; min-width: 0; }
+.tm-cols > div + div { border-left: 1px solid var(--line); }
+.tm-cols .snapcol { color: var(--pri-ink); }
+.tm-same { height: 26px; display: flex; align-items: center; padding: 0 12px; background: var(--paper-2); color: var(--ink-3); font: 11px var(--mono); border-bottom: 1px solid var(--line); flex: none; }
+.tm-ph { flex: 1; }
+.tm-kv { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: 12px; color: var(--ink-3); }
+.tm-kv b { color: var(--ink-2); font-weight: 600; }
+
+/* ---------- 工作区里刚恢复的行：浅绿底 3 秒再褪去 ---------- */
+.ws-row.back { background: var(--c-add-bg); animation: tmRowBack 260ms var(--e-out) both; }
+.ws-row.back-fade { background-color: transparent; transition: background-color 300ms var(--e-move); }
+@keyframes tmRowBack { from { opacity: 0; transform: translateX(-10px); } }
+
+/* ---------- 顶栏「时光机」按钮 ---------- */
+.ws-bar .btn.gbtn[data-tm-button].on { color: var(--pri-ink); }
+
+/* ---------- 减弱动态效果 ---------- */
+html.rm .tm-drawer { transition: none; }
+html.rm .tm-drawer.open > .tm-in { animation: tmFade 120ms linear both; }
+html.rm .tm-stepf-enter-active, html.rm .tm-stepb-enter-active { transition: opacity 120ms linear; }
+html.rm .tm-stepf-enter-from, html.rm .tm-stepb-enter-from { transform: none; }
+html.rm .snap-x { transition: none; }
+html.rm .snap-enter-active { animation: tmFade 120ms linear both; }
+html.rm .snap-leave-active { transition: opacity 120ms linear; }
+html.rm .pv-bar, html.rm .rf-note { animation: none; }
+html.rm .ws-row.back { animation: tmFade 120ms linear both; }
+html.rm .ws-row.back-fade { transition: none; }
