@@ -1,5 +1,7 @@
 # OpenSvn
 
+<p align="center"><img src="docs/images/logo.gif" width="720" alt="OpenSvn"></p>
+
 OpenSvn 是 macOS 和 Windows 上的 SVN 桌面客户端，覆盖日常的「看改动、提交、更新、查历史」。界面是简体中文，有浅色和深色两套主题。
 
 它调用你电脑上安装的官方 `svn` 命令行，用 `--xml` 读取结果，不自己实现 SVN 协议，也不改动 `.svn` 里的数据，所以工作副本和 TortoiseSVN、Cornerstone、命令行完全通用。
