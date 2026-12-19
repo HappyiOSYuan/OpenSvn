@@ -16,6 +16,9 @@ import { useConflictStore } from "../stores/conflict";
 import * as cfd from "./conflictData";
 import * as fx from "./fixtures";
 import * as snapData from "./snapshotData";
+import { setTmClock } from "../components/timemachine/tmUtil";
+import { useTmStore } from "../stores/timemachine";
+import { plat } from "../utils/conflict";
 import { isPrecommit, precommitDiff, precommitFindings, precommitStatus } from "./precommitData";
 import { scenarios } from "./scenarios";
 
@@ -84,8 +87,11 @@ function resolvedFor(name: string): string[] {
     case "conflict-tree":
     case "conflict-tree-confirm":
     case "conflict-tree-small":
+    case "tm-cf-tree":
+    case "tm-cf-tree-snapfail":
       return [h, r, d];
     case "conflict-binary":
+    case "tm-cf-bin":
       return [h, r, d, t];
     case "conflict-done":
       return cfd.CF_ALL;
@@ -93,7 +99,7 @@ function resolvedFor(name: string): string[] {
       return [];
   }
 }
-const isConflictBoard = (name: string) => name.startsWith("conflict-") || name.startsWith("cf2-") || name === "commit-conflict-link";
+const isConflictBoard = (name: string) => name.startsWith("conflict-") || name.startsWith("cf2-") || name.startsWith("tm-cf") || name === "tm-undo-conflict-whole" || name === "commit-conflict-link";
 
 /** "cf2-many": the handler file with 11 conflict blocks (the design's progress and collapsed-block states). */
 function manyBlocks(): ConflictDetail {
@@ -127,7 +133,13 @@ function initialStatus(name: string): SvnStatus[] {
     case "ws-too-large":
       return [...base, plain(fx.F_BIG, "modified")];
     case "ws-delete-confirm":
+    case "tm-delete-confirm":
+    case "tm-delete-snapfail":
+    case "tm-undo-delete":
       return [...base, plain(fx.F_UNTRACKED2, "unversioned")];
+    case "tm-delete-50mb":
+    case "tm-undo-50mb":
+      return [...base, plain(fx.F_UNTRACKED2, "unversioned"), { ...plain("tmp/settle-dump-1219.hprof", "unversioned"), size: 134_217_728 } as SvnStatus];
     case "ws2-500": {
       const many: SvnStatus[] = [];
       for (let i = 0; i < 400; i++) many.push(plain(`src/modules/settlement/generated/GeneratedFile${String(i).padStart(3, "0")}.java`, "modified"));
@@ -166,6 +178,8 @@ const state = {
   retentionDays: 14 as AppSettings["snapshot_retention_days"],
   quotaMb: 500 as AppSettings["snapshot_quota_mb"],
   snapshots: (baseName === "tm-empty" ? [] : snapData.sampleSnapshots(baseName === "tm-unsaved")) as snapData.MockSnapshot[],
+  /** Statuses taken out of the list by a revert / delete, put back when the snapshot is restored. */
+  removed: {} as Record<string, SvnStatus[]>,
   authOk: scenarioName !== "login",
   certTrusted: scenarioName !== "cert",
   cancelRequested: false,
@@ -279,6 +293,34 @@ function resolveMock(file: string, treeChoice?: string): null {
 
 let detectCalls = 0;
 
+const SNAP_FAIL = "ENOSPC: no space left on device, write '~/Library/Application Support/OpenSvn/snapshots/settle/1430.tar'";
+const sizeOfStatus = (x: SvnStatus) => (x as SvnStatus & { size?: number }).size ?? 12_000;
+/** Save a snapshot of the given status entries the way the backend would; null when skipped. Throws snapshot_failed in the "snapfail" scenarios. */
+function takeSnapshot(kind: "revert" | "delete_unversioned" | "conflict" | "tree_conflict", title: string, paths: string[], skip: boolean): string | null {
+  if (skip) return null;
+  if (baseName.includes("snapfail")) throw err("snapshot_failed", SNAP_FAIL);
+  const items = state.status.filter((x) => paths.includes(x.path));
+  if (!items.length) return null;
+  const unt = kind === "delete_unversioned";
+  const snap = snapData.newSnapshot(
+    kind,
+    title,
+    items.map((x) => ({
+      path: x.path,
+      status: unt ? "unversioned" : kind === "conflict" || kind === "tree_conflict" ? "conflicted" : x.status,
+      size: sizeOfStatus(x),
+      stored: sizeOfStatus(x) <= 50 * 1024 * 1024,
+      exists_now: kind === "revert" || kind === "conflict",
+      action: kind === "conflict" || kind === "tree_conflict" ? "write_mine" : undefined,
+    })),
+    { base_rev: state.revision },
+  );
+  if (snap.files.every((f) => !f.stored)) return null;
+  state.snapshots = [snap, ...state.snapshots];
+  state.removed[snap.id] = items;
+  return snap.id;
+}
+
 function handler(cmd: string, payload: unknown): unknown {
   const a = (payload ?? {}) as Record<string, any>;
   switch (cmd) {
@@ -336,8 +378,19 @@ function handler(cmd: string, payload: unknown): unknown {
       const found = state.snapshots.find((x) => x.id === a.id);
       if (!found) throw err("other", "找不到这条快照，可能已经被清理");
       return (async () => {
-        await sleep(200);
-        return snapData.restoreOf(found, a.files ?? [], a.choices ?? {});
+        await sleep(baseName === "tm-restoring" ? 60_000 : 200);
+        if (baseName === "tm-failed") throw err("locked", "svn: E155004: Run 'svn cleanup' to remove locks (type 'svn help cleanup' for details)\nsvn: E155004: Working copy '/Users/linzhiyuan/work/settle-center' locked.", { code: "E155004" });
+        const r = snapData.restoreOf(found, a.files ?? [], a.choices ?? {});
+        if (baseName === "tm-partial") {
+          const last = r.files[r.files.length - 1];
+          last.status = "failed";
+          last.message = "EBUSY: resource busy or locked, open '/Users/linzhiyuan/work/settle-center/pom.xml'";
+          r.restored -= 1;
+          r.failed += 1;
+        }
+        const back = (state.removed[found.id] ?? []).filter((x) => r.files.some((f) => f.path === x.path && f.status === "restored"));
+        if (back.length) state.status = [...state.status.filter((x) => !back.some((b) => b.path === x.path)), ...back];
+        return r;
       })();
     }
     case "snapshot_undo_update": {
@@ -347,7 +400,8 @@ function handler(cmd: string, payload: unknown): unknown {
         throw err("has_conflicts", "工作副本里有冲突还没解决，解决后才能撤销更新");
       }
       return (async () => {
-        await sleep(200);
+        await sleep(baseName === "tm-upd-running" ? 60_000 : 200);
+        if (baseName === "tm-upd-failed") throw err("other", "svn: E170013: Unable to connect to a repository at URL 'https://svn.yunhe-tech.cn/repos/settle-center/trunk'\nsvn: E670008: nodename nor servname provided, or not known");
         state.revision = found.update?.from_rev ?? state.revision;
         found.undone = true;
         found.undoable = false;
@@ -410,14 +464,17 @@ function handler(cmd: string, payload: unknown): unknown {
           state.saveFailures--;
           throw err("locked", "svn: E155004: Working copy '/Users/lin/work/settlement' locked.\nsvn: E155004: Run 'svn cleanup' to remove locks (type 'svn help cleanup' for details).", { code: "E155004" });
         }
+        const sid = takeSnapshot("conflict", "逐块选择后保存", [a.file], a.skipSnapshot === true);
         resolveMock(a.file);
-        return { snapshot_id: a.skipSnapshot ? null : "s-mock-blocks" };
+        return { snapshot_id: sid };
       })();
     case "svn_resolve":
       return (async () => {
         await sleep(120);
+        const whole = a.accept === "theirs-full" || a.accept === "base";
+        const sid = whole ? takeSnapshot("conflict", a.accept === "base" ? "回到基础版本" : "整个文件用服务器的", a.files as string[], a.skipSnapshot === true) : null;
         for (const f of a.files as string[]) resolveMock(f);
-        return { trashed: a.accept === "theirs-full" || a.accept === "base", snapshot_id: a.skipSnapshot ? null : "s-mock-resolve" };
+        return { trashed: whole, snapshot_id: sid };
       })();
     case "svn_resolve_prop":
       return (async () => {
@@ -427,13 +484,15 @@ function handler(cmd: string, payload: unknown): unknown {
     case "svn_resolve_tree":
       return (async () => {
         await sleep(120);
+        const sid = a.choice === "accept_delete" ? takeSnapshot("tree_conflict", "接受服务器的删除", [a.file], a.skipSnapshot === true) : null;
         resolveMock(a.file, a.choice);
-        return { trashed: a.choice === "accept_delete" || a.choice === "use_theirs", snapshot_id: a.choice === "accept_delete" && !a.skipSnapshot ? "s-mock-tree" : null };
+        return { trashed: a.choice === "accept_delete" || a.choice === "use_theirs", snapshot_id: sid };
       })();
     case "svn_revert": {
       const gone = new Set<string>(a.files);
+      const sid = takeSnapshot("revert", `还原 ${gone.size} 个文件`, a.files, a.skipSnapshot === true);
       state.status = state.status.filter((x) => !gone.has(x.path));
-      return { snapshot_id: a.skipSnapshot ? null : "s-mock-revert" };
+      return { snapshot_id: sid };
     }
     case "svn_add":
       state.status = state.status.map((x) => (a.files.includes(x.path) ? { ...x, status: "added", status_code: "added" } : x));
@@ -443,8 +502,9 @@ function handler(cmd: string, payload: unknown): unknown {
       return null;
     case "svn_delete_unversioned": {
       const gone = new Set<string>(a.files);
+      const sid = takeSnapshot("delete_unversioned", `删除 ${gone.size} 个未跟踪文件`, a.files, a.skipSnapshot === true);
       state.status = state.status.filter((x) => !gone.has(x.path));
-      return { snapshot_id: a.skipSnapshot ? null : "s-mock-delete" };
+      return { snapshot_id: sid };
     }
     case "svn_update":
     case "svn_commit":
@@ -476,7 +536,7 @@ function handler(cmd: string, payload: unknown): unknown {
             }
             state.revision = 4824;
             state.incoming = 0;
-            return { snapshot_id: a.skipSnapshot ? null : "s1405", revision: 4824, changed: 3, conflicts: baseName === "ws-updated-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
+            return { snapshot_id: a.skipSnapshot ? null : "s1405", revision: 4824, changed: 3, conflicts: baseName === "ws-updated-conflict" || baseName === "tm-update-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
           })();
         case "svn_commit": {
           if (baseName === "commit-submitting" || baseName === "commit-submitting-small") {
@@ -562,6 +622,8 @@ const COMMIT_SCENARIOS = ["commit", "commit-submitting", "commit-submitting-smal
 const isCommitScenario = (name: string) => COMMIT_SCENARIOS.includes(name) || isPrecommit(name);
 
 export function installMock() {
+  // The time machine's "今天 / 昨天" follow the design's timeline (12-16 afternoon), not the machine clock.
+  setTmClock(() => new Date("2026-12-16T15:30:00").getTime());
   // ?still=1 (screenshots): skip transitions so a dialog or toast is fully drawn when captured.
   if (params.get("still") === "1") {
     const css = document.createElement("style");
@@ -620,6 +682,7 @@ async function runPageScenario(router: Router) {
   const cs = useCommitStore();
   const hs = useHistoryStore();
   const cf = useConflictStore();
+  const tm = useTmStore();
   const loaded = () => waitFor(() => wc.snap(path) || wc.errors[path]);
   /** Open the conflict page on a file and wait for its detail. */
   const openConflict = async (file: string) => {
@@ -792,6 +855,213 @@ async function runPageScenario(router: Router) {
     case "history-path-long":
       hs.mode = "diff";
       await router.replace({ name: "history", query: { path: fx.F_CONFLICT } });
+      break;
+    // ---- 时光机（tm-*） ----
+    case "tm-undo-revert":
+    case "tm-undo-delete":
+    case "tm-undo-50mb":
+    case "tm-undo-update":
+    case "tm-undo-conflict-whole": {
+      await loaded();
+      pod.freeze(true);
+      const shrink = () => {
+        const e = pod.entries.find((x) => x.undo);
+        if (e?.undo) e.undo.remaining = e.undo.total * 0.7;
+      };
+      if (baseName === "tm-undo-revert") {
+        view.confirm = { kind: "revert", files: [fx.F_CLEARING, fx.F_RATE, fx.F_MAPPER], busy: false };
+        await sleep(60);
+        await clickText("还原", ".dlg-f");
+      } else if (baseName === "tm-undo-update") {
+        await wc.runUpdate(path);
+      } else if (baseName === "tm-undo-conflict-whole") {
+        await openConflict(cfd.CF_HANDLER);
+        await cf.resolveWhole(path, cfd.CF_HANDLER, "theirs-full");
+      } else {
+        view.confirm = { kind: "delete", files: baseName === "tm-undo-50mb" ? [fx.F_UNTRACKED2, "tmp/settle-dump-1219.hprof"] : [fx.F_UNTRACKED, fx.F_UNTRACKED2], busy: false };
+        await sleep(60);
+        await clickText(plat("移到回收站"), ".dlg-f");
+      }
+      await waitFor(() => pod.entries.some((x) => x.undo));
+      shrink();
+      break;
+    }
+    case "tm-update-conflict":
+      await loaded();
+      pod.freeze(true);
+      await wc.runUpdate(path);
+      break;
+    case "tm-restored": {
+      // 还原 3 个文件 → 状态舱撤销 → 行回来（浅绿底，3 秒内）
+      await loaded();
+      pod.freeze(true);
+      view.confirm = { kind: "revert", files: [fx.F_CLEARING, fx.F_RATE, fx.F_MAPPER], busy: false };
+      await sleep(60);
+      await clickText("还原", ".dlg-f");
+      await waitFor(() => pod.entries.some((x) => x.undo));
+      await sleep(500);
+      pod.entries.find((x) => x.undo)?.undo?.onUndo();
+      await waitFor(() => Object.keys(tm.marks).length > 0);
+      break;
+    }
+    case "tm-revert-confirm":
+    case "tm-revert-snapfail":
+      await loaded();
+      view.selected = [fx.F_CLEARING, fx.F_RATE, fx.F_MAPPER];
+      view.focus = fx.F_CLEARING;
+      view.confirm = { kind: "revert", files: [fx.F_CLEARING, fx.F_RATE, fx.F_MAPPER], busy: false };
+      if (baseName === "tm-revert-snapfail") {
+        await sleep(80);
+        await clickText("还原", ".dlg-f");
+      }
+      break;
+    case "tm-delete-confirm":
+    case "tm-delete-snapfail":
+    case "tm-delete-50mb":
+      await loaded();
+      view.confirm = { kind: "delete", files: baseName === "tm-delete-50mb" ? [fx.F_UNTRACKED, fx.F_UNTRACKED2, "tmp/settle-dump-1219.hprof"] : [fx.F_UNTRACKED, fx.F_UNTRACKED2], busy: false };
+      if (baseName === "tm-delete-snapfail") {
+        await sleep(80);
+        await clickText(plat("移到回收站"), ".dlg-f");
+      }
+      break;
+    case "tm-cf-theirs":
+    case "tm-cf-theirs-snapfail": {
+      await openConflict(cfd.CF_HANDLER);
+      const st = cf.get(path, cfd.CF_HANDLER)!;
+      cf.choose(st, 0, "mine");
+      await sleep(60);
+      (document.querySelector(".cf-menu-btn") as HTMLElement | null)?.click();
+      await sleep(60);
+      ([...document.querySelectorAll(".dd-item")].find((e) => e.textContent?.includes("整个文件用服务器的")) as HTMLElement | undefined)?.click();
+      if (baseName.endsWith("snapfail")) {
+        await sleep(100);
+        await clickText("确认覆盖整个文件", ".dlg-f");
+      }
+      break;
+    }
+    case "tm-cf-tree":
+    case "tm-cf-tree-snapfail":
+      await openConflict(cfd.CF_TREE);
+      cf.get(path, cfd.CF_TREE)!.treeChoice = "accept_delete";
+      await sleep(60);
+      (document.querySelector(".cf-tree .cf-foot .btn.pri") as HTMLElement | null)?.click();
+      if (baseName.endsWith("snapfail")) {
+        await sleep(100);
+        await clickText("确认移到", ".dlg-f");
+      }
+      break;
+    case "tm-cf-bin":
+      await openConflict(cfd.CF_BIN);
+      cf.get(path, cfd.CF_BIN)!.binChoice = "theirs";
+      await sleep(60);
+      (document.querySelector(".cf-bin .cf-foot .btn.pri") as HTMLElement | null)?.click();
+      break;
+    case "tm-cf-done":
+      await loaded();
+      for (const f of cfd.CF_ALL) cf.resolvedTags[`${path}\u0000${f}`] = "已解决";
+      cf.done = { path, total: 5 };
+      await router.replace({ name: "conflict" });
+      break;
+    case "tm-list":
+    case "tm-empty":
+    case "tm-search-empty":
+    case "tm-preview":
+    case "tm-preview-now":
+    case "tm-preview-u":
+    case "tm-unsaved":
+    case "tm-confirm":
+    case "tm-confirm-u":
+    case "tm-collide":
+    case "tm-collide-over":
+    case "tm-restoring":
+    case "tm-failed":
+    case "tm-partial":
+    case "tm-delete":
+    case "tm-upd-blocked":
+    case "tm-upd-confirm":
+    case "tm-upd-running":
+    case "tm-upd-failed":
+    case "tm-upd-done": {
+      await loaded();
+      pod.freeze(true);
+      const open = (snapId?: string, step?: "confirm" | "undo") => tm.openDrawer({ snapId, step });
+      switch (baseName) {
+        case "tm-list":
+        case "tm-empty":
+          await open();
+          break;
+        case "tm-search-empty":
+          await open();
+          tm.query = "Gateway";
+          break;
+        case "tm-preview":
+          await open("s1430");
+          break;
+        case "tm-preview-now":
+          await open("s1042");
+          tm.setMode("current");
+          break;
+        case "tm-preview-u":
+          await open("s1105");
+          break;
+        case "tm-unsaved":
+          await open("s1512");
+          tm.selectFile("tmp/settle-dump-1219.hprof");
+          break;
+        case "tm-confirm":
+        case "tm-failed":
+        case "tm-partial":
+        case "tm-restoring":
+          await open("s1430", "confirm");
+          if (baseName !== "tm-confirm") {
+            await sleep(120);
+            void tm.doRestore();
+            await sleep(baseName === "tm-restoring" ? 60 : 500);
+          }
+          break;
+        case "tm-confirm-u":
+          await open("s1105", "confirm");
+          break;
+        case "tm-collide":
+        case "tm-collide-over":
+          await open("s1042", "confirm");
+          if (baseName === "tm-collide-over") tm.choices[fx.F_CLEARING] = "overwrite";
+          break;
+        case "tm-delete":
+          await open("s1105");
+          tm.askDelete(tm.list.find((x) => x.id === "s1105")!);
+          break;
+        case "tm-upd-blocked":
+        case "tm-upd-confirm":
+        case "tm-upd-running":
+        case "tm-upd-failed":
+        case "tm-upd-done": {
+          if (baseName === "tm-upd-blocked") {
+            await open("s1405");
+          } else {
+            state.status = state.status.filter((x) => (x.conflict_kinds?.length ?? 0) === 0);
+            await wc.refresh(path);
+            await open("s1405", baseName === "tm-upd-confirm" ? "undo" : undefined);
+          }
+          if (baseName === "tm-upd-blocked") tm.goUndo();
+          if (["tm-upd-running", "tm-upd-failed", "tm-upd-done"].includes(baseName)) {
+            void tm.doUndoUpdate();
+            await sleep(baseName === "tm-upd-running" ? 80 : 700);
+          }
+          break;
+        }
+      }
+      break;
+    }
+    case "tm-settings":
+    case "tm-settings-clear":
+      await router.replace({ name: "settings", query: { section: "snapshots" } });
+      await waitFor(() => document.querySelector("#st-snap"));
+      if (baseName === "tm-settings-clear") {
+        await sleep(200);
+        await clickText("清理全部快照", "#st-snap");
+      }
       break;
     case "conflict-entry":
       await loaded();

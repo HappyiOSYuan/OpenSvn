@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from "vue";
-import { useRoute } from "vue-router";
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import DialogHost from "./components/dialogs/DialogHost.vue";
 import SideBar from "./components/layout/SideBar.vue";
 import StatusPod from "./components/layout/StatusPod.vue";
 import { usePodStore } from "./stores/pod";
 import { useSettingsStore } from "./stores/settings";
+import { useTmStore } from "./stores/timemachine";
 import { useWorkspaceStore } from "./stores/workspace";
 
 const route = useRoute();
+const router = useRouter();
+const tm = useTmStore();
 const ws = useWorkspaceStore();
 const settings = useSettingsStore();
 const pod = usePodStore();
@@ -35,6 +38,14 @@ watchEffect(() => {
 });
 // 过去时（预览快照）：整个窗口褪色
 watchEffect(() => document.documentElement.style.setProperty("--sat", pod.isPast ? "0" : "1"));
+
+// 时光机抽屉只在工作区页里：从别的页面（冲突页的「时光机」按钮、「查看快照」）打开时先回到工作区
+watch(
+  () => tm.open,
+  (o) => {
+    if (o && route.name !== "workspace") void router.push({ name: "workspace" });
+  },
+);
 
 // 光场三团光只在换屏时漂移（transform，GPU 合成）
 const DRIFT: Record<string, [number, number][]> = {

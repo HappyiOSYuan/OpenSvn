@@ -8,7 +8,7 @@ import { computed, ref, watch, type Component } from "vue";
  *   pod.task({...})        开始一个进行中的任务（更新、提交、检出、清理……），返回 id
  *   pod.progress(id, ...)  更新任务的进度和副文案
  *   pod.result({...})      结果：失败 / 部分失败 / 需要处理的（persistent）不自动消失，其余 4 秒后回到空闲
- *   pod.undo({...})        撤销形态（10 秒倒计时，悬停暂停）；本阶段没有接任何撤销逻辑
+ *   pod.undo({...})        撤销形态（10 秒倒计时，悬停暂停）；由时光机 store 接上
  *   pod.past / pod.conflict / pod.check   更高优先级的页面状态（过去时 / 冲突进度 / 提交前检查）
  *   pod.clear(id)          结束一条
  *
@@ -58,7 +58,7 @@ export interface PodEntry {
   sideText?: string;
   /** 自动消失的毫秒数（从它成为当前显示的那一刻起算）。 */
   ttl?: number;
-  undo?: { total: number; remaining: number; onUndo: () => void; onView?: () => void };
+  undo?: { total: number; remaining: number; onUndo: () => void; onView?: () => void; /** 主按钮文字，缺省「撤销」（更新是「撤销更新」）。 */ label?: string };
   seq: number;
   onClose?: () => void;
 }
@@ -72,7 +72,7 @@ export const usePodStore = defineStore("pod", () => {
   // ---- 页面与工作副本（StatusPod.vue 从路由和工作副本 store 写进来）----
   const page = ref<"workspace" | "commit" | "history" | "conflict" | "hidden">("hidden");
   const wcPath = ref<string | null>(null);
-  /** 时光机抽屉是否打开（后续任务接；打开时状态舱让开抽屉宽度）。 */
+  /** 时光机抽屉是否打开（打开时状态舱让开抽屉宽度）。 */
   const drawerOpen = ref(false);
   /** 打开着的弹层数（对话框、审阅层、菜单）。有弹层时不自动安静。 */
   const overlays = ref(0);
@@ -91,7 +91,10 @@ export const usePodStore = defineStore("pod", () => {
   /** 当前要显示的一条：优先级最高的；同级取最新的。 */
   const current = computed<PodEntry | null>(() => {
     let best: PodEntry | null = null;
+    // 刚处理完一个冲突文件时，撤销倒计时（10 秒）让冲突进度先退一步；它结束后进度自己回来。
+    const undo = visible.value.find((e) => e.level === LEVEL.undo);
     for (const e of visible.value) {
+      if (undo && e.level === LEVEL.conflict) continue;
       if (!best || e.level < best.level || (e.level === best.level && e.seq > best.seq)) best = e;
     }
     return best;
@@ -206,12 +209,12 @@ export const usePodStore = defineStore("pod", () => {
     });
   }
 
-  function undo(o: EntryInput & { seconds?: number; onUndo: () => void; onView?: () => void }): string {
+  function undo(o: EntryInput & { seconds?: number; label?: string; onUndo: () => void; onView?: () => void }): string {
     endUndo();
     const total = (o.seconds ?? 10) * 1000;
     const id = add(LEVEL.undo, "ok", { closable: true, ...o });
     const e = entries.value.find((x) => x.id === id);
-    if (e) e.undo = { total, remaining: total, onUndo: o.onUndo, onView: o.onView };
+    if (e) e.undo = { total, remaining: total, onUndo: o.onUndo, onView: o.onView, label: o.label };
     return id;
   }
 

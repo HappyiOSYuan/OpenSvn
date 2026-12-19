@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, ChevronDown, ChevronUp, Folder, GitMerge, Upload } from "lucide-vue-next";
+import { ArchiveRestore, Check, ChevronDown, ChevronUp, Folder, GitMerge, Upload } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ConflictPanel from "../components/conflict/ConflictPanel.vue";
@@ -10,6 +10,7 @@ import Skeleton from "../components/ui/Skeleton.vue";
 import { useCommitStore } from "../stores/commit";
 import { useConflictStore } from "../stores/conflict";
 import { usePodStore, type PodButton, type PodTone } from "../stores/pod";
+import { useTmStore } from "../stores/timemachine";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
@@ -22,6 +23,7 @@ const view = useWsViewStore();
 const cf = useConflictStore();
 const cs = useCommitStore();
 const pod = usePodStore();
+const tm = useTmStore();
 const route = useRoute();
 const router = useRouter();
 
@@ -268,6 +270,8 @@ onBeforeUnmount(() => {
   <header class="ws-bar">
     <h1>解决冲突</h1>
     <span v-if="unresolved.length" class="cf-sub">{{ unresolved.length }} 个文件</span>
+    <span class="cf-sp" />
+    <Btn variant="glass" :icon="narrow" :on="tm.open" data-tm-button :title="narrow ? '时光机' : undefined" @click="tm.toggle()"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
   </header>
 
   <div v-if="firstLoad" class="cf-canvas">
@@ -290,7 +294,7 @@ onBeforeUnmount(() => {
     </EmptyState>
   </div>
   <div v-else-if="allDone" class="paper cf-fill">
-    <EmptyState title="全部冲突已解决" :desc="`${total} 个文件都已标记解决。`" tone="ok">
+    <EmptyState title="全部冲突已解决" :desc="`${total} 个文件都已标记解决，处理前的版本都存了快照，可以在时光机里恢复。`" tone="ok">
       <template #icon><Check /></template>
       <Btn variant="primary" size="big" @click="goCommit"><Upload class="ic" />前往提交</Btn>
     </EmptyState>
@@ -319,7 +323,7 @@ onBeforeUnmount(() => {
       </div>
     </aside>
     <section class="paper cf-body">
-      <EmptyState v-if="focus && focusSolved" :title="`${focus.name} 已解决`" desc="已写回工作副本并标记已解决。" tone="ok">
+      <EmptyState v-if="focus && focusSolved" :title="`${focus.name} 已解决`" desc="处理前的版本已存快照，可以在时光机里恢复。" tone="ok">
         <template #icon><Check /></template>
       </EmptyState>
       <ConflictPanel v-else-if="focus" :path="path" :file="focus.p" :name="focus.name" :dir="focus.dir" :stat="stat" :stamp="view.stamp" />
@@ -329,4 +333,5 @@ onBeforeUnmount(() => {
 
 <style>
 .cf-sub { font-size: 13px; color: var(--ink-3); white-space: nowrap; flex: none; }
+.cf-sp { flex: 1; }
 </style>

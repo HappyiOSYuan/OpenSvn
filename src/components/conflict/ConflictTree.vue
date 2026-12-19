@@ -190,9 +190,9 @@ function submit() {
   if (picked.value.confirm) confirming.value = true;
   else void run();
 }
-async function run() {
-  await cf.saveTree(props.path, props.file);
-  confirming.value = false;
+async function run(skip = false) {
+  await cf.saveTree(props.path, props.file, skip);
+  if (!st.value?.snapFail) confirming.value = false;
 }
 function reopen() {
   void cf.load(props.path, props.file, true);
@@ -342,7 +342,11 @@ const confirmText = computed(() => {
       :loss-title="confirmText.lossTitle"
       :loss="confirmText.loss"
       :tip="confirmText.tip"
-      @confirm="run"
+      :snap-note="picked?.id === 'accept_delete' ? '移除前也会把本地文件存为快照，之后可以在工作区顶栏「时光机」里恢复。' : undefined"
+      :snap-err="st?.snapFail"
+      skip-label="不存快照，仍要移除"
+      @confirm="run(false)"
+      @skip="run(true)"
       @close="confirming = false"
     />
   </div>

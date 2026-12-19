@@ -28,7 +28,7 @@ const F_DUMP = "tmp/settle-dump-1219.hprof";
 export interface MockSnapshot extends SnapshotDetail {}
 
 function at(h: number, m: number, daysAgo = 0): number {
-  const d = fx.refNow();
+  const d = new Date(fx.refNow());
   d.setDate(d.getDate() - daysAgo);
   d.setHours(h, m, 0, 0);
   return d.getTime();
@@ -139,6 +139,26 @@ export function sampleSnapshots(withUnsaved = false): MockSnapshot[] {
     );
   }
   return list;
+}
+
+/** A snapshot created by an operation in the demo (revert, delete, resolve...), stamped "now". */
+export function newSnapshot(
+  kind: SnapshotSummary["kind"],
+  title: string,
+  files: { path: string; status?: string; size?: number; stored?: boolean; exists_now?: boolean; action?: SnapshotFile["restore_action"] }[],
+  over: Partial<SnapshotSummary> = {},
+): MockSnapshot {
+  const id = `s${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+  const fs = files.map((f) =>
+    file(f.path, {
+      status_before: f.status ?? "modified",
+      restore_action: f.action ?? (f.status === "unversioned" ? "write_untracked" : "write"),
+      size: f.size ?? 12_000,
+      stored: f.stored ?? true,
+      exists_now: f.exists_now ?? true,
+    }),
+  );
+  return snap(id, kind, title, fx.refNow().getTime() + 14.5 * 3600_000 + 60_000, fs, over);
 }
 
 export function summaryOf(s: MockSnapshot): SnapshotSummary {

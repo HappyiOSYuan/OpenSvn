@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { FolderOpen, Info, LoaderCircle, Monitor, Moon, RefreshCw, Sun, Trash2 } from "lucide-vue-next";
 import { openDialog as open } from "../api/bridge";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import appIcon from "../assets/app-icon.png";
 import { appInfo, svnAuthList, svnAuthRemove, svnDetect, svnSetCustomPath, toCommandError } from "../api/svn";
 import type { SavedAccount, SvnDetection, ThemeMode } from "../api/types";
@@ -12,10 +12,14 @@ import Skeleton from "../components/ui/Skeleton.vue";
 import Seg from "../components/ui/Seg.vue";
 import { useSettingsStore } from "../stores/settings";
 import { useSvnStore } from "../stores/svn";
+import { useTmStore } from "../stores/timemachine";
+import { sizeText } from "../components/timemachine/tmUtil";
 import { useToastStore } from "../stores/toast";
 import "../styles/settings.css";
 
 const router = useRouter();
+const route = useRoute();
+const tm = useTmStore();
 const settings = useSettingsStore();
 const svn = useSvnStore();
 const toast = useToastStore();
@@ -81,6 +85,45 @@ async function loadAccounts() {
   }
 }
 onMounted(loadAccounts);
+
+// ---- 本地快照 ----
+const snapEl = ref<HTMLElement | null>(null);
+const clearing = ref(false);
+const clearBusy = ref(false);
+const keepOptions = [
+  { value: "7", label: "7 天" },
+  { value: "14", label: "14 天" },
+  { value: "30", label: "30 天" },
+];
+const quotaOptions = [
+  { value: "200", label: "200 MB" },
+  { value: "500", label: "500 MB" },
+  { value: "1024", label: "1 GB" },
+];
+const keepModel = computed(() => String(tm.retentionDays));
+const quotaModel = computed(() => String(tm.quotaMb));
+const usedText = computed(() => sizeText(tm.usage?.total_bytes ?? 0));
+const usageSub = computed(() => {
+  const u = tm.usage;
+  return u && u.total_count > 0 ? `快照只存在这台电脑上，${u.workspaces.length} 个工作副本共 ${u.total_count} 条` : "快照只存在这台电脑上";
+});
+async function loadSnapshots() {
+  await tm.loadSettings();
+  await tm.refreshUsage();
+}
+onMounted(async () => {
+  await loadSnapshots();
+  if (route.query.section === "snapshots") {
+    await nextTick();
+    snapEl.value?.scrollIntoView({ block: "start", behavior: document.documentElement.classList.contains("rm") ? "auto" : "smooth" });
+  }
+});
+async function confirmClear() {
+  clearBusy.value = true;
+  await tm.clearAll();
+  clearBusy.value = false;
+  clearing.value = false;
+}
 
 function cacheNote(a: SavedAccount): string {
   switch (a.password_cache) {
@@ -193,6 +236,37 @@ async function redetect() {
         </div>
       </section>
 
+      <section id="st-snap" ref="snapEl" class="st-sec">
+        <h2 class="st-h">本地快照</h2>
+        <div class="st-card">
+          <div class="st-row">
+            <div>
+              <div class="st-l">保留时长</div>
+              <div class="st-sub">超过时长的快照会自动删除</div>
+            </div>
+            <Seg :model-value="keepModel" :options="keepOptions" @update:model-value="tm.setRetention(Number($event) as 7 | 14 | 30)" />
+          </div>
+          <div class="st-row">
+            <div>
+              <div class="st-l">每个工作副本的空间上限</div>
+              <div class="st-sub">超出时从最早的快照开始删除，最近 1 条始终保留</div>
+            </div>
+            <Seg :model-value="quotaModel" :options="quotaOptions" @update:model-value="tm.setQuota(Number($event) as 200 | 500 | 1024)" />
+          </div>
+          <div class="st-row">
+            <div>
+              <div class="st-l">当前已用</div>
+              <div class="st-sub">{{ usageSub }}</div>
+            </div>
+            <div class="st-v mono">{{ usedText }}</div>
+          </div>
+          <div class="st-row foot">
+            <span class="st-sub st-snap-note">单个文件超过 50 MB 时不存快照</span>
+            <Btn variant="red-soft" size="sm" :disabled="!tm.usage?.total_count" @click="clearing = true"><Trash2 class="ic sm" />清理全部快照</Btn>
+          </div>
+        </div>
+      </section>
+
       <section class="st-sec">
         <h2 class="st-h">已保存的账号</h2>
         <div class="st-card">
@@ -237,6 +311,16 @@ async function redetect() {
     </div>
   </div>
 
+  <ConfirmDialog
+    :open="clearing"
+    title="清理全部快照？"
+    :desc="`将删除 ${tm.usage?.workspaces.length ?? 0} 个工作副本的全部 ${tm.usage?.total_count ?? 0} 条快照（${usedText}）。清理后，这些快照里的文件无法再从时光机恢复。工作副本里的文件不受影响。`"
+    :icon="Trash2"
+    confirm-label="清理全部快照"
+    :busy="clearBusy"
+    @confirm="confirmClear"
+    @close="clearing = false"
+  />
   <ConfirmDialog
     :open="!!removing"
     title="清除登录信息"
