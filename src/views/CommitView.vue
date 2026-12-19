@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, FilePlus, FileWarning, Folder, History, KeyRound, Layers, RefreshCw, Upload, X } from "lucide-vue-next";
+import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, FilePlus, FileWarning, Folder, History, KeyRound, Layers, Merge, RefreshCw, ShieldX, Upload, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -15,6 +15,7 @@ import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
 import FileStat from "../components/ui/FileStat.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
+import { useMergeStore } from "../stores/merge";
 import { useClStore } from "../stores/changelist";
 import { useCommitStore, type PcFinding } from "../stores/commit";
 import { useConflictStore } from "../stores/conflict";
@@ -35,6 +36,7 @@ const wc = useWcStore();
 const settings = useSettingsStore();
 const cs = useCommitStore();
 const cl = useClStore();
+const mg = useMergeStore();
 const cf = useConflictStore();
 const wsView = useWsViewStore();
 const toast = useToastStore();
@@ -228,6 +230,16 @@ const message = computed({
   set: (v: string) => cs.setDraft(path.value, v),
 });
 const area = ref<HTMLTextAreaElement | null>(null);
+/** 合并留下的记录：说明预填、合并信息提示、被服务器拒绝的红条。 */
+const mrec = computed(() => mg.recordOf(path.value));
+const rej = computed(() => mg.rejectionOf(path.value));
+watch(
+  () => [path.value, mrec.value?.message] as const,
+  ([p, m]) => {
+    if (p && m && !cs.draft(p).trim()) cs.setDraft(p, m);
+  },
+  { immediate: true },
+);
 const canSubmit = computed(() => checked.value.length > 0 && message.value.trim().length > 0 && !locked.value && phase.value !== "loading");
 
 /** "修改 4，新增 2" for the files that will be committed. */
@@ -274,11 +286,13 @@ async function submit() {
     const g = grp.value;
     const res = await runWithAuth((c) => svnCommit(path.value, [...files], message.value.replace(/\s+$/, ""), c, g));
     const left = res.changelist_remaining ?? 0;
+    const merged = mg.commitDone(path.value);
+    pod.clear("commit-rejected");
     pod.result({
       id: "commit-done",
       tone: "ok",
       title: `已提交 r${res.revision}`,
-      sub: g ? (left ? `${files.length} 个文件，分组「${g}」还剩 ${left} 个文件` : `${files.length} 个文件，分组「${g}」已清空`) : `${files.length} 个文件`,
+      sub: merged ? `合并了 ${merged.sourceName} 的 ${merged.count} 个版本` : g ? (left ? `${files.length} 个文件，分组「${g}」还剩 ${left} 个文件` : `${files.length} 个文件，分组「${g}」已清空`) : `${files.length} 个文件`,
       buttons: [{ label: "查看历史", kind: "link", run: () => void router.push("/history") }],
     });
     cs.resetCheck();
@@ -290,7 +304,17 @@ async function submit() {
     if (g && !left) cs.setScope(path.value, null);
   } catch (e) {
     const err = toCommandError(e);
-    if (err.kind !== "auth_required" && err.kind !== "cert_untrusted" && err.kind !== "cancelled") cs.error = err;
+    if (err.kind === "authz_denied" || err.kind === "hook_rejected") {
+      await mg.reject(path.value, err);
+      pod.result({
+        id: "commit-rejected",
+        tone: "err",
+        persistent: true,
+        title: "提交被服务器拒绝了",
+        sub: err.kind === "authz_denied" ? "没有这个目录的写权限" : "服务器的提交检查没有通过",
+        buttons: [{ label: "查看原因", kind: "link", run: () => (mg.rejDlg.open = true) }],
+      });
+    } else if (err.kind !== "auth_required" && err.kind !== "cert_untrusted" && err.kind !== "cancelled") cs.error = err;
   } finally {
     off?.();
     cs.submitting = false;
@@ -857,6 +881,18 @@ onBeforeUnmount(() => {
               <span class="raw">{{ cs.error.message }}</span>
             </span>
             <button type="button" class="x" aria-label="关闭" @click="cs.error = null"><X class="ic" /></button>
+          </div>
+          <div v-if="rej" class="note red rej-n" role="alert">
+            <ShieldX class="ic" />
+            <span class="t">
+              <b>服务器拒绝了这次提交</b>
+              <span>{{ rej.kind === "authz" ? "没有这个目录的写权限。" : "pre-commit 钩子没有放行。" }}说明和合并结果都还在。</span>
+              <button type="button" class="link-btn" @click="mg.rejDlg.open = true">查看原因</button>
+            </span>
+          </div>
+          <div v-if="mrec && mrec.mergeinfo" class="note info mi-n">
+            <Merge class="ic" />
+            <span>{{ narrow ? "改动里有合并信息（svn:mergeinfo），是 svn 记录合并历史用的，一般不用动。" : "改动里有一项「合并信息」（svn:mergeinfo），是 svn 记录哪些版本已合并过用的，会随这次合并一起提交，一般不用动。" }}</span>
           </div>
           <textarea
             ref="area"
