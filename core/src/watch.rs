@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use notify::event::{CreateKind, EventKind, ModifyKind, RemoveKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
@@ -35,8 +35,19 @@ use crate::svn::types::SvnStatus;
 pub const DEBOUNCE: Duration = Duration::from_millis(300);
 /// More changed paths than this: run a full status instead.
 pub const FULL_THRESHOLD: usize = 500;
-/// Events that arrive this long after one of our own operations still count as its own.
+/// Working-file events that arrive this long after one of our own write operations still
+/// count as its own. (`.svn/wc.db` is judged by its content instead, see `WcDbSig`.)
 const OWN_GRACE: Duration = Duration::from_millis(1500);
+
+/// Modification time and size of `.svn/wc.db` and its `-wal` file.
+type WcDbSig = [Option<(SystemTime, u64)>; 2];
+
+fn wcdb_sig(root: &Path) -> WcDbSig {
+    let one = |name: &str| {
+        std::fs::metadata(root.join(".svn").join(name)).ok().map(|m| (m.modified().unwrap_or(UNIX_EPOCH), m.len()))
+    };
+    [one("wc.db"), one("wc.db-wal")]
+}
 
 #[derive(Serialize)]
 struct StatusDelta<'a> {
@@ -71,6 +82,11 @@ struct Shared {
     table: Mutex<Option<BTreeMap<String, SvnStatus>>>,
     writes: AtomicUsize,
     spans: Mutex<Spans>,
+    /// The first root, where `.svn/wc.db` lives.
+    root: PathBuf,
+    /// `.svn/wc.db` as it was when our last svn call ended (or the watch started). A change
+    /// event that finds it unchanged is our own write; a different one is another client's.
+    wcdb: Mutex<WcDbSig>,
 }
 
 fn norm(path: &str) -> String {
@@ -78,8 +94,20 @@ fn norm(path: &str) -> String {
 }
 
 impl Shared {
-    fn new() -> Self {
-        Shared { table: Mutex::new(None), writes: AtomicUsize::new(0), spans: Mutex::new(Spans::default()) }
+    fn new(root: PathBuf) -> Self {
+        let sig = wcdb_sig(&root);
+        Shared {
+            table: Mutex::new(None),
+            writes: AtomicUsize::new(0),
+            spans: Mutex::new(Spans::default()),
+            root,
+            wcdb: Mutex::new(sig),
+        }
+    }
+
+    /// Whether `.svn/wc.db` differs from what our last svn call left behind.
+    fn wcdb_changed_externally(&self) -> bool {
+        *self.wcdb.lock().unwrap() != wcdb_sig(&self.root)
     }
 
     fn begin_span(&self, write: bool) -> u64 {
@@ -97,6 +125,8 @@ impl Shared {
         if let Some(s) = spans.list.iter_mut().find(|s| s.id == id) {
             s.end = Some(Instant::now());
         }
+        drop(spans);
+        *self.wcdb.lock().unwrap() = wcdb_sig(&self.root);
     }
 
     /// Whether an event that arrived at `at` was caused by us. `writes_only`: count only write
@@ -105,6 +135,13 @@ impl Shared {
         self.spans.lock().unwrap().list.iter().any(|s| {
             (s.write || !writes_only) && at >= s.start && s.end.is_none_or(|e| at <= e + OWN_GRACE)
         })
+    }
+
+    /// Whether a change to `.svn/wc.db` seen at `at` came from another client: not while one of
+    /// our svn calls runs, and only if the file differs from what that call left.
+    fn wcdb_foreign(&self, at: Instant) -> bool {
+        let running = self.spans.lock().unwrap().list.iter().any(|s| at >= s.start && s.end.is_none());
+        !running && self.wcdb_changed_externally()
     }
 
     fn has_children_under(&self, rel: &str) -> bool {
@@ -165,7 +202,7 @@ impl WatchHub {
                 roots.push(real);
             }
         }
-        let shared = Arc::new(Shared::new());
+        let shared = Arc::new(Shared::new(roots[0].clone()));
         let task = tokio::spawn(run(ctx.clone(), key.clone(), roots, shared.clone(), rx));
         map.insert(key, Entry { shared, tx, task, _watcher: watcher });
         Ok(())
@@ -283,7 +320,7 @@ impl Batch {
             }
             if rel == ".svn" || rel.starts_with(".svn/") {
                 // Another client changed the metadata: only a full status can tell what.
-                if rel == ".svn/wc.db" && !shared.own(at, false) {
+                if (rel == ".svn/wc.db" || rel == ".svn/wc.db-wal") && shared.wcdb_foreign(at) {
                     self.full = true;
                 }
                 continue;
