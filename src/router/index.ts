@@ -13,12 +13,12 @@ const router = createRouter({
   routes: [
     { path: "/", redirect: "/setup" },
     { path: "/setup", name: "setup", component: SetupView, meta: { bare: true } },
-    { path: "/welcome", name: "welcome", component: WelcomeView },
-    { path: "/workspace", name: "workspace", component: WorkspaceView },
+    { path: "/welcome", name: "welcome", component: WelcomeView, meta: { legacy: false } },
+    { path: "/workspace", name: "workspace", component: WorkspaceView, meta: { legacy: false } },
     { path: "/commit", name: "commit", component: CommitView },
-    { path: "/history", name: "history", component: HistoryView },
+    { path: "/history", name: "history", component: HistoryView, meta: { legacy: false } },
     { path: "/conflict", name: "conflict", component: ConflictView },
-    { path: "/settings", name: "settings", component: SettingsView },
+    { path: "/settings", name: "settings", component: SettingsView, meta: { legacy: false } },
   ],
 });
 

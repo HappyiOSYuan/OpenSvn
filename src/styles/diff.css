@@ -1,0 +1,113 @@
+/* 差异组件（handoff 3.4）：DiffPanel / DiffView 的样式。工作区、提交、历史、冲突页共用。
+   规则全部放在 .dpanel 之下，权重高于 base.css / extra.css / precommit.css 里的旧 .dl .hunk .dv 规则，不依赖加载顺序。 */
+
+.dpanel { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+
+/* ---------- 代码区 ---------- */
+.dpanel .dv.dv { flex: 1; min-height: 0; overflow: auto; position: relative; font: 12px/20px var(--mono); background: transparent; scrollbar-width: thin; }
+.dpanel .dv.dv.skeleton { overflow: hidden; padding-top: 4px; }
+.dpanel .dv.dv:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
+.dpanel .dv-body { position: relative; }
+.dpanel .dv-rows { position: absolute; left: 0; right: 0; top: 0; }
+.dpanel .dv-row { display: block; height: 20px; overflow: hidden; }
+.dpanel .dv-row.split { display: grid; grid-template-columns: 1fr 1fr; }
+.dpanel .dv-row.split > * { min-width: 0; border-right: 1px solid var(--line); }
+.dpanel .dv-row.split > *:last-child { border-right: 0; }
+.dpanel .dv-row.note { height: 30px; overflow: visible; }
+
+/* 并排的两列表头 */
+.dpanel .dv-heads { position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: 1fr 1fr; height: 30px; background: var(--paper); border-bottom: 1px solid var(--line); font: 600 12px var(--ui); }
+.dpanel .dv-heads .dcol-h { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 12px; background: transparent; border-bottom: 0; border-right: 0; color: var(--ink-2); font: 600 12px var(--ui); min-width: 0; }
+.dpanel .dv-heads .dcol-h + .dcol-h { border-left: 1px solid var(--line); }
+
+/* 块头：26 高，粘在顶部 */
+.dpanel .dv.dv .hunk { display: flex; align-items: center; gap: 10px; height: 26px; padding: 0 12px; background: var(--paper-2); color: var(--ink-3); font: 11px var(--mono); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+.dpanel .dv.dv .dv-row:first-child > .hunk { border-top: 0; }
+.dpanel .dv.dv .hunk .hk-n { color: var(--ink-2); font-weight: 600; flex: none; }
+.dpanel .dv.dv .hunk .hk-c { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dpanel .dv-stick { position: sticky; height: 0; z-index: 2; }
+.dpanel .dv.dv .dv-stick .hunk { position: absolute; left: 0; right: 0; top: 0; box-shadow: 0 1px 0 var(--line); }
+
+/* ---------- 行 ---------- */
+.dpanel .dv.dv .dl { display: grid; grid-template-columns: 44px 44px 16px minmax(0, 1fr); height: 100%; min-width: 0; white-space: pre-wrap; word-break: break-all; background: transparent; }
+.dpanel .dv.dv.split .dl { grid-template-columns: 40px 14px minmax(0, 1fr); }
+.dpanel .dv.dv .dl .ln { display: block; width: auto; flex: none; padding: 0 8px 0 0; text-align: right; color: var(--ink-3); background: var(--d-gut); user-select: none; overflow: hidden; white-space: nowrap; }
+.dpanel .dv.dv .dl .sign { display: block; width: auto; text-align: center; color: var(--ink-3); user-select: none; }
+.dpanel .dv.dv .dl .code { display: block; padding: 0 12px 0 0; overflow: visible; text-overflow: clip; color: var(--ink); min-width: 0; }
+.dpanel .dv.dv .dl.add { background: var(--d-add); }
+.dpanel .dv.dv .dl.del { background: var(--d-del); }
+.dpanel .dv.dv .dl.add .ln, .dpanel .dv.dv .dl.del .ln { background: transparent; }
+.dpanel .dv.dv .dl.add .sign { color: var(--c-add); }
+.dpanel .dv.dv .dl.del .sign { color: var(--c-conf); }
+.dpanel .dv.dv .dl.pad { background: var(--paper-2); }
+.dpanel .dv.dv .dl.pad .ln { background: transparent; }
+
+/* 词级差异 */
+.dpanel .dv.dv .dl .w { border-radius: 3px; padding: 0 1px; margin: 0 -1px; }
+.dpanel .dv.dv .dl.add .w { background: var(--d-addw); }
+.dpanel .dv.dv .dl.del .w { background: var(--d-delw); }
+
+/* 语法高亮 */
+.dpanel .syn-k { color: var(--syn-k); }
+.dpanel .syn-s { color: var(--syn-s); }
+.dpanel .syn-t { color: var(--syn-t); }
+.dpanel .syn-c { color: var(--syn-c); font-style: italic; }
+.dpanel .syn-n { color: var(--syn-n); }
+.dpanel .syn-a { color: var(--syn-a); }
+
+/* 冲突标记行、定位命中行 */
+.dpanel .dv.dv .dl.conf-mark { background: var(--c-mod-bg); }
+.dpanel .dv.dv .dl.conf-mark .ln { background: transparent; color: var(--c-mod); }
+.dpanel .dv.dv .dl.conf-mark .sign { color: var(--c-mod); font-weight: 700; }
+.dpanel .dv.dv .dl.conf-mark .code { color: var(--c-mod); font-weight: 600; }
+.dpanel .dv.dv .dl.dl-hit { box-shadow: inset 0 0 0 1.5px var(--pri); border-radius: 4px; animation: none; }
+.dpanel .dv.dv .dl.dl-hit .ln { background: transparent; color: var(--pri-ink); font-weight: 700; }
+.dpanel .dv.dv .dl.dl-hit .sign { color: var(--pri-ink); font-weight: 700; }
+.dpanel .dv.dv .dl.dl-hit .code { color: var(--ink); font-weight: 600; }
+
+/* 「查看位置」的提醒说明 */
+.dpanel .diff-note { display: flex; align-items: center; gap: 8px; height: 26px; margin: 2px 12px 2px 60px; padding: 0 10px; border-radius: 8px; border: 0; background: var(--c-mod-bg); color: var(--c-mod); font: 600 12px/1 var(--ui); animation: dnIn 220ms var(--e-out) both; }
+.dpanel .diff-note.secret { background: var(--c-conf-bg); color: var(--c-conf); }
+.dpanel .diff-note .ic { width: 14px; height: 14px; opacity: 1; color: currentColor; }
+.dpanel .dv-row.note.split > .diff-pad { background: var(--paper-2); }
+@keyframes dnIn { from { opacity: 0; transform: translateY(5px); } }
+html.rm .dpanel .diff-note { animation: fadeIn 120ms linear both; }
+
+/* ---------- 占位卡与占位页 ---------- */
+.dp-card { margin: 24px; padding: 18px; border-radius: 12px; background: var(--paper-2); display: flex; gap: 14px; align-items: flex-start; }
+.dp-ic { width: 40px; height: 40px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--paper-3); color: var(--ink-2); }
+.dp-ic .ic { width: 20px; height: 20px; color: currentColor; }
+.dp-card.red .dp-ic { background: var(--c-conf-bg); color: var(--c-conf); }
+.dp-t { min-width: 0; }
+.dp-t h4 { margin: 2px 0 4px; font-size: 14px; font-weight: 650; color: var(--ink); }
+.dp-t p { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: var(--ink-3); }
+.dp-ph { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 30px; color: var(--ink-3); }
+.dp-ph .i { width: 30px; height: 30px; color: var(--ink-3); margin-bottom: 6px; }
+.dp-ph.warn .i { color: var(--c-mod); }
+.dp-ph .i.err { color: var(--c-conf); }
+.dp-ph h4 { margin: 0; font-size: 14px; font-weight: 650; color: var(--ink); }
+.dp-ph p { margin: 0 0 8px; max-width: 380px; font-size: 12.5px; line-height: 1.55; }
+.dp-ph .state-code { max-width: 520px; margin-bottom: 6px; }
+
+/* ---------- 属性差异 ---------- */
+.dp-prop { flex: 0 1 auto; max-height: 50%; overflow: auto; margin: 14px 16px 6px; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); background: var(--paper); }
+.dp-prop.solo { flex: none; max-height: none; margin-bottom: 14px; }
+.dp-prop .pr-h { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--paper-2); font: 600 12px var(--mono); color: var(--ink); position: sticky; top: 0; }
+.dp-prop .pr-h .ic { width: 14px; height: 14px; color: var(--ink-3); flex: none; }
+.dp-prop .pr-n { margin-left: auto; padding: 0 7px; height: 20px; line-height: 20px; border-radius: 6px; background: var(--paper-3); color: var(--ink-2); font-size: 11px; }
+.dp-prop .pr-i { padding: 6px 0; }
+.dp-prop .pr-i + .pr-i { border-top: 1px solid var(--line); }
+.dp-prop .pr-hd { display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 12px; }
+.dp-prop .pc-name { font: 600 12px/20px var(--mono); color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-prop .ptag { height: 18px; padding: 0 6px; border-radius: 6px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; flex: none; }
+.dp-prop .ptag.add { background: var(--c-add-bg); color: var(--c-add); }
+.dp-prop .ptag.mod { background: var(--c-mod-bg); color: var(--c-mod); }
+.dp-prop .ptag.del { background: var(--c-conf-bg); color: var(--c-conf); }
+.dp-prop .pc-val { margin: 2px 0 0; padding: 2px 12px 2px 12px; border-radius: 0; font: 12px/20px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.dp-prop .pc-val.del { background: var(--d-del); }
+.dp-prop .pc-val.add { background: var(--d-add); }
+.dp-prop .pc-val.del::before { content: "−"; margin-right: 10px; color: var(--c-conf); }
+.dp-prop .pc-val.add::before { content: "+"; margin-right: 10px; color: var(--c-add); }
+.dp-prop .pr-f { padding: 8px 12px; font-size: 12px; color: var(--ink-3); background: var(--paper-2); border-top: 1px solid var(--line); }
+.dp-prop + .dv { min-height: 60px; }
+.dpanel .dv.dv:not(.compact) .dv-body { margin-bottom: 70px; }

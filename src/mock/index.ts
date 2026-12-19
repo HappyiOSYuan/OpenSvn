@@ -47,6 +47,8 @@ function notFound(over: Partial<Extract<SvnDetection, { kind: "not_found" }>>): 
 
 function detectionFor(name: string): SvnDetection {
   switch (name) {
+    case "set2-setup-manual-bad":
+    case "set2-setup-done":
     case "setup-brew":
     case "setup-brew-dark":
     case "setup-installing":
@@ -56,6 +58,7 @@ function detectionFor(name: string): SvnDetection {
       return notFound({ install_hint: { method: "homebrew_missing", command: null, url: null, note: "" } });
     case "setup-linux":
       return notFound({ os: "linux", linux_distro: "ubuntu", install_hint: { method: "linux_command", command: "sudo apt install subversion", url: null, note: "" } });
+    case "set2-setup-win-again":
     case "setup-windows":
       return notFound({
         os: "windows",
@@ -107,6 +110,12 @@ function initialStatus(name: string): SvnStatus[] {
       return [...base, plain(fx.F_BIG, "modified")];
     case "ws-delete-confirm":
       return [...base, plain(fx.F_UNTRACKED2, "unversioned")];
+    case "ws2-500": {
+      const many: SvnStatus[] = [];
+      for (let i = 0; i < 400; i++) many.push(plain(`src/modules/settlement/generated/GeneratedFile${String(i).padStart(3, "0")}.java`, "modified"));
+      for (let i = 0; i < 93; i++) many.push(plain(`build/output/classes/chunk${String(i).padStart(3, "0")}.class`, "unversioned"));
+      return [...base, ...many];
+    }
     case "ws-props":
     case "ws-props-mixed":
       return [{ ...plain(".", "normal"), prop_status: "modified" }, ...base.map((x) => (x.path === fx.F_MAPPER ? { ...x, prop_status: "modified" } : x))];
@@ -131,7 +140,7 @@ const state = {
   saveFailures: baseName === "conflict-save-failed" ? 1 : 0,
   frozen: baseName === "ws-loading",
   cleaned: false,
-  workspaces: (scenarioName === "welcome" || scenarioName === "welcome-small" || scenarioName.startsWith("setup-")
+  workspaces: (scenarioName === "welcome" || scenarioName === "welcome-small" || scenarioName.startsWith("setup-") || scenarioName.startsWith("set2-welcome") || scenarioName.startsWith("set2-setup") || scenarioName.startsWith("set2-checkout")
     ? []
     : [...fx.workspaces]) as WorkspaceEntry[],
   theme: themeParam,
@@ -247,12 +256,16 @@ function resolveMock(file: string, treeChoice?: string): null {
   return null;
 }
 
+let detectCalls = 0;
+
 function handler(cmd: string, payload: unknown): unknown {
   const a = (payload ?? {}) as Record<string, any>;
   switch (cmd) {
     case "svn_detect":
+      if (scenarioName === "set2-settings-detecting" && detectCalls++ > 0) return never();
       return scenarioName === "setup-checking" ? never() : state.detection;
     case "svn_set_custom_path":
+      if (scenarioName === "set2-setup-manual-bad") throw err("other", "SmartSVN: unrecognized option --version");
       state.svnPath = a.path;
       state.detection = { kind: "found", path: a.path, version: "1.14.5", source: "custom" };
       return state.detection;
@@ -276,6 +289,7 @@ function handler(cmd: string, payload: unknown): unknown {
     case "workspace_list":
       return state.workspaces;
     case "workspace_add": {
+      if (scenarioName === "set2-welcome-bad") throw err("not_working_copy", "不是工作副本");
       const name = String(a.path).split("/").filter(Boolean).pop() ?? "工作副本";
       const e: WorkspaceEntry = { path: a.path, name, added_at: Date.now(), url: `svn://repo.internal/commerce/${name}/trunk`, revision: 1, branch: "trunk", error: null };
       state.workspaces.push(e);
@@ -438,6 +452,11 @@ function handler(cmd: string, payload: unknown): unknown {
     case "svn_message_history":
       return fx.messageHistory;
     case "svn_checkout":
+      if (scenarioName === "set2-checkout-failed") {
+        return sleep(300).then(() => {
+          throw err("other", "svn: E170013: Unable to connect to a repository at URL 'svn://repo.internal/commerce/order-gateway/trunk'\nsvn: E731001: No such host is known.");
+        });
+      }
       return fakeCheckout(a.dest, a.url);
     case "svn_cancel":
       state.cancelRequested = true;
@@ -472,7 +491,7 @@ export function installMock() {
   const draftKey = `opensvn.draft.${fx.workspaces[0].path}`;
   if (isCommitScenario(baseName) && baseName !== "commit-history") localStorage.setItem(draftKey, COMMIT_MESSAGE);
   else localStorage.removeItem(draftKey);
-  if (scenarioName === "welcome" || scenarioName === "welcome-small" || scenarioName.startsWith("setup-")) {
+  if (scenarioName === "welcome" || scenarioName === "welcome-small" || scenarioName.startsWith("setup-") || scenarioName.startsWith("set2-welcome") || scenarioName.startsWith("set2-setup") || scenarioName.startsWith("set2-checkout")) {
     localStorage.removeItem("opensvn.currentWc");
   } else {
     localStorage.setItem("opensvn.currentWc", fx.workspaces[0].path);
@@ -496,6 +515,13 @@ export function installMock() {
       openDialog: async () => "/Users/linzhiyuan/Workspace",
     };
   }
+}
+
+/** Click the first button (inside `within`) whose text contains `text`. */
+async function clickText(text: string, within = "body") {
+  const find = () => Array.from(document.querySelectorAll<HTMLElement>(`${within} button`)).find((b) => b.textContent?.includes(text));
+  await waitFor(find);
+  find()?.click();
 }
 
 async function waitFor(cond: () => unknown, ms = 4000) {
@@ -658,9 +684,9 @@ async function runPageScenario(router: Router) {
     case "history-loading-more":
       hs.selected = 4796;
       await router.replace("/history");
-      await waitFor(() => document.querySelector(".h-left .lrow"));
+      await waitFor(() => document.querySelector(".h2-log .h2-lg"));
       await sleep(200);
-      document.querySelector(".h-left")?.scrollTo({ top: 1e6 });
+      document.querySelector(".h2-scroll")?.scrollTo({ top: 1e6 });
       break;
     case "history-empty":
       hs.search = "refund_export";
@@ -786,11 +812,90 @@ async function runPageScenario(router: Router) {
       }
       break;
     }
+    case "ws2-multi":
+      await loaded();
+      view.multiMode = true;
+      view.selected = [fx.F_CLEARING, fx.F_RATE, fx.F_MAPPER];
+      view.focus = fx.F_RATE;
+      break;
+    case "ws2-multi-untracked":
+      await loaded();
+      view.multiMode = true;
+      view.selected = [fx.F_UNTRACKED, fx.F_CLEARING];
+      view.focus = fx.F_CLEARING;
+      break;
+    case "ws2-search":
+      await loaded();
+      view.search = "Settlement";
+      break;
+    case "ws2-search-empty":
+      await loaded();
+      view.search = "PaymentGateway";
+      break;
+    case "ws2-filter":
+      await loaded();
+      view.filter = "modified";
+      break;
+    case "ws2-fold":
+      await loaded();
+      view.fold = { modified: true };
+      break;
+    case "ws2-untracked":
+    case "ws2-missing":
+    case "ws2-conflict":
+    case "ws2-added": {
+      await loaded();
+      const f = baseName === "ws2-untracked" ? fx.F_UNTRACKED : baseName === "ws2-missing" ? fx.F_MISSING : baseName === "ws2-conflict" ? fx.F_CONFLICT : fx.F_REFUND;
+      view.selected = [f];
+      view.focus = f;
+      break;
+    }
+    case "ws2-inline":
+      await loaded();
+      view.diffMode = "inline";
+      break;
+    case "ws2-add-confirm":
+      await loaded();
+      view.selected = [fx.F_UNTRACKED];
+      view.focus = fx.F_UNTRACKED;
+      view.confirm = { kind: "add", files: [fx.F_UNTRACKED], busy: false };
+      break;
+    case "ws2-cleanup-confirm":
+      await loaded();
+      view.confirm = { kind: "cleanup", files: [], busy: false };
+      break;
+    case "ws2-more-menu":
+      await loaded();
+      await waitFor(() => document.querySelector(".ws-bar .btn.icon, .ws-bar .btn.ic"));
+      await sleep(80);
+      (document.querySelector(".ws-bar .btn.ic") as HTMLElement | null)?.click();
+      break;
+    case "ws2-ctx":
+    case "ws2-ctx-untracked": {
+      await loaded();
+      await waitFor(() => document.querySelector(".ws-row"));
+      await sleep(100);
+      const key = baseName === "ws2-ctx" ? "SettlementBillMapper" : "local_reconcile_sample";
+      const row = [...document.querySelectorAll(".ws-row")].find((r) => r.textContent?.includes(key)) as HTMLElement | undefined;
+      if (row) {
+        const r = row.getBoundingClientRect();
+        row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 200, clientY: r.top + 15 }));
+      }
+      break;
+    }
+    case "ws2-revert-run":
+      await loaded();
+      view.selected = [fx.F_CLEARING, fx.F_RATE];
+      view.focus = fx.F_CLEARING;
+      view.confirm = { kind: "revert", files: [fx.F_CLEARING, fx.F_RATE], busy: false };
+      await sleep(300);
+      (document.querySelector(".dlg-f .btn.red") as HTMLElement | null)?.click();
+      break;
     case "ws-context-menu": {
       await loaded();
-      await waitFor(() => document.querySelector(".frow"));
+      await waitFor(() => document.querySelector(".ws-row"));
       await sleep(100);
-      const row = [...document.querySelectorAll(".frow")].find((r) => r.textContent?.includes("SettlementBillMapper")) as HTMLElement | undefined;
+      const row = [...document.querySelectorAll(".ws-row")].find((r) => r.textContent?.includes("SettlementBillMapper")) as HTMLElement | undefined;
       if (row) {
         const r = row.getBoundingClientRect();
         row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 320, clientY: r.top + 15 }));
@@ -802,7 +907,7 @@ async function runPageScenario(router: Router) {
 
 /** Boot the app like production, then put the UI into the scenario's state. */
 export async function runScenario(router: Router) {
-  if (scenarioName.startsWith("settings")) await router.replace("/settings");
+  if (scenarioName.startsWith("settings") || scenarioName.startsWith("set2-settings")) await router.replace("/settings");
   await boot(router);
   await runPageScenario(router);
   if (baseName === "settings-account-remove-confirm") {
@@ -814,6 +919,53 @@ export async function runScenario(router: Router) {
     case "setup-installing":
     case "setup-install-failed":
       void useSvnStore().startInstall();
+      break;
+    case "set2-setup-manual-bad":
+    case "set2-setup-done":
+      await clickText("手动指定");
+      break;
+    case "set2-setup-win-again":
+      await clickText("重新检测");
+      break;
+    case "set2-welcome-bad":
+      await clickText("打开本地工作副本");
+      break;
+    case "set2-checkout-failed":
+      ui.openCheckout();
+      ui.checkout.url = "svn://repo.internal/commerce/order-gateway/trunk";
+      ui.checkout.dest = "/Users/linzhiyuan/Workspace/order-gateway";
+      await sleep(260);
+      await clickText("检出", ".dlg-f");
+      break;
+    case "set2-checkout-rev":
+      ui.openCheckout();
+      ui.checkout.url = "svn://repo.internal/commerce/order-gateway/trunk";
+      ui.checkout.dest = "/Users/linzhiyuan/Workspace/order-gateway";
+      ui.checkout.revMode = "rev";
+      ui.checkout.rev = "4790";
+      break;
+    case "set2-checkout-cancelling":
+      ui.openCheckout();
+      ui.checkout.url = "svn://repo.internal/commerce/order-gateway/trunk";
+      ui.checkout.dest = "/Users/linzhiyuan/Workspace/order-gateway";
+      ui.checkout.phase = "cancelling";
+      ui.checkout.filesDone = 148;
+      break;
+    case "set2-login-error":
+      ui.auth.server = "https://svn.yunhe-tech.cn:443";
+      ui.auth.realm = "Yunhe Subversion Repository";
+      ui.auth.username = "linzhiyuan";
+      ui.auth.password = "••••••••";
+      ui.auth.error = "用户名或密码错误";
+      ui.auth.open = true;
+      break;
+    case "set2-cert-mismatch":
+      ui.cert.info = { host: "https://10.20.8.14", fingerprint: "3B:9F:41:0C:7E:A2:55:D8:19:6B:E0:44:C3:7A:2F:91:08:BD:6E:52", valid_from: "2025-03-01", valid_until: "2027-02-28", issuer: "Yunhe IT Internal CA", failures: ["unknown-ca", "cn-mismatch"] };
+      ui.cert.open = true;
+      break;
+    case "set2-settings-detecting":
+      await waitFor(() => document.querySelector(".st-row.foot"));
+      await clickText("重新检测", ".st-row.foot");
       break;
     case "checkout":
       ui.openCheckout();

@@ -1,54 +1,57 @@
 <script setup lang="ts">
 import {
-  ArrowDownToLine,
+  Check,
+  ChevronDown,
   CircleCheck,
+  Copy,
+  Ellipsis,
+  FileSearch,
   Folder,
+  GitMerge,
   History,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
+  SearchX,
   Trash2,
   TriangleAlert,
   Undo2,
-  Upload,
   X,
 } from "lucide-vue-next";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { useRouter } from "vue-router";
 import { svnAdd, svnDeleteUnversioned, svnRevert, toCommandError } from "../api/svn";
 import type { DiffFile, SvnStatus } from "../api/types";
-import ConflictPanel from "../components/conflict/ConflictPanel.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
-import PageTop from "../components/layout/PageTop.vue";
-import Banner from "../components/ui/Banner.vue";
 import Btn from "../components/ui/Btn.vue";
 import Chip from "../components/ui/Chip.vue";
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue";
+import Dialog from "../components/ui/Dialog.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
 import FileStat from "../components/ui/FileStat.vue";
-import ProgressBar from "../components/ui/ProgressBar.vue";
-import SearchField from "../components/ui/SearchField.vue";
 import Seg from "../components/ui/Seg.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
-import StatusBadge from "../components/ui/StatusBadge.vue";
-import { openContextMenu } from "../composables/useContextMenu";
 import { useNarrow } from "../composables/useNarrow";
 import { useVirtualRows } from "../composables/useVirtualRows";
 import { useConflictStore } from "../stores/conflict";
-import { useToastStore } from "../stores/toast";
+import { usePodStore } from "../stores/pod";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
-import { conflictTag, plat, segEllipsis } from "../utils/conflict";
-import { badgeKind, CAT_LABEL, CAT_ORDER, categoryOf, isCommitable, splitPath, type Cat } from "../utils/wc";
+import { conflictTag, plat, segEllipsis, trashName } from "../utils/conflict";
+import { copyText } from "../utils/clipboard";
+import { badgeKind, CAT_LABEL, CAT_ORDER, categoryOf, splitPath, type Cat } from "../utils/wc";
+import "../styles/workspace.css";
 
 const router = useRouter();
 const ws = useWorkspaceStore();
 const wc = useWcStore();
 const view = useWsViewStore();
-const toast = useToastStore();
+const pod = usePodStore();
 const cf = useConflictStore();
+const narrow = useNarrow();
 
 const path = computed(() => ws.currentPath ?? "");
 const snap = computed(() => wc.snap(path.value));
@@ -57,7 +60,9 @@ const error = computed(() => wc.errors[path.value] ?? null);
 const updating = computed(() => wc.updating !== null && wc.updating.path === path.value);
 const firstLoad = computed(() => !snap.value && !error.value);
 const refreshing = computed(() => phase.value === "refreshing");
-const locked = computed(() => updating.value || view.confirm?.busy === true || lockedByConflict.value);
+/** A write operation of this page is running (revert, delete, add, cleanup). */
+const working = ref<"" | "revert" | "delete" | "add" | "cleanup">("");
+const locked = computed(() => updating.value || working.value !== "" || view.confirm?.busy === true);
 
 // ---- items ----
 interface Item {
@@ -86,17 +91,35 @@ const counts = computed(() => {
   return c;
 });
 const shown = computed(() => (view.filter === "all" ? searched.value : searched.value.filter((i) => i.cat === view.filter)));
+const chipCats = computed(() => CAT_ORDER.filter((c) => counts.value[c] > 0 || view.filter === c));
 
-type Row = { t: "group"; cat: Cat; n: number } | { t: "file"; item: Item };
+// 500 个改动：先渲染 120 行，向下滚动继续加载
+const STEP = 120;
+const loadedN = ref(STEP);
+watch([() => view.filter, () => view.search, path], () => (loadedN.value = STEP));
+
+type Row = { t: "group"; cat: Cat; n: number; folded: boolean } | { t: "file"; item: Item };
 const rows = computed<Row[]>(() => {
   const out: Row[] = [];
+  let files = 0;
   for (const cat of CAT_ORDER) {
     const list = shown.value.filter((i) => i.cat === cat);
     if (!list.length) continue;
-    out.push({ t: "group", cat, n: list.length });
-    for (const item of list) out.push({ t: "file", item });
+    const folded = !!view.fold[cat];
+    out.push({ t: "group", cat, n: list.length, folded });
+    if (folded) continue;
+    for (const item of list) {
+      if (files >= loadedN.value) break;
+      out.push({ t: "file", item });
+      files++;
+    }
   }
   return out;
+});
+const moreN = computed(() => {
+  const open = shown.value.filter((i) => !view.fold[i.cat]).length;
+  const have = rows.value.filter((r) => r.t === "file").length;
+  return Math.max(0, open - have);
 });
 const fileOrder = computed(() => rows.value.filter((r): r is Extract<Row, { t: "file" }> => r.t === "file").map((r) => r.item.s.path));
 const itemByPath = computed(() => new Map(allItems.value.map((i) => [i.s.path, i])));
@@ -117,50 +140,45 @@ function rowView(item: Item) {
   const d = st?.detail;
   const isDir = !!d?.is_dir && d.kind === "property";
   const dirText = isDir ? d!.props.map((p) => p.name).join("、") : item.s.path === "." || item.s.path === "" ? "根目录" : segEllipsis(item.dir, 64);
-  const tag =
-    item.cat === "conflict"
-      ? conflictTag(d ?? null, item.s.conflict_kinds ?? (item.s.conflict_kind ? [item.s.conflict_kind] : []), cf.chosenCount(st), st?.save ?? "idle")
-      : cf.resolvedTags[`${path.value}\u0000${item.s.path}`]
-        ? { text: cf.resolvedTags[`${path.value}\u0000${item.s.path}`], tone: "ok" as const }
-        : item.cat === "added" && item.s.history
-          ? { text: "新增（带历史）", tone: "mine" as const }
-          : null;
+  const resolved = cf.resolvedTags[`${path.value}\u0000${item.s.path}`];
+  let tag: { text: string; cls: string; check?: boolean } | null = null;
+  if (item.cat === "conflict") {
+    const t = conflictTag(d ?? null, item.s.conflict_kinds ?? (item.s.conflict_kind ? [item.s.conflict_kind] : []), cf.chosenCount(st), st?.save ?? "idle");
+    tag = { text: t.text, cls: ({ err: "conf", warn: "mod", ok: "ok", mine: "pri", neutral: "neu" } as const)[t.tone] };
+  } else if (resolved) tag = { text: resolved, cls: "ok", check: true };
+  else if (item.cat === "added" && item.s.history) tag = { text: "新增（带历史）", cls: "pri" };
+  else if (item.cat === "missing") tag = { text: "磁盘上没有", cls: "neu" };
+  else if (item.cat === "modified" && item.s.status_code === "normal" && item.s.prop_status !== "none") tag = { text: "属性", cls: "neu" };
   return { isDir, name: isDir ? item.s.path : item.name, dir: dirText, tag };
 }
+const BADGE = { conflict: "C", prop: "C", modified: "M", added: "A", untracked: "U", missing: "X", deleted: "D" } as const;
+const BADGE_CH = { conflict: "C", prop: "C", modified: "M", added: "A", untracked: "?", missing: "!", deleted: "D" } as const;
+const BADGE_LABEL = { conflict: "冲突", prop: "属性冲突", modified: "已修改", added: "新增", untracked: "未跟踪", missing: "缺失", deleted: "删除" } as const;
+const bk = (s: SvnStatus) => badgeKind(s);
 
 // ---- virtual list ----
 const listEl = ref<HTMLElement | null>(null);
-const heights = computed(() => rows.value.map((r) => (r.t === "group" ? 26 : 30)));
+const heights = computed(() => rows.value.map((r) => (r.t === "group" ? 30 : 32)));
 const { range, total, onScroll, scrollIntoView } = useVirtualRows(heights, listEl);
 const visibleRows = computed(() => rows.value.slice(range.value.start, range.value.end));
-
-// ---- splitter ----
-const wrapEl = ref<HTMLElement | null>(null);
-const wrapH = ref(784);
-let ro: ResizeObserver | null = null;
-// Matches the design: 342px of 732 (1280x800 window), 232px of 536 (960x600).
-const defaultH = computed(() => Math.round(wrapH.value * 0.561 - 69));
-const listMax = computed(() => Math.max(96, Math.min(view.flistH ?? defaultH.value, wrapH.value - 190)));
-const dragging = ref(false);
-function startDrag(e: PointerEvent) {
-  const startY = e.clientY;
-  const startH = listMax.value;
-  dragging.value = true;
-  const el = e.currentTarget as HTMLElement;
-  el.setPointerCapture(e.pointerId);
-  const move = (ev: PointerEvent) => view.setFlistH(Math.max(96, Math.min(startH + ev.clientY - startY, wrapH.value - 190)));
-  const up = (ev: PointerEvent) => {
-    dragging.value = false;
-    el.releasePointerCapture(ev.pointerId);
-    el.removeEventListener("pointermove", move);
-    el.removeEventListener("pointerup", up);
-    view.setFlistH(view.flistH, true);
-  };
-  el.addEventListener("pointermove", move);
-  el.addEventListener("pointerup", up);
+function onListScroll() {
+  onScroll();
+  const el = listEl.value;
+  if (el && moreN.value > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 240) loadedN.value += STEP;
 }
 
 // ---- selection ----
+const multi = computed(() => view.multiMode || view.selected.length >= 2);
+const selSet = computed(() => new Set(view.selected));
+function toggleCheck(p: string, fresh = false) {
+  if (locked.value) return;
+  // Entering multi-select from the badge starts a new selection; Cmd / Ctrl click adds to the current one.
+  if (fresh && !multi.value) view.selected = [];
+  view.multiMode = true;
+  view.selected = view.selected.includes(p) ? view.selected.filter((x) => x !== p) : [...view.selected, p];
+  view.focus = view.selected.includes(p) ? p : (view.selected[view.selected.length - 1] ?? view.focus);
+  view.anchor = p;
+}
 function pick(e: MouseEvent, p: string) {
   if (locked.value) return;
   const order = fileOrder.value;
@@ -169,39 +187,57 @@ function pick(e: MouseEvent, p: string) {
     const b = order.indexOf(p);
     view.selected = order.slice(Math.min(a, b), Math.max(a, b) + 1);
     view.focus = p;
-  } else if (e.metaKey || e.ctrlKey) {
-    if (view.selected.includes(p)) {
-      view.selected = view.selected.filter((x) => x !== p);
-      view.focus = view.selected[view.selected.length - 1] ?? null;
-    } else {
-      view.selected = [...view.selected, p];
-      view.focus = p;
-    }
-    view.anchor = p;
+    view.multiMode = true;
+  } else if (e.metaKey || e.ctrlKey || multi.value) {
+    toggleCheck(p);
   } else {
     view.selected = [p];
     view.focus = p;
     view.anchor = p;
   }
 }
+function clearMulti() {
+  view.multiMode = false;
+  view.selected = view.focus ? [view.focus] : [];
+}
 function onKey(e: KeyboardEvent) {
-  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  e.preventDefault();
   const order = fileOrder.value;
-  if (!order.length) return;
-  const i = view.focus ? order.indexOf(view.focus) : -1;
-  const next = order[Math.max(0, Math.min(order.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
-  if (e.shiftKey && view.anchor) {
-    const a = order.indexOf(view.anchor);
-    const b = order.indexOf(next);
-    view.selected = order.slice(Math.min(a, b), Math.max(a, b) + 1);
-  } else {
-    view.selected = [next];
-    view.anchor = next;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!order.length) return;
+    const i = view.focus ? order.indexOf(view.focus) : -1;
+    const next = order[Math.max(0, Math.min(order.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+    if (e.shiftKey && view.anchor) {
+      const a = order.indexOf(view.anchor);
+      const b = order.indexOf(next);
+      view.selected = order.slice(Math.min(a, b), Math.max(a, b) + 1);
+      view.multiMode = true;
+    } else if (!multi.value) {
+      view.selected = [next];
+      view.anchor = next;
+    }
+    view.focus = next;
+    scrollIntoView(rows.value.findIndex((r) => r.t === "file" && r.item.s.path === next));
+  } else if (e.key === " " && view.focus) {
+    e.preventDefault();
+    toggleCheck(view.focus);
+  } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {
+    e.preventDefault();
+    actOn(selectedItems.value.length ? selectedItems.value : focusItem.value ? [focusItem.value] : []);
+  } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+    e.preventDefault();
+    const it = focusItem.value;
+    const el = listEl.value?.querySelector<HTMLElement>(".ws-row.focus");
+    const r = (el ?? listEl.value)?.getBoundingClientRect();
+    if (it && r) openRowMenu(it, r.left + 40, r.bottom - 4);
   }
-  view.focus = next;
-  const ri = rows.value.findIndex((r) => r.t === "file" && r.item.s.path === next);
-  scrollIntoView(ri);
+}
+/** Delete key: revert tracked files, or delete untracked ones (both ask first). */
+function actOn(items: Item[]) {
+  const rev = items.filter((i) => i.cat !== "untracked");
+  const del = items.filter((i) => i.cat === "untracked");
+  if (rev.length) askRevert(rev.map((i) => i.s.path));
+  else if (del.length) askDelete(del.map((i) => i.s.path));
 }
 
 // Keep the selection valid after every list change; pick a default file when nothing is focused.
@@ -220,63 +256,51 @@ function ensureFocus() {
       view.anchor = first.s.path;
     }
   }
+  if (view.selected.length === 0) view.multiMode = false;
 }
 watch([allItems, () => view.filter, () => view.search], ensureFocus, { immediate: true });
 
-// ---- update result banner / highlight ----
-const result = computed(() => (wc.updateResult && wc.updateResult.path === path.value && !wc.updateResult.closed ? wc.updateResult.result : null));
-const conflictSet = computed(() => new Set(result.value?.conflicts ?? []));
-let closeTimer = 0;
-watch(result, (r) => {
-  window.clearTimeout(closeTimer);
-  if (!r) return;
-  if (r.conflicts.length === 0) closeTimer = window.setTimeout(() => wc.closeUpdateResult(), 5000);
-  else {
-    const first = r.conflicts.find((p) => itemByPath.value.has(p)) ?? allItems.value.find((i) => i.cat === "conflict")?.s.path;
-    if (first) {
-      view.filter = "all";
-      view.search = "";
-      view.selected = [first];
-      view.focus = first;
-      view.anchor = first;
-    }
-  }
-});
-onBeforeUnmount(() => window.clearTimeout(closeTimer));
-
-// ---- diff panel ----
+// ---- diff pane ----
 const focusItem = computed(() => (view.focus ? itemByPath.value.get(view.focus) ?? null : null));
 const curDiff = ref<DiffFile | null>(null);
-const narrow = useNarrow();
-const mode = computed<"split" | "inline">(() => view.diffMode ?? (narrow.value || focusItem.value?.cat === "conflict" ? "inline" : "split"));
-const showSeg = computed(() => !!focusItem.value && focusItem.value.cat !== "untracked" && !!curDiff.value && !curDiff.value.binary && curDiff.value.too_large == null);
+const mode = computed<"split" | "inline">(() => (narrow.value || focusItem.value?.cat === "added" ? "inline" : (view.diffMode ?? "split")));
+const showSeg = computed(
+  () => !!focusItem.value && !["untracked", "missing", "conflict"].includes(focusItem.value.cat) && !!curDiff.value && !curDiff.value.binary && curDiff.value.too_large == null,
+);
 const focusStat = computed(() => (focusItem.value ? snap.value?.stats[focusItem.value.s.path] ?? null : null));
 const baseLabel = computed(() => (snap.value?.revision != null ? `基准 r${snap.value.revision}` : "基准"));
+const focusRow = computed(() => (focusItem.value ? rowView(focusItem.value) : null));
+const conflictCard = computed(() => {
+  if (focusItem.value?.cat !== "conflict") return null;
+  const k = focusItem.value.s.conflict_kind ?? focusItem.value.s.conflict_kinds?.[0] ?? "text";
+  const d = cf.get(path.value, focusItem.value.s.path)?.detail;
+  const kind = d?.kind ?? k;
+  return { title: kind === "tree" ? "树冲突：服务器和本地对这个路径的改动互相冲突" : kind === "property" ? "属性冲突" : kind === "binary" ? "二进制冲突" : "文本冲突" };
+});
 watch(snap, () => view.stamp++);
 watch(() => view.focus, () => (curDiff.value = null));
+const dirLabel = (d: string) => (d ? `\u200E${d}\u200E` : "工作副本根目录");
+
+function goConflict(file: string) {
+  view.focus = file;
+  view.selected = [file];
+  view.anchor = file;
+  void router.push({ name: "conflict", query: { file } });
+}
+function goHistory(file: string, blame = false) {
+  void router.push({ name: "history", query: blame ? { path: file, blame: "1" } : { path: file } });
+}
 
 // ---- actions ----
-const canRefresh = computed(() => !firstLoad.value && !updating.value && !lockedByConflict.value);
+const canRefresh = computed(() => !firstLoad.value && !updating.value && working.value === "");
 const hasError = computed(() => !!error.value);
-const commitable = computed(() => allItems.value.filter((i) => isCommitable(i.cat)).length);
-const canUpdate = computed(() => !firstLoad.value && !refreshing.value && !updating.value && !hasError.value && !lockedByConflict.value);
-const canCommit = computed(() => canUpdate.value && commitable.value > 0);
-
 function refresh() {
   if (path.value) void wc.refresh(path.value);
-}
-async function update() {
-  if (!path.value || !canUpdate.value) return;
-  await wc.runUpdate(path.value);
-}
-async function doCleanup() {
-  if (await wc.cleanup(path.value)) refresh();
 }
 
 const selectedItems = computed(() => view.selected.map((p) => itemByPath.value.get(p)).filter((i): i is Item => !!i));
 const revertable = computed(() => selectedItems.value.filter((i) => i.cat !== "untracked"));
-const deletable = computed(() => selectedItems.value.filter((i) => i.cat === "untracked"));
-const multi = computed(() => view.selected.length >= 2);
+const untrackedSel = computed(() => selectedItems.value.filter((i) => i.cat === "untracked"));
 
 function askRevert(files: string[]) {
   if (!files.length || locked.value) return;
@@ -297,79 +321,201 @@ function askDelete(files: string[]) {
   if (!files.length || locked.value) return;
   view.confirm = { kind: "delete", files, busy: false };
 }
-async function addFile(p: string) {
-  if (locked.value || refreshing.value) return;
-  try {
-    await svnAdd(path.value, [p]);
-    toast.success("已加入版本控制");
-  } catch (e) {
-    toast.error(toCommandError(e).message);
-  }
-  refresh();
+function askAdd(files: string[]) {
+  if (!files.length || locked.value || refreshing.value) return;
+  view.confirm = { kind: "add", files, busy: false };
 }
+function askCleanup() {
+  if (locked.value) return;
+  view.confirm = { kind: "cleanup", files: [], busy: false };
+}
+
+/** Rows fold away to the left (220ms, 30ms apart) before the list refreshes. */
+const leaving = ref<Set<string>>(new Set());
+async function foldAway(files: string[]) {
+  const reduce = document.documentElement.classList.contains("rm");
+  files.forEach((f, i) => window.setTimeout(() => (leaving.value = new Set([...leaving.value, f])), reduce ? 0 : i * 30));
+  await new Promise((r) => window.setTimeout(r, reduce ? 120 : 240 + Math.min(files.length, 10) * 30));
+  leaving.value = new Set();
+}
+
 async function confirmRun() {
   const c = view.confirm;
   if (!c) return;
+  const wcPath = path.value;
+  const n = c.files.length;
   c.busy = true;
+  working.value = c.kind;
+  const spec = {
+    revert: { task: `正在还原 ${n} 个文件`, side: "正在还原…", ok: `已还原 ${n} 个文件`, fail: "还原失败" },
+    delete: { task: `正在删除 ${n} 个文件`, side: "正在删除…", ok: plat(`已将 ${n} 个文件移到回收站`), fail: "删除失败" },
+    add: { task: `正在加入 ${n} 个文件`, side: "正在加入…", ok: `已加入 ${n} 个文件`, fail: "加入失败" },
+    cleanup: { task: "正在清理工作副本", side: "正在清理…", ok: "清理完成", fail: "清理失败" },
+  }[c.kind];
+  const id = `ws-${c.kind}:${wcPath}`;
+  pod.task({ id, wcPath, title: spec.task, sub: c.kind === "cleanup" ? "svn cleanup" : undefined, sideText: spec.side });
+  let failed: string | null = null;
   try {
-    if (c.kind === "revert") {
-      await svnRevert(path.value, c.files);
-      toast.success(`已还原 ${c.files.length} 个文件`);
-    } else {
-      await svnDeleteUnversioned(path.value, c.files);
-      toast.success(plat(`已把 ${c.files.length} 个文件移到回收站`));
-    }
-    view.confirm = null;
-    view.selected = [];
-    view.focus = null;
+    if (c.kind === "revert") await svnRevert(wcPath, c.files);
+    else if (c.kind === "delete") await svnDeleteUnversioned(wcPath, c.files);
+    else if (c.kind === "add") await svnAdd(wcPath, c.files);
+    else if (!(await wc.cleanup(wcPath))) failed = "";
   } catch (e) {
-    view.confirm = null;
-    toast.error(toCommandError(e).message);
+    failed = toCommandError(e).message;
   }
-  refresh();
+  pod.clear(id);
+  view.confirm = null;
+  if (failed === null) {
+    pod.result({ wcPath, tone: "ok", title: spec.ok, sub: c.kind === "add" ? "提交时会一起上传" : c.kind === "cleanup" ? "工作副本的锁已解除" : undefined });
+    if (c.kind === "revert" || c.kind === "delete") {
+      await foldAway(c.files);
+      view.selected = [];
+      view.focus = null;
+      view.multiMode = false;
+    }
+  } else if (failed) {
+    pod.result({ wcPath, tone: "err", title: spec.fail, sub: failed, persistent: true });
+  }
+  working.value = "";
+  await wc.refresh(wcPath);
 }
 const confirmItems = computed(() => (view.confirm?.files ?? []).map((p) => itemByPath.value.get(p)).filter((i): i is Item => !!i));
+const confirmTitle = computed(() => {
+  const n = view.confirm?.files.length ?? 0;
+  return view.confirm?.kind === "delete" ? `删除 ${n} 个未跟踪文件` : `还原 ${n} 个文件`;
+});
 const confirmDesc = computed(() =>
   view.confirm?.kind === "delete"
     ? plat("以下文件尚未加入版本控制，删除后会移到回收站，可以从回收站找回。")
     : `还原后将丢弃以下文件的本地修改并恢复到基准版本${snap.value?.revision != null ? ` r${snap.value.revision}` : ""}，未提交的改动将会丢失。`,
 );
+const dangerOpen = computed(() => view.confirm?.kind === "revert" || view.confirm?.kind === "delete");
 
-/** Right-click menu: files with history (not untracked, not newly added) open their log. */
+// ---- menus (own small popup: items can be disabled / red / carry a second line) ----
+interface MenuItem {
+  label: string;
+  sub?: string;
+  icon?: Component;
+  danger?: boolean;
+  disabled?: boolean;
+  head?: boolean;
+  run?: () => void;
+}
+const menu = ref<{ x: number; y: number; right: boolean; items: MenuItem[] } | null>(null);
+const menuEl = ref<HTMLElement | null>(null);
+function closeMenu() {
+  menu.value = null;
+}
+function onDocDown(e: MouseEvent) {
+  if (menuEl.value && !menuEl.value.contains(e.target as Node)) closeMenu();
+}
+function onMenuKey(e: KeyboardEvent) {
+  if (e.key === "Escape") {
+    e.stopPropagation();
+    closeMenu();
+  }
+}
+watch(menu, async (m, old) => {
+  if (m && !old) {
+    pod.pushOverlay();
+    document.addEventListener("mousedown", onDocDown, true);
+    document.addEventListener("keydown", onMenuKey, true);
+    window.addEventListener("blur", closeMenu);
+    await nextTick();
+    // keep it inside the window
+    const el = menuEl.value;
+    if (el && menu.value) {
+      const r = el.getBoundingClientRect();
+      menu.value = { ...menu.value, x: Math.max(8, Math.min(menu.value.x, window.innerWidth - r.width - 8)), y: Math.max(8, Math.min(menu.value.y, window.innerHeight - r.height - 8)) };
+    }
+  } else if (!m && old) {
+    pod.popOverlay();
+    document.removeEventListener("mousedown", onDocDown, true);
+    document.removeEventListener("keydown", onMenuKey, true);
+    window.removeEventListener("blur", closeMenu);
+  }
+});
+onBeforeUnmount(() => {
+  if (menu.value) pod.popOverlay();
+  document.removeEventListener("mousedown", onDocDown, true);
+  document.removeEventListener("keydown", onMenuKey, true);
+  window.removeEventListener("blur", closeMenu);
+});
+function runMenu(it: MenuItem) {
+  if (it.disabled || it.head) return;
+  closeMenu();
+  it.run?.();
+}
+
+function menuFor(item: Item): MenuItem[] {
+  const sel = selectedItems.value;
+  if (sel.length >= 2 && sel.some((i) => i.s.path === item.s.path)) {
+    const out: MenuItem[] = [];
+    const rev = sel.filter((i) => i.cat !== "untracked");
+    const unt = sel.filter((i) => i.cat === "untracked");
+    if (rev.length) out.push({ label: `还原 ${rev.length} 个文件`, icon: Undo2, run: () => askRevert(rev.map((i) => i.s.path)) });
+    if (unt.length) {
+      out.push({ label: `加入 ${unt.length} 个文件`, icon: Plus, run: () => askAdd(unt.map((i) => i.s.path)) });
+      out.push({ label: `删除 ${unt.length} 个（移到${trashName()}）`, icon: Trash2, danger: true, run: () => askDelete(unt.map((i) => i.s.path)) });
+    }
+    return out;
+  }
+  const p = item.s.path;
+  if (item.cat === "untracked") {
+    return [
+      { label: "加入", icon: Plus, run: () => askAdd([p]) },
+      { label: `删除（移到${trashName()}）`, icon: Trash2, danger: true, run: () => askDelete([p]) },
+    ];
+  }
+  if (item.cat === "conflict") {
+    return [
+      { label: "解决冲突", icon: GitMerge, run: () => goConflict(p) },
+      { label: "查看此文件的历史", icon: History, run: () => goHistory(p) },
+    ];
+  }
+  return [
+    { label: "还原", icon: Undo2, run: () => askRevert([p]) },
+    { label: "查看此文件的历史", icon: History, disabled: item.cat === "added", run: () => goHistory(p) },
+    { label: "逐行追溯", icon: FileSearch, disabled: item.cat === "added", run: () => goHistory(p, true) },
+  ];
+}
+function openRowMenu(item: Item, x: number, y: number) {
+  if (locked.value) return;
+  const items = menuFor(item);
+  if (items.length) menu.value = { x, y, right: false, items };
+}
 function onRowMenu(e: MouseEvent, item: Item) {
   if (locked.value) return;
+  e.preventDefault();
   // Right-clicking a row outside the selection selects just that row; inside a multi-selection it keeps it.
   if (!view.selected.includes(item.s.path)) {
     view.selected = [item.s.path];
     view.focus = item.s.path;
     view.anchor = item.s.path;
+    view.multiMode = false;
   }
-  if (item.cat === "untracked" || item.cat === "added") return;
-  openContextMenu(e, [
-    { label: "查看此文件的历史", icon: History, run: () => void router.push({ name: "history", query: { path: item.s.path } }) },
-  ]);
+  openRowMenu(item, e.clientX, e.clientY);
 }
-
-function goIncoming() {
-  void router.push({ name: "history", query: { incoming: "1" } });
+function openMore(e: MouseEvent) {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  if (menu.value) return closeMenu();
+  menu.value = {
+    x: r.right - 244,
+    y: r.bottom + 6,
+    right: true,
+    items: [
+      { label: "清理（cleanup）", sub: "解除中断留下的锁", icon: RotateCcw, run: askCleanup },
+      { label: "复制工作副本路径", icon: Copy, run: () => void copyText(path.value) },
+    ],
+  };
 }
 
 // ---- lifecycle ----
 function onFocus() {
   if (path.value && !locked.value && phase.value === "idle" && !view.confirm) void wc.refresh(path.value, { quiet: true });
 }
-onMounted(() => {
-  window.addEventListener("focus", onFocus);
-  if (wrapEl.value && typeof ResizeObserver !== "undefined") {
-    ro = new ResizeObserver(() => (wrapH.value = wrapEl.value?.clientHeight || wrapH.value));
-    ro.observe(wrapEl.value);
-  }
-  wrapH.value = wrapEl.value?.clientHeight || wrapH.value;
-});
-onBeforeUnmount(() => {
-  window.removeEventListener("focus", onFocus);
-  ro?.disconnect();
-});
+onMounted(() => window.addEventListener("focus", onFocus));
+onBeforeUnmount(() => window.removeEventListener("focus", onFocus));
 watch(
   path,
   (p, old) => {
@@ -378,228 +524,192 @@ watch(
   },
   { immediate: true },
 );
-
-const incomingText = computed(() => {
-  const inc = snap.value?.incoming;
-  if (!inc) return "";
-  if (narrow.value) return `服务器上有 ${inc.count} 个新版本`;
-  return `服务器上有 ${inc.count} 个新版本（最新 r${inc.head}${inc.author ? `，${inc.author}` : ""}）`;
-});
-const updatingText = computed(() => {
-  const inc = snap.value?.incoming;
-  const done = wc.updating?.filesDone ?? 0;
-  return `正在更新到最新版本${inc ? ` r${inc.head}` : ""}，已接收 ${done} 个文件`;
-});
-const resultText = computed(() => {
-  const r = result.value;
-  if (!r) return "";
-  if (r.conflicts.length) return narrow.value ? `已更新到 r${r.revision}，有 ${r.conflicts.length} 个冲突，点选冲突项即可在下方解决` : `已更新到 r${r.revision}，有 ${r.conflicts.length} 个冲突，点选冲突项即可在下方直接解决`;
-  return `已更新到 r${r.revision}，${r.changed} 个文件有改动`;
-});
-const conflictCount = computed(() => counts.value.conflict);
-const onlyConflicts = computed(() => view.filter === "conflict");
-function showConflicts() {
-  view.filter = "conflict";
-  view.search = "";
-  const first = allItems.value.find((i) => i.cat === "conflict");
-  if (first && !(view.focus && itemByPath.value.get(view.focus)?.cat === "conflict")) {
-    view.selected = [first.s.path];
-    view.focus = first.s.path;
-    view.anchor = first.s.path;
-  }
-}
-const doneBanner = computed(() => (cf.done && cf.done.path === path.value ? cf.done : null));
-const filterHint = computed(() => {
-  if (focusSaving.value) return "正在写入并标记已解决";
-  return conflictCount.value === 1 ? "剩余最后 1 个冲突项" : "已筛选冲突项，标记已解决后自动移出此列表";
-});
-const focusSaving = computed(() => !!view.focus && cf.get(path.value, view.focus)?.save === "saving");
-const lockedByConflict = computed(() => focusSaving.value);
-
-const subText = computed(() => {
-  const u = ws.current?.url ?? "";
-  return narrow.value ? u.split("/").slice(-2).join("/") : u;
+// 首次加载：状态舱写「正在读取工作副本状态」
+watch(
+  [firstLoad, path],
+  ([first, p], [, oldP]) => {
+    if (oldP) pod.clear(`ws-status:${oldP}`);
+    if (first && p) pod.task({ id: `ws-status:${p}`, wcPath: p, title: "正在读取工作副本状态", sub: "svn status" });
+    else if (p) pod.clear(`ws-status:${p}`);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  if (path.value) pod.clear(`ws-status:${path.value}`);
 });
 
 const SK_ROWS = [
-  [248, 260, 44], [186, 210, 44], [214, 236, 52], [196, 220, 36], [168, 190, 40], [224, 205, 0], [176, 184, 0], [204, 192, 0],
+  [112, 70], [84, 52], [128, 80], [96, 60], [70, 44],
 ];
-const SK_GROUPS = [46, 40, 52, 40];
-const SK_LINES = [68, 82, 54, 76, 42, 88, 61, 49, 72, 36];
+const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
 </script>
 
 <template>
-  <PageTop title="工作区" :sub="narrow && onlyConflicts && conflictCount ? '' : subText">
-    <template v-if="narrow && onlyConflicts && conflictCount" #after>
-      <Chip active tone="conflict" :count="conflictCount" @click="view.filter = 'all'">冲突</Chip>
-    </template>
-    <template v-if="multi && !firstLoad && !hasError">
-      <Btn :disabled="!revertable.length || locked" dim @click="askRevert(revertable.map((i) => i.s.path))"><Undo2 class="ic sm" />还原所选</Btn>
-      <Btn v-if="deletable.length" :disabled="locked" dim @click="askDelete(deletable.map((i) => i.s.path))"><Trash2 class="ic sm" />删除所选未跟踪</Btn>
-    </template>
-    <Btn v-if="narrow && onlyConflicts && conflictCount" size="xs" dim @click="view.filter = 'all'">查看全部</Btn>
-    <Btn :loading="refreshing" :disabled="!canRefresh" dim title="刷新" @click="refresh">
-      <RefreshCw v-if="!refreshing" class="ic sm" /><template v-if="!narrow || refreshing">{{ refreshing ? "刷新中" : "刷新" }}</template>
+  <header class="ws-bar">
+    <h1>工作区</h1>
+    <span v-if="!narrow" class="ws-sub trunc" :title="path">{{ path }}</span>
+    <span class="ws-sp" />
+    <label :class="['field-in', 'ws-search', { filled: view.search }]">
+      <Search class="ic sm" aria-hidden="true" />
+      <input v-model="view.search" type="text" placeholder="搜索文件名或路径" :disabled="firstLoad || hasError" />
+      <button v-if="view.search" type="button" class="ws-clr" aria-label="清除搜索" @click="view.search = ''"><X class="ic xs" /></button>
+    </label>
+    <Btn variant="glass" :loading="refreshing" :disabled="!canRefresh" :title="refreshing ? '刷新中' : '刷新'" @click="refresh">
+      <RefreshCw v-if="!refreshing" class="ic" /><template v-if="refreshing && !narrow">刷新中</template>
     </Btn>
-    <Btn :loading="updating" :disabled="!canUpdate && !updating" dim @click="update">
-      <ArrowDownToLine v-if="!updating" class="ic sm" />{{ updating ? "更新中" : "更新" }}
-    </Btn>
-    <Btn variant="primary" :disabled="!canCommit" dim @click="router.push('/commit')"><Upload class="ic sm inv" />提交</Btn>
-  </PageTop>
+    <Btn variant="glass" icon title="更多" :on="!!menu && menu.right" :disabled="firstLoad" @click="openMore"><Ellipsis /></Btn>
+  </header>
 
-  <div class="ws-body" ref="wrapEl">
-    <!-- 提示条 -->
-    <template v-if="updating">
-      <Banner kind="info">
-        <RefreshCw class="ic sm tint-blue spin" />
-        <span>{{ updatingText }}</span>
-      </Banner>
-      <ProgressBar />
-    </template>
-    <Banner v-else-if="result" :kind="result.conflicts.length ? 'err' : 'ok'">
-      <TriangleAlert v-if="result.conflicts.length" class="ic sm tint-red" />
-      <CircleCheck v-else class="ic sm tint-green" />
-      <span class="banner-title trunc">{{ resultText }}</span>
-      <span class="grow" />
-      <Btn v-if="result.conflicts.length && !onlyConflicts" variant="default" class="danger-soft" size="xs" @click="showConflicts">仅看冲突（{{ conflictCount || result.conflicts.length }}）</Btn>
-      <button type="button" class="banner-close" aria-label="关闭" @click="wc.closeUpdateResult()"><X :class="['ic sm', result.conflicts.length ? 'tint-red' : 'tint-green']" /></button>
-    </Banner>
-    <Banner v-else-if="doneBanner" kind="ok">
-      <CircleCheck class="ic sm tint-green" />
-      <span class="banner-title trunc">全部 {{ doneBanner.total }} 个冲突已解决，当前工作副本有 {{ commitable }} 个改动可以提交</span>
-      <span class="grow" />
-      <Btn variant="primary" size="xs" @click="router.push('/commit')">前往提交</Btn>
-      <button type="button" class="banner-close" aria-label="关闭" @click="cf.closeDone()"><X class="ic sm tint-green" /></button>
-    </Banner>
-    <div v-else-if="snap?.incoming && !error" class="incoming">
-      <ArrowDownToLine class="ic tint-blue sm" /><span>{{ incomingText }}</span><span class="grow" />
-      <button type="button" class="link link-btn" @click="goIncoming">查看传入日志</button>
-    </div>
-
-    <!-- 首次加载：骨架屏 -->
+  <div class="ws-canvas">
+    <!-- 首次加载：骨架 -->
     <template v-if="firstLoad">
-      <div class="filters">
-        <div class="chips">
-          <Skeleton shape="pill" :w="62" /><Skeleton v-for="w in [58, 58, 68, 58]" :key="w" shape="pill" class="soft" :w="w" />
+      <section class="paper ws-list">
+        <div class="ws-lh"><div class="ws-chips"><Skeleton v-for="w in [56, 64, 64, 64]" :key="w" :w="w" :h="26" class="sk-r8" /></div></div>
+        <div class="ws-scroll">
+          <template v-for="g in 2" :key="g">
+            <div class="ws-grp"><Skeleton :w="g === 1 ? 60 : 44" /></div>
+            <div v-for="(r, ri) in SK_ROWS.slice(0, g === 1 ? 3 : 5)" :key="ri" class="ws-row">
+              <Skeleton shape="sq" /><Skeleton :w="r[0]" /><Skeleton :w="r[1]" class="soft ws-sk-end" />
+            </div>
+          </template>
         </div>
-        <Skeleton shape="input" class="soft" />
-      </div>
-      <div class="flist" style="height: 342px">
-        <template v-for="(g, gi) in SK_GROUPS" :key="gi">
-          <div class="fgroup"><Skeleton :w="g" :h="10" /></div>
-          <div v-for="(r, ri) in SK_ROWS.slice(gi === 0 ? 0 : gi === 1 ? 3 : gi === 2 ? 5 : 7, gi === 0 ? 3 : gi === 1 ? 5 : gi === 2 ? 7 : 8)" :key="ri" class="frow">
-            <Skeleton shape="sq" /><Skeleton :w="r[0]" /><Skeleton class="soft" :w="r[1]" /><span class="grow" /><Skeleton v-if="r[2]" class="soft" :w="r[2]" />
-          </div>
-        </template>
-      </div>
-      <div class="splitter"><span /></div>
-      <div class="dwrap">
-        <div class="dhead">
-          <Skeleton shape="sq" /><Skeleton :w="180" /><Skeleton class="soft" :w="210" /><span class="grow" /><Skeleton class="soft seg-box" />
+      </section>
+      <section class="paper ws-diff">
+        <div class="ws-dh">
+          <Skeleton shape="sq" />
+          <div class="ws-dt"><Skeleton :w="220" :h="12" /><Skeleton :w="160" :h="9" class="ws-sk-sub" /></div>
         </div>
-        <div class="diff2">
-          <div v-for="side in 2" :key="side" class="dcol">
-            <div class="dcol-h"><Skeleton :w="side === 1 ? 72 : 64" :h="10" /></div>
-            <div v-for="(w, i) in SK_LINES" :key="i" class="sk-line"><Skeleton class="soft sk-ln" /><Skeleton :w="`${w}%`" :class="i % 2 ? 'soft' : ''" /></div>
-          </div>
-        </div>
-      </div>
+        <div class="ws-skcode"><Skeleton v-for="(w, i) in SK_LINES" :key="i" :w="`${w}%`" :h="10" /></div>
+      </section>
     </template>
 
-    <!-- 出错 -->
-    <template v-else-if="error">
-      <div v-if="error.kind === 'empty_output'" class="state-box">
-        <div class="state-ic warn"><TriangleAlert class="ic md tint-amber lg" /></div>
-        <h3 class="state-title">未获取到 SVN 输出</h3>
-        <p class="state-desc">svn 命令已成功退出，但没有任何输出。这可能是终端加密或防泄漏软件拦截导致，请联系管理员把 OpenSvn 加入白名单后重试。</p>
-        <pre class="state-code selectable" style="color: var(--ink2)">执行命令：svn status --xml --non-interactive
-退出码：0，标准输出为空（0 字节）</pre>
-        <div class="state-acts"><Btn variant="primary" :loading="phase !== 'idle'" @click="refresh"><RefreshCw v-if="phase === 'idle'" class="ic sm inv" />重试</Btn></div>
-      </div>
+    <!-- 读取失败 -->
+    <section v-else-if="error" class="paper ws-full">
+      <ErrorState
+        v-if="error.kind === 'empty_output'"
+        title="未获取到 SVN 输出"
+        desc="svn 命令已成功退出，但没有任何输出。这可能是终端加密或防泄漏软件拦截导致，请联系管理员把 OpenSvn 加入白名单后重试。"
+        detail="执行命令：svn status --xml --non-interactive
+退出码：0，标准输出为空（0 字节）"
+        detail-label="诊断信息"
+        tone="warn"
+      >
+        <template #icon><TriangleAlert /></template>
+        <Btn variant="out" :loading="phase !== 'idle'" @click="refresh">重试</Btn>
+      </ErrorState>
       <ErrorState
         v-else
         title="读取工作副本状态失败"
         :desc="error.kind === 'locked' ? '工作副本当前处于锁定状态，可能是上次操作被中断导致。先执行清理再重试。' : error.kind === 'not_working_copy' ? '这个目录不是有效的工作副本。' : ''"
         :detail="error.message"
       >
-        <Btn v-if="error.kind === 'locked'" variant="primary" @click="doCleanup"><RotateCcw class="ic sm inv" />清理（cleanup）</Btn>
-        <Btn :variant="error.kind === 'locked' ? 'default' : 'primary'" :loading="phase !== 'idle'" @click="refresh">
-          <RefreshCw v-if="phase === 'idle'" :class="['ic sm', { inv: error.kind !== 'locked' }]" />重试
-        </Btn>
+        <Btn v-if="error.kind === 'locked'" variant="primary" @click="askCleanup"><RotateCcw class="ic sm" />清理（cleanup）</Btn>
+        <Btn variant="out" :loading="phase !== 'idle'" @click="refresh">重试</Btn>
       </ErrorState>
-    </template>
+    </section>
 
     <!-- 干净 -->
-    <EmptyState v-else-if="allItems.length === 0" title="工作副本是干净的" desc="没有未提交的修改、新增或冲突文件。" tone="ok">
-      <template #icon><CircleCheck class="ic lg tint-green" /></template>
-      <div v-if="snap?.revision != null" class="state-rev"><span>当前版本</span><span class="mono" style="font-weight: 700; color: var(--ink)">r{{ snap.revision }}</span></div>
-    </EmptyState>
+    <section v-else-if="allItems.length === 0" class="paper ws-full">
+      <EmptyState title="工作副本是干净的" desc="没有未提交的修改、新增或冲突文件。" tone="ok">
+        <template #icon><CircleCheck /></template>
+        <template v-if="snap?.revision != null" #meta><span class="tag neu mono">当前版本 r{{ snap.revision }}</span></template>
+        <Btn variant="out" @click="router.push('/history')"><History class="ic sm" />查看历史</Btn>
+      </EmptyState>
+    </section>
 
     <!-- 列表 + 差异 -->
     <template v-else>
-      <div v-if="!(narrow && onlyConflicts && conflictCount)" :class="['filters', { 'dim-lock': updating || lockedByConflict }]">
-        <div class="chips">
-          <Chip :active="view.filter === 'all'" :count="searched.length" @click="view.filter = 'all'">全部</Chip>
-          <Chip v-for="c in CAT_ORDER" :key="c" :active="view.filter === c" :tone="c === 'conflict' ? 'conflict' : undefined" :count="counts[c]" @click="view.filter = view.filter === c ? 'all' : c">{{ CAT_LABEL[c] }}</Chip>
-        </div>
-        <span v-if="onlyConflicts && conflictCount" class="muted filter-hint">{{ filterHint }}</span>
-        <SearchField v-else v-model="view.search" placeholder="筛选文件名或路径" />
-      </div>
-      <ProgressBar v-if="refreshing" />
-      <div
-        ref="listEl"
-        :class="['flist', { 'dim-lock': updating || lockedByConflict }]"
-        :style="{ maxHeight: listMax + 'px', borderTop: refreshing ? '0' : undefined }"
-        tabindex="0"
-        @scroll.passive="onScroll"
-        @keydown="onKey"
-      >
-        <div v-if="rows.length === 0" class="list-empty">没有符合条件的文件 <button type="button" class="link-btn" @click="((view.filter = 'all'), (view.search = ''))">清除筛选</button></div>
-        <div v-else class="flist-inner" :style="{ height: total + 'px' }">
-          <div class="flist-rows" :style="{ transform: `translateY(${range.top}px)` }">
-            <template v-for="(r, i) in visibleRows" :key="range.start + i + (r.t === 'group' ? r.cat : r.item.s.path)">
-              <div v-if="r.t === 'group'" class="fgroup"><span class="fg-name">{{ CAT_LABEL[r.cat] }}</span><span class="fg-n">{{ r.n }}</span></div>
-              <div
-                v-else
-                :class="['frow', { sel: view.selected.includes(r.item.s.path), 'hl-conflict': conflictSet.has(r.item.s.path) }]"
-                @click="pick($event, r.item.s.path)"
-                @contextmenu="onRowMenu($event, r.item)"
-              >
-                <StatusBadge :kind="badgeKind(r.item.s)" />
-                <Folder v-if="rowView(r.item).isDir" class="ic sm tint-amber" />
-                <span :class="['f-name trunc', { mono: rowView(r.item).isDir }]">{{ rowView(r.item).name }}</span>
-                <span class="f-dir mono trunc" :title="r.item.s.path">{{ rowView(r.item).dir }}</span>
-                <span v-if="rowView(r.item).tag" :class="['tag', 'row-tag', rowView(r.item).tag!.tone]">{{ rowView(r.item).tag!.text }}</span>
-                <FileStat v-else :stat="snap?.stats[r.item.s.path]" />
-                <span v-if="!updating && r.item.cat !== 'conflict' && (r.item.cat === 'untracked' || (view.selected.length === 1 && view.selected[0] === r.item.s.path))" class="row-act">
-                  <template v-if="r.item.cat === 'untracked'">
-                    <Btn size="xs" variant="ghost" :disabled="refreshing || locked" dim @click.stop="addFile(r.item.s.path)"><Plus class="ic sm" />加入</Btn>
-                    <Btn v-if="view.selected.includes(r.item.s.path)" size="xs" variant="ghost" icon :disabled="refreshing || locked" dim title="移到回收站" @click.stop="askDelete([r.item.s.path])"><Trash2 class="ic sm" /></Btn>
-                  </template>
-                  <Btn v-else size="xs" variant="ghost" :disabled="refreshing || locked" dim @click.stop="askRevert([r.item.s.path])"><Undo2 class="ic sm" />还原</Btn>
-                </span>
-              </div>
+      <section :class="['paper', 'ws-list', { locked: working === 'cleanup' }]">
+        <div class="ws-lh">
+          <div v-if="multi" class="ws-ctx">
+            <span>已选 {{ view.selected.length }} 个</span><span class="ws-sp" />
+            <Btn v-if="revertable.length" size="xs" :disabled="locked" @click="askRevert(revertable.map((i) => i.s.path))"><Undo2 />还原</Btn>
+            <template v-if="untrackedSel.length">
+              <Btn size="xs" :disabled="locked" @click="askAdd(untrackedSel.map((i) => i.s.path))"><Plus />加入</Btn>
+              <Btn size="xs" :disabled="locked" @click="askDelete(untrackedSel.map((i) => i.s.path))"><Trash2 />删除</Btn>
             </template>
+            <Btn size="xs" icon title="取消选择" @click="clearMulti"><X /></Btn>
+          </div>
+          <div v-else class="ws-chips">
+            <Chip :active="view.filter === 'all'" :count="searched.length" @click="view.filter = 'all'">全部</Chip>
+            <Chip v-for="c in chipCats" :key="c" :active="view.filter === c" :tone="c === 'conflict' ? 'conflict' : undefined" :count="counts[c]" @click="view.filter = view.filter === c ? 'all' : c">{{ CAT_LABEL[c] }}</Chip>
           </div>
         </div>
-      </div>
-      <div :class="['splitter', { drag: dragging }]" role="separator" aria-orientation="horizontal" @pointerdown="startDrag"><span /></div>
-      <div :class="['dwrap', { 'dim-lock': updating }]">
-        <ConflictPanel
-          v-if="focusItem && focusItem.cat === 'conflict'"
-          :path="path"
-          :file="focusItem.s.path"
-          :name="focusItem.name"
-          :dir="focusItem.dir"
-          :stat="focusStat"
-          :stamp="view.stamp"
-        />
-        <template v-else-if="focusItem">
-          <div class="dhead">
-            <StatusBadge :kind="badgeKind(focusItem.s)" /><span class="dh-name">{{ focusItem.name }}</span><span class="dh-dir mono trunc">{{ focusItem.dir }}</span>
-            <span v-if="curDiff?.too_large != null" class="dh-size">{{ (curDiff.too_large / 1024 / 1024).toFixed(1) }} MB</span>
-            <FileStat v-else :stat="focusStat" />
-            <Seg v-if="showSeg" :options="[{ value: 'split', label: '并排' }, { value: 'inline', label: '行内' }]" :model-value="mode" @update:model-value="view.diffMode = $event" />
+        <div v-if="refreshing" class="ws-thin"><i /></div>
+        <div ref="listEl" class="ws-scroll" tabindex="0" role="listbox" aria-label="改动的文件" aria-multiselectable="true" @scroll.passive="onListScroll" @keydown="onKey">
+          <div v-if="rows.length === 0" class="ws-none">
+            <template v-if="view.search.trim()">
+              <div class="state-ic"><SearchX class="ic" /></div>
+              <h3 class="state-title">没有匹配「{{ view.search.trim() }}」的文件</h3>
+              <p class="state-desc">只搜当前工作副本的改动，按文件名和路径匹配。</p>
+              <Btn variant="out" size="sm" @click="view.search = ''">清除搜索</Btn>
+            </template>
+            <template v-else>
+              <p class="state-desc">没有符合条件的文件</p>
+              <Btn variant="out" size="sm" @click="view.filter = 'all'">清除筛选</Btn>
+            </template>
+          </div>
+          <template v-else>
+            <div class="ws-vh" :style="{ height: total + 'px' }">
+              <div class="ws-vr" :style="{ transform: `translateY(${range.top}px)` }">
+                <template v-for="(r, i) in visibleRows" :key="range.start + i + (r.t === 'group' ? r.cat : r.item.s.path)">
+                  <div v-if="r.t === 'group'" :class="['ws-grp', { fold: r.folded }]" role="button" tabindex="-1" :aria-expanded="!r.folded" @click="view.fold = { ...view.fold, [r.cat]: !r.folded }">
+                    <ChevronDown class="ic chev" />{{ CAT_LABEL[r.cat] }}<span class="ct">{{ r.n }}</span>
+                    <span v-if="r.cat === 'conflict'" class="act" @click.stop="goConflict(allItems.find((x) => x.cat === 'conflict')!.s.path)">去解决</span>
+                    <span v-else-if="r.cat === 'untracked'" class="act" @click.stop="askDelete(shown.filter((x) => x.cat === 'untracked').map((x) => x.s.path))">删除全部</span>
+                  </div>
+                  <div
+                    v-else
+                    :class="['ws-row', { sel: selSet.has(r.item.s.path), focus: view.focus === r.item.s.path, multi, cf: r.item.cat === 'conflict', gone: leaving.has(r.item.s.path) }]"
+                    role="option"
+                    :aria-selected="selSet.has(r.item.s.path)"
+                    :title="r.item.s.path"
+                    @click="pick($event, r.item.s.path)"
+                    @contextmenu="onRowMenu($event, r.item)"
+                  >
+                    <span :class="['cb', { on: selSet.has(r.item.s.path) }]" @click.stop="toggleCheck(r.item.s.path, true)"><Check v-if="selSet.has(r.item.s.path)" class="ic" /></span>
+                    <span :class="['badge', BADGE[bk(r.item.s)]]" :aria-label="BADGE_LABEL[bk(r.item.s)]" title="点徽标多选" @click.stop="toggleCheck(r.item.s.path, true)">{{ BADGE_CH[bk(r.item.s)] }}</span>
+                    <Folder v-if="rowView(r.item).isDir" class="ic fo" />
+                    <span :class="['nm trunc', { mono: rowView(r.item).isDir }]">{{ rowView(r.item).name }}</span>
+                    <span class="dir trunc">{{ "\u200E" + rowView(r.item).dir + "\u200E" }}</span>
+                    <span class="meta">
+                      <span v-if="rowView(r.item).tag" :class="['tag', rowView(r.item).tag!.cls]"><Check v-if="rowView(r.item).tag!.check" class="ic" />{{ rowView(r.item).tag!.text }}</span>
+                      <FileStat v-else-if="r.item.cat !== 'untracked'" :stat="snap?.stats[r.item.s.path]" />
+                    </span>
+                  </div>
+                </template>
+              </div>
+            </div>
+            <div v-if="moreN > 0" class="ws-more">还有 {{ moreN }} 个，向下滚动继续加载</div>
+            <div v-else class="ws-pad" />
+          </template>
+        </div>
+      </section>
+
+      <section :class="['paper', 'ws-diff', { locked: working === 'cleanup' }]">
+        <template v-if="focusItem && focusRow">
+          <div class="ws-dh">
+            <span :class="['badge', BADGE[bk(focusItem.s)]]" :aria-label="BADGE_LABEL[bk(focusItem.s)]">{{ BADGE_CH[bk(focusItem.s)] }}</span>
+            <div class="ws-dt">
+              <div class="fn trunc">{{ focusRow.name }}<span v-if="curDiff?.too_large != null" class="tag neu ws-sz">{{ (curDiff.too_large / 1024 / 1024).toFixed(1) }} MB</span></div>
+              <div class="fp trunc" :title="focusItem.s.path">{{ dirLabel(focusItem.dir) }}</div>
+            </div>
+            <FileStat v-if="focusItem.cat !== 'untracked' && focusItem.cat !== 'conflict'" :stat="focusStat" />
+            <Seg
+              v-if="showSeg"
+              :options="[{ value: 'split', label: '并排', disabled: narrow, title: narrow ? '窗口太窄，960 宽时只用行内' : '' }, { value: 'inline', label: '行内' }]"
+              :model-value="mode"
+              @update:model-value="view.diffMode = $event"
+            />
+            <template v-if="focusItem.cat === 'conflict'">
+              <Btn variant="ton" size="sm" @click="goConflict(focusItem.s.path)"><GitMerge class="ic sm" />解决冲突</Btn>
+            </template>
+            <template v-else-if="focusItem.cat === 'untracked'">
+              <Btn variant="out" size="sm" :disabled="locked" @click="askAdd([focusItem.s.path])"><Plus class="ic sm" />加入</Btn>
+              <Btn variant="out" size="sm" class="red-t" :disabled="locked" @click="askDelete([focusItem.s.path])"><Trash2 class="ic sm" />删除</Btn>
+            </template>
+            <Btn v-else variant="out" size="sm" :disabled="locked" @click="askRevert([focusItem.s.path])"><Undo2 class="ic sm" />还原</Btn>
+            <Btn variant="out" size="sm" icon :disabled="focusItem.cat === 'untracked' || focusItem.cat === 'added'" title="查看此文件的历史" @click="goHistory(focusItem.s.path)"><History /></Btn>
           </div>
           <DiffPanel
             :path="path"
@@ -607,18 +717,34 @@ const SK_LINES = [68, 82, 54, 76, 42, 88, 61, 49, 72, 36];
             :mode="mode"
             :stamp="view.stamp"
             :untracked="focusItem.cat === 'untracked'"
+            :missing="focusItem.cat === 'missing'"
+            :conflict="conflictCard"
             :base-label="baseLabel"
             @loaded="curDiff = $event"
+            @resolve="goConflict(focusItem.s.path)"
           />
         </template>
         <div v-else class="state-box compact"><p class="state-desc">选择一个文件查看差异</p></div>
-      </div>
+      </section>
     </template>
   </div>
 
+  <!-- 菜单 -->
+  <Teleport to="body">
+    <Transition name="pop">
+      <div v-if="menu" ref="menuEl" :class="['menu-pop', 'ctx-menu', 'ws-menu', { right: menu.right }]" role="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @contextmenu.prevent>
+        <button v-for="(it, i) in menu.items" :key="i" type="button" :class="['side-menu-item', { red: it.danger }]" role="menuitem" :disabled="it.disabled" @click="runMenu(it)">
+          <component :is="it.icon" v-if="it.icon" class="ic" />
+          <span class="m-t">{{ it.label }}<span v-if="it.sub" class="m-s">{{ it.sub }}</span></span>
+        </button>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- 还原 / 删除未跟踪：确认 -->
   <ConfirmDialog
-    :open="!!view.confirm"
-    :title="view.confirm?.kind === 'delete' ? `删除 ${view.confirm.files.length} 个未跟踪文件` : `还原 ${view.confirm?.files.length ?? 0} 个文件`"
+    :open="dangerOpen"
+    :title="confirmTitle"
     :desc="confirmDesc"
     :icon="view.confirm?.kind === 'delete' ? Trash2 : Undo2"
     :confirm-label="view.confirm?.kind === 'delete' ? plat('移到回收站') : '还原'"
@@ -627,9 +753,36 @@ const SK_LINES = [68, 82, 54, 76, 42, 88, 61, 49, 72, 36];
     @close="view.confirm = null"
   >
     <div v-for="i in confirmItems" :key="i.s.path" class="mfile">
-      <StatusBadge :kind="badgeKind(i.s)" />
-      <div class="mfile-info"><span class="mfile-name trunc">{{ i.name }}</span><span class="mfile-dir mono trunc">{{ i.dir }}</span></div>
+      <span :class="['badge', BADGE[bk(i.s)]]">{{ BADGE_CH[bk(i.s)] }}</span>
+      <div class="mfile-info"><span class="mfile-name trunc">{{ i.name }}</span><span class="mfile-dir mono trunc">{{ i.dir || "工作副本根目录" }}</span></div>
       <FileStat :stat="snap?.stats[i.s.path]" />
     </div>
   </ConfirmDialog>
+
+  <!-- 加入：确认 -->
+  <Dialog :open="view.confirm?.kind === 'add'" :title="`加入 ${view.confirm?.files.length ?? 0} 个文件`" size="sm" :icon="Plus" :closable="!view.confirm?.busy" @close="view.confirm = null">
+    <p class="dlg-desc" style="margin: 0">加入版本控制后，它们会出现在提交里，提交时一起上传到服务器。</p>
+    <div class="dlg-files" style="margin: 0">
+      <div v-for="i in confirmItems" :key="i.s.path" class="mfile">
+        <span :class="['badge', BADGE[bk(i.s)]]">{{ BADGE_CH[bk(i.s)] }}</span>
+        <div class="mfile-info"><span class="mfile-name trunc">{{ i.name }}</span><span class="mfile-dir mono trunc">{{ i.dir || "工作副本根目录" }}</span></div>
+      </div>
+    </div>
+    <div class="note" style="margin: 0"><span>加入不会改动文件内容，也不会立即上传。不想要了可以在工作区里还原。</span></div>
+    <template #footer>
+      <Btn variant="out" :disabled="view.confirm?.busy" @click="view.confirm = null">取消</Btn>
+      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun">加入</Btn>
+    </template>
+  </Dialog>
+
+  <!-- 清理：确认 -->
+  <Dialog :open="view.confirm?.kind === 'cleanup'" title="清理工作副本" size="sm" :icon="RotateCcw" :closable="!view.confirm?.busy" @close="view.confirm = null">
+    <p class="dlg-desc" style="margin: 0">运行 svn cleanup：解除上次中断留下的锁，修复工作副本的内部记录。</p>
+    <div class="ws-pathbox mono selectable">{{ path }}</div>
+    <div class="note" style="margin: 0"><span>不会改动你的文件内容，也不会删除未跟踪的文件。工作副本较大时可能需要几十秒。</span></div>
+    <template #footer>
+      <Btn variant="out" :disabled="view.confirm?.busy" @click="view.confirm = null">取消</Btn>
+      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun">清理</Btn>
+    </template>
+  </Dialog>
 </template>
