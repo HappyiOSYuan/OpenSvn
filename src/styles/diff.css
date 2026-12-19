@@ -66,8 +66,9 @@
 .dpanel .dv.dv .dl.dl-hit .code { color: var(--ink); font-weight: 600; }
 
 /* 「查看位置」的提醒说明 */
-.dpanel .diff-note { display: flex; align-items: center; gap: 8px; height: 26px; margin: 2px 12px 2px 60px; padding: 0 10px; border-radius: 8px; border: 0; background: var(--c-mod-bg); color: var(--c-mod); font: 600 12px/1 var(--ui); animation: dnIn 220ms var(--e-out) both; }
+.dpanel .diff-note { display: flex; align-items: center; gap: 8px; min-height: 26px; margin: 2px 12px 2px 60px; padding: 4px 10px; line-height: 1.4; border-radius: 8px; border: 0; background: var(--c-mod-bg); color: var(--c-mod); font: 600 12px/1.4 var(--ui); animation: dnIn 220ms var(--e-out) both; }
 .dpanel .diff-note.secret { background: var(--c-conf-bg); color: var(--c-conf); }
+.dpanel .diff-note .nt { min-width: 0; overflow-wrap: anywhere; }
 .dpanel .diff-note .ic { width: 14px; height: 14px; opacity: 1; color: currentColor; }
 .dpanel .dv-row.note.split > .diff-pad { background: var(--paper-2); }
 @keyframes dnIn { from { opacity: 0; transform: translateY(5px); } }
@@ -111,3 +112,7 @@ html.rm .dpanel .diff-note { animation: fadeIn 120ms linear both; }
 .dp-prop .pr-f { padding: 8px 12px; font-size: 12px; color: var(--ink-3); background: var(--paper-2); border-top: 1px solid var(--line); }
 .dp-prop + .dv { min-height: 60px; }
 .dpanel .dv.dv:not(.compact) .dv-body { margin-bottom: 70px; }
+
+/* 状态舱浮在画布底部：右侧差异和逐行追溯滚到底时要能让开它（44 + 14 + 8） */
+.ws-diff .dv-body, .h2-body .dv-body { margin-bottom: 66px; }
+.h2-blame { padding-bottom: 66px; }

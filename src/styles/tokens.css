@@ -81,23 +81,6 @@
   /* ---- 尺寸 ---- */
   --r-win: 12px; --r-panel: 14px; --r-dlg: 22px; --r-pop: 16px; --r-input: 10px; --r-row: 8px;
   --gap: 8px;
-
-  /* ---- 旧 token 别名：还没改版的页面还在用，随各页面改版后删除 ---- */
-  --blue: var(--pri);
-  --ink2: var(--ink-2);
-  --muted: var(--ink-3);
-  --canvas: var(--paper);
-  --soft: var(--paper-2);
-  --side-text: var(--ink);
-  --del-bg: var(--d-del);  --del-ln: var(--d-delw);  --del-ink: var(--c-conf);
-  --add-bg: var(--d-add);  --add-ln: var(--d-addw);  --add-ink: var(--c-add);
-  --warn-bg: var(--c-mod-bg);  --warn-bd: color-mix(in oklch, var(--c-mod) 22%, var(--c-mod-bg));  --warn-ink: var(--c-mod);
-  --info-bg: var(--pri-c);  --info-bd: color-mix(in oklch, var(--pri) 20%, var(--pri-c));  --info-ink: var(--on-pri-c);
-  --ease-out: var(--e-out);
-  --ease-out-exit: var(--e-exit);
-  --ic-color: var(--ink);
-  --tint-blue: var(--pri-ink); --tint-red: var(--c-conf); --tint-green: var(--c-add); --tint-amber: var(--c-mod);
-
   color-scheme: light;
   transition: --h 300ms var(--e-move), --sc 300ms var(--e-move), --sat 300ms var(--e-move);
 }

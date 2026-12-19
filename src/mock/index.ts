@@ -297,7 +297,7 @@ function handler(cmd: string, payload: unknown): unknown {
         return scenarioName === "setup-install-failed" ? 1 : 0;
       })();
     case "app_info":
-      return { version: "0.1.0", svn: state.detection, platform: "macos", vibrancy: !WITHOUT_VIBRANCY };
+      return { version: "1.1.0", svn: state.detection, platform: "macos", vibrancy: !WITHOUT_VIBRANCY };
     case "settings_get":
       return { theme: state.theme, svn_path: state.svnPath } satisfies AppSettings;
     case "settings_set":
@@ -408,6 +408,9 @@ function handler(cmd: string, payload: unknown): unknown {
             for (let i = 1; i <= 3; i++) {
               await emit("svn-progress", { op: "update", line: `U    src/modules/settlement/file${i}.java`, files_done: i });
               await sleep(150);
+            }
+            if (baseName === "ws-update-failed" || baseName === "ws-update-detail") {
+              throw err("other", "svn: E170013: Unable to connect to a repository at URL 'https://svn.internal.example.com:8443/repos/settlement/trunk'\nsvn: E670008: nodename nor servname provided, or not known");
             }
             state.revision = 4824;
             state.incoming = 0;
@@ -529,6 +532,8 @@ export function installMock() {
         listeners.set(event, set);
         return () => set.delete(cb);
       },
+      appVersion: async () => "1.1.0",
+      revealInFolder: async () => {},
       openDialog: async () => "/Users/linzhiyuan/Workspace",
     };
   }
@@ -640,6 +645,12 @@ async function runPageScenario(router: Router) {
     case "ws-updated-conflict":
       await loaded();
       await wc.runUpdate(path);
+      break;
+    case "ws-update-failed":
+    case "ws-update-detail":
+      await loaded();
+      await wc.runUpdate(path);
+      if (baseName === "ws-update-detail" && wc.updateFail) wc.updateFail.open = true;
       break;
     case "ws-revert-confirm":
       await loaded();
