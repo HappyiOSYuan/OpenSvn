@@ -15,6 +15,17 @@ export type InlineRow =
 
 export const H_LINE = 20;
 export const H_HUNK = 24;
+/** The explanation strip under a located line (26px bar plus 2px margins). */
+export const H_NOTE = 30;
+
+/** A line to scroll to and mark, with the note shown right under it. */
+export interface DiffLocate {
+  /** Line number in the new file. */
+  line: number;
+  kind: "secret" | "debug";
+  text: string;
+}
+export type NoteRow = { t: "note"; kind: "secret" | "debug"; text: string };
 
 /** Merge-conflict marker lines written into the working file by svn. */
 export function isConflictMark(text: string): boolean {

@@ -111,6 +111,10 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             let a = args!(p, { path: String });
             encode(commands::svn_diff_stats(a.path).await)
         }
+        "svn_precommit_check" => {
+            let a = args!(p, { path: String, files: Vec<String> });
+            encode(commands::svn_precommit_check(a.path, a.files).await)
+        }
         "svn_revert" => {
             let a = args!(p, { path: String, files: Vec<String> });
             encode(commands::svn_revert(a.path, a.files).await)

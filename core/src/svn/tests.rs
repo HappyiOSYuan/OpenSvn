@@ -1495,3 +1495,63 @@ async fn revert_mixed_files_and_directories_in_one_call() {
     assert!(!c.iter().any(|(path, _)| path == "d" || path.starts_with("e")), "{c:?}");
     assert!(has(&c, "nd", "unversioned"), "{c:?}");
 }
+
+#[tokio::test]
+async fn precommit_check_finds_secret_debug_large_and_unadded_files() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.checkout("wc");
+    let wc_path = Path::new(&wc);
+    std::fs::create_dir_all(wc_path.join("src")).unwrap();
+    std::fs::write(wc_path.join("src/App.java"), "class App {\n  void run() {}\n}\n").unwrap();
+    svn(&["add", "src"], wc_path);
+    svn(&["commit", "-m", "seed"], wc_path);
+    svn(&["update"], wc_path);
+
+    std::fs::write(
+        wc_path.join("src/App.java"),
+        "class App {\n  void run() {}\n  void dbg() { System.out.println(\"hi\"); }\n}\n",
+    )
+    .unwrap();
+    let secret = ["sk_", "live_", "0123456789abcdefXYZ9"].concat();
+    std::fs::write(wc_path.join("src/配置.properties"), format!("name=app\ngateway.secret={secret}\n")).unwrap();
+    std::fs::write(wc_path.join("src/大文件.bin"), vec![0u8; 6 * 1024 * 1024]).unwrap();
+    std::fs::write(wc_path.join("src/notes.txt"), "not added\n").unwrap();
+    std::fs::write(wc_path.join("src/build.log"), "ignored\n").unwrap();
+    svn(&["add", "src/配置.properties", "src/大文件.bin"], wc_path);
+    svn(&["propset", "svn:ignore", "*.log", "src"], wc_path);
+
+    let files = s(&["src/App.java", "src/配置.properties", "src/大文件.bin"]);
+    let report = ops::precommit_check(&wc, &files, None).await.unwrap();
+    let got: Vec<_> = report
+        .findings
+        .iter()
+        .map(|f| (f.kind, f.file.as_str(), f.line, f.size, f.sibling.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("secret", "src/配置.properties", Some(2), None, None),
+            ("debug", "src/App.java", Some(3), None, None),
+            ("large", "src/大文件.bin", None, Some(6 * 1024 * 1024), None),
+            ("unadded", "src/notes.txt", None, None, Some("src/App.java")),
+        ]
+    );
+    assert_eq!(report.findings[0].rule.as_deref(), Some("sk_live_"));
+    assert_eq!(report.findings[0].excerpt.as_deref(), Some("gateway.secret=sk_live_••••••••XYZ9"));
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains(&secret), "secret value leaked: {json}");
+    assert_eq!(report.findings[1].excerpt.as_deref(), Some("void dbg() { System.out.println(\"hi\"); }"));
+
+    // Deleted files and directories are skipped.
+    svn(&["rm", "--force", "src/App.java"], wc_path);
+    let report = ops::precommit_check(&wc, &s(&["src/App.java", "src"]), None).await.unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+}
+
+#[tokio::test]
+async fn precommit_check_rejects_bad_targets() {
+    assert!(ops::precommit_check("/", &[], None).await.is_err());
+}

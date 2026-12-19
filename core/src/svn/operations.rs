@@ -7,7 +7,8 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::diff::{parse_diff_output, stats, DiffFile, DiffStat};
-use super::executor::{execute_svn, CancelHandle, SvnError};
+use super::executor::{execute_svn, execute_svn_stream, CancelHandle, SvnError};
+use super::precommit::{self, PrecommitReport};
 use super::net::NetSession;
 use super::parser::{parse_blame_xml, parse_info_xml, parse_log_xml, parse_status_updates_xml, parse_status_xml};
 use super::store::percent_decode;
@@ -58,7 +59,7 @@ pub async fn status(path: &str) -> Result<Vec<SvnStatus>, SvnError> {
 }
 
 /// Whether `candidate` is a helper file svn creates for a conflict on `item`.
-fn is_conflict_helper(item: &str, candidate: &str) -> bool {
+pub(crate) fn is_conflict_helper(item: &str, candidate: &str) -> bool {
     let Some(rest) = candidate.strip_prefix(item).and_then(|r| r.strip_prefix('.')) else {
         return false;
     };
@@ -334,6 +335,60 @@ pub async fn diff(
 pub async fn diff_stats(path: &str) -> Result<Vec<DiffStat>, SvnError> {
     let output = execute_svn(&["diff", "--internal-diff", "--force"], Some(path)).await?;
     Ok(stats(&parse_diff_output(&output)))
+}
+
+/// Local pre-commit checks (secrets, debug code, large files, forgotten adds)
+/// for `files`. Nothing leaves the machine.
+pub async fn precommit_check(
+    path: &str,
+    files: &[String],
+    cancel: Option<&CancelHandle>,
+) -> Result<PrecommitReport, SvnError> {
+    check_targets(files)?;
+    let entries = status(path).await?;
+    let state_of = |file: &str| {
+        let wanted = precommit::normalize_path(file);
+        entries.iter().find(|e| precommit::normalize_path(&e.path) == wanted)
+    };
+    let root = Path::new(path);
+    let mut findings = Vec::new();
+    // Files that are really going into the commit: no deleted items, no directories.
+    let mut checked: Vec<String> = Vec::new();
+    let mut to_diff: Vec<String> = Vec::new();
+    for file in files {
+        let entry = state_of(file);
+        if matches!(entry.map(|e| e.status_code.as_str()), Some("deleted" | "missing")) {
+            continue;
+        }
+        let full = root.join(file);
+        let Ok(meta) = std::fs::metadata(&full) else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        checked.push(file.clone());
+        let name = precommit::normalize_path(file);
+        findings.extend(precommit::large_finding(&name, meta.len()));
+        let versioned = entry.is_some_and(|e| e.status_code != "unversioned");
+        if versioned && meta.len() <= DIFF_SIZE_LIMIT && !file_looks_binary(&full) {
+            to_diff.push(file.clone());
+        }
+    }
+    for group in to_diff.chunks(64) {
+        let targets: Vec<String> = group.iter().map(|f| normalize_diff_target(f)).collect();
+        let mut args = vec!["diff", "--internal-diff", "--force", "--"];
+        args.extend(targets.iter().map(String::as_str));
+        let output = execute_svn_stream(&args, Some(path), None, cancel, |_| {}).await?;
+        for diff in parse_diff_output(&output) {
+            let name = precommit::normalize_path(&diff.path);
+            let known = group.iter().any(|f| precommit::normalize_path(f) == name);
+            if known {
+                findings.extend(precommit::content_findings(&name, &diff));
+            }
+        }
+    }
+    findings.extend(precommit::unadded_findings(&checked, &entries));
+    precommit::sort_findings(&mut findings);
+    Ok(PrecommitReport { findings })
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

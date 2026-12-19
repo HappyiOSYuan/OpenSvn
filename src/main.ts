@@ -9,6 +9,7 @@ import "./styles/extra.css";
 import "./styles/global.css";
 import "./styles/pages.css";
 import "./styles/conflict.css";
+import "./styles/precommit.css";
 
 async function start() {
   const pinia = createPinia();
