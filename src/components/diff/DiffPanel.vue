@@ -7,6 +7,7 @@ import { formatSize } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import Skeleton from "../ui/Skeleton.vue";
 import DiffView from "./DiffView.vue";
+import type { DiffLocate } from "./rows";
 
 const props = defineProps<{
   /** Working copy path. */
@@ -22,6 +23,8 @@ const props = defineProps<{
   /** Untracked files have nothing to compare. */
   untracked?: boolean;
   baseLabel?: string;
+  /** Scroll to this line of the new file and mark it (pre-commit "查看位置"). */
+  locate?: DiffLocate | null;
 }>();
 const emit = defineEmits<{ loaded: [diff: DiffFile | null] }>();
 
@@ -130,7 +133,7 @@ watch(
           <pre v-if="p.new != null" class="pc-val add mono selectable">{{ p.new }}</pre>
         </div>
       </section>
-      <DiffView v-if="diff.hunks.length" :diff="diff" :mode="mode" :compact="compact" :base-label="baseLabel" />
+      <DiffView v-if="diff.hunks.length" :diff="diff" :mode="mode" :compact="compact" :base-label="baseLabel" :locate="locate" />
     </template>
   </div>
 </template>

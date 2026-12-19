@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Check, ChevronDown, CircleAlert, CircleCheck, Folder, History, RefreshCw, Upload, X } from "lucide-vue-next";
+import { ArrowDownToLine, Check, ChevronDown, CircleAlert, CircleCheck, Folder, History, ListChecks, RefreshCw, ScanSearch, ShieldAlert, Upload, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
-import { onSvnProgress, svnAdd, svnCommit, svnMessageHistory, toCommandError } from "../api/svn";
+import { onSvnProgress, svnAdd, svnCancel, svnCommit, svnMessageHistory, svnPrecommitCheck, toCommandError } from "../api/svn";
 import type { DiffFile, SvnStatus } from "../api/types";
+import PrecommitConfirm from "../components/commit/PrecommitConfirm.vue";
+import PrecommitFailed from "../components/commit/PrecommitFailed.vue";
+import PrecommitReview from "../components/commit/PrecommitReview.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
+import type { DiffLocate } from "../components/diff/rows";
 import PageTop from "../components/layout/PageTop.vue";
 import Banner from "../components/ui/Banner.vue";
 import Btn from "../components/ui/Btn.vue";
@@ -15,7 +19,7 @@ import FileStat from "../components/ui/FileStat.vue";
 import ProgressBar from "../components/ui/ProgressBar.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
 import StatusBadge from "../components/ui/StatusBadge.vue";
-import { useCommitStore } from "../stores/commit";
+import { useCommitStore, type PcFinding } from "../stores/commit";
 import { useConflictStore } from "../stores/conflict";
 import { useWsViewStore } from "../stores/wsView";
 import { useToastStore } from "../stores/toast";
@@ -38,7 +42,8 @@ const phase = computed(() => wc.busy(path.value));
 const error = computed(() => wc.errors[path.value] ?? null);
 const firstLoad = computed(() => !snap.value && !error.value);
 const updating = computed(() => wc.updating !== null && wc.updating.path === path.value);
-const locked = computed(() => cs.submitting || updating.value);
+const checking = computed(() => cs.stage === "checking");
+const locked = computed(() => cs.submitting || updating.value || checking.value);
 const branch = computed(() => ws.current?.branch ?? "");
 const narrow = useNarrow();
 
@@ -173,7 +178,8 @@ const message = computed({
 const area = ref<HTMLTextAreaElement | null>(null);
 const canSubmit = computed(() => checked.value.length > 0 && message.value.trim().length > 0 && !locked.value && phase.value !== "loading");
 
-const scope = computed(() => {
+/** "修改 4，新增 2" for the files that will be committed. */
+const counts = computed(() => {
   let mod = 0;
   let add = 0;
   let del = 0;
@@ -182,9 +188,12 @@ const scope = computed(() => {
     else if (i.s.status_code === "deleted") del++;
     else mod++;
   }
-  const parts = [mod && `修改 ${mod}`, add && `新增 ${add}`, del && `删除 ${del}`].filter(Boolean) as string[];
+  return [mod && `修改 ${mod}`, add && `新增 ${add}`, del && `删除 ${del}`].filter(Boolean).join("，");
+});
+const scope = computed(() => {
+  const parts = [counts.value];
   if (branch.value) parts.push(`提交到 ${branch.value}`);
-  const text = parts.join("，");
+  const text = parts.filter(Boolean).join("，");
   return conflictCount.value ? `${text}；${conflictCount.value} 个冲突文件须先解决后才能提交` : text;
 });
 
@@ -201,6 +210,7 @@ async function submit() {
     });
     const res = await runWithAuth((c) => svnCommit(path.value, files, message.value.replace(/\s+$/, ""), c));
     toast.success(`已提交 r${res.revision}`, 3000);
+    cs.resetCheck();
     cs.setDraft(path.value, "");
     cs.setUnchecked(path.value, []);
     cs.historyOpen = false;
@@ -214,6 +224,149 @@ async function submit() {
     cs.progress = null;
   }
 }
+
+// ---- pre-commit check: local rules run before the real commit ----
+let checkSeq = 0;
+let triggerEl: HTMLElement | null = null;
+const cancelBtn = ref<{ $el: HTMLElement } | null>(null);
+const addedPaths = computed(() => checked.value.filter((i) => i.cat === "added").map((i) => i.s.path));
+const checkedPaths = computed(() => new Set(checked.value.map((i) => i.s.path)));
+const commitablePaths = computed(() => new Set(commitable.value.map((i) => i.s.path)));
+/** Reminders still open: not handled in the review layer, and still about files that will be committed. */
+const remaining = computed<PcFinding[]>(() =>
+  cs.findings.filter((f) => !cs.removed.includes(f.id) && (f.kind === "unadded" ? !commitablePaths.value.has(f.file) : checkedPaths.value.has(f.file))),
+);
+const working = ref<number[]>([]);
+
+/** Click "提交", Cmd/Ctrl+Enter: scan first; a clean result goes straight on to the commit. */
+function requestSubmit() {
+  if (!canSubmit.value || cs.stage !== "idle") return;
+  void startCheck(false);
+}
+async function startCheck(recheckOnly: boolean) {
+  const files = checked.value.map((i) => i.s.path);
+  if (cs.stage !== "idle" || cs.submitting || files.length === 0) return;
+  triggerEl ??= document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  cs.locate = null;
+  cs.clearReport();
+  cs.recheckOnly = recheckOnly;
+  cs.stage = "checking";
+  const seq = ++checkSeq;
+  void nextTick(() => cancelBtn.value?.$el?.focus());
+  try {
+    const report = await svnPrecommitCheck(path.value, files);
+    if (seq !== checkSeq) return;
+    if (report.findings.length === 0) {
+      cs.stage = "idle";
+      if (!recheckOnly) await submit();
+      return;
+    }
+    cs.setReport(report.findings);
+    cs.stage = "review";
+  } catch (e) {
+    if (seq !== checkSeq) return;
+    const err = toCommandError(e);
+    if (err.kind === "cancelled") {
+      cs.stage = "idle";
+      return;
+    }
+    cs.checkError = err;
+    cs.stage = "failed";
+  }
+}
+function cancelCheck() {
+  if (cs.stage !== "checking") return;
+  checkSeq++;
+  cs.stage = "idle";
+  void svnCancel("precommit").catch(() => undefined);
+}
+
+function closeReview() {
+  cs.stage = "idle";
+}
+/** Reminders handled in the layer vanish one by one; when the last one is gone the layer closes. */
+watch(
+  () => [remaining.value.length, cs.stage] as const,
+  ([n, stage]) => {
+    if (stage === "review" && n === 0) cs.stage = "idle";
+  },
+);
+function uncheckFinding(f: PcFinding) {
+  setChecked([f.file], false);
+  cs.removed.push(f.id);
+}
+async function addFinding(f: PcFinding) {
+  if (working.value.includes(f.id)) return;
+  working.value.push(f.id);
+  try {
+    await svnAdd(path.value, [f.file]);
+    setChecked([f.file], true);
+    cs.removed.push(f.id);
+    await wc.refresh(path.value);
+  } catch (e) {
+    toast.error(toCommandError(e).message);
+  } finally {
+    working.value = working.value.filter((x) => x !== f.id);
+  }
+}
+/** "仍要提交": a confirmation first, unless only forgotten files are left (nothing risky is written). */
+function forceSubmit() {
+  if (checked.value.length === 0) return;
+  if (remaining.value.every((f) => f.kind === "unadded")) {
+    cs.stage = "idle";
+    void submit();
+  } else cs.stage = "confirm";
+}
+function confirmSubmit() {
+  cs.stage = "idle";
+  void submit();
+}
+function retryCheck() {
+  cs.stage = "idle";
+  void startCheck(cs.recheckOnly);
+}
+function skipCheck() {
+  cs.stage = "idle";
+  void submit();
+}
+
+/** "查看位置": close the layer, show the file in the tree and the diff, and mark the line. */
+function locateFinding(f: PcFinding) {
+  if (f.line == null || (f.kind !== "secret" && f.kind !== "debug")) return;
+  cs.locate = { file: f.file, line: f.line, kind: f.kind, rule: f.rule };
+  cs.focus = f.file;
+  cs.stage = "idle";
+  const open = new Set(shut.value);
+  for (const k of shut.value) if (f.file.startsWith(k + "/")) open.delete(k);
+  shut.value = open;
+  void nextTick(() => document.querySelector(".c-left .trow.focus")?.scrollIntoView({ block: "nearest" }));
+}
+const showBanner = computed(() => cs.locate !== null && remaining.value.length > 0);
+const locateProp = computed<DiffLocate | null>(() => {
+  const l = cs.locate;
+  if (!l || !focusItem.value || l.file !== focusItem.value.s.path) return null;
+  const text = l.kind === "secret" ? "疑似密钥：新增行疑似包含写死的密钥或凭证" : `调试代码：新增行包含 ${l.rule ?? "调试输出"}`;
+  return { line: l.line, kind: l.kind, text };
+});
+const locateName = computed(() => (cs.locate ? splitPath(cs.locate.file).name : ""));
+
+function toggleGroup(key: string) {
+  cs.groupOpen[key] = !cs.groupOpen[key];
+}
+
+/** Focus goes back to where the check was started (or the commit button) once the flow is over. */
+watch(
+  () => cs.stage,
+  async (stage) => {
+    if (stage !== "idle") return;
+    const el = triggerEl;
+    triggerEl = null;
+    if (cs.submitting || cs.locate) return;
+    await nextTick();
+    const target = el?.isConnected && !(el as HTMLButtonElement).disabled ? el : document.querySelector<HTMLElement>(".c-foot .btn.primary");
+    target?.focus();
+  },
+);
 
 // ---- commit progress (from svn's own output) ----
 // Preparing is quick, uploading file content is the long part, finalizing waits on the server.
@@ -276,6 +429,11 @@ function onDocDown(e: MouseEvent) {
   if (cs.historyOpen && !(e.target as HTMLElement).closest(".popover, .hist-btn")) cs.historyOpen = false;
 }
 function onKey(e: KeyboardEvent) {
+  if (e.key === "Escape" && cs.stage === "checking") {
+    e.stopPropagation();
+    cancelCheck();
+    return;
+  }
   if (e.key === "Escape" && cs.historyOpen) {
     e.stopPropagation();
     cs.historyOpen = false;
@@ -295,12 +453,20 @@ onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey, true);
   window.removeEventListener("focus", onFocus);
   cs.historyOpen = false;
+  if (cs.stage === "checking") void svnCancel("precommit").catch(() => undefined);
+  checkSeq++;
+  cs.resetCheck();
 });
 watch(
   path,
-  (p) => {
+  (p, old) => {
     if (p) void wc.refresh(p);
     cs.error = null;
+    if (old !== undefined && p !== old) {
+      if (cs.stage === "checking") void svnCancel("precommit").catch(() => undefined);
+      checkSeq++;
+      cs.resetCheck();
+    }
   },
   { immediate: true },
 );
@@ -376,6 +542,20 @@ const reasonOf = (cat: Cat) =>
     <button type="button" class="banner-close" aria-label="关闭" @click="cs.error = null"><X class="ic sm tint-red" /></button>
   </Banner>
 
+  <!-- 提交前检查：查看位置后的上下文条 -->
+  <Banner v-if="showBanner" kind="warn" class="pk-banner">
+    <ShieldAlert class="ic sm tint-amber" />
+    <span class="banner-title">{{ narrow ? `还有 ${remaining.length} 处提醒` : `提交前检查还有 ${remaining.length} 处提醒` }}</span>
+    <span class="banner-loc trunc">
+      <template v-if="narrow"><span class="mono">{{ locateName }}:{{ cs.locate?.line }}</span></template>
+      <template v-else>当前定位：<span class="mono">{{ locateName }}</span> 第 {{ cs.locate?.line }} 行</template>
+    </span>
+    <span class="grow" />
+    <Btn class="sm" :disabled="locked || checked.length === 0" dim @click="startCheck(true)"><RefreshCw class="ic sm" />重新检查</Btn>
+    <Btn class="sm" @click="cs.stage = 'review'"><ListChecks class="ic sm" />查看全部提醒</Btn>
+    <button type="button" class="banner-close" aria-label="关闭" @click="cs.locate = null"><X class="ic sm" /></button>
+  </Banner>
+
   <!-- 状态页 -->
   <template v-if="error">
     <ErrorState title="读取工作副本状态失败" :detail="error.message">
@@ -441,14 +621,15 @@ const reasonOf = (cat: Cat) =>
           <StatusBadge :kind="badgeKind(focusItem.s)" /><span class="dh-name">{{ focusItem.name }}</span><span class="dh-dir mono trunc">{{ focusItem.dir }}</span><span class="grow" />
           <FileStat :stat="focusStat" />
         </div>
-        <DiffPanel :path="path" :file="focusItem.s.path" :mode="narrow ? 'inline' : 'split'" compact :stamp="stamp" @loaded="curDiff = $event" />
+        <DiffPanel :path="path" :file="focusItem.s.path" :mode="narrow ? 'inline' : 'split'" compact :stamp="stamp" :locate="locateProp" @loaded="curDiff = $event" />
       </template>
       <div v-else class="no-focus">{{ firstLoad ? "" : "选择一个文件查看差异" }}</div>
 
       <div class="msg">
         <div class="pane-h flat">
           <span>提交说明</span>
-          <span v-if="cs.submitting" class="hint">提交期间已锁定</span>
+          <span v-if="checking" class="hint">检查期间已锁定</span>
+          <span v-else-if="cs.submitting" class="hint">提交期间已锁定</span>
           <span v-else-if="cs.error && message" class="hint">已保留草稿</span>
         </div>
         <textarea
@@ -458,16 +639,21 @@ const reasonOf = (cat: Cat) =>
           placeholder="填写本次提交的原因和改动摘要"
           spellcheck="false"
           :disabled="locked"
-          @keydown.meta.enter.prevent="submit"
-          @keydown.ctrl.enter.prevent="submit"
+          @keydown.meta.enter.prevent="requestSubmit"
+          @keydown.ctrl.enter.prevent="requestSubmit"
         />
       </div>
 
-      <div class="c-foot-wrap">
-        <ProgressBar v-if="cs.submitting" :value="commitPct" />
+      <div :class="['c-foot-wrap', { 'pk-checking': checking }]">
+        <ProgressBar v-if="checking" />
+        <ProgressBar v-else-if="cs.submitting" :value="commitPct" />
         <div class="c-foot">
           <div class="scope">
-            <template v-if="cs.submitting">
+            <template v-if="checking">
+              <span class="scope-main"><ScanSearch class="ic sm tint-blue" />正在本机检查 {{ checked.length }} 个文件</span>
+              <span class="muted trunc">{{ narrow ? "检查新增改动、大文件与同目录未加入文件" : "检查新增改动中的调试代码、疑似密钥、大文件与同目录未加入文件" }}</span>
+            </template>
+            <template v-else-if="cs.submitting">
               <span class="scope-main">正在提交 {{ checked.length }} 个文件<template v-if="commitPct != null">（{{ commitPct }}%）</template></span>
               <span class="muted trunc" :title="cs.progress?.phase === 'prepare' ? cs.progress.line : undefined">{{ commitStep }}<template v-if="cs.progress?.phase === 'prepare' && cs.progress.line"><span class="r-full">：<span class="mono">{{ cs.progress.line }}</span></span></template></span>
             </template>
@@ -480,11 +666,44 @@ const reasonOf = (cat: Cat) =>
               <span class="muted">勾选左侧要提交的文件</span>
             </template>
           </div>
-          <Btn variant="primary" size="lg" :loading="cs.submitting" :disabled="!canSubmit" dim @click="submit">
+          <div v-if="checking" class="pk-foot-acts">
+            <Btn ref="cancelBtn" size="lg" @click="cancelCheck">取消</Btn>
+            <Btn variant="primary" size="lg" loading>正在检查…</Btn>
+          </div>
+          <Btn v-else variant="primary" size="lg" :loading="cs.submitting" :disabled="!canSubmit" dim @click="requestSubmit">
             <Upload v-if="!cs.submitting" class="ic sm inv" />{{ cs.submitting ? "正在提交…" : `提交 ${checked.length} 个文件` }}
           </Btn>
         </div>
       </div>
     </section>
   </div>
+
+  <PrecommitReview
+    :open="cs.stage === 'review'"
+    :findings="remaining"
+    :handled="cs.removed.length > 0"
+    :group-open="cs.groupOpen"
+    :narrow="narrow"
+    :file-count="checked.length"
+    :scope="counts"
+    :branch="branch"
+    :busy="working"
+    @close="closeReview"
+    @locate="locateFinding"
+    @uncheck="uncheckFinding"
+    @add="addFinding"
+    @force="forceSubmit"
+    @toggle="toggleGroup"
+  />
+  <PrecommitConfirm
+    :open="cs.stage === 'confirm'"
+    :findings="remaining"
+    :file-count="checked.length"
+    :branch="branch"
+    :narrow="narrow"
+    :added-files="addedPaths"
+    @back="cs.stage = 'review'"
+    @confirm="confirmSubmit"
+  />
+  <PrecommitFailed :open="cs.stage === 'failed'" :error="cs.checkError" :file-count="checked.length" :branch="branch" :narrow="narrow" @cancel="cs.stage = 'idle'" @skip="skipCheck" @retry="retryCheck" />
 </template>

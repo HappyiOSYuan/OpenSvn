@@ -93,6 +93,20 @@ export const scenarios: ScenarioInfo[] = [
   { name: "conflict-binary", board: "11 二进制文件冲突" },
   { name: "conflict-done", board: "12 全部冲突已解决" },
   { name: "commit-conflict-link", board: "13 提交页：冲突文件的「去解决」入口" },
+  // ---- 第 5 批：提交前检查（DesignMockups/precommit-full 的 13 张画板） ----
+  { name: "precommit-checking", board: "1a 检查中（浅色）" },
+  { name: "precommit-checking-small", board: "1b 检查中（最小窗口）", size: [960, 600] },
+  { name: "precommit-review", board: "2a 审阅层：4 类提醒同时出现（浅色）" },
+  { name: "precommit-review-dark", board: "2b 审阅层：4 类提醒同时出现（深色）", theme: "dark" },
+  { name: "precommit-review-small", board: "2c 审阅层：4 类提醒同时出现（最小窗口）", size: [960, 600] },
+  { name: "precommit-processed", board: "3 审阅层：取消勾选大文件并加入漏加文件后（剩 2 条）" },
+  { name: "precommit-many", board: "4 审阅层：提醒很多时（1 处疑似密钥与 3 个文件共 11 处调试代码）" },
+  { name: "precommit-one", board: "5 审阅层：只有 1 条提醒" },
+  { name: "precommit-locate", board: "6a 查看位置：上下文条与差异行高亮（浅色）" },
+  { name: "precommit-locate-small", board: "6b 查看位置：上下文条与差异行高亮（最小窗口）", size: [960, 600] },
+  { name: "precommit-confirm", board: "7a 仍要提交确认框（浅色）" },
+  { name: "precommit-confirm-dark", board: "7b 仍要提交确认框（深色）", theme: "dark" },
+  { name: "precommit-failed", board: "8 检查未能完成（读取差异报错）" },
 ];
 
 export const scenarioNames = scenarios.map((s) => s.name);

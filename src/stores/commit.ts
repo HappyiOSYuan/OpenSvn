@@ -1,8 +1,19 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import type { CommandError, SvnProgress } from "../api/types";
+import type { CommandError, PrecommitFinding, SvnProgress } from "../api/types";
 
 const DRAFT_PREFIX = "opensvn.draft.";
+
+/** Where the pre-commit check is: nothing, scanning, the review layer, the final confirmation, or a failed scan. */
+export type PcStage = "idle" | "checking" | "review" | "confirm" | "failed";
+export type PcFinding = PrecommitFinding & { id: number };
+/** The line the diff preview scrolls to after "查看位置". */
+export interface PcLocate {
+  file: string;
+  line: number;
+  kind: "secret" | "debug";
+  rule: string | null;
+}
 
 /** Commit page state: the message draft of each working copy lives in localStorage. */
 export const useCommitStore = defineStore("commit", () => {
@@ -15,6 +26,18 @@ export const useCommitStore = defineStore("commit", () => {
   const progress = ref<SvnProgress | null>(null);
   const error = ref<CommandError | null>(null);
   const historyOpen = ref(false);
+
+  // ---- pre-commit check ----
+  const stage = ref<PcStage>("idle");
+  /** The last report; handled ones (unchecked / added in the review layer) are listed in `removed`. */
+  const findings = ref<PcFinding[]>([]);
+  const removed = ref<number[]>([]);
+  /** Expanded state of the same-file groups, key `kind\0file`. */
+  const groupOpen = ref<Record<string, boolean>>({});
+  const locate = ref<PcLocate | null>(null);
+  /** Started from "重新检查": no commit after a clean result. */
+  const recheckOnly = ref(false);
+  const checkError = ref<CommandError | null>(null);
 
   function draft(path: string): string {
     if (!(path in drafts.value)) drafts.value[path] = localStorage.getItem(DRAFT_PREFIX + path) ?? "";
@@ -29,5 +52,63 @@ export const useCommitStore = defineStore("commit", () => {
     unchecked.value[path] = files;
   }
 
-  return { drafts, unchecked, focus, submitting, progress, error, historyOpen, draft, setDraft, setUnchecked };
+  /** Same-file debug hits are grouped; secrets always open, debug groups open while few lines are shown. */
+  function setReport(list: PrecommitFinding[]) {
+    findings.value = list.map((f, id) => ({ ...f, id }));
+    removed.value = [];
+    const groups = new Map<string, PcFinding[]>();
+    for (const f of findings.value) {
+      if (f.kind !== "secret" && f.kind !== "debug") continue;
+      const k = `${f.kind}\0${f.file}`;
+      groups.set(k, [...(groups.get(k) ?? []), f]);
+    }
+    const open: Record<string, boolean> = {};
+    const multi = [...groups.entries()].filter(([, v]) => v.length >= 2);
+    const debugRows = multi.filter(([k]) => k.startsWith("debug")).reduce((n, [, v]) => n + v.length, 0);
+    let firstDebug = true;
+    for (const [k] of multi) {
+      if (k.startsWith("secret")) open[k] = true;
+      else {
+        open[k] = debugRows <= 8 || firstDebug;
+        firstDebug = false;
+      }
+    }
+    groupOpen.value = open;
+  }
+  function clearReport() {
+    findings.value = [];
+    removed.value = [];
+    groupOpen.value = {};
+  }
+  /** Back to a plain commit page: leaving the page, switching working copy, a finished commit. */
+  function resetCheck() {
+    stage.value = "idle";
+    locate.value = null;
+    checkError.value = null;
+    recheckOnly.value = false;
+    clearReport();
+  }
+
+  return {
+    drafts,
+    unchecked,
+    focus,
+    submitting,
+    progress,
+    error,
+    historyOpen,
+    stage,
+    findings,
+    removed,
+    groupOpen,
+    locate,
+    recheckOnly,
+    checkError,
+    draft,
+    setDraft,
+    setUnchecked,
+    setReport,
+    clearReport,
+    resetCheck,
+  };
 });

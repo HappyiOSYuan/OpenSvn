@@ -12,6 +12,7 @@ import type {
   DiffStat,
   IncomingCount,
   InstallLogLine,
+  PrecommitReport,
   ResolveAccept,
   ResolveResult,
   RevisionFile,
@@ -64,6 +65,9 @@ export const svnDiff = (path: string, file: string, revision?: number | null, fo
 export const svnDiffStats = (path: string) => call<DiffStat[]>("svn_diff_stats", { path });
 export const svnRevert = (path: string, files: string[]) => call<void>("svn_revert", { path, files });
 export const svnAdd = (path: string, files: string[]) => call<void>("svn_add", { path, files });
+/** Local rule check of the files about to be committed. Cancel it with svnCancel("precommit"). */
+export const svnPrecommitCheck = (path: string, files: string[]) =>
+  call<PrecommitReport>("svn_precommit_check", { path, files });
 export const svnCleanup = (path: string) => call<void>("svn_cleanup", { path });
 export const svnDeleteUnversioned = (path: string, files: string[]) =>
   call<void>("svn_delete_unversioned", { path, files });
@@ -125,7 +129,7 @@ export const svnCheckout = (
   revision?: number | null,
   credentials?: Credentials,
 ) => call<{ revision: number }>("svn_checkout", { url, dest, revision: revision ?? null, credentials: credentials ?? null });
-/** Resolves with whether an operation was running. */
+/** Resolves with whether an operation was running. `op` is e.g. "checkout" or "precommit". */
 export const svnCancel = (op: string) => call<boolean>("svn_cancel", { op });
 export const svnTrustCert = (host: string, fingerprint: string, permanent: boolean) =>
   call<void>("svn_trust_cert", { host, fingerprint, permanent });
