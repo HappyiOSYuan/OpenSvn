@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Calendar, CircleAlert, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, History, RefreshCw, RotateCcw, Search, User, X } from "lucide-vue-next";
+import { ArrowDownToLine, Calendar, Check, CircleAlert, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, History, Merge, RefreshCw, RotateCcw, Search, User, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
 import { openDialog } from "../api/bridge";
-import { svnBlame, svnIncomingLog, svnLog, svnRevisionFiles, toCommandError } from "../api/svn";
+import { mergeEligible, svnBlame, svnIncomingLog, svnLog, svnRevisionFiles, toCommandError } from "../api/svn";
 import type { BlameLine, CommandError, DiffFile, RevisionFile, SvnLogEntry } from "../api/types";
 import BlameView from "../components/diff/BlameView.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
@@ -17,6 +17,9 @@ import Seg from "../components/ui/Seg.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
 import { openContextMenu } from "../composables/useContextMenu";
 import { useNarrow } from "../composables/useNarrow";
+import { useBranchStore } from "../stores/branch";
+import { useMergeStore } from "../stores/merge";
+import { refOf } from "../utils/branch";
 import { DEFAULT_DAYS, useHistoryStore } from "../stores/history";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
@@ -30,6 +33,8 @@ const router = useRouter();
 const ws = useWorkspaceStore();
 const wc = useWcStore();
 const hs = useHistoryStore();
+const br = useBranchStore();
+const mg = useMergeStore();
 const narrow = useNarrow();
 
 const path = computed(() => ws.currentPath ?? "");
@@ -38,6 +43,38 @@ const wantIncoming = computed(() => route.query.incoming === "1");
 /** Only the history of this file or directory (relative to the working copy root); empty = whole working copy. */
 const target = computed(() => (typeof route.query.path === "string" ? route.query.path : ""));
 const updating = computed(() => wc.updating !== null);
+
+/** 在看别的分支或标签的历史：勾选版本可以合并到当前工作副本。 */
+const viewing = computed(() => br.histView);
+/** 看别的分支时，修订详情要按那个分支的地址取。 */
+const baseUrl = computed(() => viewing.value?.url ?? null);
+const viewRef = computed(() => (viewing.value ? refOf(viewing.value.url) : null));
+const eligible = ref<Set<number>>(new Set());
+const picked = ref<number[]>([]);
+const canPick = computed(() => !!viewing.value && viewing.value.kind !== "tag" && !br.hasLocal);
+async function loadEligible() {
+  eligible.value = new Set();
+  picked.value = [];
+  const v = viewing.value;
+  if (!v) return;
+  try {
+    const list = await runWithAuth((c) => mergeEligible(path.value, v.url, c));
+    if (viewing.value?.url === v.url) eligible.value = new Set(list.map((e) => e.revision));
+  } catch {
+    /* 读不到就不能勾选，列表照常显示 */
+  }
+}
+function togglePick(rev: number) {
+  if (!eligible.value.has(rev)) return;
+  picked.value = picked.value.includes(rev) ? picked.value.filter((r) => r !== rev) : [...picked.value, rev].sort((a, b) => b - a);
+}
+function mergePicked() {
+  const v = viewing.value;
+  if (v) void mg.openPanel({ srcUrl: v.url, picked: [...picked.value] });
+}
+function closeViewing() {
+  br.histView = null;
+}
 
 const subText = computed(() => {
   const u = ws.current?.url ?? "";
@@ -82,7 +119,7 @@ function rememberAuthors(list: SvnLogEntry[]) {
   for (const e of list) if (e.author) set.add(e.author);
   authors.value = [...set].sort((a, b) => a.localeCompare(b, "zh-CN"));
 }
-const query = () => ({ search: hs.search.trim() || null, author: hs.author || null, sinceDays: hs.days || null, target: target.value || null });
+const query = () => ({ search: hs.search.trim() || null, author: hs.author || null, sinceDays: hs.days || null, target: viewing.value?.url ?? (target.value || null) });
 
 async function loadFirst() {
   const seq = ++listToken;
@@ -96,7 +133,7 @@ async function loadFirst() {
     if (m) {
       const n = Number(m[1]);
       if (!list.some((e) => e.revision === n)) {
-        const one = await runWithAuth((c) => svnLog(path.value, { limit: 1, before: n + 1, author: hs.author || null, target: target.value || null }, c));
+        const one = await runWithAuth((c) => svnLog(path.value, { limit: 1, before: n + 1, author: hs.author || null, target: viewing.value?.url ?? (target.value || null) }, c));
         if (one[0]?.revision === n) list = [one[0], ...list];
       }
     }
@@ -177,6 +214,8 @@ const localBase = computed(() => entries.value[0]?.revision ?? null);
 // ---- filters ----
 const searchText = ref(hs.search);
 let debounce = 0;
+watch(() => [viewing.value?.url, path.value], () => void loadEligible(), { immediate: true });
+onBeforeUnmount(() => (br.histView = null));
 watch(searchText, (v) => {
   window.clearTimeout(debounce);
   debounce = window.setTimeout(() => (hs.search = v), 300);
@@ -224,6 +263,7 @@ const pathItems = computed<FilterItem[]>(() => [
   { value: "wc", icon: Folder, label: wcPathLabel.value, mono: true, sub: "当前工作副本" },
   ...(selectedFilePath.value ? [{ value: "file", icon: FileIcon, label: splitPath(selectedFilePath.value).name, mono: true, sub: "当前选中的文件" } as FilterItem] : []),
   { type: "sep" },
+  { value: "branch", icon: GitBranchPlus, label: "看其他分支或标签的历史…" },
   { value: "pick-file", icon: FolderOpen, label: "选择其他文件…" },
   { value: "pick-dir", icon: FolderOpen, label: "选择其他文件夹…" },
 ]);
@@ -247,12 +287,13 @@ async function pickPath(directory: boolean) {
 function onPathPick(v: string | number) {
   if (v === "wc") setTarget("");
   else if (v === "file") setTarget(selectedFilePath.value);
+  else if (v === "branch") br.openMenu(document.querySelector(".h2-bar [aria-haspopup]") ?? document.querySelector(".h2-field"), "history");
   else if (v === "pick-file") void pickPath(false);
   else if (v === "pick-dir") void pickPath(true);
 }
 
 watch(
-  () => [path.value, target.value, hs.search, hs.author, hs.days],
+  () => [path.value, target.value, hs.search, hs.author, hs.days, viewing.value?.url],
   (now, old) => {
     if (old && now[0] !== old[0]) {
       hs.resetSelection();
@@ -292,8 +333,9 @@ const current = computed<SvnLogEntry | null>(
 );
 const currentIsIncoming = computed(() => !!current.value && incEntries.value.some((e) => e.revision === current.value!.revision));
 function selectRevision(rev: number | null) {
+  // 再点已选中的版本不清掉选中的文件（文件列表不会重新加载，清掉就空了）。
+  if (hs.selected !== rev) hs.file = null;
   hs.selected = rev;
-  hs.file = null;
   pinned.value = null;
 }
 async function jumpTo(rev: number) {
@@ -336,7 +378,7 @@ const filesLoading = ref(false);
 const filesError = ref<CommandError | null>(null);
 let filesToken = 0;
 watch(
-  () => [hs.selected, path.value],
+  () => [hs.selected, path.value, baseUrl.value],
   async () => {
     const rev = hs.selected;
     files.value = [];
@@ -345,7 +387,7 @@ watch(
     const seq = ++filesToken;
     filesLoading.value = true;
     try {
-      const list = await runWithAuth((c) => svnRevisionFiles(path.value, rev, c));
+      const list = await runWithAuth((c) => svnRevisionFiles(path.value, rev, c, baseUrl.value));
       if (seq !== filesToken) return;
       files.value = list.filter((f) => f.kind !== "dir");
       if (!files.value.some((f) => f.path === hs.file)) hs.file = files.value[0]?.path ?? null;
@@ -366,7 +408,7 @@ const curFile = computed(() => files.value.find((f) => f.path === hs.file) ?? nu
 function onFileMenu(e: MouseEvent, file: string, action?: string) {
   if (hs.file !== file && files.value.some((f) => f.path === file)) hs.file = file;
   // Paths outside the working copy and files deleted in this revision have no history to show here.
-  if (file.startsWith("/") || file === "." || action === "D") return;
+  if (file.startsWith("/") || file === "." || action === "D" || viewing.value) return;
   openContextMenu(e, [{ label: "查看此文件的历史", icon: History, run: () => setTarget(file) }]);
 }
 const badgeOf = (action: string) => (["A", "M", "D", "C"].includes(action) ? action : "M");
@@ -378,7 +420,7 @@ const blameLoading = ref(false);
 const blameError = ref<CommandError | null>(null);
 let blameToken = 0;
 watch(
-  () => [hs.mode, hs.file, hs.selected],
+  () => [hs.mode, hs.file, hs.selected, baseUrl.value],
   async () => {
     if (hs.mode !== "blame" || !hs.file || hs.selected == null) return;
     const seq = ++blameToken;
@@ -388,7 +430,7 @@ watch(
     try {
       const rev = hs.selected;
       const file = hs.file;
-      const lines = await runWithAuth((c) => svnBlame(path.value, file, rev, c));
+      const lines = await runWithAuth((c) => svnBlame(path.value, file, rev, c, baseUrl.value));
       if (seq === blameToken) blame.value = lines;
     } catch (e) {
       if (seq === blameToken) blameError.value = toCommandError(e);
@@ -469,7 +511,17 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
     <template v-else>
       <section class="paper h2-log" aria-label="提交记录">
         <div ref="listEl" class="h2-scroll" tabindex="-1" @scroll.passive="onScroll" @keydown="onListKey">
-          <div v-if="target" class="h2-pathb">
+          <div v-if="viewing && viewRef" class="h2-pathb">
+            <GitBranch class="ic" />
+            <span class="t">在看 <b class="mono">{{ viewRef.full }}</b> 的历史{{ canPick ? `，勾选版本可以合并到 ${br.cur.name}` : viewing.kind === "tag" ? "" : "，先处理本地改动才能合并" }}</span>
+            <Btn variant="ghost" size="xs" icon title="回到当前工作副本" aria-label="回到当前工作副本" @click="closeViewing"><X class="ic" /></Btn>
+          </div>
+          <div v-if="picked.length" class="h2-ctxbar">
+            <span>已选 {{ picked.length }} 个版本</span><span class="grow" />
+            <Btn variant="ghost" size="xs" @click="picked = []">取消选择</Btn>
+            <Btn variant="primary" size="xs" @click="mergePicked"><Merge class="ic sm inv" />合并到 {{ br.cur.name }}…</Btn>
+          </div>
+          <div v-if="target && !viewing" class="h2-pathb">
             <FileIcon class="ic" />
             <span class="t" :title="target">只看 <b class="mono">{{ splitPath(target).name }}</b> 的历史</span>
             <Btn variant="ghost" size="xs" icon title="看整个工作副本" aria-label="看整个工作副本" @click="setTarget('')"><X class="ic" /></Btn>
@@ -483,7 +535,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             </div>
           </template>
           <template v-else>
-            <template v-if="incShown.length">
+            <template v-if="incShown.length && !viewing">
               <div class="h2-inc-h">
                 <span><ArrowDownToLine class="ic" />服务器上的新提交</span><span class="ct">{{ incShown.length }}</span>
                 <Btn variant="primary" size="xs" :loading="updating" @click="update">更新到 r{{ incHead }}</Btn>
@@ -499,8 +551,11 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
               <div class="h2-inc-h2">已在本地{{ localBase ? `（r${localBase} 及更早）` : "" }}</div>
             </template>
 
-            <div v-for="e in entries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected }]" tabindex="0" @click="selectRevision(e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
-              <span class="rv">r{{ e.revision }}</span>
+            <div v-for="e in entries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: picked.includes(e.revision), pickable: canPick }]" tabindex="0" @click="selectRevision(e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
+              <span class="rv">
+                <span v-if="canPick" :class="['cb', { on: picked.includes(e.revision), dis: !eligible.has(e.revision) }]" role="checkbox" :aria-checked="picked.includes(e.revision)" :aria-disabled="!eligible.has(e.revision)" :title="eligible.has(e.revision) ? '' : '已经合并过'" @click.stop="togglePick(e.revision)"><Check v-if="picked.includes(e.revision)" class="ic" /></span>
+                r{{ e.revision }}
+              </span>
               <div style="min-width: 0">
                 <div class="m">{{ e.message }}</div>
                 <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span></div>
@@ -553,7 +608,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                   <h4>这次提交删除了这个文件</h4>
                   <p>{{ diffStat && diffStat.removed ? `删除前有 ${diffStat.removed} 行。` : "" }}可以在 r{{ current.revision - 1 }} 的历史里看到它最后的内容。</p>
                 </div>
-                <DiffPanel :class="{ 'h2-hide': curFile?.action === 'D' }" :path="path" :file="hs.file" :revision="current.revision" mode="inline" @loaded="curDiff = $event" />
+                <DiffPanel :class="{ 'h2-hide': curFile?.action === 'D' }" :path="path" :file="hs.file" :revision="current.revision" :base-url="baseUrl" mode="inline" @loaded="curDiff = $event" />
               </div>
             </template>
             <div v-else-if="dirOnly" class="h2-ph">

@@ -96,8 +96,9 @@ export const svnStatusCached = (path: string) => call<CachedStatus | null>("svn_
 export const wcWatch = (path: string) => call<void>("wc_watch", { path });
 export const wcUnwatch = (path: string) => call<void>("wc_unwatch", { path });
 export const svnInfo = (path: string) => call<SvnInfo>("svn_info", { path });
-export const svnDiff = (path: string, file: string, revision?: number | null, force = false) =>
-  call<DiffFile>("svn_diff", { path, file, revision: revision ?? null, force });
+/** `baseUrl` (with a revision): `file` is relative to that branch / tag URL and the change is read from the server. */
+export const svnDiff = (path: string, file: string, revision?: number | null, force = false, baseUrl?: string | null, credentials?: Credentials) =>
+  call<DiffFile>("svn_diff", { path, file, revision: revision ?? null, force, baseUrl: baseUrl ?? null, credentials: credentials ?? null });
 export const svnDiffStats = (path: string) => call<DiffStat[]>("svn_diff_stats", { path });
 /**
  * Saves a snapshot of what would be lost first (`snapshot_id`); rejects with kind "snapshot_failed"
@@ -166,10 +167,11 @@ export const svnLog = (path: string, q: LogQuery, credentials?: Credentials) =>
   });
 export const svnIncomingLog = (path: string, target?: string | null, credentials?: Credentials) =>
   call<SvnLogEntry[]>("svn_incoming_log", { path, target: target ?? null, credentials: credentials ?? null });
-export const svnRevisionFiles = (path: string, revision: number, credentials?: Credentials) =>
-  call<RevisionFile[]>("svn_revision_files", { path, revision, credentials: credentials ?? null });
-export const svnBlame = (path: string, file: string, revision?: number | null, credentials?: Credentials) =>
-  call<BlameLine[]>("svn_blame", { path, file, revision: revision ?? null, credentials: credentials ?? null });
+/** `baseUrl`: paths come back relative to that branch / tag URL instead of the working copy. */
+export const svnRevisionFiles = (path: string, revision: number, credentials?: Credentials, baseUrl?: string | null) =>
+  call<RevisionFile[]>("svn_revision_files", { path, revision, baseUrl: baseUrl ?? null, credentials: credentials ?? null });
+export const svnBlame = (path: string, file: string, revision?: number | null, credentials?: Credentials, baseUrl?: string | null) =>
+  call<BlameLine[]>("svn_blame", { path, file, revision: revision ?? null, baseUrl: baseUrl ?? null, credentials: credentials ?? null });
 
 export const svnCheckout = (
   url: string,
@@ -247,6 +249,9 @@ export const repoBranches = (path: string, refresh = false, credentials?: Creden
 /** One level of a repository URL (the repository browser). */
 export const repoList = (url: string, credentials?: Credentials) =>
   call<RepoListEntry[]>("repo_list", { url, credentials: credentials ?? null });
+/** Does the URL exist at that revision on the server? false for a revision beyond HEAD. */
+export const repoRevExists = (url: string, revision: number, credentials?: Credentials) =>
+  call<boolean>("repo_rev_exists", { url, revision, credentials: credentials ?? null });
 /**
  * svn copy on the server. Rejects with kind "invalid_name", "duplicate_name", "not_found" (parent directory or source
  * missing; pass `parents`) or the usual network / authorization ones. With `switch_after` (branches only) the

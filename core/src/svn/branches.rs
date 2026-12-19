@@ -15,8 +15,8 @@ use serde::Serialize;
 use super::executor::{execute_svn, CancelHandle, SvnError};
 use super::net::NetSession;
 use super::operations::{self as ops, is_status_line, parse_update_output};
-use super::parser::{parse_log_xml, parse_status_xml};
-use super::types::{SvnLogEntry, SvnStatus};
+use super::parser::{parse_info_xml, parse_log_xml, parse_status_xml};
+use super::types::{SvnInfo, SvnLogEntry, SvnStatus};
 
 // ---- URLs -------------------------------------------------------------------------
 
@@ -279,7 +279,44 @@ pub struct RepoBranches {
     pub has_trunk: bool,
     pub has_branches_dir: bool,
     pub has_tags_dir: bool,
+    /// The repository's HEAD revision (read fresh on every call; None when it could not be read).
+    pub head: Option<u64>,
     pub items: Vec<BranchItem>,
+}
+
+/// `svn info --xml` of a repository URL, at `revision` when given. Fails when the revision or the
+/// path in it does not exist.
+pub async fn info_url(url: &str, revision: Option<u64>, net: &NetSession) -> Result<SvnInfo, SvnError> {
+    let target = peg_safe(url);
+    let rev = revision.map(|r| r.to_string());
+    let mut verb = vec!["info", "--xml"];
+    if let Some(rev) = rev.as_deref() {
+        verb.extend(["-r", rev]);
+    }
+    let args = net.build(&verb, &[target.as_str()]);
+    parse_info_xml(&net.run(&args, None).await?)
+}
+
+/// HEAD of the repository `url` lies in (the revision `svn info` resolves a bare URL to).
+pub async fn head_revision(url: &str, net: &NetSession) -> Option<u64> {
+    info_url(url, None, net).await.ok().map(|i| i.revision).filter(|r| *r > 0)
+}
+
+/// Does `url` exist at `revision`? false for a revision beyond HEAD and for a path that is not
+/// there yet at that revision; other failures (network, authorization) stay errors.
+pub async fn rev_exists(url: &str, revision: u64, net: &NetSession) -> Result<bool, SvnError> {
+    match info_url(url, Some(revision), net).await {
+        Ok(_) => Ok(true),
+        Err(SvnError::CommandFailed(text))
+            if is_not_found(&text)
+                || super::error::all_codes(&text).iter().any(|c| matches!(c.as_str(), "E160006" | "E195012"))
+                || text.contains("No such revision")
+                || text.contains("Unable to find repository location") =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 static BRANCH_CACHE: Mutex<Option<HashMap<String, RepoBranches>>> = Mutex::new(None);
@@ -324,11 +361,13 @@ pub async fn branches(path: &str, refresh: bool, net: &NetSession) -> Result<Rep
             has_trunk: false,
             has_branches_dir: false,
             has_tags_dir: false,
+            head: None,
             items: Vec::new(),
         });
     };
     if !refresh {
-        if let Some(cached) = cache_get(&project) {
+        if let Some(mut cached) = cache_get(&project) {
+            cached.head = head_revision(&project, net).await.or(cached.head);
             return Ok(cached);
         }
     }
@@ -339,6 +378,7 @@ pub async fn branches(path: &str, refresh: bool, net: &NetSession) -> Result<Rep
         has_trunk: dir("trunk").is_some(),
         has_branches_dir: dir("branches").is_some(),
         has_tags_dir: dir("tags").is_some(),
+        head: head_revision(&project, net).await,
         items: Vec::new(),
     };
     if let Some(trunk) = dir("trunk") {

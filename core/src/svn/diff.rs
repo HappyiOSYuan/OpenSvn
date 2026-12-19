@@ -106,11 +106,18 @@ pub fn parse_unified_diff(text: &str) -> Vec<DiffFile> {
                 None => (' ', ""),
                 _ => continue,
             };
-            if kind != '+' {
+            // A space-prefixed line is context only while both sides still
+            // expect lines. svn:mergeinfo hunks like `## -0,0 +0,1 ##` carry
+            // their value on space-prefixed lines that belong to one side.
+            let mergeinfo = prop.name == "svn:mergeinfo";
+            let body = if mergeinfo && kind == ' ' { body.trim_start() } else { body };
+            let to_old = kind == '-' || (kind == ' ' && prop_old_left > 0);
+            let to_new = kind == '+' || (kind == ' ' && prop_new_left > 0);
+            if to_old {
                 prop_old_left = prop_old_left.saturating_sub(1);
                 push_value(&mut prop.old, body);
             }
-            if kind != '-' {
+            if to_new {
                 prop_new_left = prop_new_left.saturating_sub(1);
                 push_value(&mut prop.new, body);
             }
@@ -377,6 +384,13 @@ Added: svn:ignore\n\
 ## -0,0 +1,2 ##\n\
 +build\n\
 +*.log\n";
+
+    #[test]
+    fn added_mergeinfo_has_no_old_value() {
+        let text = "Index: .\n=====\n--- .\t(revision 4)\n+++ .\t(working copy)\n\nProperty changes on: .\n___________________\nAdded: svn:mergeinfo\n## -0,0 +0,1 ##\n   Merged /branches/f:r3-4\n";
+        let files = parse_unified_diff(text);
+        assert_eq!(files[0].props, vec![prop("svn:mergeinfo", "added", None, Some("Merged /branches/f:r3-4"))]);
+    }
 
     #[test]
     fn property_only_change() {

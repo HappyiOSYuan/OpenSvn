@@ -5,6 +5,7 @@ import { boot } from "../boot";
 import { runWithAuth } from "../api/runWithAuth";
 import { svnUpdate } from "../api/svn";
 import type { AppSettings, CommandError, ConflictDetail, DiffFile, SavedAccount, SvnDetection, SvnLogEntry, SvnStatus, ThemeMode, WorkspaceEntry } from "../api/types";
+import { useWorkspaceStore } from "../stores/workspace";
 import { useCommitStore } from "../stores/commit";
 import { usePodStore } from "../stores/pod";
 import { useHistoryStore } from "../stores/history";
@@ -26,6 +27,8 @@ import { isPrecommit, precommitDiff, precommitFindings, precommitStatus } from "
 import { scenarios } from "./scenarios";
 import * as cld from "./clData";
 import * as brd from "./branchData";
+import { useBranchStore } from "../stores/branch";
+import { useMergeStore } from "../stores/merge";
 
 export { scenarios } from "./scenarios";
 
@@ -120,7 +123,9 @@ function manyBlocks(): ConflictDetail {
   };
 }
 
+const BR_CLEAN = ["sw-confirm-clean", "mg-panel", "mg-pick", "mg-sync", "mg-preview", "mg-running", "mg-done", "mg-conflict", "mg-undo-confirm", "mg-blocked-mixed", "ci-merge", "ci-rej-authz", "ci-rej-hook", "hp-branch", "hp-pick"];
 function initialStatus(name: string): SvnStatus[] {
+  if (BR_CLEAN.includes(name)) return [];
   if (cld.isClBoard(name)) return cld.clStatus(name);
   if (isConflictBoard(name)) return cfd.conflictStatus(resolvedFor(name));
   if (isPrecommit(name)) return precommitStatus(name);
@@ -129,6 +134,21 @@ function initialStatus(name: string): SvnStatus[] {
   switch (name) {
     case "ws-clean":
     case "cm2-clean":
+    case "sw-confirm-clean":
+    case "sw-confirm-tag-clean":
+    case "mg-panel":
+    case "mg-pick":
+    case "mg-preview":
+    case "mg-running":
+    case "mg-done":
+    case "mg-conflict":
+    case "mg-undo-confirm":
+    case "mg-blocked-mixed":
+    case "ci-merge":
+    case "ci-rej-authz":
+    case "ci-rej-hook":
+    case "hp-branch":
+    case "hp-pick":
       return [];
     case "cm2-nothing":
       return base.filter((x) => x.status !== "modified" && x.status !== "added");
@@ -297,6 +317,12 @@ function diffFor(file: string, revision: number | null, force: boolean): DiffFil
 
 function filterLog(a: Record<string, any>): SvnLogEntry[] {
   let list = fx.log;
+  if (typeof a.target === "string" && a.target.includes("://")) {
+    // The history of another branch (target is its URL): the unmerged revisions plus two already merged ones.
+    const old = [3250, 3262].map((r) => ({ revision: r, author: "高远", date: "2026-12-12T10:00:00.000000Z", message: r === 3250 ? "从 trunk 拉出分支" : "同步 trunk 的最新改动", changed_paths: [] }));
+    list = [...brd.eligibleRevs, ...old].sort((x, y) => y.revision - x.revision) as SvnLogEntry[];
+    a = { ...a, target: null };
+  }
   if (a.author) list = list.filter((e) => e.author === a.author);
   if (a.search) {
     const q = String(a.search).toLowerCase();
@@ -662,6 +688,10 @@ function handler(cmd: string, payload: unknown): unknown {
             })();
             return never();
           }
+          if (baseName === "ci-rej-authz" || baseName === "ci-rej-hook") {
+            if (baseName === "ci-rej-authz") throw err("authz_denied", `svn: E220004: Access denied: 'linzhiyuan' has no write access to '/commerce/settlement/trunk'\nsvn: E170013: Commit failed (details follow):\nsvn: E175013: Access to '/commerce/settlement/!svn/txr/4827-1/trunk' forbidden`);
+            throw err("hook_rejected", `svn: E165001: Commit blocked by pre-commit hook (exit code 1) with output:\n[pre-commit] 拒绝：trunk 上禁止修改 svn:mergeinfo。\n如需合并，请联系仓库管理员 zhaoming@yunhe-tech.cn`, { hook_output: "[pre-commit] 拒绝：trunk 上禁止修改 svn:mergeinfo。\n如需合并，请联系仓库管理员 zhaoming@yunhe-tech.cn" });
+          }
           if (baseName === "commit-out-of-date") {
             throw err("out_of_date", `svn: E155011: File out of date: '/trunk/${fx.F_RATE}'`, { code: "E155011" });
           }
@@ -720,13 +750,16 @@ function handler(cmd: string, payload: unknown): unknown {
     case "repo_layout":
       return brd.layoutFor((state.workspaces.find((x) => x.path === a.path) ?? fx.workspaces[0]).url ?? "");
     case "repo_branches":
-      return sleep(180).then(() => brd.branchList());
+      if (baseName === "br-loading") return never();
+      if (baseName === "br-failed") return sleep(200).then(() => { throw err("other", "svn: E170013: Unable to connect to a repository at URL 'svn://repo.internal/commerce/settlement'\nsvn: E731001: No such host is known."); });
+      return sleep(180).then(() => brd.branchList(baseName === "br-nodir" || baseName === "nb-nodir"));
     case "repo_list":
       return sleep(150).then(() => brd.listOf(String(a.url)));
     case "branch_create": {
       const name = String(a.name ?? String(a.toUrl).split("/").pop() ?? "");
       if (/[\s\\:*?"<>|]/.test(name) || !name) throw err("invalid_name", "名称无效：不能为空，也不能包含空格和 \\ : * ? \" < > |");
       if (brd.branchItems.some((b) => b.url === a.toUrl)) throw err("duplicate_name", `已经有叫 ${name} 的分支或标签`);
+      if (baseName === "nb-creating") return never();
       return sleep(600).then(() => {
         const kind = a.kind === "tag" ? "tag" : "branch";
         brd.branchItems.push({ kind, name, url: String(a.toUrl), rev: 4827, author: "林致远", date: new Date().toISOString() });
@@ -734,12 +767,47 @@ function handler(cmd: string, payload: unknown): unknown {
       });
     }
     case "svn_switch":
-      return sleep(500).then(() => ({ revision: state.revision, changed: 4, conflicts: [], snapshot_id: "mock-switch-1" }));
+      return (async () => {
+        const w = state.workspaces.find((x) => x.path === a.path) ?? fx.workspaces[0];
+        if (baseName === "sw-running") {
+          await emit("svn-progress", { op: "switch", line: "U    src/main/java/com/yunhe/coupon/CouponService.java", files_done: 1 });
+          await emit("svn-progress", { op: "switch", line: "A    src/main/java/com/yunhe/coupon/StackRule.java", files_done: 2 });
+          return never();
+        }
+        for (let i = 1; i <= 3; i++) {
+          await emit("svn-progress", { op: "switch", line: `U    src/main/java/com/yunhe/file${i}.java`, files_done: i });
+          await sleep(120);
+        }
+        if (baseName === "sw-failed") throw err("other", "svn: E170013: Unable to connect to a repository at URL 'svn://repo.internal/commerce/settlement/branches/coupon-stacking'\nsvn: E670008: nodename nor servname provided, or not known");
+        const snap = snapData.newSnapshot("switch", "切换分支", state.status.filter((x) => x.status_code !== "unversioned").slice(0, 3).map((x) => ({ path: x.path })), {
+          undoable: true,
+          switch: { from_url: w.url ?? "", from_rev: w.revision ?? state.revision, to_url: String(a.url), to_rev: 4826, local_changed: 3, incomplete: false },
+        });
+        state.snapshots = [snap, ...state.snapshots];
+        w.url = String(a.url);
+        w.branch = brd.branchField(w.url);
+        return { revision: 4826, changed: 4, conflicts: baseName === "sw-conflict" ? [fx.F_CONFLICT] : [], snapshot_id: snap.id };
+      })();
     case "switch_undo":
-      return sleep(400).then(() => ({ revision: state.revision, files: [], restored: 0, kept: 0, failed: 0, cancelled: false, conflicts: [], new_snapshot_id: null }));
+      return sleep(400).then(() => {
+        const sn = state.snapshots.find((x) => x.id === a.snapshotId);
+        const w = state.workspaces.find((x) => x.path === a.path) ?? fx.workspaces[0];
+        if (sn?.switch) {
+          w.url = sn.switch.from_url;
+          w.branch = brd.branchField(w.url);
+          sn.undone = true;
+          sn.undoable = false;
+        }
+        return { revision: state.revision, files: [], restored: 3, kept: 0, failed: 0, cancelled: false, conflicts: [], new_snapshot_id: null };
+      });
+    case "repo_rev_exists":
+      return sleep(200).then(() => Number(a.revision) > 0 && Number(a.revision) <= brd.HEAD_REV);
     case "merge_eligible":
-      return sleep(250).then(() => brd.eligibleRevs);
+      return sleep(250).then(() => (String(a.sourceUrl ?? "").endsWith("/trunk") ? brd.syncRevs : brd.eligibleRevs));
     case "merge_precheck": {
+      if (baseName === "mg-blocked") return { local_changes: 5, conflicts: 0, mixed_revisions: false, min_rev: state.revision, max_rev: state.revision };
+      if (baseName === "mg-blocked-conflict") return { local_changes: 6, conflicts: 1, mixed_revisions: false, min_rev: state.revision, max_rev: state.revision };
+      if (baseName === "mg-blocked-mixed") return { local_changes: 0, conflicts: 0, mixed_revisions: true, min_rev: 4790, max_rev: state.revision };
       const conflicts = state.status.filter((x) => (x.conflict_kinds?.length ?? 0) > 0).length;
       const changed = state.status.filter((x) => x.status_code !== "unversioned").length;
       return { local_changes: changed, conflicts, mixed_revisions: false, min_rev: state.revision, max_rev: state.revision };
@@ -747,19 +815,43 @@ function handler(cmd: string, payload: unknown): unknown {
     case "merge_preview":
       return sleep(300).then(() => brd.previewOf(a.revs ?? []));
     case "svn_merge":
-      return sleep(700).then(() => {
+      return (async () => {
+        if (baseName === "mg-running") {
+          await emit("svn-progress", { op: "merge", line: "--- Merging r3291 into '.':", files_done: 0 });
+          await emit("svn-progress", { op: "merge", line: "A    src/main/java/com/yunhe/coupon/StackRule.java", files_done: 1 });
+          return never();
+        }
+        await sleep(700);
         const revs = (a.revs as number[] | undefined)?.length ? (a.revs as number[]) : brd.eligibleRevs.map((r) => r.revision);
         const picked = brd.eligibleRevs.filter((r) => revs.includes(r.revision));
+        const conflict = baseName === "mg-conflict";
+        const plain = (path: string, status: string): SvnStatus => ({ path, status, status_code: status, prop_status: "none", locked: false, history: false, switched: false, changelist: null, conflict_files: [] });
+        const added: SvnStatus[] = [
+          plain("src/main/java/com/yunhe/coupon/StackRule.java", "added"),
+          plain("src/main/java/com/yunhe/coupon/CouponService.java", "modified"),
+          { ...plain(".", "normal"), prop_status: "modified" },
+          ...(conflict ? [{ ...plain("src/views/TemplateList.vue", "conflicted"), conflict_kinds: ["text"] } as SvnStatus] : []),
+        ];
+        state.status = [...state.status.filter((x) => !added.some((y) => y.path === x.path)), ...added];
+        const snap = snapData.newSnapshot("merge", "合并 branches/coupon-stacking", [], {
+          undoable: true,
+          merge: { source_url: String(a.sourceUrl ?? `${brd.ROOT_URL}/branches/coupon-stacking`), revs: revs, base_url: `${brd.ROOT_URL}/trunk`, base_rev: state.revision, status_before: [], incomplete: false },
+        });
+        state.snapshots = [snap, ...state.snapshots];
         return {
           changed: 7,
-          conflicts: ["src/views/TemplateList.vue"],
+          conflicts: conflict ? ["src/views/TemplateList.vue"] : [],
           mergeinfo_changed: true,
-          snapshot_id: "mock-merge-1",
+          snapshot_id: snap.id,
           suggested_message: `合并 branches/coupon-stacking 的 ${picked.map((r) => `r${r.revision}`).join("、")}\n\n${picked.map((r) => `r${r.revision} ${r.message}`).join("\n")}`,
         };
-      });
+      })();
     case "merge_undo":
-      return sleep(300).then(() => ({ reverted: 7, removed: [], failed: [], new_snapshot_id: "mock-restore-1", clean: true }));
+      return sleep(300).then(() => {
+        const gone = new Set(["src/main/java/com/yunhe/coupon/StackRule.java", "src/main/java/com/yunhe/coupon/CouponService.java", ".", "src/views/TemplateList.vue"]);
+        state.status = state.status.filter((x) => !gone.has(x.path));
+        return { reverted: 7, removed: [], failed: [], new_snapshot_id: null, clean: true };
+      });
     case "svn_auth_list":
       return [...state.accounts];
     case "svn_auth_remove":
@@ -832,7 +924,194 @@ async function waitFor(cond: () => unknown, ms = 4000) {
 }
 
 /** Scenarios of the workspace, commit and history pages. */
+/** Branch, switch, merge scenarios (br-*, sw-*, nb-*, mg-*, hp-*, ci-merge, ci-rej-*). Returns true when it handled the name. */
+async function runBranchScenario(router: Router): Promise<boolean> {
+  const n = baseName;
+  if (!/^(br|sw|nb|mg|hp)-/.test(n) && n !== "ci-merge" && !n.startsWith("ci-rej-")) return false;
+  const path = fx.workspaces[0].path;
+  const wc = useWcStore();
+  const br = useBranchStore();
+  const mg = useMergeStore();
+  const tm = useTmStore();
+  const hs = useHistoryStore();
+  await waitFor(() => wc.snap(path) || wc.errors[path]);
+  await waitFor(() => document.querySelector("[data-br-chip]"));
+  const chip = () => document.querySelector("[data-br-chip]");
+  const item = (name: string) => brd.branchItems.find((b) => b.name === name)!;
+  const ready = () => waitFor(() => br.phase === "ready");
+  const openMenu = async () => {
+    br.openMenu(chip());
+    await ready();
+  };
+  const startMerge = async (opts: { conflict?: boolean } = {}) => {
+    await mg.openPanel({ srcUrl: item("coupon-stacking").url });
+    await waitFor(() => mg.panel.elPhase === "ready" && mg.panel.prePhase === "ready");
+    void opts;
+  };
+  const merged = async () => {
+    await startMerge();
+    await mg.runMerge();
+    await waitFor(() => mg.recordOf(path));
+  };
+  switch (n) {
+    case "br-menu":
+    case "br-menu-small":
+      await openMenu();
+      break;
+    case "br-loading":
+    case "br-failed":
+      br.openMenu(chip());
+      await sleep(n === "br-failed" ? 500 : 60);
+      break;
+    case "br-search":
+      await openMenu();
+      br.menu.q = "coupon";
+      break;
+    case "br-nomatch":
+      await openMenu();
+      br.menu.q = "hotfix";
+      break;
+    case "br-alltags":
+      await openMenu();
+      br.menu.allTags = true;
+      break;
+    case "br-nodir":
+      await openMenu();
+      break;
+    case "sw-confirm-changes":
+    case "sw-confirm-clean":
+    case "sw-confirm-rev":
+    case "sw-confirm-tag":
+    case "sw-confirm-blocked":
+      if (n !== "sw-confirm-blocked") state.status = state.status.filter((x) => x.status_code !== "conflicted");
+      await wc.refresh(path);
+      await openMenu();
+      br.pick(item(n === "sw-confirm-tag" ? "v3.8.2" : "coupon-stacking"));
+      if (n === "sw-confirm-rev") {
+        br.menu.revMode = "rev";
+        br.menu.rev = "3300";
+      }
+      break;
+    case "sw-running":
+    case "sw-done":
+    case "sw-conflict":
+    case "sw-failed":
+    case "sw-undo-confirm":
+    case "sw-undo-later":
+      state.status = state.status.filter((x) => x.status_code !== "conflicted");
+      await wc.refresh(path);
+      await openMenu();
+      br.pick(item("coupon-stacking"));
+      await sleep(40);
+      void br.confirmSwitch();
+      if (n === "sw-undo-confirm" || n === "sw-undo-later") {
+        await waitFor(() => state.snapshots.some((x) => x.kind === "switch"));
+        if (n === "sw-undo-later") {
+          // 切换之后又改过其中两个文件：撤销时要逐个选保留还是覆盖。
+          const sn = state.snapshots.find((x) => x.kind === "switch")!;
+          sn.files.slice(0, 2).forEach((f, i) => Object.assign(f, { changed_later: true, changed_at: Date.now() - 600_000, current_stats: { added: 2 + i, removed: 1 } }));
+          sn.changed_later_count = 2;
+        }
+        await sleep(300);
+        await tm.reload({ quiet: true });
+        await tm.openDrawer({ snapId: tm.list.find((x) => x.kind === "switch")?.id, step: "undo" });
+      }
+      break;
+    case "nb-dialog":
+    case "nb-dup":
+    case "nb-badchar":
+    case "nb-src-menu":
+    case "nb-browse":
+    case "nb-nodir":
+    case "nb-creating":
+    case "nb-done":
+    case "nb-tag":
+      br.openNew(n === "nb-tag" ? "tag" : "branch");
+      await ready().catch(() => undefined);
+      await sleep(200);
+      if (n === "nb-dup") br.nb.name = "coupon-stacking";
+      if (n === "nb-badchar") br.nb.name = "channel fee tier";
+      if (n === "nb-src-menu") br.nb.srcMenu = true;
+      if (n === "nb-browse") {
+        br.nb.browse = "src";
+      }
+      if (n === "nb-creating" || n === "nb-done") {
+        br.nb.name = "feature-channel-fee-tier";
+        await sleep(40);
+        void br.createNew();
+      }
+      break;
+    case "mg-panel":
+    case "mg-blocked":
+    case "mg-blocked-conflict":
+    case "mg-blocked-mixed":
+      await startMerge();
+      break;
+    case "mg-sync": {
+      // 在分支工作副本里「合并」：来源默认 trunk，把 trunk 的新改动同步过来。
+      const w = state.workspaces.find((x) => x.path === path)!;
+      w.url = item("coupon-stacking").url;
+      w.branch = brd.branchField(w.url);
+      await useWorkspaceStore().load();
+      await br.loadLayout();
+      await mg.openPanel();
+      await waitFor(() => mg.panel.elPhase === "ready" && mg.panel.prePhase === "ready");
+      break;
+    }
+    case "mg-pick":
+      await startMerge();
+      mg.setMode("pick");
+      mg.togglePick(3296);
+      mg.togglePick(3299);
+      break;
+    case "mg-preview":
+      await startMerge();
+      await mg.openPreview();
+      await waitFor(() => mg.panel.pvPhase === "ready");
+      break;
+    case "mg-running":
+      await startMerge();
+      void mg.runMerge();
+      break;
+    case "mg-done":
+    case "mg-conflict":
+      await merged();
+      break;
+    case "mg-undo-confirm": {
+      await merged();
+      mg.askUndo(mg.recordOf(path)?.snapshotId);
+      break;
+    }
+    case "hp-branch":
+    case "hp-pick":
+      await router.replace("/history");
+      await waitFor(() => document.querySelector(".h2-lg"));
+      br.histView = item("coupon-stacking");
+      await sleep(900);
+      if (n === "hp-pick") {
+        document.querySelectorAll<HTMLElement>(".h2-lg .cb:not(.dis)").forEach((c, i) => i < 2 && c.click());
+      }
+      void hs;
+      break;
+    case "ci-merge":
+      await merged();
+      await router.replace("/commit");
+      break;
+    case "ci-rej-authz":
+    case "ci-rej-hook":
+      await merged();
+      await router.replace("/commit");
+      await waitFor(() => document.querySelector(".cm-submit:not(.dis)"));
+      (document.querySelector(".cm-submit") as HTMLElement | null)?.click();
+      break;
+    default:
+      return false;
+  }
+  return true;
+}
+
 async function runPageScenario(router: Router) {
+  if (await runBranchScenario(router)) return;
   const path = fx.workspaces[0].path;
   const wc = useWcStore();
   const view = useWsViewStore();

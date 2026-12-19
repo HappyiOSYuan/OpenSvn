@@ -647,6 +647,8 @@ export interface RepoBranches {
   has_trunk: boolean;
   has_branches_dir: boolean;
   has_tags_dir: boolean;
+  /** The repository's HEAD revision; null when it could not be read. */
+  head: number | null;
   items: BranchItem[];
 }
 

@@ -376,6 +376,31 @@ pub async fn diff(
     Ok(result)
 }
 
+/// The change of `revision` to `file` inside another branch or tag (`base_url`), read from the
+/// server: `svn diff -c N URL`. `file` is relative to `base_url`.
+pub async fn diff_at_url(
+    path: &str,
+    base_url: &str,
+    file: &str,
+    revision: u64,
+    net: &NetSession,
+) -> Result<DiffFile, SvnError> {
+    check_targets(&[file.to_string()])?;
+    let target = if file == "." {
+        base_url.to_string()
+    } else {
+        super::branches::join_url(base_url, file)
+    };
+    let target = super::branches::peg_safe(&target);
+    let rev = revision.to_string();
+    let args = net.build(&["diff", "--internal-diff", "--force", "-c", rev.as_str()], &[target.as_str()]);
+    let output = net.run(&args, Some(path)).await?;
+    let mut files = parse_diff_output(&output);
+    let mut result = if files.is_empty() { DiffFile::empty(file) } else { files.swap_remove(0) };
+    result.path = file.to_string();
+    Ok(result)
+}
+
 pub async fn diff_stats(path: &str) -> Result<Vec<DiffStat>, SvnError> {
     let output = execute_svn(&["diff", "--internal-diff", "--force"], Some(path)).await?;
     Ok(stats(&parse_diff_output(&output)))
@@ -725,9 +750,21 @@ pub async fn revision_files(
     revision: u64,
     net: &NetSession,
 ) -> Result<Vec<RevisionFile>, SvnError> {
+    revision_files_in(path, revision, None, net).await
+}
+
+/// `base_url`: another branch or tag of the same repository; the paths come back
+/// relative to it instead of the working copy.
+pub async fn revision_files_in(
+    path: &str,
+    revision: u64,
+    base_url: Option<&str>,
+    net: &NetSession,
+) -> Result<Vec<RevisionFile>, SvnError> {
     let wc = info(path).await?;
     let root = wc.repository_root.trim_end_matches('/').to_string();
-    let wc_repo_path = percent_decode(wc.url.strip_prefix(&root).unwrap_or(""));
+    let base = base_url.unwrap_or(wc.url.as_str());
+    let wc_repo_path = percent_decode(base.trim_end_matches('/').strip_prefix(&root).unwrap_or(""));
     let rev = revision.to_string();
     // Ask the repository root so the paths of the whole revision come back.
     let args = net.build(&["log", "--xml", "-v", "-r", &rev], &[root.as_str()]);
@@ -783,12 +820,29 @@ pub async fn blame(
     revision: Option<u64>,
     net: &NetSession,
 ) -> Result<Vec<BlameLine>, SvnError> {
+    blame_in(path, None, file, revision, net).await
+}
+
+/// `base_url`: blame a file of another branch or tag (`file` is relative to it); needs a revision.
+pub async fn blame_in(
+    path: &str,
+    base_url: Option<&str>,
+    file: &str,
+    revision: Option<u64>,
+    net: &NetSession,
+) -> Result<Vec<BlameLine>, SvnError> {
     check_targets(&[file.to_string()])?;
-    let target = normalize_diff_target(file);
+    let target = match base_url {
+        Some(base) => super::branches::peg_safe(&super::branches::join_url(base, file)),
+        None => normalize_diff_target(file),
+    };
     let rev = revision.map(|r| r.to_string());
     // The text must match what blame annotated: the working file (with local
     // changes) without a revision, the repository file at that revision with one.
     let bytes: Vec<u8> = match rev.as_deref() {
+        None if base_url.is_some() => {
+            return Err(SvnError::InvalidArguments("看其他分支的文件需要指定版本".into()))
+        }
         None => std::fs::read(Path::new(path).join(file))
             .map_err(|e| SvnError::CommandFailed(format!("无法读取 {file}：{e}")))?,
         Some(rev) => {

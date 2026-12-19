@@ -585,3 +585,39 @@ fn authz_and_hook_codes_map_to_kinds() {
     let plain = serde_json::to_value(kind("svn: E160028: out of date\n")).unwrap();
     assert!(plain.get("hook_output").is_none() && plain.get("snapshot_id").is_none());
 }
+
+#[tokio::test]
+async fn head_revision_revision_check_and_history_of_another_branch() {
+    if !tools_available() {
+        return;
+    }
+    let repo = standard();
+    branch_with_work(&repo).await;
+    // HEAD is the repository's latest revision, past the last change of trunk.
+    let all = br::branches(&repo.trunk, true, &none()).await.unwrap();
+    let trunk_rev = all.items.iter().find(|i| i.kind == "trunk").unwrap().rev;
+    let head = all.head.expect("head");
+    assert!(head > trunk_rev, "head {head} trunk {trunk_rev}");
+    assert_eq!(all.items.iter().map(|i| i.rev).max(), Some(head));
+    // The cached list still reports a fresh HEAD.
+    svn(&["copy", &repo.trunk_url(), &repo.branch_url("b-late"), "-m", "x"], &repo.fx.root);
+    assert_eq!(br::branches(&repo.trunk, false, &none()).await.unwrap().head, Some(head + 1));
+
+    // "指定版本" check: a revision beyond HEAD, does not exist (svn follows a branch back through its copy, as switch does).
+    assert!(br::rev_exists(&repo.branch_url("b1"), head, &none()).await.unwrap());
+    assert!(!br::rev_exists(&repo.branch_url("b1"), head + 50, &none()).await.unwrap());
+    assert!(!br::rev_exists(&repo.branch_url("b1"), 0, &none()).await.unwrap());
+
+    // Files and diff of a revision of another branch, read by URL.
+    let base = repo.branch_url("b1");
+    let eligible = br::merge_eligible(&repo.trunk, &base, &none()).await.unwrap();
+    let first = eligible[0].revision;
+    let files = ops::revision_files_in(&repo.trunk, first, Some(&base), &none()).await.unwrap();
+    assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["a.txt"]);
+    let diff = ops::diff_at_url(&repo.trunk, &base, "a.txt", first, &none()).await.unwrap();
+    assert_eq!((diff.added, diff.removed), (1, 1));
+    assert!(diff.hunks[0].lines.iter().any(|l| l.text == "BRANCH"));
+    // From the working copy's own side the same revision lists the path under the branch.
+    let own = ops::revision_files(&repo.trunk, first, &none()).await.unwrap();
+    assert_eq!(own[0].path, "/branches/b1/a.txt");
+}

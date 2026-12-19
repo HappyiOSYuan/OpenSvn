@@ -2,7 +2,7 @@
 // follow DesignMockups/branches/data.js; nothing here reaches a real server.
 import type { BranchItem, MergePreview, RepoBranches, RepoLayout, RepoListEntry, SvnLogEntry } from "../api/types";
 
-const ROOT = "svn://repo.internal/commerce/order-gateway";
+const ROOT = "svn://repo.internal/commerce/settlement";
 
 const item = (kind: BranchItem["kind"], name: string, rev: number, author: string, date: string): BranchItem => ({
   kind,
@@ -37,8 +37,19 @@ export function layoutFor(currentUrl: string): RepoLayout {
   };
 }
 
-export function branchList(): RepoBranches {
-  return { project_root: ROOT, has_trunk: true, has_branches_dir: true, has_tags_dir: true, items: branchItems };
+/** The repository's HEAD: ahead of the last change of any single branch. */
+export const HEAD_REV = 4831;
+
+export function branchList(noDir = false): RepoBranches {
+  if (noDir) return { project_root: ROOT, has_trunk: true, has_branches_dir: false, has_tags_dir: false, head: HEAD_REV, items: branchItems.filter((b) => b.kind === "trunk") };
+  return { project_root: ROOT, has_trunk: true, has_branches_dir: true, has_tags_dir: true, head: HEAD_REV, items: branchItems };
+}
+
+export const ROOT_URL = ROOT;
+/** Working-copy "branch" field for a URL: trunk, branches/x or tags/x. */
+export function branchField(url: string): string {
+  const m = /(trunk|branches\/[^/]+|tags\/[^/]+)(?:\/|$)/.exec(url);
+  return m ? m[1] : "trunk";
 }
 
 const entry = (name: string, kind: "dir" | "file", parent: string, rev: number, size: number | null = null): RepoListEntry => ({
@@ -74,6 +85,13 @@ export const eligibleRevs: SvnLogEntry[] = [
   rev(3299, "宋可欣", "2026-12-16T09:18:00.000000Z", "运营后台：叠加规则配置页"),
   rev(3305, "高远", "2026-12-16T14:05:00.000000Z", "模板列表支持叠加标记"),
   rev(3308, "宋可欣", "2026-12-16T11:20:31.000000Z", "叠加规则文案调整"),
+];
+
+/** Trunk revisions a branch does not have yet (a sync from trunk). */
+export const syncRevs: SvnLogEntry[] = [
+  rev(4812, "林致远", "2026-12-16T10:30:00.000000Z", "结算页：金额取整统一走 MoneyUtil"),
+  rev(4820, "宋可欣", "2026-12-17T15:12:00.000000Z", "修复退款单状态回写重复"),
+  rev(4826, "林致远", "2026-12-18T09:12:44.000000Z", "渠道费率表增加生效日期"),
 ];
 
 export function previewOf(revs: number[]): MergePreview {
