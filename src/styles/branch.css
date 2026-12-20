@@ -138,14 +138,14 @@ html.rm .brp-step-fwd-enter-active, html.rm .brp-step-back-enter-active { transi
 .rb { min-width: 0; }
 .rb-root { display: flex; align-items: center; gap: 7px; padding: 4px 10px 6px; font-size: 11.5px; color: var(--ink-3); }
 .rb-root svg { width: 13px; height: 13px; flex: none; }
-.rb-r { display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; padding-right: 10px; border: 0; background: transparent; border-radius: 9px; font: 12.5px var(--ui); color: var(--ink); cursor: pointer; text-align: left; }
-.rb-r:hover, .rb-r.hi { background: var(--state); }
-.rb-r svg { width: 15px; height: 15px; color: var(--ink-3); flex: none; }
-.rb-r svg.chev { width: 13px; height: 13px; transition: transform 160ms var(--e-move); }
-.rb-r svg.chev.open { transform: rotate(90deg); }
-.rb-r .chev-b { display: inline-grid; place-items: center; width: 18px; height: 22px; border-radius: 6px; flex: none; }
-.rb-r .chev-b:hover { background: var(--state-2); }
-.rb-r .mono { font-size: 12.5px; }
+.rbp-r { display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; padding-right: 10px; border: 0; background: transparent; border-radius: 9px; font: 12.5px var(--ui); color: var(--ink); cursor: pointer; text-align: left; }
+.rbp-r:hover, .rbp-r.hi { background: var(--state); }
+.rbp-r svg { width: 15px; height: 15px; color: var(--ink-3); flex: none; }
+.rbp-r svg.chev { width: 13px; height: 13px; transition: transform 160ms var(--e-move); }
+.rbp-r svg.chev.open { transform: rotate(90deg); }
+.rbp-r .chev-b { display: inline-grid; place-items: center; width: 18px; height: 22px; border-radius: 6px; flex: none; }
+.rbp-r .chev-b:hover { background: var(--state-2); }
+.rbp-r .mono { font-size: 12.5px; }
 .rb-m { margin-left: auto; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .rb-state { padding: 6px 10px; font-size: 11.5px; color: var(--ink-3); }
 .rb-state.err { color: var(--c-conf); }
@@ -296,7 +296,7 @@ html.rm .brroll-enter-active { animation: fadeIn 120ms linear both; }
 html.rm .mg-rib { animation: fadeIn 120ms linear both; }
 html.rm .dlg.to-pod { animation: fadeOut 120ms linear forwards; }
 html.rm .mg-step-enter-active { animation: fadeIn 120ms linear both; }
-html.rm .rvr .node, html.rm .revs, html.rm .wc-br, html.rm .pod .br-lk, html.rm .rb-r svg.chev { transition: none; }
+html.rm .rvr .node, html.rm .revs, html.rm .wc-br, html.rm .pod .br-lk, html.rm .rbp-r svg.chev { transition: none; }
 html.rm .h2-ctxbar { animation: fadeIn 120ms linear both; }
 html.rm .mg-rib.leaving { animation: fadeOut 120ms linear forwards; }
 html.rm .cb.on .ic { animation: none; }
