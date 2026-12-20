@@ -3,6 +3,8 @@ import { computed, reactive, ref, watch } from "vue";
 import { runWithAuth } from "../api/runWithAuth";
 import { svnInfo, svnLog } from "../api/svn";
 import type { SvnLogEntry } from "../api/types";
+import { useSettingsStore } from "./settings";
+import { useUpfStore } from "./upf";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
 
@@ -10,6 +12,8 @@ import { useWorkspaceStore } from "./workspace";
 export const useUptoStore = defineStore("upto", () => {
   const ws = useWorkspaceStore();
   const wc = useWcStore();
+  const settings = useSettingsStore();
+  const upf = useUpfStore();
 
   const pinned = ref<Record<string, number | null>>({});
   const pinnedCur = computed(() => (ws.currentPath ? pinned.value[ws.currentPath] ?? null : null));
@@ -88,11 +92,19 @@ export const useUptoStore = defineStore("upto", () => {
     await wc.runUpdate(p, false, { kind: "latest" });
     await refreshPinned(p);
   }
-  async function updateLatest() {
+  /** 「更新」：先看有没有两边都改的文件（设置里可以关），有就预告，没有照常更新。 */
+  async function updateLatest(opts: { manual?: boolean } = {}) {
     const p = ws.currentPath;
     if (!p) return;
-    await wc.runUpdate(p);
-    await refreshPinned(p);
+    const plain = async () => {
+      await wc.runUpdate(p);
+      await refreshPinned(p);
+    };
+    if (opts.manual || settings.updatePreflight) {
+      await upf.check(p, { manual: opts.manual, plain });
+      return;
+    }
+    await plain();
   }
 
   return { pinned, pinnedCur, behind, dlg, cur, parsed, error, hint, same, canRun, refreshPinned, openDialog, closeDialog, pick, run, backToLatest, updateLatest };

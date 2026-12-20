@@ -2,6 +2,9 @@ import { invoke, listen, type UnlistenFn } from "./bridge";
 import type {
   AppInfo,
   AppSettings,
+  Preflight,
+  PreflightChoice,
+  UpdateChoicesResult,
   BlameLine,
   CmdLogEntry,
   CmdLogFilter,
@@ -799,3 +802,26 @@ export const quickLookExport = (url: string, rev?: number, credentials?: Credent
   call<QuickLookExported>("quick_look_export", { url, rev: rev ?? null, credentials: credentials ?? null });
 /** What to show for a file in the in-app preview (Windows): text start, image, PDF or nothing. */
 export const previewFile = (path: string, maxBytes?: number) => call<FilePreview>("preview_file", { path, maxBytes: maxBytes ?? null });
+
+// ---- update preflight (2.5.0) ----
+/** Files with local changes the server changed too, with the server commits behind them. Network. */
+export const updatePreflight = (path: string, credentials?: Credentials) =>
+  call<Preflight>("update_preflight", { path, credentials: credentials ?? null });
+/** `local`: the user's change; `server`: the server's change from the file's revision up to `revision` (newest when omitted). */
+export const updatePreflightDiff = (
+  path: string,
+  target: string,
+  side: "local" | "server",
+  revision?: number | null,
+  credentials?: Credentials,
+) => call<DiffFile>("update_preflight_diff", { path, target, side, revision: revision ?? null, credentials: credentials ?? null });
+/** Update everything to `revision` with a choice per file; files not listed are updated as usual. Progress as svnUpdate (op "update"), cancel with svnCancel("update"). */
+export const svnUpdateWithChoices = (
+  path: string,
+  revision: number,
+  choices: Record<string, PreflightChoice>,
+  credentials?: Credentials,
+  skipSnapshot = false,
+) => call<UpdateChoicesResult>("svn_update_with_choices", { path, revision, choices, credentials: credentials ?? null, skipSnapshot });
+/** Files whose local version was kept by an update with choices and not yet committed or reverted (relative paths). */
+export const keptLocalList = (path: string) => call<string[]>("kept_local_list", { path });

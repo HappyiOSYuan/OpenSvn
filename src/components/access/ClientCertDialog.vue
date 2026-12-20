@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LogLink from "../ui/LogLink.vue";
 import { CircleAlert, FileKey, IdCard, Info, ShieldX, Upload } from "lucide-vue-next";
 import { computed, nextTick, ref } from "vue";
 import { openDialog } from "../../api/bridge";
@@ -76,7 +77,7 @@ function submit() {
         </div>
         <div class="note red" role="alert"><CircleAlert class="ic" /><span>{{ rejectText }}</span></div>
         <template v-if="d.rejected?.message">
-          <div class="raw-l">svn 原始报错</div>
+          <div class="raw-l">svn 原始报错<LogLink /></div>
           <pre class="raw selectable">{{ d.rejected.message }}</pre>
         </template>
       </template>

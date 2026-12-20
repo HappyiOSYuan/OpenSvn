@@ -17,6 +17,18 @@ export const useHistoryStore = defineStore("history", () => {
   const selected = ref<number | null>(null);
   const file = ref<string | null>(null);
   const mode = ref<"diff" | "blame">("diff");
+  /** The time filter that was on when the timeline took over (it shows all time), to put back on return. */
+  let daysBeforeTimeline: number | null = null;
+  function enterTimeline() {
+    if (days.value === DEFAULT_DAYS) {
+      daysBeforeTimeline = days.value;
+      days.value = 0;
+    }
+  }
+  function leaveTimeline() {
+    if (daysBeforeTimeline !== null && days.value === 0) days.value = daysBeforeTimeline;
+    daysBeforeTimeline = null;
+  }
 
   function resetFilters() {
     search.value = "";
@@ -29,5 +41,5 @@ export const useHistoryStore = defineStore("history", () => {
     selected.value = null;
     file.value = null;
   }
-  return { search, author, days, from, to, selected, file, mode, resetFilters, resetSelection };
+  return { search, author, days, from, to, selected, file, mode, enterTimeline, leaveTimeline, resetFilters, resetSelection };
 });

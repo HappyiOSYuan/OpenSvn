@@ -38,6 +38,10 @@ import { runDpScenario } from "./dpScenarios";
 import { rbMock, rbReset } from "./rbData";
 import { ahMock, ahReset, ahSetSsh, ahSsh } from "./ahData";
 import { runAhScenario } from "./ahScenarios";
+import { exMock, exPlatform, exReset, exSetSettings, exSettings, exStatus, isEx } from "./exData";
+import { runExScenario } from "./exScenarios";
+import * as upf from "./upfData";
+import { runUpfScenario } from "./upfScenarios";
 import { runRbScenario } from "./rbScenarios";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
@@ -52,6 +56,7 @@ const baseName = (() => {
   const stripped = scenarioName.replace(/-(dark|small)$/, "");
   return stripped !== scenarioName && scenarios.some((x) => x.name === stripped) ? stripped : scenarioName;
 })();
+exReset(baseName);
 const WITHOUT_VIBRANCY = params.get("vibrancy") === "0";
 const themeParam = (params.get("theme") as ThemeMode | null) ?? info?.theme ?? "light";
 
@@ -137,6 +142,8 @@ function manyBlocks(): ConflictDetail {
 
 const BR_CLEAN = ["sw-confirm-clean", "mg-loading", "mg-preview-loading", "mg-panel", "mg-pick", "mg-sync", "mg-preview", "mg-running", "mg-done", "mg-conflict", "mg-undo-confirm", "mg-blocked-mixed", "ci-merge", "ci-rej-authz", "ci-rej-hook", "hp-branch", "hp-pick"];
 function initialStatus(name: string): SvnStatus[] {
+  if (upf.isUpf(name)) return upf.upfStatus();
+  if (isEx(name)) return [...exStatus(), ...fx.statusFirst.filter((x) => x.status !== "modified")];
   if (isDp(name)) return dpStatus(name.replace(/-(dark|small)$/, ""));
   if (BR_CLEAN.includes(name) || AC_CLEAN.includes(name.replace(/-(dark|small)$/, ""))) return [];
   if (name.startsWith("sv-") && name !== "sv-settings") return cld.clStatus("cl-groups");
@@ -208,8 +215,12 @@ const state = {
   detection: detectionFor(scenarioName),
   status: initialStatus(baseName),
   pinned: (baseName.startsWith("up-pinned") || baseName === "up-latest" ? 4815 : null) as number | null,
-  revision: baseName.startsWith("up-pinned") || baseName === "up-latest" ? 4815 : baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 4824 : 4821,
-  incoming: baseName.startsWith("up-pinned") || baseName === "up-latest" ? 9 : baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 0 : 3,
+  revision: upf.isUpf(baseName) ? upf.BASE : baseName.startsWith("up-pinned") || baseName === "up-latest" ? 4815 : baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 4824 : 4821,
+  incoming: upf.isUpf(baseName) ? 5 : baseName.startsWith("up-pinned") || baseName === "up-latest" ? 9 : baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 0 : 3,
+  /** Files kept as the local version by an update with choices (update preview). */
+  kept: [] as string[],
+  /** Look for files both sides changed before an update. */
+  updatePreflight: true,
   /** The first save of "conflict-save-failed" fails, a retry works. */
   saveFailures: baseName === "conflict-save-failed" ? 1 : 0,
   frozen: baseName === "ws-loading",
@@ -347,6 +358,7 @@ const copyEntry: SvnLogEntry = {
   changed_paths: [{ path: "/commerce/settlement/branches/release-3.9", action: "A", kind: "dir", copyfrom_path: "/commerce/settlement/trunk", copyfrom_rev: 4808 }],
 };
 function revFiles(rev: number) {
+  if (upf.isUpf(baseName) && upf.revisionFiles(rev)) return upf.revisionFiles(rev)!;
   if (baseName === "history-binary" && rev === BIN_REV) return [{ path: fx.F_PNG, action: "M", kind: "file" }];
   if (baseName === "history-copied" && rev === COPY_REV) return [{ path: "branches/release-3.9", action: "A", kind: "dir" }];
   return fx.revisionFiles(rev);
@@ -460,6 +472,8 @@ const HOLD: Record<string, string[]> = {
 function handler(cmd: string, payload: unknown): unknown {
   const a = (payload ?? {}) as Record<string, any>;
   if (HOLD[baseName]?.includes(cmd)) return never();
+  const ex = exMock(cmd, a, { scenario: baseName, err });
+  if (ex !== undefined) return ex;
   const ah = ahMock(cmd, a, { scenario: baseName, sleep, never, emit: (e, p) => emit(e, p), err, workspacePath: fx.workspaces[0].path });
   if (ah !== undefined) return ah;
   const server = serverMock(cmd, a);
@@ -502,7 +516,7 @@ function handler(cmd: string, payload: unknown): unknown {
         return scenarioName === "setup-install-failed" ? 1 : 0;
       })();
     case "app_info":
-      return { version: pkg.version, svn: state.detection, platform: "macos", vibrancy: !WITHOUT_VIBRANCY };
+      return { version: pkg.version, svn: state.detection, platform: exPlatform(baseName) ?? "macos", vibrancy: !WITHOUT_VIBRANCY };
     case "settings_get":
     case "settings_set": {
       if (cmd === "settings_set") {
@@ -510,9 +524,11 @@ function handler(cmd: string, payload: unknown): unknown {
         if (a.patch?.snapshot_retention_days) state.retentionDays = a.patch.snapshot_retention_days;
         if (a.patch?.snapshot_quota_mb) state.quotaMb = a.patch.snapshot_quota_mb;
         if (typeof a.patch?.auto_refresh === "boolean") state.autoRefresh = a.patch.auto_refresh;
+        if (typeof a.patch?.update_preflight === "boolean") state.updatePreflight = a.patch.update_preflight;
         if (a.patch?.diff_options) state.diffOptions = { ...state.diffOptions, ...a.patch.diff_options };
         if (a.patch?.ext_tools) state.extTools = { ...state.extTools, ...a.patch.ext_tools };
         if (a.patch?.ssh_program) ahSetSsh(a.patch.ssh_program);
+        exSetSettings(a.patch ?? {});
       }
       return {
         theme: state.theme,
@@ -520,9 +536,11 @@ function handler(cmd: string, payload: unknown): unknown {
         snapshot_retention_days: state.retentionDays,
         snapshot_quota_mb: state.quotaMb,
         auto_refresh: state.autoRefresh,
+        update_preflight: state.updatePreflight,
         diff_options: state.diffOptions,
         ext_tools: state.extTools,
         ssh_program: ahSsh(),
+        ...exSettings(),
       } satisfies AppSettings;
     }
     case "snapshot_list":
@@ -563,13 +581,21 @@ function handler(cmd: string, payload: unknown): unknown {
     case "snapshot_undo_update": {
       const found = state.snapshots.find((x) => x.id === a.id);
       if (!found) throw err("other", "找不到这条快照，可能已经被清理");
-      if (state.status.some((x) => (x.conflict_kinds?.length ?? 0) > 0)) {
-        throw err("has_conflicts", "工作副本里有冲突还没解决，解决后才能撤销更新");
+      // conflicts this update left are undone with it; only older ones block
+      const own = new Set([...found.paths, ...(found.update?.conflicts ?? [])]);
+      const older = state.status.filter((x) => (x.conflict_kinds?.length ?? 0) > 0 && !own.has(x.path));
+      if (older.length) {
+        throw err("has_conflicts", `工作副本里有 ${older.length} 个更早的冲突还没解决，解决后才能撤销更新`);
       }
       return (async () => {
         await sleep(baseName === "tm-upd-running" ? 60_000 : 200);
         if (baseName === "tm-upd-failed") throw err("other", "svn: E170013: Unable to connect to a repository at URL 'https://svn.yunhe-tech.cn/repos/settle-center/trunk'\nsvn: E670008: nodename nor servname provided, or not known");
         state.revision = found.update?.from_rev ?? state.revision;
+        if (upf.isUpf(baseName)) {
+          state.status = upf.upfStatus();
+          state.incoming = 5;
+          state.kept = [];
+        }
         found.undone = true;
         found.undoable = false;
         return snapData.undoOf(found);
@@ -740,6 +766,38 @@ function handler(cmd: string, payload: unknown): unknown {
       state.status = state.status.filter((x) => !gone.has(x.path));
       return { snapshot_id: sid };
     }
+    case "update_preflight":
+      return (async () => {
+        if (baseName === "upf-checking") return never();
+        await sleep(120);
+        if (baseName === "upf-check-failed") throw err("other", "svn: E170013: Unable to connect to a repository at URL 'https://svn.yunhe-tech.cn/repos/settle-center/trunk'\nsvn: E670008: nodename nor servname provided, or not known");
+        return upf.preflightOf(baseName);
+      })();
+    case "update_preflight_diff":
+      return (async () => {
+        await sleep(80);
+        return upf.preflightDiff(a.target, a.side);
+      })();
+    case "kept_local_list":
+      return [...new Set([...upf.keptList(baseName), ...state.kept])];
+    case "svn_update_with_choices":
+      return (async () => {
+        if (baseName === "upf-running") {
+          await emit("svn-progress", { op: "update", line: "U    src/modules/settlement/export/SettlementExporter.java", files_done: 1 });
+          await emit("svn-progress", { op: "update", line: "U    assets/brand/settle-logo.png", files_done: 2 });
+          return never();
+        }
+        for (let i = 1; i <= 3; i++) {
+          await emit("svn-progress", { op: "update", line: `U    src/modules/settlement/file${i}.java`, files_done: i });
+          await sleep(120);
+        }
+        const res = upf.applyChoices(state, a.choices ?? {}, baseName);
+        state.kept = res.kept_local;
+        const files = Object.keys(a.choices ?? {}).length ? upf.preflightOf(baseName).files.map((f) => f.path) : [];
+        const snap = a.skipSnapshot ? null : snapData.newSnapshot("update", `更新到 r${res.revision}`, files.map((p) => ({ path: p, status: "modified" })), { base_rev: upf.BASE, undoable: true, update: { from_rev: upf.BASE, to_rev: res.revision, targets: ["."], local_changed: files.length, conflicts: res.still_conflicted } });
+        if (snap) state.snapshots = [snap, ...state.snapshots];
+        return { ...res, snapshot_id: snap?.id ?? null, pinned_revision: null };
+      })();
     case "svn_update":
     case "svn_commit":
     case "svn_log":
@@ -770,7 +828,7 @@ function handler(cmd: string, payload: unknown): unknown {
             }
             const rev = a.revision ?? null;
             state.pinned = rev !== null && rev < 4824 ? rev : null;
-            state.revision = rev ?? 4824;
+            state.revision = rev ?? (upf.isUpf(baseName) ? upf.HEAD : 4824);
             state.incoming = rev !== null && rev < 4824 ? 4824 - rev : 0;
             return { snapshot_id: a.skipSnapshot ? null : "s1405", pinned_revision: state.pinned, revision: state.revision, changed: 3, conflicts: baseName === "ws-updated-conflict" || baseName === "tm-update-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
           })();
@@ -810,7 +868,7 @@ function handler(cmd: string, payload: unknown): unknown {
           if (baseName === "history-loading-more" && a.before) return never();
           return filterLog(a);
         case "svn_incoming_log":
-          return state.incoming ? fx.incomingLog : [];
+          return state.incoming ? (upf.isUpf(baseName) ? upf.incomingLog : fx.incomingLog) : [];
         case "svn_blame":
           return fx.blame;
         case "svn_revision_files":
@@ -818,6 +876,7 @@ function handler(cmd: string, payload: unknown): unknown {
         default: {
           const n = a.path === fx.workspaces[0].path ? state.incoming : (fx.incomingByPath[a.path] ?? 0);
           const files = n === 0 ? 0 : a.path === fx.workspaces[0].path ? fx.incomingFilesMain : (fx.incomingFilesByPath[a.path] ?? n);
+          if (upf.isUpf(baseName) && a.path === fx.workspaces[0].path) return { base: state.revision, head: state.revision + n, count: n, files: n ? 9 : 0, both_changed: n ? 7 : 0 };
           return { base: state.revision, head: state.revision + n, count: n, files };
         }
       }
@@ -1329,6 +1388,8 @@ async function runPageScenario(router: Router) {
   if (await runBranchScenario(router)) return;
   if (await runAcScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runDpScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
+  if (await runExScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
+  if (await runUpfScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runAhScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runRbScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   const path = fx.workspaces[0].path;

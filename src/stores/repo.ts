@@ -260,7 +260,7 @@ export const useRepoStore = defineStore("repo", () => {
   const anchor = ref<string | null>(null);
   const q = ref("");
   const tab = ref<"pv" | "props" | "hist">("pv");
-  const wide = ref<null | "pv" | "blame">(null);
+  const wide = ref<null | "pv" | "blame" | "img">(null);
   const edit = ref<EditRow | null>(null);
   const cmt = ref<CommitPop | null>(null);
   const hi = ref<string | null>(null);
@@ -605,10 +605,11 @@ export const useRepoStore = defineStore("repo", () => {
     void loadDetail(target.value);
     if (t === "props") void loadProps(target.value);
   }
-  function setWide(m: null | "pv" | "blame") {
+  function setWide(m: null | "pv" | "blame" | "img") {
     wide.value = m;
     if (m === "blame" && sel.value) void loadBlame(sel.value);
     if (m === "pv" && sel.value) void loadCat(sel.value);
+    if (m === "img" && sel.value) void loadDetail(sel.value);
   }
 
   // ---- looking at a past revision ----

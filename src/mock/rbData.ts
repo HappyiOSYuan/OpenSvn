@@ -350,6 +350,12 @@ export function rbMock(cmd: string, a: Record<string, any>, env: RbEnv): unknown
       const { repo, rel } = repoOf(String(a.url));
       const limit = Number(a.limit ?? 20);
       const before = a.rev ?? null;
+      if (rel.endsWith("assets/brand/settle-logo.png")) {
+        return env.sleep(120).then(() => [
+          { revision: 4611, author: "高远", date: day(35, 10, 0), message: "品牌图标换成新版配色", changed_paths: [] },
+          { revision: 4380, author: "高远", date: day(110, 9, 40), message: "第一版品牌图标", changed_paths: [] },
+        ] as SvnLogEntry[]);
+      }
       const list = repo.log.filter((x) => (before ? x.r <= before : true));
       const out: SvnLogEntry[] = [];
       for (let i = 0; i < limit; i++) {

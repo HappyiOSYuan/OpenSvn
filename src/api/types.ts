@@ -377,6 +377,8 @@ export interface IncomingCount {
   count: number;
   /** Files an update would change; missing from an older cache. */
   files?: number;
+  /** Files changed on the server and locally (from the same check). */
+  both_changed?: number;
 }
 export interface CommitResult {
   revision: number;
@@ -575,6 +577,8 @@ export interface SnapshotUpdateInfo {
   targets: string[];
   /** Files with local changes before the update. */
   local_changed: number;
+  /** Items this update left in conflict (relative paths); older conflicts are not in it. */
+  conflicts?: string[];
 }
 
 export interface SnapshotSummary {
@@ -2477,4 +2481,75 @@ export interface QuickLookExported {
   path: string;
   name: string;
   size: number;
+}
+
+// ---- update preflight (2.5.0) ----
+export type PreflightChoice = "local" | "server" | "later";
+export type PreflightHint =
+  | "text"
+  | "binary"
+  | "property"
+  | "local_edit_server_delete"
+  | "local_delete_server_edit"
+  | "both_added";
+export interface IncomingCommit {
+  revision: number;
+  author: string;
+  date: string;
+  /** First line of the commit message. */
+  summary: string;
+}
+export interface PreflightFile {
+  /** Relative to the working copy root. */
+  path: string;
+  /** same_name_added: the file is new here and the server adds one with the same name. */
+  local_status: "modified" | "deleted" | "property" | "same_name_added";
+  server_action: "modified" | "deleted" | "added" | "replaced" | "property";
+  /** null when lines cannot be counted (binary, too big). */
+  local_added: number | null;
+  local_removed: number | null;
+  binary: boolean;
+  hint: PreflightHint;
+  /** The hint is a tree conflict. */
+  tree: boolean;
+  /** Text: both sides changed the same place (svn will almost surely conflict). false: changes are apart, svn most likely merges them. Binary / property / tree: always true. The list is sorted overlapping first. */
+  overlap: boolean;
+  /** Server commits after the file's revision, newest first (at most 20). */
+  incoming: IncomingCommit[];
+  incoming_total: number;
+  choices: PreflightChoice[];
+}
+export interface Preflight {
+  /** The revision an update would go to (the newest now). */
+  target: number;
+  base: number;
+  files: PreflightFile[];
+  /** Other files the update would change; can be a little high (directories are not told apart). */
+  other_incoming: number;
+  /** Conflicts still open now; the update skips them. */
+  old_conflicts: { count: number; paths: string[] };
+}
+export interface ChoiceNote {
+  path: string;
+  message: string;
+}
+export interface UpdateChoicesResult {
+  revision: number;
+  changed: number;
+  /** Chosen "local" and in conflict after the update: the local version was kept. */
+  kept_local: string[];
+  /** Chosen "server": local version trashed, file equals the server's. */
+  took_server: string[];
+  still_conflicted: string[];
+  /** Files changed by the update that had no choice. */
+  plain_updated: number;
+  trashed: number;
+  notes: ChoiceNote[];
+  /** Same as svnUpdate: the update snapshot for "undo update", and the "stay at rN" note. */
+  snapshot_id?: string | null;
+  pinned_revision?: number | null;
+}
+export interface AppSettings {
+  /** Look for files the server would conflict with before an update (default on). */
+  update_preflight?: boolean;
 }

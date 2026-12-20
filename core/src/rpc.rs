@@ -212,6 +212,44 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
             });
             encode(commands::svn_update(ctx, a.path, a.credentials, a.skip_snapshot.unwrap_or(false), a.revision).await)
         }
+        "update_preflight" => {
+            let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::update_preflight(ctx, a.path, a.credentials).await)
+        }
+        "update_preflight_diff" => {
+            let a = args!(p, {
+                path: String,
+                target: String,
+                side: String,
+                revision: Option<u64>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::update_preflight_diff(ctx, a.path, a.target, a.side, a.revision, a.credentials).await)
+        }
+        "svn_update_with_choices" => {
+            let a = args!(p, {
+                path: String,
+                revision: u64,
+                choices: std::collections::BTreeMap<String, String>,
+                credentials: Option<crate::svn::net::Credentials>,
+                skip_snapshot: Option<bool>
+            });
+            encode(
+                commands::svn_update_with_choices(
+                    ctx,
+                    a.path,
+                    a.revision,
+                    a.choices,
+                    a.credentials,
+                    a.skip_snapshot.unwrap_or(false),
+                )
+                .await,
+            )
+        }
+        "kept_local_list" => {
+            let a = args!(p, { path: String });
+            encode(commands::kept_local_list(ctx, a.path).await)
+        }
         "svn_incoming_count" => {
             let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
             encode(commands::svn_incoming_count(ctx, a.path, a.credentials).await)
@@ -713,7 +751,7 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
 }
 
 /// Methods that change the working copy; the working copy is their `path` parameter.
-const WRITE_METHODS: [&str; 45] = [
+const WRITE_METHODS: [&str; 46] = [
     "svn_revert",
     "svn_add",
     "svn_cleanup",
@@ -759,6 +797,7 @@ const WRITE_METHODS: [&str; 45] = [
     "svn_set_depth",
     "svn_copy_in_wc",
     "svn_upgrade",
+    "svn_update_with_choices",
 ];
 
 fn write_target(method: &str, params: &Value) -> Option<String> {

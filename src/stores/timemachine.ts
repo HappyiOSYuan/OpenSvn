@@ -632,7 +632,7 @@ export const useTmStore = defineStore("timemachine", () => {
         snapId: id,
         title: "撤销更新没有完成",
         desc: blocked
-          ? "工作副本里还有冲突没解决，解决后才能撤销更新。"
+          ? "工作副本里还有更早的冲突没解决，解决后才能撤销更新。"
           : net
             ? `没能连接服务器。工作副本没有变化，仍在 r${wc.snap(p)?.revision ?? sum.update?.to_rev ?? ""}，本地改动都在。快照还在，联网后可以重试。`
             : `svn 没能完成回退，部分文件可能已经回到 r${from}，本地改动还没写回。快照还在，可以重试。`,
@@ -697,7 +697,7 @@ export const useTmStore = defineStore("timemachine", () => {
     });
     return true;
   }
-  /** 更新完成且更新前有本地改动：「撤销更新」进抽屉确认（要联网，必须让用户看清）。有冲突时不给撤销。 */
+  /** 更新完成且更新前有本地改动：「撤销更新」进抽屉确认（要联网，必须让用户看清）。普通更新有冲突时状态舱先给「去解决」，撤销在时光机里（有冲突也能撤）。 */
   function offerUpdateUndo(p: string, r: UpdateResult, sub = "更新前的本地改动已存快照"): boolean {
     const id = r.snapshot_id;
     if (!id || r.conflicts.length) return false;

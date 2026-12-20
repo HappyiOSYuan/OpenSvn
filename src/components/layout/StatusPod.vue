@@ -5,6 +5,7 @@ import {
   Pin,
   CircleAlert,
   CircleCheck,
+  GitCompare,
   History,
   Info,
   RefreshCw,
@@ -16,12 +17,14 @@ import {
 } from "lucide-vue-next";
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import "../../styles/aftercommit.css";
+import "../../styles/preflight.css";
 import { useRoute, useRouter } from "vue-router";
 import { useBranchStore } from "../../stores/branch";
 import { LEVEL, usePodStore, type PodButton, type PodEntry } from "../../stores/pod";
 import { useAccessStore } from "../../stores/access";
 import { useTmStore } from "../../stores/timemachine";
 import { useUptoStore } from "../../stores/upto";
+import { useUpfStore } from "../../stores/upf";
 import { useCommitStore } from "../../stores/commit";
 import { useRepoStore } from "../../stores/repo";
 import { useServerStore } from "../../stores/server";
@@ -47,6 +50,7 @@ const ui = useUiStore();
 const cs = useCommitStore();
 const tm = useTmStore();
 const upto = useUptoStore();
+const upf = useUpfStore();
 const route = useRoute();
 const router = useRouter();
 const sv = useServerStore();
@@ -125,6 +129,30 @@ watch(
       pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 10000, title: `已更新到 r${r.result.revision}`, sub: "工作副本停在这个版本" });
       return;
     }
+    if (r.kind === "choices" && r.choices) {
+      void upto.refreshPinned(r.path);
+      const run = upf.finish(r.path, r.choices);
+      const parts: string[] = [];
+      if (r.choices.kept_local.length) parts.push(`以本地为准 ${r.choices.kept_local.length} 个`);
+      if (r.choices.took_server.length) parts.push(`以服务器为准 ${r.choices.took_server.length} 个`);
+      const sum = parts.join("，");
+      const view = { label: "查看结果", kind: "link" as const, run: () => upf.openResult(r.path) };
+      if (n) {
+        pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "warn", persistent: true, title: `已更新到 r${r.result.revision}，还有 ${n} 个冲突`, sub: sum || undefined, buttons: [...(run ? [view] : []), { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") }] });
+      } else if (snapId) {
+        pod.undo({
+          id: `update-result:${r.path}`,
+          wcPath: r.path,
+          title: `已更新到 r${r.result.revision}`,
+          sub: sum || "没有冲突",
+          label: "撤销更新",
+          viewLabel: run ? "查看结果" : undefined,
+          onUndo: () => void tm.openDrawer({ snapId, step: "undo" }),
+          onView: () => (run ? upf.openResult(r.path) : void tm.openDrawer({ snapId })),
+        });
+      } else pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 6000, title: `已更新到 r${r.result.revision}`, sub: sum || "没有冲突", buttons: run ? [view] : [] });
+      return;
+    }
     if (r.kind === "latest") {
       void upto.refreshPinned(r.path);
       pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: n ? "warn" : "ok", persistent: n > 0, ttl: 4000, title: n ? `已回到最新，r${r.result.revision}，${n} 个文件有冲突` : `已回到最新，r${r.result.revision}`, sub: n ? undefined : "没有冲突", buttons: n ? [{ label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") }] : [] });
@@ -189,6 +217,8 @@ const incoming = computed(() => (ws.currentPath ? wc.snap(ws.currentPath)?.incom
 const incomingFiles = computed(() => (ws.currentPath ? wc.snap(ws.currentPath)?.incoming?.files ?? ws.currentMeta?.incomingFiles : undefined));
 const incomingBadge = computed(() => incomingFiles.value || incoming.value);
 const incomingText = computed(() => incomingTitle(incoming.value, incomingFiles.value));
+/** 服务器改了、你本地也改过的文件数（随新版本检查一起算；没有新版本时为 0）。 */
+const bothN = computed(() => (incoming.value ? upf.bothOf(ws.currentPath) : 0));
 const commitN = computed(() => (ws.currentPath ? wc.commitableCount(ws.currentPath) : 0));
 const commitSummary = computed(() => {
   const path = ws.currentPath;
@@ -308,9 +338,10 @@ function onUpMenuKey(e: KeyboardEvent) {
   }
 }
 onBeforeUnmount(() => closeUpMenu());
-function pickUp(kind: "latest" | "rev") {
+function pickUp(kind: "latest" | "rev" | "check") {
   closeUpMenu();
   if (kind === "latest") void upto.updateLatest();
+  else if (kind === "check") void upto.updateLatest({ manual: true });
   else void upto.openDialog();
 }
 const pinTip = computed(() => `工作副本停在 r${pinnedRev.value}，服务器上之后的${upto.behind ? ` ${upto.behind} 个` : ""}提交不会自动拿下来`);
@@ -416,6 +447,7 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
             <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
             <span v-if="pinnedRev" class="qn pin" :title="pinTip"><Pin class="ic" /></span>
             <span v-else-if="incoming" class="qn" :title="incomingText"><ArrowDownToLine class="ic" />{{ incomingBadge }}</span>
+            <button v-if="bothN && !pinnedRev" type="button" class="qn upf-qn" :title="`其中 ${bothN} 个文件你也改过`" @click="pickUp('check')"><GitCompare class="ic" />{{ bothN }}</button>
           </div>
 
           <!-- 空闲：服务端 -->
@@ -453,6 +485,7 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
             <span class="sep" />
             <span v-if="pinnedRev" class="pin-chip" :title="pinTip"><Pin class="ic" />停在 r{{ pinnedRev }}</span>
             <button v-else-if="incoming" type="button" class="btn lk" @click="go('/history')">{{ incomingText }}</button>
+            <button v-if="bothN && !pinnedRev" type="button" class="btn lk upf-hint" :title="`其中 ${bothN} 个文件你也改过，点一下先看看`" @click="pickUp('check')"><GitCompare class="ic" /><span class="full">其中 {{ bothN }} 个文件你也改过</span><span class="short">{{ bothN }}</span></button>
             <span v-else class="ps" style="padding-right: 6px">已是最新</span>
             <button v-if="pinnedRev" type="button" class="btn pg" :disabled="wc.isBusy" @click="upto.backToLatest()"><ArrowDownToLine class="ic" />回到最新</button>
             <span v-else class="splitb">
@@ -470,6 +503,9 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
       <div v-if="upMenu" class="menu-pop pod-up-menu" role="menu" aria-label="更多更新方式" :style="{ left: upMenu.x + 'px', bottom: upMenu.y + 'px' }">
         <button type="button" class="side-menu-item" role="menuitem" @click="pickUp('latest')">
           <ArrowDownToLine class="ic" /><span class="m-t">更新到最新<span class="m-s">{{ headRev && incoming ? `r${rev} → r${headRev}` : `已是最新，r${rev ?? ""}` }}</span></span>
+        </button>
+        <button type="button" class="side-menu-item" role="menuitem" @click="pickUp('check')">
+          <GitCompare class="ic" /><span class="m-t">先看看会和哪些文件冲突…<span class="m-s">{{ bothN ? `${bothN} 个文件两边都改了` : "服务器的新版本和你的改动对照一下" }}</span></span>
         </button>
         <button type="button" class="side-menu-item" role="menuitem" @click="pickUp('rev')">
           <Pin class="ic" /><span class="m-t">更新到指定版本…<span class="m-s">回到以前的某个版本，本地改动会保留</span></span>

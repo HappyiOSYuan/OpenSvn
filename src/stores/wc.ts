@@ -12,12 +12,13 @@ import {
   svnStatusCached,
   svnStatusFast,
   svnUpdate,
+  svnUpdateWithChoices,
   onWcStatusDelta,
   toCommandError,
   wcUnwatch,
   wcWatch,
 } from "../api/svn";
-import type { CommandError, SvnStatus, UpdateResult, WcStatusDelta } from "../api/types";
+import type { CommandError, PreflightChoice, SvnStatus, UpdateChoicesResult, UpdateResult, WcStatusDelta } from "../api/types";
 import { categoryOf, isCommitable, mergeDelta } from "../utils/wc";
 import { isSshKind, sshShort } from "../utils/access";
 import { useAccessStore } from "./access";
@@ -32,7 +33,7 @@ export interface WcSnapshot {
   stats: Record<string, { added: number; removed: number }>;
   /** Working copy revision (the base of the diff). */
   revision: number | null;
-  incoming: { count: number; files?: number; head: number; author: string } | null;
+  incoming: { count: number; files?: number; head: number; author: string; both?: number } | null;
   /**
    * Set by a live-refresh delta: the paths it changed. A full status leaves it unset. The pages
    * reload the open diff only when it is a full status or its file is in this list.
@@ -58,7 +59,7 @@ export const useWcStore = defineStore("wc", () => {
   // ---- update (svn update) ----
   const updating = ref<{ path: string; filesDone: number; target?: number } | null>(null);
   /** The banner after an update: shown on the workspace page. */
-  const updateResult = ref<{ path: string; result: UpdateResult; closed: boolean; kind?: "upto" | "latest" } | null>(null);
+  const updateResult = ref<{ path: string; result: UpdateResult; closed: boolean; kind?: "upto" | "latest" | "choices"; choices?: UpdateChoicesResult } | null>(null);
 
   /** 更新失败的原因：状态舱「查看原因」打开工作区里的对话框。 */
   const updateFail = ref<{ path: string; message: string; open: boolean } | null>(null);
@@ -235,10 +236,10 @@ export const useWcStore = defineStore("wc", () => {
       if (seqs[path] !== seq || !snaps.value[path]) return;
       snaps.value[path] = {
         ...snaps.value[path],
-        incoming: inc.count > 0 ? { count: inc.count, files: inc.files, head: inc.head, author } : null,
+        incoming: inc.count > 0 ? { count: inc.count, files: inc.files, head: inc.head, author, both: inc.both_changed } : null,
       };
       const ws = useWorkspaceStore();
-      if (ws.meta[path]) ws.meta[path] = { ...ws.meta[path], incoming: inc.count, incomingFiles: inc.files };
+      if (ws.meta[path]) ws.meta[path] = { ...ws.meta[path], incoming: inc.count, incomingFiles: inc.files, incomingBoth: inc.both_changed };
     } catch {
       /* offline or login needed: no banner */
     }
@@ -255,7 +256,7 @@ export const useWcStore = defineStore("wc", () => {
   }
 
   /** `svn update` with progress; resolves with the result, or null on failure / cancel. */
-  async function runUpdate(path: string, skipSnapshot = false, opts: { revision?: number | null; kind?: "upto" | "latest" } = {}): Promise<UpdateResult | null> {
+  async function runUpdate(path: string, skipSnapshot = false, opts: { revision?: number | null; kind?: "upto" | "latest" | "choices"; choices?: Record<string, PreflightChoice> } = {}): Promise<UpdateResult | null> {
     if (updating.value) return null;
     updating.value = { path, filesDone: 0, target: opts.revision ?? undefined };
     updateResult.value = null;
@@ -268,8 +269,17 @@ export const useWcStore = defineStore("wc", () => {
           updating.value = { path, filesDone: p.files_done ?? updating.value.filesDone, target: updating.value.target };
         }
       });
-      const result = await runWithAuth((c) => svnUpdate(path, c, skipSnapshot, opts.revision), { action: `更新 ${useWorkspaceStore().list.find((w) => w.path === path)?.name ?? "工作副本"}` });
-      updateResult.value = { path, result, closed: false, kind: opts.kind };
+      const action = { action: `更新 ${useWorkspaceStore().list.find((w) => w.path === path)?.name ?? "工作副本"}` };
+      let result: UpdateResult;
+      let raw: UpdateChoicesResult | undefined;
+      if (opts.choices && opts.revision) {
+        // plain objects only: a reactive proxy cannot go over the bridge
+        const choices = { ...opts.choices };
+        const rev = opts.revision;
+        raw = await runWithAuth((c) => svnUpdateWithChoices(path, rev, choices, c, skipSnapshot), action);
+        result = { revision: raw.revision, changed: raw.changed, conflicts: raw.still_conflicted, snapshot_id: raw.snapshot_id ?? null, pinned_revision: raw.pinned_revision ?? null };
+      } else result = await runWithAuth((c) => svnUpdate(path, c, skipSnapshot, opts.revision), action);
+      updateResult.value = { path, result, closed: false, kind: opts.kind, choices: raw };
       await refresh(path);
       return result;
     } catch (e) {

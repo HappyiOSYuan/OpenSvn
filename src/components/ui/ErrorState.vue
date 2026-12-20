@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LogLink from "./LogLink.vue";
 import { CircleAlert } from "lucide-vue-next";
 
 /** 读取失败类的错误卡（handoff 3.12）：左对齐 520 宽，红 / 琥珀图标块 + 标题 + 说明 + 等宽原文框 + 按钮。 */
@@ -12,7 +13,7 @@ defineProps<{ title: string; desc?: string; detail?: string; tone?: "err" | "war
       <h3 class="state-title">{{ title }}</h3>
       <p v-if="desc" class="state-desc">{{ desc }}</p>
       <template v-if="detail">
-        <div class="raw-l">{{ detailLabel ?? "错误原文" }}</div>
+        <div class="raw-l">{{ detailLabel ?? "错误原文" }}<LogLink /></div>
         <pre class="state-code selectable">{{ detail }}</pre>
       </template>
       <div v-if="$slots.default" class="state-acts"><slot /></div>

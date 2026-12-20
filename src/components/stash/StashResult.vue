@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LogLink from "../ui/LogLink.vue";
 import { ArrowLeft, CircleAlert, CircleCheck, TriangleAlert, X } from "lucide-vue-next";
 import { computed } from "vue";
 import { useStashStore } from "../../stores/stash";
@@ -36,7 +37,7 @@ const retryLabel = computed(() => (partial.value ? `重试 ${r.value.retry.lengt
         <span :class="['act', { bad: !f.ok }]">{{ f.text }}</span>
       </div>
       <div v-if="r.raw.length" class="tm-raw">
-        <div class="tm-raw-l">{{ r.rawLabel }}</div>
+        <div class="tm-raw-l rej-lk">{{ r.rawLabel }}<LogLink /></div>
         <pre class="state-code selectable">{{ r.raw.join("\n") }}</pre>
       </div>
     </div>

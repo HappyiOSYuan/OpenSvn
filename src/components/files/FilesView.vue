@@ -35,6 +35,8 @@ import {
   CopyPlus,
   FolderDown,
   FolderTree,
+  GitCompareArrows,
+  Terminal,
 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { DirItem } from "../../api/types";
@@ -43,6 +45,8 @@ import { platformName } from "../../platform";
 import { useRouter } from "vue-router";
 import { useRepoStore } from "../../stores/repo";
 import { useFilesStore } from "../../stores/files";
+import { useExtrasStore, type QlItem } from "../../stores/extras";
+import { useTimelineStore } from "../../stores/timeline";
 import { usePodStore } from "../../stores/pod";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
@@ -84,6 +88,8 @@ const pod = usePodStore();
 const narrow = useNarrow();
 
 const wc = computed(() => ws.currentPath ?? "");
+const extras = useExtrasStore();
+const tls = useTimelineStore();
 const fs = computed(() => files.of(wc.value));
 const prefs = computed(() => files.prefs(wc.value));
 const snap = computed(() => wcs.snap(wc.value));
@@ -383,6 +389,19 @@ function moveTo(path: string, extend: boolean) {
   }
   scrollToIndex(indexOfPath(path));
 }
+/** 快速查看（空格）：当前看得到的文件依次排开，↑ ↓ 换文件。 */
+function quickLook(at: ItemRow) {
+  const items: QlItem[] = [];
+  let index = 0;
+  for (const r of itemRows.value) {
+    const i = r.item;
+    if (i.kind === "dir" || i.status === "excluded" || i.status === "missing" || i.status === "deleted") continue;
+    if (i.path === at.item.path) index = items.length;
+    items.push({ id: i.path, name: i.name, local: actions.abs(i.path), source: i.status === "unversioned" || i.status === "added" ? "工作副本，还没入库" : "工作副本" });
+  }
+  void extras.quickLookOpen(items, index);
+}
+const terminalDir = (i: DirItem): FMenuItem => ({ label: i.kind === "dir" ? "在终端中打开" : "在终端中打开所在目录", icon: Terminal, run: () => void extras.openInTerminal(actions.abs(i.path), wc.value) });
 function onKey(e: KeyboardEvent) {
   if (fs.value.renaming || e.isComposing) return;
   const meta = e.metaKey || e.ctrlKey;
@@ -410,7 +429,9 @@ function onKey(e: KeyboardEvent) {
     }
   } else if (e.key === " ") {
     e.preventDefault();
-    files.setPref(wc.value, "inspOpen", !prefs.value.inspOpen);
+    if (extras.ql.open) return;
+    if (curRow && curRow.item.kind !== "dir" && curRow.item.status !== "excluded") quickLook(curRow);
+    else files.setPref(wc.value, "inspOpen", !prefs.value.inspOpen);
   } else if (e.key === "F2" || (e.key === "Enter" && mac.value && !meta)) {
     e.preventDefault();
     if (curRow && single.value && canRename(curRow.item)) actions.rename(curRow.item.path);
@@ -732,6 +753,8 @@ function menuFor(r: ItemRow): FMenuItem[] {
     out.push({ label: `删除 ${sel.length} 项…`, icon: Trash2, danger: true, kb: kb("⌘⌫", "Delete"), run: () => actions.del(sel.map((x) => x.path)) });
     const lk = sel.filter((x) => lockGroup(x).length && !x.locked);
     if (lk.length) out.push(SEP, { label: `加锁 ${lk.length} 项…`, icon: Lock, run: () => actions.lock(lk.map((x) => x.path)) });
+    const tracked = sel.filter((x) => x.kind !== "dir" && x.status !== "unversioned" && x.status !== "ignored" && x.status !== "added");
+    if (tracked.length >= 2) out.push(SEP, { label: "在时间线里比较", sub: `${tracked.length} 个文件的历史放在一起看`, icon: GitCompareArrows, run: () => tls.compare(wc.value, tracked.map((x) => x.path)) });
     out.push(SEP, { label: `复制 ${sel.length} 个路径`, icon: Copy, run: () => void actions.copyPath(sel.map((x) => x.path)) });
     return [{ head: `已选 ${sel.length} 项`, ui: true }, ...out];
   }
@@ -748,6 +771,7 @@ function menuFor(r: ItemRow): FMenuItem[] {
     ];
   }
   if (isIgnored(i)) return [head, { label: "不再忽略…", icon: Eye, run: () => actions.unignore(i.path) }, SEP, reveal, copy];
+  const ql: FMenuItem = { label: "快速查看", kb: "空格", icon: Eye, run: () => quickLook(r) };
   if (i.status === "unversioned") {
     return [
       head,
@@ -757,7 +781,9 @@ function menuFor(r: ItemRow): FMenuItem[] {
       SEP,
       { label: `移到${trashName()}…`, icon: Trash2, danger: true, run: () => actions.del([i.path]) },
       SEP,
+      ...(i.kind === "dir" ? [] : [ql]),
       reveal,
+      terminalDir(i),
       copy,
       { ...url, disabled: true, why: "还没有加入版本控制，没有 URL" },
     ];
@@ -809,7 +835,7 @@ function menuFor(r: ItemRow): FMenuItem[] {
   out.push({ label: "编辑属性…", icon: SlidersHorizontal, run: () => { openInspector(i, "detail"); files.setPref(wc.value, "tabPref", "props"); } });
   const lk = lockGroup(i);
   if (lk.length) out.push(SEP, ...lk);
-  out.push(SEP, reveal, copy, url);
+  out.push(SEP, ...(dir ? [] : [ql]), reveal, terminalDir(i), copy, url);
   return out;
 }
 function openMenuFor(r: ItemRow, x: number, y: number) {
@@ -859,6 +885,7 @@ const rowClass = (r: ItemRow, i: number) => ({
   msel: selSet.value.size > 1 && selSet.value.has(r.item.path),
   "sel-row": single.value && selSet.value.has(r.item.path),
   "focus-row": fs.value.focus === r.item.path,
+  "ql-on": extras.ql.mark === r.item.path,
   flash: !!fs.value.flash[r.item.path],
   locate: fs.value.locate === r.item.path,
   "pair-hi": !!fs.value.pairHi && fs.value.pairHi === r.item.path,

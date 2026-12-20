@@ -9,6 +9,8 @@ import type { SavedAccount, SvnDetection, ThemeMode } from "../api/types";
 import ExtToolsSection from "../components/settings/ExtToolsSection.vue";
 import IssueSection from "../components/settings/IssueSection.vue";
 import CacheSection from "../components/settings/CacheSection.vue";
+import TerminalSection from "../components/settings/TerminalSection.vue";
+import CmdLogSection from "../components/settings/CmdLogSection.vue";
 import CertSection from "../components/settings/CertSection.vue";
 import SshSection from "../components/settings/SshSection.vue";
 import SavedAccountsDialog from "../components/dialogs/SavedAccountsDialog.vue";
@@ -60,6 +62,12 @@ const autoRefreshOptions: { value: "on" | "off"; label: string }[] = [
   { value: "off", label: "关" },
 ];
 const autoRefreshModel = computed<"on" | "off">(() => (settings.autoRefresh ? "on" : "off"));
+const preflightOptions: { value: "on" | "off"; label: string }[] = [
+  { value: "on", label: "先提示" },
+  { value: "off", label: "直接更新" },
+];
+const preflightModel = computed<"on" | "off">(() => (settings.updatePreflight ? "on" : "off"));
+
 async function setAutoRefresh(v: "on" | "off") {
   const on = v === "on";
   await settings.setAutoRefresh(on);
@@ -145,7 +153,7 @@ onMounted(async () => {
     await nextTick();
     document.getElementById("st-ext")?.scrollIntoView({ block: "start", behavior: document.documentElement.classList.contains("rm") ? "auto" : "smooth" });
   }
-  const target = { certs: "st-certs", ssh: "st-ssh", cache: "st-cache", issue: "st-issue" }[String(route.query.section)];
+  const target = { certs: "st-certs", ssh: "st-ssh", cache: "st-cache", issue: "st-issue", terminal: "st-terminal", log: "st-log" }[String(route.query.section)];
   if (target) {
     await nextTick();
     document.getElementById(target)?.scrollIntoView({ block: "start", behavior: document.documentElement.classList.contains("rm") ? "auto" : "smooth" });
@@ -256,7 +264,27 @@ async function redetect() {
         </div>
       </section>
 
+      <section id="st-update" class="st-sec">
+        <h2 class="st-h">更新</h2>
+        <div class="st-card">
+          <div class="st-row">
+            <div>
+              <div class="st-l">更新前提示可能冲突的文件</div>
+              <div class="st-sub">服务器改了你也改过的文件时，先列出来，可以逐个选以哪边为准</div>
+            </div>
+            <Seg :model-value="preflightModel" :options="preflightOptions" @update:model-value="settings.setUpdatePreflight($event === 'on')" />
+          </div>
+          <Transition name="st-sub">
+            <div v-if="!settings.updatePreflight" class="st-subrow">
+              <div class="st-subrow-in"><div class="st-sub"><Info />「更新」旁边的菜单里还有「先看看会和哪些文件冲突…」</div></div>
+            </div>
+          </Transition>
+        </div>
+      </section>
+
       <ExtToolsSection />
+
+      <TerminalSection />
 
       <IssueSection />
 
@@ -343,6 +371,8 @@ async function redetect() {
       <CertSection />
 
       <SshSection />
+
+      <CmdLogSection />
 
       <section class="st-sec">
         <h2 class="st-h">关于</h2>

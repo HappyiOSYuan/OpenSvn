@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, Ellipsis, ExternalLink, FilePlus, FileWarning, Folder, GripVertical, History, Info, KeyRound, Layers, LayersPlus, Merge, Pin, RefreshCw, ShieldX, Ticket, Undo2, Upload, X } from "lucide-vue-next";
+import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, Ellipsis, ExternalLink, FilePlus, FileWarning, Folder, GitCompare, GripVertical, History, Info, KeyRound, Layers, LayersPlus, Merge, Pin, RefreshCw, ShieldX, Ticket, Undo2, Upload, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -25,6 +25,7 @@ import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
 import WcFormatCard from "../components/access/WcFormatCard.vue";
 import { useAccessStore } from "../stores/access";
+import { useUpfStore } from "../stores/upf";
 import { isSshKind, segments } from "../utils/access";
 import FileStat from "../components/ui/FileStat.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
@@ -168,6 +169,11 @@ const ORDER: Record<Cat, number> = { conflict: 0, untracked: 1, missing: 2, modi
 const uncheckedSet = computed(() => new Set(cs.unchecked[path.value] ?? []));
 const checked = computed(() => commitable.value.filter((i) => !uncheckedSet.value.has(i.s.path)));
 const isChecked = (p: string) => !uncheckedSet.value.has(p);
+// ---- 更新时选了「以本地为准」的文件：提交会把服务器上的新改动撤掉，提醒一次，不拦 ----
+const upf = useUpfStore();
+const keptSet = computed(() => new Set(upf.keptOf(path.value).map((x) => x.replace(/\\/g, "/"))));
+watch(() => [path.value, wc.snap(path.value)?.items.length] as const, ([p]) => void upf.loadKept(p), { immediate: true });
+const keptShown = computed(() => allItems.value.filter((i) => keptSet.value.has(i.s.path.replace(/\\/g, "/")) && isChecked(i.s.path)));
 function setChecked(paths: string[], on: boolean) {
   const cur = new Set(cs.unchecked[path.value] ?? []);
   for (const p of paths) (on ? cur.delete(p) : cur.add(p));
@@ -1022,6 +1028,7 @@ onBeforeUnmount(() => {
               <span class="nm trunc">{{ r.root ? "." : r.item.name }}</span>
               <span v-if="r.root" class="root">根目录</span>
               <span v-else-if="isPropOnly(r.item.s)" class="tag neu">属性</span>
+              <span v-if="keptSet.has(r.item.s.path.replace(/\\/g, '/'))" class="tag upf-tg" title="更新时选了以本地为准：提交会把服务器上的新改动撤掉">以本地为准</span>
             </div>
           </template>
           <template v-if="blockedShown.length">
@@ -1093,6 +1100,10 @@ onBeforeUnmount(() => {
           <div v-if="mrec && mrec.mergeinfo" class="note info mi-n">
             <Merge class="ic" />
             <span>{{ narrow ? "改动里有合并信息（svn:mergeinfo），是 svn 记录合并历史用的，一般不用动。" : "改动里有一项「合并信息」（svn:mergeinfo），是 svn 记录哪些版本已合并过用的，会随这次合并一起提交，一般不用动。" }}</span>
+          </div>
+          <div v-if="keptShown.length" class="note info upf-kn">
+            <GitCompare class="ic" />
+            <span>{{ keptShown.length === 1 ? `「${keptShown[0].name}」` : `「${keptShown[0].name}」等 ${keptShown.length} 个文件` }}更新时选了以本地为准，提交会把服务器上对{{ keptShown.length === 1 ? "它" : "它们" }}的新改动撤掉。</span>
           </div>
           <div :class="['ah-taw', { on: !!issueRule }]">
             <div v-if="issueRule" ref="hlEl" class="ah-hl" aria-hidden="true"><template v-for="(sg, i) in hlSegs" :key="i"><mark v-if="sg.link">{{ sg.text }}</mark><template v-else>{{ sg.text }}</template></template>&#8203;</div>
