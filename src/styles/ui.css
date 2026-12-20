@@ -97,6 +97,7 @@ html.dark .seg .knob { background: var(--line-2); }
 .tag.conf { color: var(--c-conf); background: var(--c-conf-bg); }
 .tag.mod { color: var(--c-mod); background: var(--c-mod-bg); }
 .tag.add, .tag.ok { color: var(--c-add); background: var(--c-add-bg); }
+.tag.ok { border: 1px solid var(--ok-bd); }
 .tag.neu { color: var(--text-subtle); background: var(--background-neutral); }
 .tag.pri { color: var(--on-pri-c); background: var(--pri-c); }
 .tag.sm { height: 18px; padding: 0 6px; }
@@ -154,7 +155,8 @@ html.solid .dlg, html.solid .menu-pop, html.solid .pod { -webkit-backdrop-filter
 .dlg-f { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 14px 18px 18px; flex: none; }
 .dlg-f.split > :first-child { margin-right: auto; }
 .dlg-files, .modal-files { border-radius: 12px; background: var(--paper-2); padding: 4px; margin: 4px 0 12px; max-height: 150px; overflow: auto; }
-.mfile { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px; border-radius: 8px; }
+.mfile { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px; border-radius: 8px; border-bottom: 1px solid var(--line); }
+.mfile:last-child { border-bottom: 0; }
 .mfile-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .mfile-name { font-weight: 600; color: var(--ink); }
 .mfile-dir { font-size: 11.5px; color: var(--ink-3); }
@@ -263,6 +265,9 @@ html.rm .progress-bar.indet { animation: none; }
 .banner-leave-to { opacity: 0; }
 html.rm .banner-enter-from { transform: none; }
 
+/* ---------- 文本输入（对话框里的 .inp；各对话框在自己的父级下再调整） ---------- */
+.inp { height: 32px; border: 0; border-radius: 10px; padding: 0 10px; font: 13px var(--ui); color: var(--ink); background: var(--paper); box-shadow: inset 0 0 0 1px var(--border-bold); outline: none; width: 100%; }
+.inp:focus { box-shadow: inset 0 0 0 2px var(--border-focused); }
 /* ---------- 搜索框（玻璃输入） ---------- */
 .field-in { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border-radius: 15px; background: var(--glass-1); box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec); color: var(--ink-3); font-size: 13px; min-width: 0; transition: background-color 150ms var(--e-move), box-shadow 150ms var(--e-move); }
 .field-in input { border: 0; background: transparent; font: inherit; color: var(--ink); outline: none; width: 100%; user-select: text; }

@@ -1023,7 +1023,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
               <div class="h2-inc-h2">已在本地{{ localBase ? `（r${localBase} 及更早）` : "" }}</div>
             </template>
 
-            <div v-for="e in entries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: picked.includes(e.revision) || chosen.includes(e.revision), pickable: canPick }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
+            <div v-for="e in entries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision), 'mg-picked': picked.includes(e.revision), pickable: canPick }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
               <span class="rv">
                 <span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>
                 <span v-if="canPick" :class="['cb', { on: picked.includes(e.revision), dis: !eligible.has(e.revision) }]" role="checkbox" :aria-checked="picked.includes(e.revision)" :aria-disabled="!eligible.has(e.revision)" :title="eligible.has(e.revision) ? '' : '已经合并过'" @click.stop="togglePick(e.revision)"><Check v-if="picked.includes(e.revision)" class="ic" /></span>

@@ -92,7 +92,6 @@ html.rm .ws-row.gone { animation: fadeOut 120ms linear forwards; }
 .ws-sk-fp { height: 13px; display: flex; align-items: center; margin-top: 1px; }
 .ws-sk-chip { flex: none; }
 .app.small .ws-dh .btn.red-t { display: none; }
-.btn.red-t { color: var(--c-conf); }
 
 /* ---------- 菜单、对话框内的小件 ---------- */
 .ws-menu { min-width: 200px; }

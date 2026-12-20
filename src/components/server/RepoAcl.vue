@@ -153,7 +153,7 @@ watch(() => sv.selPerson, () => void sv.loadEffective());
       <template v-else-if="sv.peopleView === 'users'">
         <div v-for="x in u?.users ?? []" :key="x.name" :class="['pu', { cur: sv.selPerson === x.name }]">
           <div class="pu-r" role="button" tabindex="0" @click="sv.selectPerson(x.name)" @keydown.enter="sv.selectPerson(x.name)">
-            <span class="av" :style="{ '--ah': avHue(x.name) }">{{ avTxt(x.name) }}</span>
+            <span class="sv-av" :style="{ '--ah': avHue(x.name) }">{{ avTxt(x.name) }}</span>
             <span class="pu-t"><b>{{ x.name }}</b><span>{{ x.groups.length ? x.groups.map((g) => `@${g}`).join("、") : "不在任何组里" }}</span></span>
           </div>
           <div class="pu-x"><div><div class="pu-xi">
@@ -175,7 +175,7 @@ watch(() => sv.selPerson, () => void sv.loadEffective());
       <template v-else>
         <div v-for="g in u?.groups ?? []" :key="g.name" :class="['pu', { cur: sv.selPerson === `@${g.name}` }]">
           <div class="pu-r" role="button" tabindex="0" @click="sv.selectPerson(`@${g.name}`)" @keydown.enter="sv.selectPerson(`@${g.name}`)">
-            <span class="av g"><Users /></span>
+            <span class="sv-av g"><Users /></span>
             <span class="pu-t"><b>@{{ g.name }}</b><span>{{ g.members.length }} 位成员</span></span>
           </div>
           <div class="pu-x"><div><div class="pu-xi">

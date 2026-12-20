@@ -36,6 +36,8 @@ async function start() {
       await boot(router);
     }
   } finally {
+    // Demo mode only: tells the screenshot runner (scripts/visual-runner.mjs) the scenario has been set up.
+    if (import.meta.env.MODE === "mock") document.documentElement.dataset.mockReady = "1";
     // First screen is ready (or the core failed): hand over on the next painted frame.
     requestAnimationFrame(() => requestAnimationFrame(endSplash));
   }
