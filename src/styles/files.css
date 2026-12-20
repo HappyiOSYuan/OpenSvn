@@ -150,7 +150,7 @@ html.rm .fr.drop .fr-hov { animation: none; }
 .fchev.open svg { transform: rotate(90deg); }
 .fchev:hover { background: var(--background-neutral-subtle-pressed); color: var(--text); }
 .fchev.none { visibility: hidden; }
-.chain { color: var(--text-subtlest); }
+.nm .fchain { color: var(--text-subtlest); }
 .fmk { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-left: 2px; }
 .fmk svg { width: 13px; height: 13px; color: var(--icon-subtle); }
 .fmk .mine { color: var(--icon-brand); }

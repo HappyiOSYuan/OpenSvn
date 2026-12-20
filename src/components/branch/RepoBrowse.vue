@@ -45,12 +45,12 @@ const rootName = computed(() => props.rootLabel ?? props.root.split("/").slice(-
 
 <template>
   <div class="rb" role="tree" aria-label="仓库里的目录">
-    <button type="button" class="rb-r" role="treeitem" @click="emit('pick', root)">
+    <button type="button" class="rbp-r" role="treeitem" @click="emit('pick', root)">
       <FolderTree class="ic" /><span class="mono ell">{{ rootName }}</span><span class="rb-m ui">这一层</span>
     </button>
     <template v-for="r in rows" :key="r.kind + r.url">
       <div v-if="r.kind !== 'dir'" :class="['rb-state', { err: r.kind === 'err' }]" :style="{ paddingLeft: 12 + (r.depth + 1) * 16 + 'px' }">{{ r.text }}</div>
-      <div v-else class="rb-r" role="treeitem" :aria-expanded="!!open[r.url]" :style="{ paddingLeft: 4 + r.depth * 16 + 'px' }" tabindex="0" @click="emit('pick', r.url)" @keydown.enter.stop.prevent="emit('pick', r.url)" @keydown.right.prevent="!open[r.url] && toggle(r.url)" @keydown.left.prevent="open[r.url] && toggle(r.url)">
+      <div v-else class="rbp-r" role="treeitem" :aria-expanded="!!open[r.url]" :style="{ paddingLeft: 4 + r.depth * 16 + 'px' }" tabindex="0" @click="emit('pick', r.url)" @keydown.enter.stop.prevent="emit('pick', r.url)" @keydown.right.prevent="!open[r.url] && toggle(r.url)" @keydown.left.prevent="open[r.url] && toggle(r.url)">
         <span class="chev-b" @click.stop="toggle(r.url)"><ChevronRight :class="['ic', 'chev', { open: open[r.url] }]" /></span>
         <Folder class="ic" /><span class="mono ell">{{ r.name }}</span><span class="rb-m">{{ r.meta }}</span>
       </div>

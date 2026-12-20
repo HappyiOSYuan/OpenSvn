@@ -969,7 +969,7 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
                   @dblclick.stop
                 />
                 <span v-else :class="['nm', nameClass(v.r.item)]">
-                  <span v-if="v.r.prefix" class="chain">{{ v.r.prefix }}</span>
+                  <span v-if="v.r.prefix" class="fchain">{{ v.r.prefix }}</span>
                   <template v-if="searching"><template v-for="(p, n) in hlParts(v.r.item.name, fs.search)" :key="n"><mark v-if="p.hit" class="hl">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template></template>
                   <template v-else>{{ v.r.item.name }}</template>
                 </span>
