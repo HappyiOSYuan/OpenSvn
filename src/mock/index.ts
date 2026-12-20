@@ -744,7 +744,8 @@ function handler(cmd: string, payload: unknown): unknown {
           return revFiles(Number(a.revision));
         default: {
           const n = a.path === fx.workspaces[0].path ? state.incoming : (fx.incomingByPath[a.path] ?? 0);
-          return { base: state.revision, head: state.revision + n, count: n };
+          const files = n === 0 ? 0 : a.path === fx.workspaces[0].path ? fx.incomingFilesMain : (fx.incomingFilesByPath[a.path] ?? n);
+          return { base: state.revision, head: state.revision + n, count: n, files };
         }
       }
     }

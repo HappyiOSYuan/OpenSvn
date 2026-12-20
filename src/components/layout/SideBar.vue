@@ -18,6 +18,7 @@ import {
   Upload,
 } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
+import { incomingTitle } from "../../utils/wc";
 import { useRoute, useRouter } from "vue-router";
 import Btn from "../ui/Btn.vue";
 import ServerSide from "../server/ServerSide.vue";
@@ -195,8 +196,8 @@ const envTitle = computed(() => (det.value?.kind === "found" ? det.value.path : 
             <span v-if="ws.meta[w.path]?.conflicts || pod.failedPaths.has(w.path)" class="bdg conf" :title="`${ws.meta[w.path]?.conflicts ?? 0} 个冲突`">
               <GitMerge v-if="ws.meta[w.path]?.conflicts" class="ic" /><TriangleAlert v-else class="ic" />{{ ws.meta[w.path]?.conflicts || "" }}
             </span>
-            <span v-if="ws.meta[w.path]?.incoming && taskText(w.path) === undefined" class="bdg inc" :title="`服务器有 ${ws.meta[w.path].incoming} 个新版本`">
-              <ArrowDownToLine class="ic" />{{ ws.meta[w.path].incoming }}
+            <span v-if="ws.meta[w.path]?.incoming && taskText(w.path) === undefined" class="bdg inc" :title="incomingTitle(ws.meta[w.path].incoming, ws.meta[w.path].incomingFiles)">
+              <ArrowDownToLine class="ic" />{{ ws.meta[w.path].incomingFiles || ws.meta[w.path].incoming }}
             </span>
           </span>
           <span v-if="ws.meta[w.path]?.conflicts" class="pip" />

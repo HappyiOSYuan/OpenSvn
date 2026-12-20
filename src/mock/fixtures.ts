@@ -52,6 +52,12 @@ export const incomingByPath: Record<string, number> = {
   [workspaces[2].path]: 1,
 };
 
+/** Files an update would change, per workspace (the main one: see incomingFilesMain). */
+export const incomingFilesByPath: Record<string, number> = {
+  [workspaces[2].path]: 2,
+};
+export const incomingFilesMain = 5;
+
 function st(path: string, status: string): SvnStatus {
   return { path, status, status_code: status, prop_status: "none", locked: false, history: false, switched: false, changelist: null, conflict_files: status === "conflicted" ? [`${path}.mine`, `${path}.r4820`, `${path}.r4821`] : [] };
 }

@@ -307,6 +307,8 @@ export interface IncomingCount {
   base: number;
   head: number;
   count: number;
+  /** Files an update would change; missing from an older cache. */
+  files?: number;
 }
 export interface CommitResult {
   revision: number;

@@ -30,7 +30,7 @@ export interface WcSnapshot {
   stats: Record<string, { added: number; removed: number }>;
   /** Working copy revision (the base of the diff). */
   revision: number | null;
-  incoming: { count: number; head: number; author: string } | null;
+  incoming: { count: number; files?: number; head: number; author: string } | null;
   /**
    * Set by a live-refresh delta: the paths it changed. A full status leaves it unset. The pages
    * reload the open diff only when it is a full status or its file is in this list.
@@ -232,10 +232,10 @@ export const useWcStore = defineStore("wc", () => {
       if (seqs[path] !== seq || !snaps.value[path]) return;
       snaps.value[path] = {
         ...snaps.value[path],
-        incoming: inc.count > 0 ? { count: inc.count, head: inc.head, author } : null,
+        incoming: inc.count > 0 ? { count: inc.count, files: inc.files, head: inc.head, author } : null,
       };
       const ws = useWorkspaceStore();
-      if (ws.meta[path]) ws.meta[path] = { ...ws.meta[path], incoming: inc.count };
+      if (ws.meta[path]) ws.meta[path] = { ...ws.meta[path], incoming: inc.count, incomingFiles: inc.files };
     } catch {
       /* offline or login needed: no banner */
     }
