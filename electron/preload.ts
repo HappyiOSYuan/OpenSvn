@@ -1,5 +1,6 @@
 // Preload: the only bridge between the sandboxed page and the main process.
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { UpdatePrefs, UpdateSnapshot } from "../src/api/updateTypes";
 
 /** Backend events the page may subscribe to. */
 const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch"]);
@@ -23,4 +24,21 @@ contextBridge.exposeInMainWorld("opensvn", {
   openDialog: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:open", opts),
   /** The path of a file dropped into the window (the File object has no path any more). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
+  update: {
+    getState: () => ipcRenderer.invoke("update:get-state"),
+    check: () => ipcRenderer.invoke("update:check"),
+    download: () => ipcRenderer.invoke("update:download"),
+    cancel: () => ipcRenderer.invoke("update:cancel"),
+    install: () => ipcRenderer.invoke("update:install"),
+    skip: (version: string) => ipcRenderer.invoke("update:skip", version),
+    openRelease: () => ipcRenderer.invoke("update:open-release"),
+    setPrefs: (patch: Partial<UpdatePrefs>) => ipcRenderer.invoke("update:set-prefs", patch),
+    onState: (cb: (snapshot: UpdateSnapshot) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, snapshot: UpdateSnapshot) => cb(snapshot);
+      ipcRenderer.on("update:state", listener);
+      return () => {
+        ipcRenderer.removeListener("update:state", listener);
+      };
+    },
+  },
 });

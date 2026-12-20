@@ -277,6 +277,15 @@
   },
   {
    "name": "xf-c-big"
+  },
+  {
+   "name": "au-side-ready"
+  },
+  {
+   "name": "au-pan-ready"
+  },
+  {
+   "name": "au-set-found"
   }
  ]
 }

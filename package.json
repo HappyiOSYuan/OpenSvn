@@ -1,7 +1,7 @@
 {
   "name": "opensvn",
   "private": true,
-  "version": "2.6.1",
+  "version": "2.7.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,6 +17,7 @@
     "install-app": "node scripts/install-app.mjs",
     "dist:installer": "node scripts/stage-core.mjs && npm run build && npm run build:electron && electron-builder",
     "dist:mac-universal": "node scripts/stage-core.mjs --universal && npm run build && npm run build:electron && electron-builder --mac dmg --universal",
+    "test:updater": "node scripts/test-updater.mjs",
     "visual": "node scripts/visual-snapshots.mjs",
     "visual:update": "node scripts/visual-snapshots.mjs --update"
   },
@@ -26,6 +27,7 @@
     "concurrently": "^10.1.0",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "^0.28.2",
     "lucide-vue-next": "^1.0.0",
     "pinia": "^3",
@@ -64,7 +66,8 @@
       "icon": "build/icons/icon.icns",
       "category": "public.app-category.developer-tools",
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
       "identity": "-",
       "hardenedRuntime": false,
@@ -89,7 +92,13 @@
       "allowToChangeInstallationDirectory": true,
       "shortcutName": "OpenSvn"
     },
-    "publish": null
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "HappyiOSYuan",
+        "repo": "OpenSvn"
+      }
+    ]
   },
   "author": "HappyiOSYuan",
   "license": "AGPL-3.0-only",

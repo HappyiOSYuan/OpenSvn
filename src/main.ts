@@ -3,6 +3,7 @@ import { createPinia } from "pinia";
 import App from "./App.vue";
 import router from "./router";
 import { boot } from "./boot";
+import { useUpdaterStore } from "./stores/updater";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/global.css";
@@ -30,6 +31,7 @@ async function start() {
     const mock = import.meta.env.MODE === "mock" ? await import("./mock") : null;
     mock?.installMock();
     app.mount("#app");
+    void useUpdaterStore(pinia).init();
     if (mock) {
       await mock.runScenario(router);
     } else {

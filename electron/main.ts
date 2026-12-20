@@ -4,10 +4,22 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Core, type CoreReply } from "./core";
+import { initUpdater, updaterBeforeQuit } from "./updater";
 
 const DEV_URL = "http://localhost:1420";
 const isDev = !app.isPackaged;
 const smokeDir = process.env.OPENSVN_SMOKE;
+
+/** Backend commands that change files or servers; while one runs the app must not restart for an update. */
+const WRITE_METHODS = new Set([
+  "svn_update", "svn_commit", "svn_checkout", "svn_revert", "svn_add", "svn_cleanup", "svn_delete_unversioned",
+  "svn_resolve", "svn_resolve_blocks", "svn_resolve_prop", "svn_resolve_tree", "svn_resolve_working",
+  "snapshot_restore", "snapshot_undo_update", "stash_save", "stash_apply", "svn_delete", "svn_file_op_undo", "svn_fix_rename",
+  "svn_prop_set", "svn_prop_delete", "svn_revert_hunk", "svn_patch_apply", "svn_patch_undo", "svn_patch_clean_rejects",
+  "repo_admin_create", "repo_admin_delete", "backup_create", "backup_restore", "authz_save", "authz_rollback", "authz_apply_edits",
+  "hook_install", "hook_uninstall",
+]);
+let writesRunning = 0;
 
 /** The 60 backend commands the page may call (the only methods `core:invoke` forwards). */
 const METHODS = new Set([
@@ -337,7 +349,11 @@ function registerIpc(): void {
       return { err: { kind: "other", code: null, message: `unknown method ${String(method)}` } };
     }
     const safeParams = params && typeof params === "object" ? params : {};
-    return core.invoke(method, safeParams);
+    if (!WRITE_METHODS.has(method)) return core.invoke(method, safeParams);
+    writesRunning += 1;
+    return core.invoke(method, safeParams).finally(() => {
+      writesRunning -= 1;
+    });
   });
 
   ipcMain.handle("app:version", (): string => app.getVersion());
@@ -415,6 +431,7 @@ app.on("before-quit", (event) => {
   if (quitting) return;
   event.preventDefault();
   quitting = true;
+  updaterBeforeQuit();
   void core.stop().finally(() => app.quit());
 });
 
@@ -433,6 +450,7 @@ void app.whenReady().then(() => {
   });
   core.start();
   registerIpc();
+  initUpdater({ isBusy: () => writesRunning > 0 });
   mainWindow = createWindow();
   if (smokeDir) runSmoke(mainWindow, smokeDir);
 });

@@ -1,0 +1,130 @@
+/* 应用更新（更新提醒 + 自动更新）。类名统一 .au- 前缀。
+   只用现有 token：--pri-c / --on-pri-c / --pri / --pri-ink / --paper / --paper-2 / --paper-3 / --line / --c-conf / --c-conf-bg / --c-add / --c-mod / --c-mod-bg。 */
+
+/* ---------- 侧栏底部：设置下面、版本行上面的一条 32 高胶囊 ---------- */
+.au-row { position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; margin: 4px 0 2px; padding: 0 10px 0 9px; border: 0; border-radius: 16px; font: 500 12.5px var(--ui); text-align: left; cursor: default;
+  color: var(--text-brand); background: var(--surface-glass-raised); box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec), 0 1px 2px var(--shadow-c, oklch(0.3 0.05 var(--h) / .12));
+  transition: background-color 200ms var(--e-move), color 200ms var(--e-move), box-shadow 200ms var(--e-move);
+  animation: auRowIn 240ms var(--e-out) both; }
+@keyframes auRowIn { from { opacity: 0; transform: translateY(4px); } }
+.au-row::after { content: ""; position: absolute; inset: 0; background: var(--state); opacity: 0; transition: opacity 120ms var(--e-out); pointer-events: none; }
+.au-row:hover::after { opacity: 1; }
+.au-row.au-open { box-shadow: inset 0 0 0 1.5px var(--border-selected, var(--background-brand-bold)), 0 1px 2px var(--shadow-c, oklch(0.3 0.05 var(--h) / .12)); }
+.au-row .au-ic { position: relative; width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--icon-brand, var(--text-brand)); }
+.au-row .au-ic svg { width: 16px; height: 16px; }
+.au-row .au-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.au-row .au-t b { font-weight: 600; }
+.au-row .au-n { flex: none; font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+/* 有新版（只提醒）：玻璃凸起 + 品牌色字 */
+.au-row.au-avail .au-t b { color: var(--text-brand); }
+/* 下载中：中性底，底部 2px 进度 */
+.au-row.au-dl { color: var(--ink-2); }
+.au-row.au-dl .au-ic { color: var(--ink-3); }
+.au-row .au-bar { position: absolute; left: 12px; right: 12px; bottom: 3px; height: 2px; border-radius: 1px; background: var(--border); overflow: hidden; }
+.au-row .au-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 1px; background: var(--background-brand-bold); transition: width 240ms var(--e-out); }
+/* 可重启：品牌实底（侧栏里唯一的实底，等用户点） */
+.au-row.au-ready { font-weight: 600; background: var(--background-brand-bold); color: var(--text-on-brand); }
+.au-row.au-ready .au-ic { color: var(--text-on-brand); }
+.au-row.au-ready.au-open { box-shadow: 0 0 0 1.5px var(--elevation-surface), 0 0 0 2.5px var(--background-brand-bold); }
+/* 失败：红浅底 */
+.au-row.au-fail { background: var(--background-danger); color: var(--text-danger); box-shadow: none; }
+.au-row.au-fail .au-ic { color: var(--text-danger); }
+/* 960 窄栏：只剩图标，32×32 居中；下载中用环形进度 */
+.app.small .au-row { width: 44px; margin: 4px auto 2px; padding: 0; justify-content: center; overflow: visible; }
+.app.small .au-row .au-t, .app.small .au-row .au-n, .app.small .au-row .au-bar { display: none; }
+.au-ring { display: none; }
+.app.small .au-row.au-dl .au-ic svg.au-ring { display: block; position: absolute; left: -4px; top: -4px; width: 24px; height: 24px; transform: rotate(-90deg); fill: none; stroke-width: 2; stroke-linecap: round; }
+.au-ring .rb { stroke: var(--border); } .au-ring .rc { stroke: var(--background-brand-bold); transition: stroke-dashoffset 240ms var(--e-out); }
+.app.small .au-row.au-dl .au-ic svg { width: 12px; height: 12px; }
+
+/* ---------- 更新说明面板：从侧栏右侧弹出，底边和侧栏底部对齐 ---------- */
+.au-pan { position: absolute; z-index: 32; left: var(--side-w); bottom: 16px; width: 404px; max-height: calc(100% - 32px); display: flex; flex-direction: column; border-radius: var(--r-pop, 16px); overflow: hidden;
+  transform-origin: 0 100%; animation: auIn 220ms var(--e-out) both; transition: bottom 200ms var(--e-out);
+  background: var(--elevation-surface-overlay); -webkit-backdrop-filter: blur(28px) saturate(1.7); backdrop-filter: blur(28px) saturate(1.7); box-shadow: var(--shadow-f), inset 0 0 0 .5px var(--rim); }
+html.solid .au-pan { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--elevation-surface); }
+html.solid .au-row:not(.ready):not(.fail) { background: var(--elevation-surface); }
+.app.small .au-pan { width: 380px; }
+.au-pan-leave-active { animation: auOut 140ms var(--e-exit) forwards; }
+@keyframes auIn { from { opacity: 0; transform: translateX(-6px) scale(.98); } }
+@keyframes auOut { to { opacity: 0; transform: translateX(-4px) scale(.99); } }
+html.rm .au-pan, html.rm .au-row { animation: auFade 120ms linear both !important; }
+html.rm .au-pan-leave-active { animation: auFadeOut 120ms linear forwards !important; }
+@keyframes auFade { from { opacity: 0; } }
+@keyframes auFadeOut { to { opacity: 0; } }
+html.rm .au-row .au-bar i, html.rm .au-ring .rc, html.rm .au-prog .au-pb i, html.rm .au-pan { transition: none; }
+
+.au-hd { display: flex; align-items: center; gap: 12px; padding: 16px 12px 14px 16px; flex: none; }
+.au-hd img { width: 40px; height: 40px; border-radius: 11px; flex: none; }
+.au-hd .au-ht { flex: 1; min-width: 0; }
+.au-hd h3 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.005em; }
+.au-hd h3 .mono { font: 650 14px var(--mono); }
+.au-hd p { margin: 2px 0 0; font-size: 12px; color: var(--ink-3); }
+.au-hd .btn.ic { align-self: flex-start; margin-top: -4px; }
+
+/* 失败说明：放在正文上方，不随正文滚动 */
+.au-err { margin: 0 12px 10px; padding: 12px 14px; border-radius: 12px; background: var(--background-danger); flex: none; }
+.au-err .au-et { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-danger); }
+.au-err .au-et svg { width: 16px; height: 16px; flex: none; }
+.au-err p { margin: 4px 0 0 24px; font-size: 12px; line-height: 1.55; color: var(--ink-2); }
+.au-err .au-path { display: block; margin: 6px 0 0 24px; padding: 5px 8px; border-radius: 6px; background: var(--elevation-surface); font: 11.5px var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
+
+/* 说明正文：Markdown 渲染（标题、列表、表格、行内代码） */
+.au-md { flex: 1; min-height: 0; overflow: auto; margin: 0 12px; padding: 12px 14px 14px; border-radius: 12px; background: var(--elevation-surface); box-shadow: 0 0 0 .5px var(--rim-2); font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.au-md h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 650; color: var(--ink); }
+.au-md h4:first-child { margin-top: 0; }
+.au-md ul { margin: 0; padding-left: 18px; }
+.au-md li { margin: 2px 0; }
+.au-md li::marker { color: var(--ink-3); }
+.au-md code { font: 11.5px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--background-neutral); color: var(--ink); }
+.au-md table { width: 100%; margin-top: 6px; border-collapse: collapse; font-size: 12px; }
+.au-md th { text-align: left; font-weight: 600; color: var(--ink-3); padding: 5px 8px 5px 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.au-md td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+.au-md tr:last-child td { border-bottom: 0; }
+.au-md td, .au-md th { white-space: nowrap; }
+.au-md td.mono { font: 11px var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+.au-md td.num { text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.au-md th.num { text-align: right; padding-right: 0; }
+
+/* 底部：说明行 + 按钮行 */
+.au-ft { flex: none; padding: 12px 12px 12px 16px; }
+.au-ft .note { margin: 0 0 10px -4px; }
+.au-ft .au-btns { display: flex; align-items: center; gap: 8px; }
+.au-ft .au-btns .sp { flex: 1; }
+.au-ft .btn.lk.mute { color: var(--ink-3); padding: 0 6px; margin-left: -6px; font-weight: 500; }
+.au-ft .au-hint { font-size: 12px; color: var(--ink-3); margin: 0 0 10px; }
+/* 下载进度块 */
+.au-prog { margin: 0 0 12px; }
+.au-prog .au-pl { display: flex; align-items: baseline; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+.au-prog .au-pl b { font-weight: 600; color: var(--ink); }
+.au-prog .au-pl .mono { font: 11.5px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.au-prog .au-pb { position: relative; height: 4px; border-radius: 2px; background: var(--background-neutral); overflow: hidden; }
+.au-prog .au-pb i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--background-brand-bold); transition: width 240ms var(--e-out); }
+.au-prog .au-ps { margin-top: 6px; font-size: 12px; color: var(--ink-3); }
+
+
+.au-pan .au-hd .btn.ic { flex: none; }
+.au-pan .au-md a { color: var(--text-brand); }
+.au-pan .au-md p { margin: 6px 0; }
+.au-pan .au-md p:first-child { margin-top: 0; }
+.au-pan .au-md pre { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: var(--background-neutral); font: 11.5px/1.5 var(--mono); color: var(--ink); overflow-x: auto; white-space: pre; }
+.au-pan .au-md h4.first { margin-top: 0; }
+.au-pan .au-md table { display: block; overflow-x: auto; }
+.au-pan .au-md table thead, .au-pan .au-md table tbody { display: table; width: 100%; }
+.au-pan .au-ft .note svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+.au-pan .au-ft .note { margin: 0 0 10px -4px; }
+.au-ft-enter-active { transition: opacity 180ms var(--e-out); }
+.au-ft-leave-active { transition: opacity 60ms linear; }
+.au-ft-enter-from, .au-ft-leave-to { opacity: 0; }
+html.rm .au-ft-enter-active { transition: opacity 120ms linear; }
+
+/* ---------- 设置：应用更新 ---------- */
+.au-set .st-about .st-sub { margin-top: 2px; }
+.au-set .st-l .mono { font: 600 12.5px var(--mono); }
+.au-set .st-subrow-in { justify-content: space-between; gap: 12px; }
+.au-set .st-subrow.ok svg { color: var(--text-success); }
+.au-set .st-subrow.info svg { color: var(--text-brand); }
+.au-set .st-subrow.err .st-sub, .au-set .st-subrow.err svg { color: var(--text-danger); }
+.au-set .st-subrow .btn.lk { height: 24px; font-size: 12px; }
+html.rm .au-set .btn .spin { animation: none; }
+
+.au-ft .btn.dis { pointer-events: auto; cursor: not-allowed; }

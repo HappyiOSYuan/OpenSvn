@@ -42,6 +42,8 @@ export interface PodEntry {
   id: string;
   level: PodLevel;
   tone: PodTone;
+  /** 自定义图标，缺省按 tone。 */
+  icon?: Component;
   title: string;
   /** 副文案（同一行）。 */
   sub?: string;
@@ -163,6 +165,7 @@ export const usePodStore = defineStore("pod", () => {
       id,
       level,
       tone,
+      icon: o.icon,
       title: o.title,
       sub: o.sub,
       line2: o.line2,
