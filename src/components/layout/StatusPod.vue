@@ -484,8 +484,10 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
             <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
             <span class="sep" />
             <span v-if="pinnedRev" class="pin-chip" :title="pinTip"><Pin class="ic" />停在 r{{ pinnedRev }}</span>
-            <button v-else-if="incoming" type="button" class="btn lk" @click="go('/history')">{{ incomingText }}</button>
-            <button v-if="bothN && !pinnedRev" type="button" class="btn lk upf-hint" :title="`其中 ${bothN} 个文件你也改过，点一下先看看`" @click="pickUp('check')"><GitCompare class="ic" /><span class="full">其中 {{ bothN }} 个文件你也改过</span><span class="short">{{ bothN }}</span></button>
+            <template v-else-if="incoming">
+              <button type="button" class="btn lk" @click="go('/history')">{{ incomingText }}</button>
+              <button v-if="bothN" type="button" class="btn lk upf-hint" :title="`其中 ${bothN} 个文件你也改过，点一下先看看`" @click="pickUp('check')"><GitCompare class="ic" /><span class="full">其中 {{ bothN }} 个文件你也改过</span><span class="short">{{ bothN }}</span></button>
+            </template>
             <span v-else class="ps" style="padding-right: 6px">已是最新</span>
             <button v-if="pinnedRev" type="button" class="btn pg" :disabled="wc.isBusy" @click="upto.backToLatest()"><ArrowDownToLine class="ic" />回到最新</button>
             <span v-else class="splitb">
