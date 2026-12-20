@@ -209,7 +209,7 @@ const envTitle = computed(() => {
       <div v-if="!hasWc && !checkingOut" class="side-empty">暂无工作副本</div>
       <div v-for="w in ws.list" :key="w.path" @contextmenu.prevent="wcMenu($event, w)" :class="['wc', { cur: w.path === ws.currentPath && route.name !== 'repo' && route.name !== 'log', lit: br.lit === w.path, 'ah-old': !!access.issueOf(w.path) }]" :style="hueStyle(w.path)">
         <button type="button" class="wc-row" :title="`${w.name}  ${w.branch ?? ''}`" :aria-current="w.path === ws.currentPath" @click="selectWc(w.path)">
-          <span :class="['wc-tile', { busy: taskText(w.path) !== undefined }]"><component :is="tileIcon(w.branch)" class="ic" /></span>
+          <span :class="['wc-tile', { busy: taskText(w.path) !== undefined }]"><component :is="tileIcon(w.branch)" class="ic" /><svg class="busy-ring" viewBox="0 0 32 32" aria-hidden="true"><rect class="trk" x="1" y="1" width="30" height="30" rx="10" /><rect class="arc" x="1" y="1" width="30" height="30" rx="10" pathLength="100" /></svg></span>
           <span class="wc-t">
             <div class="wc-n">{{ w.name }}</div>
             <div v-if="taskText(w.path)" class="wc-b task">{{ taskText(w.path) }}</div>
@@ -267,7 +267,7 @@ const envTitle = computed(() => {
       <!-- 检出进行中：侧栏先出现一张临时卡 -->
       <div v-if="checkingOut" class="wc" style="--wh: 258; --wsc: 1">
         <div class="wc-row" :title="`正在检出 ${coName}`">
-          <span class="wc-tile busy"><Download class="ic" /></span>
+          <span class="wc-tile busy"><Download class="ic" /><svg class="busy-ring" viewBox="0 0 32 32" aria-hidden="true"><rect class="trk" x="1" y="1" width="30" height="30" rx="10" /><rect class="arc" x="1" y="1" width="30" height="30" rx="10" pathLength="100" /></svg></span>
           <span class="wc-t">
             <div class="wc-n">{{ coName }}</div>
             <div class="wc-b task">{{ ui.checkout.phase === "cancelling" ? "正在取消…" : "正在检出…" }}</div>
