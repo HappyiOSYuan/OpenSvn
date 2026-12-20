@@ -337,6 +337,9 @@ impl Batch {
                 }
                 continue;
             }
+            if crate::svn::parser::has_temp_component(&rel) {
+                continue;
+            }
             if shared.own(at, true) {
                 continue;
             }

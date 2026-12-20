@@ -183,6 +183,28 @@ pub async fn info(path: &str) -> Result<SvnInfo, SvnError> {
     parse_info_xml(&output)
 }
 
+/// The highest revision any item of the working copy is at. `svn info` reports the revision of
+/// the directory itself, which stays behind when single files are committed or updated
+/// (a mixed-revision working copy), so the UI would show an older number than the files carry.
+pub async fn working_revision(path: &str) -> Result<u64, SvnError> {
+    let xml = execute_svn(&["status", "-v", "-q", "--xml"], Some(path)).await?;
+    Ok(max_wc_revision(&xml))
+}
+
+/// The largest `revision` attribute of the `wc-status` elements in `svn status -v --xml` output.
+pub fn max_wc_revision(xml: &str) -> u64 {
+    let mut best = 0;
+    for part in xml.split("<wc-status").skip(1) {
+        let Some(tag) = part.split('>').next() else { continue };
+        if let Some(rest) = tag.split(" revision=\"").nth(1) {
+            if let Some(n) = rest.split('"').next().and_then(|v| v.parse::<u64>().ok()) {
+                best = best.max(n);
+            }
+        }
+    }
+    best
+}
+
 pub async fn info_at(path: &str, revision: &str) -> Result<SvnInfo, SvnError> {
     let output = execute_svn(&["info", "--xml", "-r", revision], Some(path)).await?;
     parse_info_xml(&output)
