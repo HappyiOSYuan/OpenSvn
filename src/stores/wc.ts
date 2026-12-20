@@ -19,6 +19,8 @@ import {
 } from "../api/svn";
 import type { CommandError, SvnStatus, UpdateResult, WcStatusDelta } from "../api/types";
 import { categoryOf, isCommitable, mergeDelta } from "../utils/wc";
+import { isSshKind, sshShort } from "../utils/access";
+import { useAccessStore } from "./access";
 import { usePodStore } from "./pod";
 import { useSettingsStore } from "./settings";
 import { useToastStore } from "./toast";
@@ -121,6 +123,7 @@ export const useWcStore = defineStore("wc", () => {
     } catch (e) {
       if (seqs[path] !== seq) return;
       errors.value[path] = toCommandError(e);
+      useAccessStore().noteError(path, errors.value[path]!);
       // A failed status must not leave a cached list standing as if it were current.
       if (snaps.value[path]?.fromCache) delete snaps.value[path];
     } finally {
@@ -265,7 +268,7 @@ export const useWcStore = defineStore("wc", () => {
           updating.value = { path, filesDone: p.files_done ?? updating.value.filesDone, target: updating.value.target };
         }
       });
-      const result = await runWithAuth((c) => svnUpdate(path, c, skipSnapshot, opts.revision));
+      const result = await runWithAuth((c) => svnUpdate(path, c, skipSnapshot, opts.revision), { action: `更新 ${useWorkspaceStore().list.find((w) => w.path === path)?.name ?? "工作副本"}` });
       updateResult.value = { path, result, closed: false, kind: opts.kind };
       await refresh(path);
       return result;
@@ -288,7 +291,24 @@ export const useWcStore = defineStore("wc", () => {
         });
         return null;
       }
-      if (err.kind !== "cancelled" && err.kind !== "auth_required" && err.kind !== "cert_untrusted") {
+      if (isSshKind(err.kind)) {
+        // svn+ssh: the same reasons as in the checkout dialog.
+        const id = `update-fail:${path}`;
+        usePodStore().result({
+          id,
+          wcPath: path,
+          tone: "err",
+          persistent: true,
+          title: `更新失败：${sshShort(err)}`,
+          sub: "工作副本没有变化",
+          buttons: [
+            { label: "看原因", kind: "link", run: () => useAccessStore().showSsh(err, () => { usePodStore().clear(id); void runUpdate(path, skipSnapshot, opts); }) },
+            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
+          ],
+        });
+        return null;
+      }
+      if (err.kind !== "cancelled" && err.kind !== "auth_required" && err.kind !== "cert_untrusted" && err.kind !== "client_cert_required" && err.kind !== "client_cert_rejected") {
         const net = NET_RE.test(err.message);
         const id = `update-fail:${path}`;
         updateFail.value = { path, message: err.message, open: false };

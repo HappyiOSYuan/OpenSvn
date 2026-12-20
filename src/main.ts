@@ -12,6 +12,7 @@ import "./styles/precommit.css";
 import "./styles/shell.css";
 import "./styles/ui.css";
 import "./styles/server.css";
+import "./styles/access.css";
 import { initRenderPrefs } from "./theme";
 
 async function start() {

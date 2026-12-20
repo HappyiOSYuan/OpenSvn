@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { svnIncomingCount, svnStatus, workspaceAdd, workspaceList, workspaceRemove } from "../api/svn";
 import type { SvnStatus, WorkspaceEntry } from "../api/types";
+import { useAccessStore } from "./access";
 import { useWcStore } from "./wc";
 
 const CURRENT_KEY = "opensvn.currentWc";
@@ -65,7 +66,11 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     list.value = await workspaceList();
     loaded.value = true;
     if (!list.value.some((w) => w.path === currentPath.value)) select(list.value[0]?.path ?? null);
-    for (const w of list.value) if (!w.error) void refreshMeta(w.path);
+    // The cheap format check first: a working copy that needs an upgrade (or a newer svn) gets no svn calls.
+    const access = useAccessStore();
+    void access.checkAllFormats(list.value.map((w) => w.path)).then(() => {
+      for (const w of list.value) if (!w.error && !access.issueOf(w.path)) void refreshMeta(w.path);
+    });
   }
 
   async function add(path: string) {

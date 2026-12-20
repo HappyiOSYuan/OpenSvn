@@ -13,6 +13,8 @@ use tokio::process::Command;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
+use crate::extras::cmdlog::Run;
+
 pub const SVN_TIMEOUT: Duration = Duration::from_secs(120);
 static SVN_EXECUTABLE: OnceLock<RwLock<PathBuf>> = OnceLock::new();
 
@@ -79,6 +81,16 @@ pub async fn execute_svn(args: &[&str], path: Option<&str>) -> Result<String, Sv
 /// Like `execute_svn`, but returns stdout as it is (file content: `svn cat`), without a lossy
 /// UTF-8 conversion.
 pub async fn execute_svn_bytes(args: &[&str], path: Option<&str>) -> Result<Vec<u8>, SvnError> {
+    let run = Run::begin(&logged_args(args), path);
+    let result = execute_svn_bytes_run(args, path).await;
+    match &result {
+        Ok(data) => run.ok_binary(data.len()),
+        Err(error) => run.fail(error),
+    }
+    result
+}
+
+async fn execute_svn_bytes_run(args: &[&str], path: Option<&str>) -> Result<Vec<u8>, SvnError> {
     let executable = current_svn_executable()?;
     let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let mut cmd = Command::new(&executable);
@@ -98,6 +110,21 @@ pub async fn execute_svn_bytes(args: &[&str], path: Option<&str>) -> Result<Vec<
 /// Like `execute_svn_bytes`, but reads at most `max_bytes` of stdout: a bigger file (`svn cat`)
 /// is cut there, svn is stopped and the flag says so. Returns `(bytes, truncated)`.
 pub async fn execute_svn_head(
+    args: &[&str],
+    path: Option<&str>,
+    stdin: Option<&str>,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, bool), SvnError> {
+    let run = Run::begin(&logged_args(args), path);
+    let result = execute_svn_head_run(args, path, stdin, max_bytes).await;
+    match &result {
+        Ok((data, _)) => run.ok_binary(data.len()),
+        Err(error) => run.fail(error),
+    }
+    result
+}
+
+async fn execute_svn_head_run(
     args: &[&str],
     path: Option<&str>,
     stdin: Option<&str>,
@@ -206,6 +233,22 @@ pub async fn execute_svn_stream(
 /// time more of it arrives (`complete == false`). svn prints commit progress as
 /// dots on one line ("Transmitting file data ....") and only ends it at the end.
 pub async fn execute_svn_stream_output(
+    args: &[&str],
+    path: Option<&str>,
+    stdin: Option<&str>,
+    cancel: Option<&CancelHandle>,
+    on_output: impl FnMut(&str, bool),
+) -> Result<String, SvnError> {
+    let run = Run::begin(&logged_args(args), path);
+    let result = execute_svn_stream_run(args, path, stdin, cancel, on_output).await;
+    match &result {
+        Ok(text) => run.ok_text(text),
+        Err(error) => run.fail(error),
+    }
+    result
+}
+
+async fn execute_svn_stream_run(
     args: &[&str],
     path: Option<&str>,
     stdin: Option<&str>,
@@ -361,6 +404,18 @@ pub fn cancel_op(op: &str) -> usize {
 /// return everything it printed to stderr. Used only to read the server
 /// certificate details svn prints before it asks whether to trust it.
 pub async fn probe_interactive_stderr(args: &[&str]) -> Result<String, SvnError> {
+    let mut logged = vec!["--force-interactive".to_string()];
+    logged.extend(args.iter().map(|a| a.to_string()));
+    let run = Run::begin(&logged, None);
+    let result = probe_interactive_stderr_run(args).await;
+    match &result {
+        Ok(text) => run.ok_text(text),
+        Err(error) => run.fail(error),
+    }
+    result
+}
+
+async fn probe_interactive_stderr_run(args: &[&str]) -> Result<String, SvnError> {
     let executable = current_svn_executable()?;
     let mut cmd = Command::new(&executable);
     cmd.arg("--force-interactive").args(args);
@@ -449,6 +504,11 @@ pub(super) fn current_svn_executable() -> Result<PathBuf, SvnError> {
     Ok(executable)
 }
 
+/// The argument list of a call as it is run (for the command log).
+fn logged_args(args: &[&str]) -> Vec<String> {
+    build_command_args(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+}
+
 fn build_command_args(args: &[String]) -> Vec<String> {
     let mut command_args = vec!["--non-interactive".to_string()];
     command_args.extend(args.iter().cloned());
@@ -530,6 +590,21 @@ fn map_spawn_error(error: std::io::Error) -> SvnError {
 }
 
 async fn execute_svn_full(
+    executable: PathBuf,
+    args: &[&str],
+    path: Option<&str>,
+    stdin: Option<&str>,
+) -> Result<String, SvnError> {
+    let run = Run::begin(&logged_args(args), path);
+    let result = execute_svn_full_run(executable, args, path, stdin).await;
+    match &result {
+        Ok(text) => run.ok_text(text),
+        Err(error) => run.fail(error),
+    }
+    result
+}
+
+async fn execute_svn_full_run(
     executable: PathBuf,
     args: &[&str],
     path: Option<&str>,

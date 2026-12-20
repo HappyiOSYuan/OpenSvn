@@ -98,6 +98,26 @@ fn date_ts(date: &str) -> i64 {
     parse_utc(&format!("{head}Z")).unwrap_or(0)
 }
 
+// ---- timeline use -------------------------------------------------------------------------------
+
+/// The cache of `uuid` opened for the timeline, when it is complete (up to the newest revision seen at
+/// the last sync), with the newest revision it holds. The first use adds an index on the changed paths.
+pub fn open_for_timeline(config_dir: &Path, uuid: &str) -> Option<(Connection, u64)> {
+    let file = cache_file(config_dir, uuid).ok()?;
+    let status = status_of_file(&file, uuid);
+    if status.state != "complete" || status.building {
+        return None;
+    }
+    let conn = open(&file).ok()?;
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS paths_path ON paths(path);").ok()?;
+    Some((conn, status.last_rev))
+}
+
+/// One revision of an opened cache.
+pub fn load_entry_for_timeline(conn: &Connection, rev: i64) -> Result<SvnLogEntry, CommandError> {
+    load_entry(conn, rev)
+}
+
 // ---- status -------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]

@@ -36,6 +36,8 @@ import { AC_CLEAN, runAcScenario } from "./acScenarios";
 import { dpMock, dpReset, dpStatus, isDp, type DpEnv } from "./dpData";
 import { runDpScenario } from "./dpScenarios";
 import { rbMock, rbReset } from "./rbData";
+import { ahMock, ahReset, ahSetSsh, ahSsh } from "./ahData";
+import { runAhScenario } from "./ahScenarios";
 import { runRbScenario } from "./rbScenarios";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
@@ -200,6 +202,7 @@ const SAVED_ACCOUNTS: SavedAccount[] = [
 
 dpReset(baseName);
 rbReset(baseName);
+ahReset(baseName);
 const state = {
   accounts: (baseName === "settings-accounts-empty" || baseName === "settings" || scenarioName === "login" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
   detection: detectionFor(scenarioName),
@@ -457,6 +460,8 @@ const HOLD: Record<string, string[]> = {
 function handler(cmd: string, payload: unknown): unknown {
   const a = (payload ?? {}) as Record<string, any>;
   if (HOLD[baseName]?.includes(cmd)) return never();
+  const ah = ahMock(cmd, a, { scenario: baseName, sleep, never, emit: (e, p) => emit(e, p), err, workspacePath: fx.workspaces[0].path });
+  if (ah !== undefined) return ah;
   const server = serverMock(cmd, a);
   if (server !== undefined) return server;
   const files = filesMock(cmd, a);
@@ -507,6 +512,7 @@ function handler(cmd: string, payload: unknown): unknown {
         if (typeof a.patch?.auto_refresh === "boolean") state.autoRefresh = a.patch.auto_refresh;
         if (a.patch?.diff_options) state.diffOptions = { ...state.diffOptions, ...a.patch.diff_options };
         if (a.patch?.ext_tools) state.extTools = { ...state.extTools, ...a.patch.ext_tools };
+        if (a.patch?.ssh_program) ahSetSsh(a.patch.ssh_program);
       }
       return {
         theme: state.theme,
@@ -516,6 +522,7 @@ function handler(cmd: string, payload: unknown): unknown {
         auto_refresh: state.autoRefresh,
         diff_options: state.diffOptions,
         ext_tools: state.extTools,
+        ssh_program: ahSsh(),
       } satisfies AppSettings;
     }
     case "snapshot_list":
@@ -1322,6 +1329,7 @@ async function runPageScenario(router: Router) {
   if (await runBranchScenario(router)) return;
   if (await runAcScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runDpScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
+  if (await runAhScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runRbScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   const path = fx.workspaces[0].path;
   const wc = useWcStore();

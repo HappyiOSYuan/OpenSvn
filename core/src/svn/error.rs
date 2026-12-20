@@ -159,6 +159,9 @@ pub struct FileExtra {
     /// `pattern_match`: the svn:ignore lines that match the name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub patterns: Vec<String>,
+    /// `tool_not_found` of the terminal: the terminals that can be used instead (ids).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<String>,
 }
 
 /// What the access features (working copy format, client certificates, svn+ssh) put on top of kind

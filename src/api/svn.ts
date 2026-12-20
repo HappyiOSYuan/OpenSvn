@@ -3,6 +3,18 @@ import type {
   AppInfo,
   AppSettings,
   BlameLine,
+  CmdLogEntry,
+  CmdLogFilter,
+  CmdLogPage,
+  CmdLogStats,
+  FilePreview,
+  ImageSource,
+  ImageVersions,
+  QuickLookExported,
+  TerminalList,
+  TerminalOpened,
+  TimelineLane,
+  TimelineTarget,
   BlockChoice,
   BranchCreateParams,
   BranchCreateResult,
@@ -728,10 +740,62 @@ export const onHistorySearchBatch = (cb: (b: HistorySearchBatch) => void): Promi
 /** The issue rule of a working copy: the repository's `bugtraq:*` properties (nearest folder up to the root), else the one typed in here. */
 export const bugtraqRules = (path: string) => call<BugtraqRules>("bugtraq_rules", { path });
 /** Save a rule typed in for this working copy. Rejects with "invalid_value" for a regex that does not compile or an address without %BUGID%. */
-export const bugtraqManualSet = (path: string, rule: BugtraqManualRule) => call<BugtraqRules>("bugtraq_manual_set", { path, rule });
+/** Rules often come out of a store (Vue proxies); the bridge cannot copy those, so send plain data. */
+const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v ?? null)) as T;
+export const bugtraqManualSet = (path: string, rule: BugtraqManualRule) => call<BugtraqRules>("bugtraq_manual_set", { path, rule: plain(rule) });
 export const bugtraqManualRemove = (path: string) => call<void>("bugtraq_manual_remove", { path });
 /** The issue numbers in a text; positions are UTF-16 code units. Rejects with "invalid_value" for a regex that does not compile. */
-export const bugtraqMatch = (text: string, rules: BugtraqRule) => call<BugtraqMatch[]>("bugtraq_match", { text, rules });
+export const bugtraqMatch = (text: string, rules: BugtraqRule) => call<BugtraqMatch[]>("bugtraq_match", { text, rules: plain(rules) });
 /** Check a rule (or a manual one) without saving it; resolves to the rule it stands for. */
 export const bugtraqValidate = (rule: { rules?: BugtraqRule; manual?: BugtraqManualRule }) =>
-  call<BugtraqRule>("bugtraq_validate", { rules: rule.rules ?? null, manual: rule.manual ?? null });
+  call<BugtraqRule>("bugtraq_validate", { rules: plain(rule.rules ?? null), manual: plain(rule.manual ?? null) });
+
+// ---- images, timeline, command log, terminal, quick look (2.5.0) ----
+
+/** Both sides of an image (the picture, base64, shrunk when very large; size; what the header says it is). `path` / `target` can be left out when both sides are addresses. */
+export const imageVersions = (
+  opts: { path?: string; target?: string; left: ImageSource; right: ImageSource; credentials?: Credentials },
+) =>
+  call<ImageVersions>("image_versions", {
+    path: opts.path ?? null,
+    target: opts.target ?? null,
+    left: opts.left,
+    right: opts.right,
+    credentials: opts.credentials ?? null,
+  });
+
+/** The history of files / folders as lanes of points (renames and copies followed). A target is a path in the working copy, an address, or an object that continues a lane. 200 commits per lane by default. */
+export const timeline = (
+  path: string | null,
+  targets: (string | TimelineTarget)[],
+  opts: { limit?: number; beforeRev?: number; credentials?: Credentials } = {},
+) =>
+  call<{ lanes: TimelineLane[] }>("timeline", {
+    path,
+    targets,
+    limit: opts.limit ?? null,
+    beforeRev: opts.beforeRev ?? null,
+    credentials: opts.credentials ?? null,
+  });
+
+export const cmdlogList = (filter: CmdLogFilter = {}, offset = 0, limit = 100) => call<CmdLogPage>("cmdlog_list", { filter, offset, limit });
+export const cmdlogGet = (id: number) => call<CmdLogEntry>("cmdlog_get", { id });
+/** Empty text removes the note. A record with a note is never cleaned up. */
+export const cmdlogNote = (id: number, text: string) => call<void>("cmdlog_note", { id, text });
+/** The records matching the filter as masked text or JSON, oldest first. */
+export const cmdlogExport = (filter: CmdLogFilter = {}, format: "text" | "json" = "text") => call<string>("cmdlog_export", { filter, format });
+/** Delete every record, the ones with a note too; resolves to how many. */
+export const cmdlogClear = () => call<number>("cmdlog_clear");
+export const cmdlogStats = () => call<CmdLogStats>("cmdlog_stats");
+
+export const terminalList = () => call<TerminalList>("terminal_list");
+/** Open a folder (or the folder of a file) in the terminal of the settings. Rejects with "tool_not_found" (and `candidates`) when it is not installed. */
+export const openTerminal = (dir: string) => call<TerminalOpened>("open_terminal", { dir });
+
+/** macOS: show files in the system Quick Look panel (full paths). */
+export const quickLook = (paths: string[]) => call<{ count: number }>("quick_look", { paths });
+/** Export one repository file to a temporary folder for quick look; `svn-progress` events (op "quick_look") report it. */
+export const quickLookExport = (url: string, rev?: number, credentials?: Credentials) =>
+  call<QuickLookExported>("quick_look_export", { url, rev: rev ?? null, credentials: credentials ?? null });
+/** What to show for a file in the in-app preview (Windows): text start, image, PDF or nothing. */
+export const previewFile = (path: string, maxBytes?: number) => call<FilePreview>("preview_file", { path, maxBytes: maxBytes ?? null });

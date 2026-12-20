@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, Ellipsis, FilePlus, FileWarning, Folder, GripVertical, History, Info, KeyRound, Layers, LayersPlus, Merge, Pin, RefreshCw, ShieldX, Undo2, Upload, X } from "lucide-vue-next";
+import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, Ellipsis, ExternalLink, FilePlus, FileWarning, Folder, GripVertical, History, Info, KeyRound, Layers, LayersPlus, Merge, Pin, RefreshCw, ShieldX, Ticket, Undo2, Upload, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -23,6 +23,9 @@ import { UNREACH_RE, useRelocateStore } from "../stores/relocate";
 import { useRestoreStore } from "../stores/restore";
 import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
+import WcFormatCard from "../components/access/WcFormatCard.vue";
+import { useAccessStore } from "../stores/access";
+import { isSshKind, segments } from "../utils/access";
 import FileStat from "../components/ui/FileStat.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
 import { useMergeStore } from "../stores/merge";
@@ -56,7 +59,38 @@ const upto = useUptoStore();
 const rl = useRelocateStore();
 const rs = useRestoreStore();
 
+const access = useAccessStore();
 const path = computed(() => ws.currentPath ?? "");
+const fmtIssue = computed(() => access.issueOf(path.value));
+// ---- 问题单号：说明里的号即时高亮并列出 ----
+watch(path, (p) => p && void access.loadRules(p), { immediate: true });
+const issueRule = computed(() => access.ruleOf(path.value));
+let lastMatches: ReturnType<typeof access.matchesOf> = undefined;
+const msgMatches = computed(() => {
+  const now = access.matchesOf(path.value, message.value);
+  if (now) lastMatches = now;
+  return now ?? lastMatches ?? [];
+});
+const hlSegs = computed(() => segments(message.value, msgMatches.value, ""));
+const issueLinks = computed(() => {
+  const seen = new Set<string>();
+  return msgMatches.value.filter((m) => !seen.has(m.id) && !!seen.add(m.id));
+});
+/** 一个问题单号的样子：手填规则按格式，仓库规则取最近一条带号的说明。 */
+const exampleId = computed(() => {
+  const r = access.rules[path.value];
+  const m = r?.source === "manual" ? r.manual : null;
+  if (m) return m.format === "hash" ? "#123" : m.format === "bracket" ? "[123]" : m.format === "prefix" ? `${m.prefix || "ABC"}-123` : "";
+  for (const h of history.value.slice(0, 10)) {
+    const hit = access.matchesOf(path.value, h.message)?.[0];
+    if (hit) return hit.text;
+  }
+  return "";
+});
+const hlEl = ref<HTMLElement | null>(null);
+function syncHl() {
+  if (hlEl.value && area.value) hlEl.value.scrollTop = area.value.scrollTop;
+}
 const snap = computed(() => wc.snap(path.value));
 const phase = computed(() => wc.busy(path.value));
 const error = computed(() => wc.errors[path.value] ?? null);
@@ -433,8 +467,15 @@ const remaining = computed<PcFinding[]>(() =>
 const working = ref<number[]>([]);
 
 /** Click "提交", Cmd/Ctrl+Enter: scan first; a clean result goes straight on to the commit. */
-function requestSubmit() {
+async function requestSubmit() {
   if (!canSubmit.value || cs.stage !== "idle") return;
+  // bugtraq:warnifnoissue: 说明里没有问题单号时，提交前确认一次。
+  if (issueRule.value?.warn_if_no_issue && access.matchesOf(path.value, message.value) !== undefined && msgMatches.value.length === 0) {
+    if (!(await access.askNoIssue())) {
+      area.value?.focus();
+      return;
+    }
+  }
   void startCheck(false);
 }
 async function startCheck(recheckOnly: boolean) {
@@ -840,7 +881,7 @@ onBeforeUnmount(() => {
 <template>
   <header class="cm-bar">
     <h1>提交</h1>
-    <span class="cm-scope-w">
+    <span v-if="!fmtIssue" class="cm-scope-w">
       <Btn :class="['cm-scope', { grp }]" variant="glass" :on="!!grp" :disabled="locked" :title="'一次只提交一部分'" aria-haspopup="menu" :aria-expanded="scopeMenu" @click="scopeMenu = !scopeMenu">
         <Layers class="ic sm" /><span class="gn">{{ grp ?? "全部改动" }}</span><ChevronDown class="ic sm" />
       </Btn>
@@ -863,7 +904,7 @@ onBeforeUnmount(() => {
     <span v-if="subText && !narrow" class="cm-sub trunc">{{ subText }}</span>
     <span class="cm-sp" />
     <span class="cm-hist">
-      <Btn class="hist-btn" variant="glass" :on="cs.historyOpen" :disabled="locked" :title="narrow ? '历史说明' : undefined" aria-haspopup="listbox" :aria-expanded="cs.historyOpen" @click="toggleHistory">
+      <Btn v-if="!fmtIssue" class="hist-btn" variant="glass" :on="cs.historyOpen" :disabled="locked" :title="narrow ? '历史说明' : undefined" aria-haspopup="listbox" :aria-expanded="cs.historyOpen" @click="toggleHistory">
         <History class="ic sm" />{{ narrow ? "" : "历史说明" }}
       </Btn>
       <Transition name="pop">
@@ -879,8 +920,9 @@ onBeforeUnmount(() => {
   </header>
 
   <div class="cm-canvas">
+    <WcFormatCard v-if="fmtIssue" :path="path" :narrow="narrow" />
     <!-- 读取状态失败 -->
-    <section v-if="error" class="paper cm-full">
+    <section v-else-if="error" class="paper cm-full">
       <ErrorState title="读取工作副本状态失败" :detail="error.message">
         <Btn v-if="error.kind === 'locked'" variant="primary" @click="cleanupThenRefresh">清理（cleanup）</Btn>
         <Btn :variant="error.kind === 'locked' ? 'default' : 'primary'" @click="wc.refresh(path)"><RefreshCw class="ic sm" />重试</Btn>
@@ -1036,6 +1078,7 @@ onBeforeUnmount(() => {
               <b>{{ cs.error.kind === "out_of_date" ? "提交失败，文件版本过旧，请先更新再提交" : "提交失败" }}</b>
               <span class="raw">{{ cs.error.message }}</span>
               <button v-if="UNREACH_RE.test(cs.error.message)" type="button" class="link-btn" @click="rl.open()">服务器地址变了…</button>
+              <button v-if="isSshKind(cs.error.kind)" type="button" class="link-btn" @click="access.showSsh(cs.error, requestSubmit)">看原因和办法</button>
             </span>
             <button type="button" class="x" aria-label="关闭" @click="cs.error = null"><X class="ic" /></button>
           </div>
@@ -1051,17 +1094,28 @@ onBeforeUnmount(() => {
             <Merge class="ic" />
             <span>{{ narrow ? "改动里有合并信息（svn:mergeinfo），是 svn 记录合并历史用的，一般不用动。" : "改动里有一项「合并信息」（svn:mergeinfo），是 svn 记录哪些版本已合并过用的，会随这次合并一起提交，一般不用动。" }}</span>
           </div>
-          <textarea
-            ref="area"
-            v-model="message"
-            :class="['cm-ta selectable', { 'ac-hl': hl }]"
-            placeholder="这次改了什么，为什么改"
-            spellcheck="false"
-            :disabled="locked"
-            @keydown.meta.enter.prevent="requestSubmit"
-            @keydown.ctrl.enter.prevent="requestSubmit"
-          />
-          <div class="cm-cnt">{{ charCount }} 字</div>
+          <div :class="['ah-taw', { on: !!issueRule }]">
+            <div v-if="issueRule" ref="hlEl" class="ah-hl" aria-hidden="true"><template v-for="(sg, i) in hlSegs" :key="i"><mark v-if="sg.link">{{ sg.text }}</mark><template v-else>{{ sg.text }}</template></template>&#8203;</div>
+            <textarea
+              ref="area"
+              v-model="message"
+              :class="['cm-ta selectable', { 'ac-hl': hl, 'ah-ta': !!issueRule }]"
+              placeholder="这次改了什么，为什么改"
+              spellcheck="false"
+              :disabled="locked"
+              @scroll.passive="syncHl"
+              @keydown.meta.enter.prevent="requestSubmit"
+              @keydown.ctrl.enter.prevent="requestSubmit"
+            />
+          </div>
+          <div v-if="issueRule" class="ah-isr">
+            <span class="l">
+              <template v-if="issueLinks.length"><Ticket /><span class="muted">关联问题单</span><a v-for="m in issueLinks" :key="m.id" class="chip-iss" :href="m.url" rel="noopener" @click.prevent="access.openIssue(m)">{{ m.text }}<ExternalLink /></a></template>
+              <span v-else class="muted"><Ticket />{{ exampleId ? `问题单号写成 ${exampleId} 的样子，会自动变成链接` : "写上问题单号，会自动变成链接" }}</span>
+            </span>
+            <span class="cm-cnt cnt">{{ charCount }} 字</span>
+          </div>
+          <div v-else class="cm-cnt">{{ charCount }} 字</div>
           <div>
             <div class="cm-chk-h"><b>提交前检查</b><span class="muted">{{ rulesHint }}</span></div>
             <div class="cm-chk-list">

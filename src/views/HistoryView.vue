@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompareArrows, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X } from "lucide-vue-next";
+import { ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompareArrows, Hash, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X, Database } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
 import { openDialog } from "../api/bridge";
+import { useHistorySearch } from "../composables/useHistorySearch";
+import { useAccessStore } from "../stores/access";
+import IssueText from "../components/access/IssueText.vue";
+import WcFormatCard from "../components/access/WcFormatCard.vue";
+import HistoryCachePop from "../components/access/HistoryCachePop.vue";
+import HistoryCacheOffer from "../components/access/HistoryCacheOffer.vue";
+import { isSshKind, segments } from "../utils/access";
 import { mergeEligible, svnBlame, svnIncomingLog, svnInfo, svnLog, svnRevisionFiles, toCommandError } from "../api/svn";
 import type { BlameLine, CommandError, DiffFile, RevisionFile, SvnLogEntry } from "../api/types";
 import BlameView from "../components/diff/BlameView.vue";
@@ -16,6 +23,7 @@ import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
 import FileStat from "../components/ui/FileStat.vue";
 import Seg from "../components/ui/Seg.vue";
+import ProgressBar from "../components/ui/ProgressBar.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
 import { openContextMenu, openContextMenuAt, type ContextMenuItem } from "../composables/useContextMenu";
 import CompareView from "../components/rev/CompareView.vue";
@@ -65,7 +73,7 @@ const updating = computed(() => wc.updating !== null);
 /** 在看别的分支或标签的历史：勾选版本可以合并到当前工作副本。 */
 const viewing = computed(() => br.histView);
 /** 看别的分支时，修订详情要按那个分支的地址取。 */
-const baseUrl = computed(() => viewing.value?.url ?? null);
+const baseUrl = computed(() => viewing.value?.url ?? pinnedBase.value ?? null);
 const viewRef = computed(() => (viewing.value ? refOf(viewing.value.url) : null));
 const eligible = ref<Set<number>>(new Set());
 const picked = ref<number[]>([]);
@@ -92,6 +100,95 @@ function mergePicked() {
 }
 function closeViewing() {
   br.histView = null;
+}
+
+// ---- 统一搜索框：说明、作者、路径、版本号一起搜；有缓存在本机搜，没有就边读服务器边过滤 ----
+const access = useAccessStore();
+const headRev = computed(() => wc.snap(path.value)?.incoming?.head ?? wc.snap(path.value)?.revision ?? ws.current?.revision ?? null);
+const fmtIssue = computed(() => access.issueOf(path.value));
+const search = useHistorySearch({ path, enabled: computed(() => !target.value && !viewing.value), headRev });
+/** 列表里没在搜的时候才把搜索词交给 svn log --search（文件历史、其他分支的历史）。 */
+const listSearch = computed(() => (search.active ? "" : hs.search.trim()));
+const FIELDS = [
+  { value: "all" as const, label: "全部" },
+  { value: "message" as const, label: "说明" },
+  { value: "author" as const, label: "作者" },
+  { value: "path" as const, label: "路径" },
+];
+const cacheOpen = ref(false);
+const cacheSt = computed(() => access.cache[path.value]);
+const cacheOn = computed(() => access.cacheComplete(path.value));
+const cacheBusy = computed(() => !!access.cacheRunning[path.value]);
+const cachePct = computed(() => {
+  const p = access.cacheProgress[path.value];
+  return p?.total ? Math.min(1, p.done / p.total) : 0;
+});
+const RING = 2 * Math.PI * 8.5;
+function onCacheDoc(e: MouseEvent) {
+  if (cacheOpen.value && !(e.target as HTMLElement).closest(".ah-cwrap")) cacheOpen.value = false;
+}
+function onCacheKey(e: KeyboardEvent) {
+  if (cacheOpen.value && e.key === "Escape") {
+    e.stopPropagation();
+    cacheOpen.value = false;
+  }
+}
+onMounted(() => {
+  document.addEventListener("mousedown", onCacheDoc, true);
+  document.addEventListener("keydown", onCacheKey, true);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("mousedown", onCacheDoc, true);
+  document.removeEventListener("keydown", onCacheKey, true);
+});
+// 打开历史时：读规则和缓存状态；有缓存就悄悄补上新版本
+watch(
+  path,
+  async (p) => {
+    if (!p) return;
+    void access.ensureListening();
+    void access.loadRules(p);
+    const s = await access.loadCache(p);
+    if (s?.state === "complete" && !access.cacheRunning[p]) void access.buildCache(p, "update");
+  },
+  { immediate: true },
+);
+const searchHeadline = computed(() => {
+  const n = search.shown.length;
+  if (search.phase === "loading" && !n) return "正在搜索…";
+  return `找到 ${n}${search.hasMore || (search.phase === "loading" && search.source === "server") ? "+" : ""} 个`;
+});
+const searchScope = computed(() => {
+  const r = search.result;
+  if (search.source === "cache") return `在本机缓存里搜，${hs.days === DAYS_RANGE ? rangeText.value : hs.days ? `最近 ${hs.days} 天` : `全部 ${r?.cache.revision_count ?? cacheSt.value?.revision_count ?? ""} 个版本`}`;
+  if (search.phase === "loading" || search.phase === "more") return search.scannedRev != null ? `正在服务器上搜，已查到 r${search.scannedRev}` : "正在服务器上搜…";
+  if (r?.complete) return `服务器上搜完 ${r.scanned} 个版本，用了 ${Math.max(1, Math.round(r.elapsed_ms / 1000))} 秒`;
+  return `在服务器上搜，先显示最新的 ${search.shown.length} 个`;
+});
+const showOffer = computed(() => search.active && search.source !== "cache" && !cacheOn.value && !access.offerDismissed[path.value] && search.phase !== "error");
+const outsideShown = computed(() => search.source === "cache" && search.outside > 0 && hs.days !== 0);
+function widenTime() {
+  hs.days = 0;
+}
+const mark = (text: string, on: boolean) => segments(text, undefined, on ? search.query : "");
+const pathHit = (h: { matched_paths: string[] }) => h.matched_paths[0] ?? "";
+// 版本号不在当前目录的历史里：到仓库根上取这一个版本
+const pinnedBase = ref<string | null>(null);
+async function jumpRoot(rev: number) {
+  try {
+    const info = await svnInfo(path.value);
+    const root = info.repository_root;
+    const list = await runWithAuth((c) => svnLog(path.value, { limit: 1, before: rev + 1, target: root }, c));
+    if (list[0]?.revision === rev) {
+      pinnedBase.value = root;
+      pinned.value = list[0];
+      hs.selected = rev;
+      hs.file = null;
+      hs.mode = "diff";
+    } else showNote(`仓库里没有 r${rev}`);
+  } catch (e) {
+    showNote(toCommandError(e).message.split("\n")[0]);
+  }
 }
 
 const subText = computed(() => {
@@ -148,7 +245,7 @@ function rememberAuthors(list: SvnLogEntry[], fresh = false) {
 const query = () => {
   const range = hs.days === DAYS_RANGE;
   return {
-    search: hs.search.trim() || null,
+    search: listSearch.value || null,
     author: hs.author || null,
     sinceDays: range ? null : hs.days || null,
     startDate: range ? hs.from || null : null,
@@ -165,7 +262,7 @@ async function loadFirst() {
   try {
     let list = await runWithAuth((c) => svnLog(path.value, { limit: PAGE, ...query() }, c));
     // 纯数字或 r 加数字按修订号找：svn log --search 只查说明和路径，所以单独取这一个修订。
-    const m = /^r?(\d+)$/i.exec(hs.search.trim());
+    const m = /^r?(\d+)$/i.exec(listSearch.value);
     if (m) {
       const n = Number(m[1]);
       if (!list.some((e) => e.revision === n)) {
@@ -185,6 +282,7 @@ async function loadFirst() {
     if (seq !== listToken) return;
     entries.value = [];
     error.value = toCommandError(e);
+    access.noteError(path.value, error.value);
   } finally {
     if (seq === listToken) loading.value = false;
   }
@@ -213,7 +311,10 @@ async function loadMore() {
 }
 function onScroll() {
   const el = listEl.value;
-  if (el && el.scrollHeight - el.scrollTop - el.clientHeight <= 80) void loadMore();
+  if (el && el.scrollHeight - el.scrollTop - el.clientHeight <= 80) {
+    if (search.active) search.loadMore();
+    else void loadMore();
+  }
 }
 
 /** 服务器上的新提交：工作副本落后时总在列表顶部。 */
@@ -362,7 +463,7 @@ function onPathPick(v: string | number) {
 }
 
 watch(
-  () => [path.value, target.value, hs.search, hs.author, hs.days, hs.from, hs.to, viewing.value?.url],
+  () => [path.value, target.value, listSearch.value, hs.author, hs.days, hs.from, hs.to, viewing.value?.url],
   (now, old) => {
     if (old && now[0] !== old[0]) {
       hs.resetSelection();
@@ -398,6 +499,7 @@ const current = computed<SvnLogEntry | null>(
   () =>
     entries.value.find((e) => e.revision === hs.selected) ??
     incEntries.value.find((e) => e.revision === hs.selected) ??
+    search.hits.find((e) => e.revision === hs.selected) ??
     (pinned.value?.revision === hs.selected ? pinned.value : null),
 );
 const currentIsIncoming = computed(() => !!current.value && incEntries.value.some((e) => e.revision === current.value!.revision));
@@ -406,6 +508,7 @@ function selectRevision(rev: number | null) {
   if (hs.selected !== rev) hs.file = null;
   hs.selected = rev;
   pinned.value = null;
+  if (!viewing.value) pinnedBase.value = null;
 }
 async function jumpTo(rev: number) {
   hs.mode = "diff";
@@ -428,7 +531,7 @@ async function jumpTo(rev: number) {
 }
 function onListKey(e: KeyboardEvent) {
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  const all = [...incShown.value, ...entries.value];
+  const all = search.active ? [...search.shown] : [...incShown.value, ...entries.value];
   if (!all.length) return;
   e.preventDefault();
   const i = all.findIndex((x) => x.revision === hs.selected);
@@ -544,7 +647,7 @@ const wcRev = computed(() => (path.value ? wc.snap(path.value)?.revision ?? ws.c
 /** 在选的提交（⌘ / Ctrl + 点击、勾选框、Shift 连选）；按版本号从大到小。 */
 const chosen = ref<number[]>([]);
 let chosenAnchor: number | null = null;
-const allRows = computed(() => [...incShown.value, ...entries.value]);
+const allRows = computed(() => (search.active ? search.shown : [...incShown.value, ...entries.value]));
 const entryOf = (rev: number) => allRows.value.find((e) => e.revision === rev) ?? pinned.value ?? null;
 const notLocal = (rev: number) => incEntries.value.some((e) => e.revision === rev) || (wcRev.value !== null && rev > wcRev.value);
 /** 创建分支 / 标签的提交：只有一条带来源的目录新增。 */
@@ -747,14 +850,22 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
     <h1>历史</h1>
     <span v-if="subText" class="h2-sub" :title="ws.current?.url ?? undefined">{{ subText }}</span>
     <span class="h2-sp" />
-    <label :class="['h2-field', { filled: searchText }]">
+    <label v-if="!fmtIssue" :class="['h2-field', 'ah-field', { filled: searchText }]">
       <Search class="ic" aria-hidden="true" />
-      <input v-model="searchText" type="text" placeholder="搜索提交说明或修订号" />
+      <input id="h2-search" v-model="searchText" type="text" placeholder="搜索说明、作者、路径或版本号" />
       <button v-if="searchText" type="button" class="h2-clr" aria-label="清除" title="清除" @click="searchText = ''"><X class="ic" /></button>
     </label>
-    <FilterMenu :icon="target ? FileIcon : Folder" :label="pathLabel" mono :active="!!target" :items="pathItems" :selected="pathSelected" align="left" :width="300" title="查看哪个路径的历史" @pick="onPathPick" />
-    <FilterMenu :icon="User" :label="authorLabel" :active="!!hs.author" :items="authorItems" :selected="hs.author" :width="200" @pick="hs.author = String($event)" />
-    <FilterMenu :icon="Calendar" :label="dayLabel" :active="hs.days !== DEFAULT_DAYS" :items="timeItems" :selected="hs.days" :width="220" :panel-value="DAYS_RANGE" @pick="onTimePick">
+    <span v-if="!fmtIssue" class="ah-cwrap">
+      <button type="button" :class="['btn', 'gbtn', 'ic', 'ah-cchip', cacheBusy ? 'run' : cacheOn ? 'on' : 'off', { on2: cacheOpen }]" :title="cacheBusy ? '正在缓存历史' : cacheOn ? '历史已缓存，搜索在本机完成' : '历史缓存'" aria-label="历史缓存" aria-haspopup="dialog" :aria-expanded="cacheOpen" @click="cacheOpen = !cacheOpen">
+        <Database class="ic" />
+        <svg v-if="cacheBusy" class="ah-ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.5" /><circle class="v" cx="10" cy="10" r="8.5" :stroke-dasharray="RING" :stroke-dashoffset="RING * (1 - cachePct)" /></svg>
+        <i class="ah-cd" />
+      </button>
+      <Transition name="pop"><HistoryCachePop v-if="cacheOpen" :path="path" /></Transition>
+    </span>
+    <FilterMenu v-if="!fmtIssue" :icon="target ? FileIcon : Folder" :label="pathLabel" mono :active="!!target" :items="pathItems" :selected="pathSelected" align="left" :width="300" title="查看哪个路径的历史" @pick="onPathPick" />
+    <FilterMenu v-if="!fmtIssue" :icon="User" :label="authorLabel" :active="!!hs.author" :items="authorItems" :selected="hs.author" :width="200" @pick="hs.author = String($event)" />
+    <FilterMenu v-if="!fmtIssue" :icon="Calendar" :label="dayLabel" :active="hs.days !== DEFAULT_DAYS" :items="timeItems" :selected="hs.days" :width="220" :panel-value="DAYS_RANGE" @pick="onTimePick">
       <template #panel="{ close, back }">
         <div class="m-h">指定日期范围</div>
         <div class="h2-range">
@@ -771,14 +882,16 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
   </div>
 
   <div v-if="!cmp.st.open" class="h2-canvas">
-    <div v-if="error && entries.length === 0" class="paper h2-paper-fill">
+    <WcFormatCard v-if="fmtIssue" :path="path" :narrow="narrow" />
+    <div v-else-if="!search.active && error && entries.length === 0" class="paper h2-paper-fill">
       <ErrorState title="读取历史失败" :detail="error.message">
         <Btn variant="primary" @click="loadFirst"><RefreshCw class="ic sm inv" />重试</Btn>
         <Btn v-if="UNREACH_RE.test(error.message)" @click="rl.open()">服务器地址变了…</Btn>
+        <Btn v-if="isSshKind(error.kind)" @click="access.showSsh(error, loadFirst)">看原因和办法</Btn>
       </ErrorState>
     </div>
 
-    <div v-else-if="!loading && entries.length === 0 && !(incShown.length && !filtersActive)" class="paper h2-paper-fill">
+    <div v-else-if="!search.active && !loading && entries.length === 0 && !(incShown.length && !filtersActive)" class="paper h2-paper-fill">
       <EmptyState v-if="filtersActive" title="没有匹配的提交记录" desc="当前筛选条件下未找到相关版本，可以修改关键词、切换作者或放宽时间范围。">
         <template #icon><Search /></template>
         <Btn @click="resetFilters"><RotateCcw class="ic sm" />重置筛选</Btn>
@@ -818,7 +931,47 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
           </div>
           <div v-if="note" class="h2-note" role="status">{{ note }}</div>
 
-          <template v-if="loading">
+          <template v-if="search.active">
+            <div class="ah-sh">
+              <div class="ah-sum"><b>{{ searchHeadline }}</b><span class="muted">{{ searchScope }}</span></div>
+              <Seg :options="FIELDS" :model-value="search.field" @update:model-value="search.field = $event" />
+              <ProgressBar v-if="search.progress != null" class="thin" :value="search.progress" />
+            </div>
+            <div class="ah-res">
+              <HistoryCacheOffer v-if="showOffer" :path="path" :head-rev="headRev" />
+              <div v-if="search.jump" class="ah-jump" role="button" tabindex="0" @click="jumpRoot(search.jump)" @keydown.enter.prevent="jumpRoot(search.jump)"><Hash />跳到 r{{ search.jump }}<span class="muted">这个版本不在当前目录的历史里</span></div>
+              <div v-for="e in search.shown" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision) }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
+                <span class="rv">
+                  <span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>
+                  <mark v-if="e.matched.includes('revision')">r{{ e.revision }}</mark><template v-else>r{{ e.revision }}</template>
+                </span>
+                <div style="min-width: 0">
+                  <div class="m"><IssueText :text="e.message" :path="path" :query="e.matched.includes('message') ? search.query : ''" /></div>
+                  <div class="w">
+                    <span><template v-for="(sg, i) in mark(e.author, e.matched.includes('author'))" :key="i"><mark v-if="sg.hit">{{ sg.text }}</mark><template v-else>{{ sg.text }}</template></template></span>
+                    <span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span>
+                  </div>
+                  <div v-if="pathHit(e)" class="ah-mp"><FileIcon /><span class="mono">&lrm;<template v-for="(sg, i) in mark(pathHit(e), true)" :key="i"><mark v-if="sg.hit">{{ sg.text }}</mark><template v-else>{{ sg.text }}</template></template>&lrm;</span></div>
+                </div>
+              </div>
+              <template v-if="search.phase === 'loading' || search.phase === 'more'">
+                <div v-for="i in 2" :key="`sk${i}`" class="h2-lg sk-row" aria-hidden="true">
+                  <span class="rv"><Skeleton :w="40" /></span>
+                  <div><div class="sk-m"><Skeleton :w="i === 1 ? '80%' : '66%'" :h="12" /></div><div class="sk-w"><Skeleton :w="44" :h="9" class="soft" /><Skeleton :w="68" :h="9" class="soft" /><Skeleton :w="46" :h="9" class="soft" /></div></div>
+                </div>
+              </template>
+              <div v-else-if="search.phase === 'error' && search.error" class="ah-out err"><span>{{ search.error.message.split("\n")[0] }}</span><Btn variant="out" size="xs" @click="search.run()">重试</Btn></div>
+              <div v-else-if="!search.shown.length && !search.jump" class="ah-empty">
+                <Search class="ic" />
+                <h4>没有匹配“{{ search.query }}”的提交</h4>
+                <p>搜的是{{ search.field === "all" ? "说明、作者、路径和版本号" : FIELDS.find((f) => f.value === search.field)?.label }}。{{ search.field !== "all" ? "可以换成「全部」再找。" : "换个关键词，或者放宽时间范围。" }}</p>
+                <Btn v-if="search.field !== 'all'" variant="out" size="sm" @click="search.field = 'all'">在全部里找</Btn>
+              </div>
+              <div v-if="outsideShown && search.phase === 'done'" class="ah-out"><span>最近 {{ hs.days }} 天之外还有 {{ search.outside }} 个</span><Btn variant="out" size="xs" @click="widenTime">在全部时间里看</Btn></div>
+              <div v-else-if="search.phase === 'done' && search.hasMore" class="h2-more">滚动加载更多结果</div>
+            </div>
+          </template>
+          <template v-else-if="loading">
             <div v-for="(w, i) in skeletonRows" :key="i" class="h2-lg sk-row" aria-hidden="true">
               <span class="rv"><Skeleton :w="40" /></span>
               <div><div class="sk-m"><Skeleton :w="`${w[0]}%`" :h="12" /></div><div class="sk-w"><Skeleton :w="44" :h="9" class="soft" /><Skeleton :w="68" :h="9" class="soft" /><Skeleton :w="46" :h="9" class="soft" /></div></div>
@@ -834,7 +987,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
               <div v-for="e in incShown" :key="`i${e.revision}`" :data-rev="e.revision" :class="['h2-lg inc', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision) }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
                 <span class="rv"><span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>r{{ e.revision }}</span>
                 <div style="min-width: 0">
-                  <div class="m">{{ e.message }}</div>
+                  <div class="m"><IssueText :text="e.message" :path="path" /></div>
                   <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span><span class="tag pri sm">{{ upto.pinnedCur ? "不在工作副本里" : "还没更新到本地" }}</span></div>
                 </div>
               </div>
@@ -849,7 +1002,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                 r{{ e.revision }}
               </span>
               <div style="min-width: 0">
-                <div class="m">{{ e.message }}</div>
+                <div class="m"><IssueText :text="e.message" :path="path" /></div>
                 <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span></div>
               </div>
             </div>
@@ -889,7 +1042,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                 <Seg :options="modeOptions" :model-value="hs.mode" @update:model-value="hs.mode = $event" />
                 <DiffTools :ext="hs.file && curFile?.action !== 'D' && curDiff && !curDiff.binary ? { wcPath: path, file: hs.file, rev: current.revision } : null" />
               </div>
-              <div class="h2-msg selectable">{{ current.message }}</div>
+              <div class="h2-msg selectable"><IssueText :text="current.message" :path="path" /></div>
               <div class="h2-who">
                 <span class="h2-av" :style="{ background: `oklch(var(--avatar-l) var(--avatar-c) ${hueOf(current.author)})` }">{{ current.author.slice(0, 1) }}</span>
                 <span class="n">{{ current.author }}</span><span class="mono">{{ fullDateTime(current.date) }}</span><span>{{ fileCount(current) }} 个文件</span>
@@ -946,7 +1099,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             <BlameView v-else :lines="blame" :highlight="current.revision" @jump="jumpTo" />
           </template>
         </template>
-        <template v-else-if="loading">
+        <template v-else-if="loading && !search.active">
           <div class="h2-dh" aria-hidden="true">
             <div class="h2-dh-top"><span class="sk-r"><Skeleton :w="84" :h="16" /></span><span style="flex: 1" /><Skeleton shape="pill" :w="146" :h="28" /></div>
             <div class="h2-msg sk-msg"><Skeleton :w="`72%`" :h="12" /></div>

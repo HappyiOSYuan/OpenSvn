@@ -1,5 +1,6 @@
 import type { Router } from "vue-router";
 import { applyPlatform } from "./platform";
+import { useAccessStore } from "./stores/access";
 import { useSettingsStore } from "./stores/settings";
 import { useSvnStore } from "./stores/svn";
 import { useWorkspaceStore } from "./stores/workspace";
@@ -19,6 +20,8 @@ export async function proceed(router: Router): Promise<void> {
   } catch {
     /* an unreadable list behaves like an empty one */
   }
+  const access = useAccessStore();
+  void access.loadCerts().then(() => access.checkReminders());
   const name = String(router.currentRoute.value.name ?? "");
   if (ws.list.length === 0) {
     if (name !== "settings") await router.replace("/welcome");
