@@ -21,8 +21,7 @@
 .dv.compact { padding-top: 6px; }
 .dv.compact.split .dl .ln { width: 38px; }
 .dv .hunk { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 24px; padding: 0 12px; }
-.dv-row.split > .dl.pad { background: #F5F6F8; }
-.dark .dv-row.split > .dl.pad { background: #131926; }
+.dv-row.split > .dl.pad { background: var(--elevation-surface-sunken); }
 .pc-name { font: 600 12px/20px var(--mono); color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ptag { height: 18px; padding: 0 6px; border-radius: 5px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; flex-shrink: 0; }
 .pc-val { margin: 2px 0 0; padding: 3px 10px; border-radius: 5px; font: 12px/20px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
