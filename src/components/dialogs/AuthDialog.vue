@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { CircleAlert, Eye, EyeOff, Lock } from "lucide-vue-next";
+import { CircleAlert, Eye, EyeOff, Info, Lock } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 import Btn from "../ui/Btn.vue";
 import Checkbox from "../ui/Checkbox.vue";
 import Dialog from "../ui/Dialog.vue";
+import { svnAuthRemove, toCommandError } from "../../api/svn";
 import { useUiStore } from "../../stores/ui";
 import "../../styles/setup.css";
 
@@ -13,12 +14,33 @@ const canSubmit = computed(() => ui.auth.username.trim() !== "" && ui.auth.passw
 const isMac = /Mac/i.test(navigator.platform) || /Mac OS/i.test(navigator.userAgent);
 const rememberNote = isMac ? "由 svn 保存在这台电脑的钥匙串里" : "由 svn 保存在这台电脑上";
 
+const cleared = ref(false);
+const clearError = ref("");
+const clearBusy = ref(false);
+
 watch(
   () => ui.auth.open,
   (o) => {
-    if (o) show.value = false;
+    if (o) {
+      show.value = false;
+      cleared.value = false;
+      clearError.value = "";
+    }
   },
 );
+
+async function clearSaved() {
+  clearBusy.value = true;
+  clearError.value = "";
+  try {
+    await svnAuthRemove(ui.auth.realm, ui.auth.savedUser);
+    cleared.value = true;
+  } catch (e) {
+    clearError.value = toCommandError(e).message;
+  } finally {
+    clearBusy.value = false;
+  }
+}
 
 function submit() {
   if (canSubmit.value) ui.submitAuth();
@@ -32,6 +54,15 @@ function submit() {
       <div class="dg-kv">
         <div><span class="k">服务器</span><span class="v mono">{{ ui.auth.server || "—" }}</span></div>
         <div><span class="k">认证域</span><span class="v">{{ ui.auth.realm || "—" }}</span></div>
+      </div>
+      <div v-if="ui.auth.savedUser" class="note info" role="status">
+        <Info class="ic" />
+        <span v-if="cleared">已清除。输入新密码登录；勾选「记住密码」会重新保存。</span>
+        <span v-else>
+          这台电脑为 {{ ui.auth.savedUser }} 保存的密码被服务器拒绝了，可能密码已经改过。
+          <button type="button" class="link-btn" :disabled="clearBusy" @click="clearSaved">清除保存的密码</button>
+          <span v-if="clearError" class="auth-clear-err selectable">{{ clearError }}</span>
+        </span>
       </div>
       <div v-if="ui.auth.error" class="note red" role="alert" style="margin-bottom: 0"><CircleAlert class="ic" /><span>{{ ui.auth.error }}</span></div>
       <div class="field">

@@ -14,3 +14,4 @@ build/core-bin/
 .sop/
 .agents/
 AGENTS.md
+.claude/worktrees/

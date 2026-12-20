@@ -134,7 +134,7 @@ html.rm .cb.on .ic { animation: none; }
   box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec), var(--shadow-f); }
 html.solid .dlg, html.solid .menu-pop, html.solid .pod { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .dlg:focus { outline: none; }
-.dlg.w440 { width: 440px; } .dlg.w484 { width: 484px; } .dlg.w520 { width: 520px; } .dlg.w540 { width: 540px; }
+.dlg.w440 { width: 440px; } .dlg.w480 { width: 480px; } .dlg.w484 { width: 484px; } .dlg.w520 { width: 520px; } .dlg.w540 { width: 540px; }
 .dlg-b { padding: 22px 22px 6px; overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 0; }
 .dlg-ic { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--pri-c); color: var(--on-pri-c); margin-bottom: 12px; flex: none; }
 .dlg-ic.red { background: var(--c-conf-bg); color: var(--c-conf); }
