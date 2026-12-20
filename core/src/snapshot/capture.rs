@@ -515,6 +515,7 @@ fn write_capture(
         include_untracked: false,
         switch: None,
         merge: None,
+        file_op: None,
     };
     write_manifest(dir, &manifest)?;
     Ok(Capture { dir: dir.to_path_buf(), manifest })

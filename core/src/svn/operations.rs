@@ -75,6 +75,13 @@ async fn status_of(path: &str, targets: &[String]) -> Result<Vec<SvnStatus>, Svn
         let output = execute_svn(&refs, Some(path)).await?;
         entries.extend(parse_status_xml(&output)?);
     }
+    // For a single named item svn prints the move partner relative to that item.
+    for entry in &mut entries {
+        let own = entry.path.clone();
+        for moved in [&mut entry.moved_from, &mut entry.moved_to].into_iter().flatten() {
+            *moved = resolve_relative(&own, moved);
+        }
+    }
     let mut changed = std::collections::BTreeMap::new();
     for entry in entries {
         // Ignored items only appear when they are named as a target; a full status leaves them out.
@@ -100,6 +107,25 @@ async fn status_of(path: &str, targets: &[String]) -> Result<Vec<SvnStatus>, Svn
         }
     }
     Ok(attach_conflict_files(list))
+}
+
+/// `rel` as svn prints it for a move partner of `own`: when it starts with `../` it is relative
+/// to `own` itself (as if `own` were a directory); anything else is already relative to the root.
+pub(crate) fn resolve_relative(own: &str, rel: &str) -> String {
+    if !(rel.starts_with("../") || rel.starts_with("./")) {
+        return rel.to_string();
+    }
+    let mut parts: Vec<&str> = own.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
 }
 
 /// Whether `candidate` is a helper file svn creates for a conflict on `item`.

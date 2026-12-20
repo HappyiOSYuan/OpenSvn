@@ -28,6 +28,7 @@ import { scenarios } from "./scenarios";
 import * as cld from "./clData";
 import * as brd from "./branchData";
 import { serverMock } from "./serverData";
+import { filesMock } from "./filesData";
 import { runServerScenario } from "./serverScenarios";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
@@ -418,6 +419,8 @@ function handler(cmd: string, payload: unknown): unknown {
   const a = (payload ?? {}) as Record<string, any>;
   const server = serverMock(cmd, a);
   if (server !== undefined) return server;
+  const files = filesMock(cmd, a);
+  if (files !== undefined) return files;
   switch (cmd) {
     case "svn_detect":
       if (scenarioName === "set2-settings-detecting" && detectCalls++ > 0) return never();

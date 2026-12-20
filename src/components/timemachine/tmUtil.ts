@@ -1,4 +1,4 @@
-import { ArchiveRestore, ArrowDownToLine, FileX, GitBranch, GitMerge, Merge, Trash2, Undo2 } from "lucide-vue-next";
+import { ArchiveRestore, ArrowDownToLine, EyeOff, FileX, GitBranch, GitMerge, Merge, MoveRight, Tag, Trash2, Undo2 } from "lucide-vue-next";
 import type { Component } from "vue";
 import type { SnapshotFile, SnapshotKind, SnapshotSummary } from "../../api/types";
 import { formatSize } from "../../utils/format";
@@ -12,6 +12,10 @@ export const KIND_ICON: Record<SnapshotKind, Component> = {
   update: ArrowDownToLine,
   switch: GitBranch,
   merge: Merge,
+  move: MoveRight,
+  delete: Trash2,
+  ignore: EyeOff,
+  prop: Tag,
   restore: ArchiveRestore,
 };
 
@@ -32,6 +36,13 @@ export function verbOf(s: Pick<SnapshotSummary, "kind">): string {
       return "切换";
     case "merge":
       return "合并";
+    case "move":
+      return "移动";
+    case "delete":
+      return "删除";
+    case "ignore":
+    case "prop":
+      return "修改";
     default:
       return "恢复";
   }

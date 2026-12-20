@@ -232,6 +232,18 @@ impl WatchHub {
         }
     }
 
+    /// How many changed items lie below each directory directly under `dir`, from the table of
+    /// the last full status; None when this working copy is not watched or has no table yet.
+    pub fn child_counts(&self, wc: &str, dir: &str) -> Option<std::collections::HashMap<String, u32>> {
+        let map = self.map.lock().unwrap();
+        let entry = map.get(&key_of(wc))?;
+        let table = entry.shared.table.lock().unwrap();
+        let table = table.as_ref()?;
+        let prefix = if dir == "." { String::new() } else { format!("{dir}/") };
+        let keys = table.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.as_str());
+        Some(crate::files::list::child_counts(keys, dir))
+    }
+
     /// Mark the start of one of our write operations; the watcher stays quiet until the guard
     /// is dropped, then runs one full status.
     pub fn begin_write(&self, wc: &str) -> WriteGuard {
