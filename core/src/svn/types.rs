@@ -31,6 +31,12 @@ pub struct SvnStatus {
     /// `file` or `dir`, read from the file system; absent when the path does not exist (missing, deleted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// The path this item was moved from (an added item svn knows as a move target).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
+    /// The path this item was moved to (a deleted item svn knows as a move source).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

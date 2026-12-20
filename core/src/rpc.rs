@@ -99,7 +99,7 @@ macro_rules! args {
     }};
 }
 
-async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
+pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
     match method {
         "svn_detect" => encode(commands::svn_detect(ctx).await),
         "svn_set_custom_path" => {
@@ -463,6 +463,94 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
             let a = args!(p, { path: String, snapshot_id: String });
             encode(commands::merge_undo(ctx, a.path, a.snapshot_id).await)
         }
+        "wc_list_dir" => {
+            let a = args!(p, { path: String, dir: String, show_ignored: Option<bool> });
+            encode(commands::wc_list_dir(ctx, a.path, a.dir, a.show_ignored.unwrap_or(false)).await)
+        }
+        "wc_item_detail" => {
+            let a = args!(p, { path: String, target: String });
+            encode(commands::wc_item_detail(a.path, a.target).await)
+        }
+        "svn_lock" => {
+            let a = args!(p, {
+                path: String,
+                targets: Vec<String>,
+                comment: Option<String>,
+                force: Option<bool>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(
+                commands::svn_lock(
+                    ctx,
+                    a.path,
+                    a.targets,
+                    a.comment.unwrap_or_default(),
+                    a.force.unwrap_or(false),
+                    a.credentials,
+                )
+                .await,
+            )
+        }
+        "svn_unlock" => {
+            let a = args!(p, {
+                path: String,
+                targets: Vec<String>,
+                force: Option<bool>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_unlock(ctx, a.path, a.targets, a.force.unwrap_or(false), a.credentials).await)
+        }
+        "svn_lock_info" => {
+            let a = args!(p, { path: String, target: String, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::svn_lock_info(ctx, a.path, a.target, a.credentials).await)
+        }
+        "svn_ignore" => {
+            let a = args!(p, { path: String, targets: Vec<String>, mode: String });
+            encode(commands::svn_ignore(ctx, a.path, a.targets, a.mode).await)
+        }
+        "svn_unignore" => {
+            let a = args!(p, { path: String, target: String });
+            encode(commands::svn_unignore(ctx, a.path, a.target).await)
+        }
+        "svn_ignore_preview" => {
+            let a = args!(p, { path: String, targets: Vec<String>, mode: String });
+            encode(commands::svn_ignore_preview(a.path, a.targets, a.mode).await)
+        }
+        "svn_move" => {
+            let a = args!(p, { path: String, from: String, to: String });
+            encode(commands::svn_move(ctx, a.path, a.from, a.to).await)
+        }
+        "svn_move_many" => {
+            let a = args!(p, { path: String, sources: Vec<String>, dest_dir: String });
+            encode(commands::svn_move_many(ctx, a.path, a.sources, a.dest_dir).await)
+        }
+        "svn_delete" => {
+            let a = args!(p, { path: String, targets: Vec<String>, keep_local: Option<bool>, force: Option<bool> });
+            encode(
+                commands::svn_delete(ctx, a.path, a.targets, a.keep_local.unwrap_or(false), a.force.unwrap_or(false))
+                    .await,
+            )
+        }
+        "svn_file_op_undo" => {
+            let a = args!(p, { path: String, snapshot_id: String });
+            encode(commands::svn_file_op_undo(ctx, a.path, a.snapshot_id).await)
+        }
+        "svn_rename_candidates" => {
+            let a = args!(p, { path: String });
+            encode(commands::svn_rename_candidates(a.path).await)
+        }
+        "svn_fix_rename" => {
+            let a = args!(p, { path: String, missing: String, untracked: String });
+            encode(commands::svn_fix_rename(ctx, a.path, a.missing, a.untracked).await)
+        }
+        "svn_prop_set" => {
+            let a = args!(p, { path: String, target: String, name: String, value: String });
+            encode(commands::svn_prop_set(ctx, a.path, a.target, a.name, a.value).await)
+        }
+        "svn_prop_delete" => {
+            let a = args!(p, { path: String, target: String, name: String });
+            encode(commands::svn_prop_delete(ctx, a.path, a.target, a.name).await)
+        }
         "settings_get" => encode(commands::settings_get(ctx)),
         "settings_set" => {
             let a = args!(p, { patch: Value });
@@ -486,7 +574,7 @@ async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandErr
 }
 
 /// Methods that change the working copy; the working copy is their `path` parameter.
-const WRITE_METHODS: [&str; 23] = [
+const WRITE_METHODS: [&str; 34] = [
     "svn_revert",
     "svn_add",
     "svn_cleanup",
@@ -510,6 +598,17 @@ const WRITE_METHODS: [&str; 23] = [
     "switch_undo",
     "svn_merge",
     "merge_undo",
+    "svn_lock",
+    "svn_unlock",
+    "svn_ignore",
+    "svn_unignore",
+    "svn_move",
+    "svn_move_many",
+    "svn_delete",
+    "svn_file_op_undo",
+    "svn_fix_rename",
+    "svn_prop_set",
+    "svn_prop_delete",
 ];
 
 fn write_target(method: &str, params: &Value) -> Option<String> {

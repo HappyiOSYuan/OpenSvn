@@ -597,6 +597,8 @@ mod tests {
             conflict_kinds: Vec::new(),
             size: None,
             kind: None,
+            moved_from: None,
+            moved_to: None,
         }
     }
 

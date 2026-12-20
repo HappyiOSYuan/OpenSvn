@@ -73,7 +73,7 @@ pub(crate) async fn run(wc: &str, args: &[&str], path: &str) -> Result<(), Strin
 }
 
 /// Make the item's properties equal to `wanted`.
-async fn sync_props(wc: &str, path: &str, wanted: &BTreeMap<String, String>) -> Result<(), String> {
+pub(crate) async fn sync_props(wc: &str, path: &str, wanted: &BTreeMap<String, String>) -> Result<(), String> {
     let current = proplist(wc, path, None).await;
     for (name, value) in wanted {
         if current.get(name) == Some(value) {
@@ -131,6 +131,9 @@ pub(crate) async fn restore_one(wc: &str, snapshot_dir: &Path, entry: &FileEntry
                 run(wc, &["add", "--force", "--depth", "empty", "-q", "--parents"], &entry.path).await?;
             }
         }
+        // A property-only snapshot (kinds `prop` and `ignore`): no content was stored, the
+        // properties are written back below.
+        (_, "normal") if entry.index.is_none() && entry.props.is_some() => {}
         (_, status) => {
             if status == "replaced" {
                 run(wc, &["delete", "--keep-local", "-q"], &entry.path).await.ok();

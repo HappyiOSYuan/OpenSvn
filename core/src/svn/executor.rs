@@ -60,11 +60,34 @@ pub enum SvnError {
     /// A path (a parent directory, a source) does not exist in the repository.
     #[error("{0}")]
     PathNotFound(String),
+    /// An error that already is the frontend's: kind and details decided by the caller.
+    #[error("{}", .0.message)]
+    Structured(Box<super::error::CommandError>),
 }
 
 pub async fn execute_svn(args: &[&str], path: Option<&str>) -> Result<String, SvnError> {
     let executable = current_svn_executable()?;
     execute_svn_inner(executable, args, path).await
+}
+
+/// Like `execute_svn`, but returns stdout as it is (file content: `svn cat`), without a lossy
+/// UTF-8 conversion.
+pub async fn execute_svn_bytes(args: &[&str], path: Option<&str>) -> Result<Vec<u8>, SvnError> {
+    let executable = current_svn_executable()?;
+    let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let mut cmd = Command::new(&executable);
+    cmd.args(build_command_args(&args_vec));
+    apply_common(&mut cmd, path);
+    let output = timeout(SVN_TIMEOUT, cmd.output()).await.map_err(|_| SvnError::Timeout)?.map_err(map_spawn_error)?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(SvnError::CommandFailed(format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )))
+    }
 }
 
 /// Like `execute_svn`, but feeds `stdin` to the child (for `--password-from-stdin`).

@@ -18,7 +18,19 @@ import type {
   ConflictDetail,
   Credentials,
   DiffFile,
+  DeleteFilesResult,
   DiffStat,
+  DirItem,
+  FileOpUndoResult,
+  IgnoreMode,
+  IgnoreChange,
+  IgnoreResult,
+  ItemDetail,
+  LockInfo,
+  LockOutcome,
+  MoveResult,
+  PropResult,
+  RenameCandidate,
   IncomingCount,
   InstallLogLine,
   MergePrecheck,
@@ -303,6 +315,56 @@ export const svnMerge = (path: string, sourceUrl: string, revs: number[] = [], c
   call<MergeResult>("svn_merge", { path, sourceUrl, revs, credentials: credentials ?? null });
 /** svn revert -R . plus deleting what the merge added; stores the current state as a snapshot first. */
 export const mergeUndo = (path: string, snapshotId: string) => call<MergeUndoResult>("merge_undo", { path, snapshotId });
+
+// ---- all files ----
+/** The direct children of a directory (`dir` relative to the working copy, "" for the root). Not sorted. Ignored items only with `showIgnored`. */
+export const wcListDir = (path: string, dir: string, showIgnored = false) =>
+  call<DirItem[]>("wc_list_dir", { path, dir, showIgnored });
+/** svn info, all properties and the last commit's message of one item. */
+export const wcItemDetail = (path: string, target: string) => call<ItemDetail>("wc_item_detail", { path, target });
+/**
+ * Lock files. Rejects with kind "locked_by_other" (owner, comment) when somebody else holds the lock, unless `force` steals it.
+ * With several targets the call resolves when at least one worked and lists the others in `failed`.
+ */
+export const svnLock = (path: string, targets: string[], comment = "", force = false, credentials?: Credentials) =>
+  call<LockOutcome>("svn_lock", { path, targets, comment, force, credentials: credentials ?? null });
+/** Release locks. `force` breaks someone else's lock. A dead token rejects with kind "lock_lost" (it is dropped anyway). */
+export const svnUnlock = (path: string, targets: string[], force = false, credentials?: Credentials) =>
+  call<LockOutcome>("svn_unlock", { path, targets, force, credentials: credentials ?? null });
+/** The lock on one item as the server and this working copy see it (network). */
+export const svnLockInfo = (path: string, target: string, credentials?: Credentials) =>
+  call<LockInfo>("svn_lock_info", { path, target, credentials: credentials ?? null });
+/** What svn:ignore of each parent directory would be before and after (nothing is written). */
+export const svnIgnorePreview = (path: string, targets: string[], mode: IgnoreMode) =>
+  call<IgnoreChange[]>("svn_ignore_preview", { path, targets, mode });
+/** Add to svn:ignore of the parent directories; a snapshot (kind "ignore") is stored first. */
+export const svnIgnore = (path: string, targets: string[], mode: IgnoreMode) =>
+  call<IgnoreResult>("svn_ignore", { path, targets, mode });
+/** Remove the exact line of `target` from its parent's svn:ignore. Rejects with kind "pattern_match" (`patterns`) when only a wildcard covers it. */
+export const svnUnignore = (path: string, target: string) => call<IgnoreResult>("svn_unignore", { path, target });
+/** Rename or move one item; `to` is the new path relative to the working copy. Rejects with "target_exists" / "invalid_name". Undo with svnFileOpUndo. */
+export const svnMove = (path: string, from: string, to: string) => call<MoveResult>("svn_move", { path, from, to });
+/** Move items into a directory, each keeping its name. */
+export const svnMoveMany = (path: string, sources: string[], destDir: string) =>
+  call<MoveResult>("svn_move_many", { path, sources, destDir });
+/**
+ * Delete items. Local changes or untracked files in the way reject with kind "needs_force" (`items`); repeat with `force` after the
+ * user agreed. `keepLocal` leaves the files on disk. Undo with svnFileOpUndo.
+ */
+export const svnDelete = (path: string, targets: string[], keepLocal = false, force = false) =>
+  call<DeleteFilesResult>("svn_delete", { path, targets, keepLocal, force });
+/** Undo a snapshot of kind "move" or "delete". */
+export const svnFileOpUndo = (path: string, snapshotId: string) => call<FileOpUndoResult>("svn_file_op_undo", { path, snapshotId });
+/** Missing / untracked pairs that look like one file renamed in the file manager. */
+export const svnRenameCandidates = (path: string) => call<RenameCandidate[]>("svn_rename_candidates", { path });
+/** Tell svn the untracked file is the missing one, renamed (its new content is kept). */
+export const svnFixRename = (path: string, missing: string, untracked: string) =>
+  call<MoveResult>("svn_fix_rename", { path, missing, untracked });
+/** Set a property (the value may span lines). Rejects with "invalid_value" for svn:eol-style / svn:executable / svn:needs-lock. */
+export const svnPropSet = (path: string, target: string, name: string, value: string) =>
+  call<PropResult>("svn_prop_set", { path, target, name, value });
+export const svnPropDelete = (path: string, target: string, name: string) =>
+  call<PropResult>("svn_prop_delete", { path, target, name });
 
 // ---- events ----
 export const onInstallLog = (cb: (line: InstallLogLine) => void): Promise<UnlistenFn> =>

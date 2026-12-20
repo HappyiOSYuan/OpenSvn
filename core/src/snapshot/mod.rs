@@ -134,11 +134,42 @@ pub struct MergeInfo {
     pub incomplete: bool,
 }
 
+/// One rename or move (kind `move`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MoveRecord {
+    pub from: String,
+    pub to: String,
+    /// svn knew the item (`svn move`); false for an untracked item moved on the file system.
+    pub tracked: bool,
+    /// The move repaired a rename done outside OpenSvn: an undo leaves the file at `to`,
+    /// untracked, and the old path missing again.
+    #[serde(default)]
+    pub fix: bool,
+}
+
+/// What a file operation did, so that it can be undone (kinds `move` and `delete`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileOpInfo {
+    /// `move` or `delete`.
+    pub op: String,
+    #[serde(default)]
+    pub moves: Vec<MoveRecord>,
+    /// `delete`: the targets that were deleted.
+    #[serde(default)]
+    pub targets: Vec<String>,
+    /// `move`: parent directories the move created (scheduled for add), shallow first.
+    #[serde(default)]
+    pub created_dirs: Vec<String>,
+    /// `move`: directories that were already on disk, untracked, and that the move added to svn.
+    #[serde(default)]
+    pub added_dirs: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Manifest {
     pub id: String,
     /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update`, `switch`, `merge`,
-    /// `restore` or `stash` (kept until deleted, outside the retention and space limits).
+    /// `move`, `delete`, `ignore`, `prop`, `restore` or `stash` (kept until deleted, outside the retention and space limits).
     pub kind: String,
     pub title: String,
     /// Unix time in milliseconds.
@@ -165,6 +196,9 @@ pub struct Manifest {
     /// Merge snapshots only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeInfo>,
+    /// Move and delete snapshots only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_op: Option<FileOpInfo>,
 }
 
 /// Stashes are kept until the user deletes them: no retention, no space limit.
