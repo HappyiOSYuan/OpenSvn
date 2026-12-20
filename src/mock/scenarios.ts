@@ -323,6 +323,22 @@ export const scenarios: ScenarioInfo[] = [
   { name: "ci-merge", board: "提交合并结果" },
   { name: "ci-rej-authz", board: "提交被拒：没有权限" },
   { name: "ci-rej-hook", board: "提交被拒：钩子拒绝" },
+  // ---- 加载状态（骨架，命令不返回，保持不结束；对应的「加载完成」画板是去掉 -loading 的同名场景） ----
+  { name: "files", board: "工作区：全部文件（加载完成，files-loading 的对照）" },
+  { name: "files-loading", board: "工作区：全部文件，读取目录中（骨架）" },
+  { name: "diff-loading", board: "工作区：差异读取中（骨架，对照 workspace）" },
+  { name: "commit-loading", board: "提交：首次读取（骨架，对照 commit）" },
+  { name: "history-loading", board: "历史：首次读取（骨架，对照 history-diff）" },
+  { name: "history-blame-loading", board: "历史：逐行追溯读取中（骨架，对照 history）" },
+  { name: "conflict-loading", board: "冲突：首次读取（骨架，对照 conflict-entry）" },
+  { name: "conflict-detail-loading", board: "冲突：冲突内容读取中（骨架，对照 conflict-text）" },
+  { name: "settings-loading", board: "设置：已保存的登录信息读取中（骨架，对照 settings-accounts）" },
+  { name: "tm-loading", board: "时光机：快照列表读取中（骨架，对照 tm-list）" },
+  { name: "tm-preview-loading", board: "时光机：预览读取中（骨架，对照 tm-preview）" },
+  { name: "stash-loading", board: "贮藏：列表读取中（骨架，对照 st-list）" },
+  { name: "stash-preview-loading", board: "贮藏：预览读取中（骨架，对照 st-open）" },
+  { name: "mg-loading", board: "合并面板：读取可合并版本（骨架，对照 mg-panel）" },
+  { name: "mg-preview-loading", board: "合并：预览读取中（骨架，对照 mg-preview）" },
 ];
 scenarios.push(...serverScenarios);
 

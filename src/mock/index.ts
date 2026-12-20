@@ -1,6 +1,7 @@
 // Demo mode (npm run dev:mock): a fake `window.opensvn` answers every backend command with sample data.
 // Only imported when import.meta.env.MODE === "mock"; never part of the production bundle.
 import type { Router } from "vue-router";
+import pkg from "../../package.json";
 import { boot } from "../boot";
 import { runWithAuth } from "../api/runWithAuth";
 import { svnUpdate } from "../api/svn";
@@ -15,6 +16,7 @@ import { useWcStore } from "../stores/wc";
 import { useWsViewStore } from "../stores/wsView";
 import { useClStore } from "../stores/changelist";
 import { useStashStore } from "../stores/stash";
+import { useFilesStore } from "../stores/files";
 import { useConflictStore } from "../stores/conflict";
 import * as cfd from "./conflictData";
 import * as fx from "./fixtures";
@@ -126,7 +128,7 @@ function manyBlocks(): ConflictDetail {
   };
 }
 
-const BR_CLEAN = ["sw-confirm-clean", "mg-panel", "mg-pick", "mg-sync", "mg-preview", "mg-running", "mg-done", "mg-conflict", "mg-undo-confirm", "mg-blocked-mixed", "ci-merge", "ci-rej-authz", "ci-rej-hook", "hp-branch", "hp-pick"];
+const BR_CLEAN = ["sw-confirm-clean", "mg-loading", "mg-preview-loading", "mg-panel", "mg-pick", "mg-sync", "mg-preview", "mg-running", "mg-done", "mg-conflict", "mg-undo-confirm", "mg-blocked-mixed", "ci-merge", "ci-rej-authz", "ci-rej-hook", "hp-branch", "hp-pick"];
 function initialStatus(name: string): SvnStatus[] {
   if (BR_CLEAN.includes(name)) return [];
   if (cld.isClBoard(name)) return cld.clStatus(name);
@@ -415,8 +417,32 @@ function takeSnapshot(kind: "revert" | "delete_unversioned" | "conflict" | "tree
   return snap.id;
 }
 
+/** Loading boards: the commands that never answer, so the skeleton stays on screen (the loaded counterpart is the same board without "-loading"). */
+const HOLD: Record<string, string[]> = {
+  "files-loading": ["wc_list_dir"],
+  "diff-loading": ["svn_diff"],
+  "commit-loading": ["svn_status"],
+  "history-loading": ["svn_log"],
+  "history-blame-loading": ["svn_blame"],
+  "conflict-loading": ["svn_status"],
+  "conflict-detail-loading": ["svn_conflict_detail"],
+  "settings-loading": ["svn_auth_list"],
+  "tm-loading": ["snapshot_list"],
+  "tm-preview-loading": ["snapshot_preview"],
+  "stash-loading": ["stash_list"],
+  "stash-preview-loading": ["stash_preview"],
+  "mg-loading": ["merge_eligible"],
+  "mg-preview-loading": ["merge_preview"],
+  "srv-loading": ["server_status"],
+  "srv-repo-loading": ["repo_admin_info"],
+  "srv-acl-loading": ["authz_get", "users_list"],
+  "srv-hook-loading": ["hook_status"],
+  "srv-bak-loading": ["backup_list"],
+};
+
 function handler(cmd: string, payload: unknown): unknown {
   const a = (payload ?? {}) as Record<string, any>;
+  if (HOLD[baseName]?.includes(cmd)) return never();
   const server = serverMock(cmd, a);
   if (server !== undefined) return server;
   const files = filesMock(cmd, a);
@@ -441,7 +467,7 @@ function handler(cmd: string, payload: unknown): unknown {
         return scenarioName === "setup-install-failed" ? 1 : 0;
       })();
     case "app_info":
-      return { version: "1.1.0", svn: state.detection, platform: "macos", vibrancy: !WITHOUT_VIBRANCY };
+      return { version: pkg.version, svn: state.detection, platform: "macos", vibrancy: !WITHOUT_VIBRANCY };
     case "settings_get":
     case "settings_set": {
       if (cmd === "settings_set") {
@@ -612,7 +638,7 @@ function handler(cmd: string, payload: unknown): unknown {
       return null;
     case "svn_info": {
       const w = state.workspaces.find((x) => x.path === a.path) ?? fx.workspaces[0];
-      return { path: w.path, url: w.url, repository_root: "svn://repo.internal/commerce", revision: w.path === fx.workspaces[0].path ? state.revision : w.revision, node_kind: "dir", schedule: "normal" };
+      return { path: w.path, url: w.url, repository_root: "svn://repo.internal/commerce", revision: w.path === fx.workspaces[0].path ? state.revision : w.revision, node_kind: "dir", schedule: "normal", uuid: "5c1f0a52-7a1e-4e0b-9b52-2d7a1c0e9f01", pinned_revision: null };
     }
     case "svn_diff":
       return diffFor(String(a.file), a.revision ?? null, a.force === true);
@@ -703,7 +729,7 @@ function handler(cmd: string, payload: unknown): unknown {
             }
             state.revision = 4824;
             state.incoming = 0;
-            return { snapshot_id: a.skipSnapshot ? null : "s1405", revision: 4824, changed: 3, conflicts: baseName === "ws-updated-conflict" || baseName === "tm-update-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
+            return { snapshot_id: a.skipSnapshot ? null : "s1405", pinned_revision: null, revision: a.revision ?? 4824, changed: 3, conflicts: baseName === "ws-updated-conflict" || baseName === "tm-update-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
           })();
         case "svn_commit": {
           if (baseName === "commit-submitting" || baseName === "commit-submitting-small") {
@@ -884,6 +910,80 @@ function handler(cmd: string, payload: unknown): unknown {
         state.status = state.status.filter((x) => !gone.has(x.path));
         return { reverted: 7, removed: [], failed: [], new_snapshot_id: null, clean: true };
       });
+    case "svn_revert_commits_precheck": {
+      const revs = [...(a.revisions as number[])].sort((x, y) => y - x);
+      const conflicts = state.status.filter((x) => (x.conflict_kinds?.length ?? 0) > 0).length;
+      const changed = state.status.filter((x) => x.status_code !== "unversioned").length;
+      const notUpdated = revs.filter((r) => r > state.revision);
+      const blockedKind = notUpdated.length ? "not_in_working_copy" : changed > 0 ? "not_clean" : null;
+      return {
+        local_changes: changed,
+        conflicts,
+        mixed_revisions: false,
+        min_rev: state.revision,
+        max_rev: state.revision,
+        wc_revision: state.revision,
+        not_updated: notUpdated,
+        branch_creation: [],
+        revisions: revs.map((r) => ({ revision: r, author: "高远", date: "2026-12-16T09:12:00.000000Z", message: `第 ${r} 次提交`, summary: `第 ${r} 次提交`, files: 2, branch_creation: false })),
+        can_revert: blockedKind === null,
+        blocked_kind: blockedKind,
+        blocked_reason: blockedKind === "not_in_working_copy" ? `${notUpdated.map((r) => `r${r}`).join("、")} 还没更新到本地，先更新再撤销` : blockedKind === "not_clean" ? `工作副本有 ${changed} 个本地改动，提交或贮藏后才能撤销` : null,
+      };
+    }
+    case "svn_revert_commits_preview":
+      return sleep(300).then(() => ({
+        files: [
+          { path: "src/views/TemplateList.vue", status: "U", prop_status: "", conflict: false, prop: false, mergeinfo: false },
+          { path: ".", status: "", prop_status: "U", conflict: false, prop: true, mergeinfo: true },
+        ],
+        skipped: [],
+      }));
+    case "svn_revert_commits":
+      return sleep(500).then(() => {
+        const revs = [...(a.revisions as number[])].sort((x, y) => y - x);
+        return {
+          changed: 1,
+          conflicts: [],
+          files: [{ path: "src/views/TemplateList.vue", status: "U", prop_status: "", conflict: false, prop: false, mergeinfo: false }],
+          mergeinfo_changed: true,
+          snapshot_id: "s1500",
+          suggested_message: revs.length === 1 ? `撤销 r${revs[0]}：第 ${revs[0]} 次提交` : `撤销 ${revs.map((r) => `r${r}`).join("、")}\n\n${revs.map((r) => `r${r} 第 ${r} 次提交`).join("\n")}`,
+        };
+      });
+    case "svn_restore_options":
+      return { kind: "normal", node_kind: "file", target: String(a.target), current_path: null, changed_rev: null, changed_author: null, changed_message: null, exists_now: true, has_local_changes: false, base_revision: state.revision };
+    case "svn_restore_to_revision":
+      return sleep(400).then(() => ({ node_kind: "file", action: "overwrite", path: String(a.target), command: `svn export --force ${brd.ROOT_URL}/trunk/${a.target}@${a.revision} ${a.target}`, changed: 0, files: [], conflicts: [], snapshot_id: "s1501" }));
+    case "svn_restore_undo":
+      return sleep(300).then(() => ({ reverted: [], removed: [], failed: [], files: [], new_snapshot_id: null }));
+    case "svn_compare":
+      return sleep(300).then(() => ({
+        rev_a: Number(a.revA),
+        rev_b: a.revB === "WORKING" ? null : Number(a.revB),
+        target: a.target ?? ".",
+        files: [
+          { path: "src/views/TemplateList.vue", kind: "file", item: "modified", props: "none", local_change: false, conflicted: false },
+          { path: "src/api/home.ts", kind: "file", item: "added", props: "none", local_change: false, conflicted: false },
+        ],
+      }));
+    case "svn_compare_file":
+      return sleep(200).then(() => ({ path: String(a.target), binary: false, too_large: null, added: 1, removed: 1, hunks: [{ old_start: 1, old_len: 1, new_start: 1, new_len: 1, header: "", lines: [{ kind: "del", old_no: 1, new_no: null, text: "旧内容" }, { kind: "add", old_no: null, new_no: 1, text: "新内容" }] }], props: [] }));
+    case "svn_relocate_check":
+      return sleep(300).then(() => ({
+        old_root: "svn://repo.internal/commerce",
+        new_root: "svn://repo.example.com/commerce",
+        old_uuid: "5c1f0a52-7a1e-4e0b-9b52-2d7a1c0e9f01",
+        new_uuid: "5c1f0a52-7a1e-4e0b-9b52-2d7a1c0e9f01",
+        same_repository: true,
+        new_wc_url: String(a.newUrl),
+        path_matches: true,
+        others: [],
+        can_relocate: true,
+        reason: null,
+      }));
+    case "svn_relocate":
+      return sleep(400).then(() => ({ url: String(a.newUrl), outcomes: [{ path: String(a.path), ok: true, error: null }, ...(a.others as string[]).map((p) => ({ path: p, ok: true, error: null }))] }));
     case "svn_auth_list":
       return [...state.accounts];
     case "svn_auth_remove":
@@ -940,7 +1040,7 @@ export function installMock() {
         listeners.set(event, set);
         return () => set.delete(cb);
       },
-      appVersion: async () => "1.1.0",
+      appVersion: async () => pkg.version,
       revealInFolder: async () => {},
       openDialog: async () => "/Users/linzhiyuan/Workspace",
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
@@ -1077,6 +1177,14 @@ async function runBranchScenario(router: Router): Promise<boolean> {
         void br.createNew();
       }
       break;
+    case "mg-loading":
+    case "mg-preview-loading":
+      void mg.openPanel({ srcUrl: item("coupon-stacking").url });
+      if (n === "mg-preview-loading") {
+        await waitFor(() => mg.panel.elPhase === "ready" && mg.panel.prePhase === "ready");
+        void mg.openPreview();
+      }
+      break;
     case "mg-panel":
     case "mg-blocked":
     case "mg-blocked-conflict":
@@ -1191,6 +1299,60 @@ async function runPageScenario(router: Router) {
     view.multiMode = files.length > 1;
     view.focus = files[0] ?? null;
   };
+  if (baseName.endsWith("-loading") && baseName !== "ws-loading" && baseName !== "br-loading" && !baseName.startsWith("srv-")) {
+    // The loading boards: open the page / drawer, the held command keeps the skeleton on screen.
+    switch (baseName) {
+      case "files-loading":
+        await wsReady();
+        useFilesStore().setTab(path, "all");
+        return;
+      case "diff-loading":
+        await router.replace("/workspace");
+        return;
+      case "commit-loading":
+        await router.replace("/commit");
+        return;
+      case "history-loading":
+        hs.mode = "diff";
+        await router.replace("/history");
+        return;
+      case "history-blame-loading":
+        hs.mode = "blame";
+        hs.selected = 4821;
+        await router.replace("/history");
+        return;
+      case "conflict-loading":
+        await router.replace({ name: "conflict" });
+        return;
+      case "conflict-detail-loading":
+        await loaded();
+        await router.replace({ name: "conflict", query: { file: cfd.CF_HANDLER } });
+        return;
+      case "tm-loading":
+        await loaded();
+        void tm.openDrawer({});
+        return;
+      case "tm-preview-loading":
+        await loaded();
+        void tm.openDrawer({ snapId: "s1430" });
+        return;
+      case "stash-loading":
+        await wsReady();
+        void st.openTab("stash");
+        return;
+      case "stash-preview-loading":
+        await wsReady();
+        void st.openTab("stash", "st1");
+        return;
+    }
+  }
+  if (baseName === "files") {
+    await wsReady();
+    useFilesStore().setTab(path, "all");
+    await waitFor(() => document.querySelector(".fr:not(.ld)"));
+    await sleep(120);
+    return;
+  }
   const SRC = "src/modules/settlement";
   if (cld.isClBoard(baseName)) {
     const stashOpen = async (id?: string, then?: () => Promise<void> | void) => {

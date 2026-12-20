@@ -599,11 +599,17 @@ pub fn parse_update_output(output: &str) -> UpdateResult {
 
 pub async fn update(
     path: &str,
+    revision: Option<u64>,
     net: &NetSession,
     cancel: Option<&CancelHandle>,
     on_line: impl FnMut(&str),
 ) -> Result<UpdateResult, SvnError> {
-    let args = net.build(&["update"], &[]);
+    let rev_text = revision.map(|r| r.to_string());
+    let mut verb = vec!["update"];
+    if let Some(r) = rev_text.as_deref() {
+        verb.extend(["-r", r]);
+    }
+    let args = net.build(&verb, &[]);
     let output = net.stream(&args, Some(path), cancel, on_line).await?;
     let mut result = parse_update_output(&output);
     if result.revision == 0 {
@@ -621,7 +627,7 @@ pub struct IncomingCount {
     pub files: u64,
 }
 
-async fn head_revision(path: &str, net: &NetSession) -> Result<u64, SvnError> {
+pub async fn head_revision(path: &str, net: &NetSession) -> Result<u64, SvnError> {
     let args = net.build(&["info", "--xml", "-r", "HEAD"], &[]);
     parse_info_xml(&net.run(&args, Some(path)).await?).map(|i| i.revision)
 }

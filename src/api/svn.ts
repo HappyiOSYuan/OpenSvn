@@ -38,6 +38,17 @@ import type {
   MergePreview,
   MergeResult,
   MergeUndoResult,
+  CompareResult,
+  CompareSide,
+  RelocateCheck,
+  RelocateResult,
+  RestoreMode,
+  RestoreOptions,
+  RestoreRevResult,
+  RestoreUndoResult,
+  RevertPreview,
+  RevertPrecheck,
+  RevertResult,
   PrecommitReport,
   RepoBranches,
   RepoLayout,
@@ -153,8 +164,9 @@ export const svnResolveTree = (path: string, file: string, choice: TreeChoice, s
 export const svnMessageHistory = () => call<MessageEntry[]>("svn_message_history");
 
 // ---- network commands (all accept optional credentials) ----
-export const svnUpdate = (path: string, credentials?: Credentials, skipSnapshot = false) =>
-  call<UpdateResult>("svn_update", { path, credentials: credentials ?? null, skipSnapshot });
+/** `revision`: svn update -r N; an N older than the newest sets `pinned_revision` ("stay at rN"), updating without it clears it. */
+export const svnUpdate = (path: string, credentials?: Credentials, skipSnapshot = false, revision?: number | null) =>
+  call<UpdateResult>("svn_update", { path, credentials: credentials ?? null, skipSnapshot, revision: revision ?? null });
 export const svnIncomingCount = (path: string, credentials?: Credentials) =>
   call<IncomingCount>("svn_incoming_count", { path, credentials: credentials ?? null });
 /** `changelist`: commit one group; `files` is still what gets committed (svn takes those of them that are in the group). */
@@ -315,6 +327,43 @@ export const svnMerge = (path: string, sourceUrl: string, revs: number[] = [], c
   call<MergeResult>("svn_merge", { path, sourceUrl, revs, credentials: credentials ?? null });
 /** svn revert -R . plus deleting what the merge added; stores the current state as a snapshot first. */
 export const mergeUndo = (path: string, snapshotId: string) => call<MergeUndoResult>("merge_undo", { path, snapshotId });
+
+// ---- after commit ----
+/** What stands in the way of reverting these commits (local changes, mixed revisions, not updated yet, branch creation) plus each commit's details. */
+export const svnRevertCommitsPrecheck = (path: string, revisions: number[], credentials?: Credentials) =>
+  call<RevertPrecheck>("svn_revert_commits_precheck", { path, revisions, credentials: credentials ?? null });
+/** svn merge --dry-run of the reverse merge (newest first); the working copy is not touched. */
+export const svnRevertCommitsPreview = (path: string, revisions: number[], credentials?: Credentials) =>
+  call<RevertPreview>("svn_revert_commits_preview", { path, revisions, credentials: credentials ?? null });
+/**
+ * Revert the commits as local changes. Rejects with "not_in_working_copy", "not_clean" or "mixed_revisions" before touching anything.
+ * Snapshot kind "revert_commit"; go back with mergeUndo(path, snapshot_id). Cancel with svnCancel("revert_commits").
+ */
+export const svnRevertCommits = (path: string, revisions: number[], credentials?: Credentials) =>
+  call<RevertResult>("svn_revert_commits", { path, revisions, credentials: credentials ?? null });
+/** How `target` stands between `revision` and now: normal, renamed (where), deleted (when, who) or absent. */
+export const svnRestoreOptions = (path: string, target: string, revision: number, credentials?: Credentials) =>
+  call<RestoreOptions>("svn_restore_options", { path, target, revision, credentials: credentials ?? null });
+/**
+ * Restore a file or directory to `revision`. `mode` only matters for a file renamed since: "current" (default) writes into the
+ * file under its new name, "original" adds the old name back with history. A directory must be clean and at one revision.
+ * Snapshot kind "restore_rev"; go back with svnRestoreUndo. Cancel with svnCancel("restore_rev").
+ */
+export const svnRestoreToRevision = (path: string, target: string, revision: number, mode?: RestoreMode, credentials?: Credentials) =>
+  call<RestoreRevResult>("svn_restore_to_revision", { path, target, revision, mode: mode ?? null, credentials: credentials ?? null });
+export const svnRestoreUndo = (path: string, snapshotId: string) => call<RestoreUndoResult>("svn_restore_undo", { path, snapshotId });
+/** Files that differ between revision A and B (a number, or "WORKING" for the working copy) below `target` (default: all). */
+export const svnCompare = (path: string, revA: number, revB: CompareSide, target?: string | null, credentials?: Credentials) =>
+  call<CompareResult>("svn_compare", { path, target: target ?? null, revA, revB, credentials: credentials ?? null });
+/** The diff of one file between A and B ("WORKING" allowed). A conflicted file rejects with "has_conflicts" when B is the working copy. */
+export const svnCompareFile = (path: string, target: string, revA: number, revB: CompareSide, credentials?: Credentials) =>
+  call<DiffFile>("svn_compare_file", { path, target, revA, revB, credentials: credentials ?? null });
+/** Is the new address the same repository (UUID), and which other registered working copies of the old server could change with it. */
+export const svnRelocateCheck = (path: string, newUrl: string, credentials?: Credentials) =>
+  call<RelocateCheck>("svn_relocate_check", { path, newUrl, credentials: credentials ?? null });
+/** svn relocate for the working copy and the chosen `others`. Rejects with "uuid_mismatch" for another repository. No snapshot. */
+export const svnRelocate = (path: string, newUrl: string, others: string[] = [], credentials?: Credentials) =>
+  call<RelocateResult>("svn_relocate", { path, newUrl, others, credentials: credentials ?? null });
 
 // ---- all files ----
 /** The direct children of a directory (`dir` relative to the working copy, "" for the root). Not sorted. Ignored items only with `showIgnored`. */

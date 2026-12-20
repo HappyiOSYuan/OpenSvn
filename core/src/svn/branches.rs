@@ -541,7 +541,7 @@ pub async fn switch(
 // ---- merge ------------------------------------------------------------------------
 
 /// Is this status entry a local change that blocks a merge (untracked files do not)?
-fn blocks_merge(e: &SvnStatus) -> bool {
+pub(crate) fn blocks_merge(e: &SvnStatus) -> bool {
     if e.conflict_kind.is_some() {
         return true;
     }
@@ -564,7 +564,16 @@ pub struct MergePrecheck {
 
 /// Lowest and highest revision of the versioned items (`svn status -v`).
 pub async fn revision_span(wc: &str) -> Result<(u64, u64), SvnError> {
-    let xml = execute_svn(&["status", "-v", "-q", "--xml"], Some(wc)).await?;
+    revision_span_of(wc, None).await
+}
+
+/// [`revision_span`] of one item (a directory) of the working copy.
+pub async fn revision_span_of(wc: &str, sub: Option<&str>) -> Result<(u64, u64), SvnError> {
+    let mut args = vec!["status", "-v", "-q", "--xml"];
+    if let Some(sub) = sub {
+        args.extend(["--", sub]);
+    }
+    let xml = execute_svn(&args, Some(wc)).await?;
     let mut reader = Reader::from_str(&xml);
     let mut buf = Vec::new();
     let (mut min, mut max) = (u64::MAX, 0u64);

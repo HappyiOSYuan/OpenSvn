@@ -71,6 +71,10 @@ export type ErrorKind =
   | "target_exists"
   /** Files: a property value svn or OpenSvn does not accept. */
   | "invalid_value"
+  /** Revert commits: a revision is newer than the working copy (not updated yet). */
+  | "not_in_working_copy"
+  /** Relocate: the new address is another repository (different UUID). */
+  | "uuid_mismatch"
   | "other";
 
 /** A host key as OpenSSH shows it: `algo` is `ED25519`, `RSA`, `ECDSA`; `sha256` is base64 without padding (no `SHA256:` prefix). */
@@ -287,6 +291,10 @@ export interface SvnInfo {
   revision: number;
   node_kind: string;
   schedule: string;
+  /** The repository UUID (empty when svn did not report it). */
+  uuid?: string;
+  /** OpenSvn's own note "stay at rN" (set by svnUpdate with a revision); null when none or no longer true. */
+  pinned_revision?: number | null;
 }
 
 export interface DiffLine {
@@ -334,6 +342,8 @@ export interface UpdateResult {
   conflicts: string[];
   /** The update snapshot (files with local changes, for "undo update"); null when skipped or nothing changed. */
   snapshot_id?: string | null;
+  /** svnUpdate with a revision older than the newest: the revision the working copy is told to stay at; else null. */
+  pinned_revision?: number | null;
 }
 export interface IncomingCount {
   base: number;
@@ -516,6 +526,8 @@ export interface SnapshotMergeInfo {
   base_rev: number;
   status_before: string[];
   incomplete: boolean;
+  /** restore_rev snapshots: the paths the restore wrote to. */
+  targets?: string[];
 }
 
 export interface SnapshotUpdateInfo {
@@ -865,6 +877,157 @@ export interface MergeResult {
   mergeinfo_changed: boolean;
   snapshot_id: string | null;
   suggested_message: string;
+}
+
+// ---- after commit: revert commits, restore to a revision, compare, relocate ----
+
+/** Snapshot kinds the after-commit operations store (`SnapshotSummary.kind` carries them; not in `SnapshotKind` yet). */
+export type AfterCommitSnapshotKind = "revert_commit" | "restore_rev";
+
+export interface RevInfo {
+  revision: number;
+  author: string;
+  date: string;
+  message: string;
+  /** First line of the message. */
+  summary: string;
+  /** Paths the commit changed (0 when the log could not be read). */
+  files: number;
+  /** The commit only created a branch or tag: it cannot be reverted. */
+  branch_creation: boolean;
+}
+
+export interface RevertPrecheck {
+  local_changes: number;
+  conflicts: number;
+  mixed_revisions: boolean;
+  min_rev: number;
+  max_rev: number;
+  /** The newest revision the working copy has. */
+  wc_revision: number;
+  /** Requested revisions newer than the working copy. */
+  not_updated: number[];
+  /** Requested revisions that only created a branch or tag. */
+  branch_creation: number[];
+  /** The requested commits, newest first. */
+  revisions: RevInfo[];
+  can_revert: boolean;
+  blocked_kind: "not_in_working_copy" | "refused" | "not_clean" | "mixed_revisions" | null;
+  blocked_reason: string | null;
+}
+
+export interface RevertPreview {
+  files: MergePreviewFile[];
+  skipped: string[];
+}
+
+export interface RevertResult {
+  changed: number;
+  conflicts: string[];
+  files: MergePreviewFile[];
+  mergeinfo_changed: boolean;
+  /** Snapshot of kind revert_commit; `mergeUndo` goes back to before the revert. */
+  snapshot_id: string | null;
+  /** `撤销 r4821：<首行>`; several commits: `撤销 r4821、r4817`, a blank line, one `r4821 <首行>` line each. */
+  suggested_message: string;
+}
+
+export type RestoreMode = "current" | "original";
+
+export interface RestoreOptions {
+  /** `normal`: still there; `renamed`; `deleted`; `absent`: did not exist yet at that revision. */
+  kind: "normal" | "renamed" | "deleted" | "absent";
+  /** `file` or `dir` as it was at the revision (empty for `absent`). */
+  node_kind: "file" | "dir" | "";
+  target: string;
+  /** renamed: where it is now (relative to the working copy). */
+  current_path: string | null;
+  /** renamed / deleted: the revision that moved or removed it, and who and why. */
+  changed_rev: number | null;
+  changed_author: string | null;
+  changed_message: string | null;
+  /** Something is at `target` in the working copy now. */
+  exists_now: boolean;
+  /** The file that would be overwritten has local changes (a directory: anything inside has). */
+  has_local_changes: boolean;
+  base_revision: number;
+}
+
+export interface RestoreRevResult {
+  node_kind: "file" | "dir" | "";
+  /** `overwrite` (file content replaced), `copy` (added back with history) or `merge` (directory). */
+  action: "overwrite" | "copy" | "merge";
+  /** Where the result is, relative to the working copy. */
+  path: string;
+  /** The command that ran, for display. */
+  command: string;
+  changed: number;
+  files: MergePreviewFile[];
+  conflicts: string[];
+  /** Snapshot of kind restore_rev; `svnRestoreUndo` goes back to before the restore. */
+  snapshot_id: string | null;
+}
+
+export interface RestoreUndoResult {
+  reverted: string[];
+  removed: string[];
+  failed: string[];
+  /** Local content from before the restore, written back. */
+  files: { path: string; status: "restored" | "kept" | "failed" | "cancelled"; message: string | null }[];
+  new_snapshot_id: string | null;
+}
+
+/** The newer side of a comparison: a revision number or "WORKING". */
+export type CompareSide = number | "WORKING";
+
+export interface CompareFile {
+  /** Relative to the compared path (`.` is the path itself). */
+  path: string;
+  kind: "file" | "dir";
+  item: "added" | "deleted" | "modified" | "none";
+  /** Property changes: none / added / deleted / modified. */
+  props: "none" | "added" | "deleted" | "modified";
+  /** Compared with the working copy: the file has local changes. */
+  local_change: boolean;
+  conflicted: boolean;
+}
+
+export interface CompareResult {
+  rev_a: number;
+  /** null: compared with the working copy. */
+  rev_b: number | null;
+  target: string;
+  files: CompareFile[];
+}
+
+export interface RelocateOther {
+  path: string;
+  name: string;
+  url: string;
+  uuid: string;
+  uuid_match: boolean;
+}
+
+export interface RelocateCheck {
+  old_root: string;
+  new_root: string;
+  old_uuid: string;
+  new_uuid: string;
+  same_repository: boolean;
+  /** The working copy URL after the change. */
+  new_wc_url: string;
+  /** The new address points where the working copy is (only the server part differs). */
+  path_matches: boolean;
+  /** Other registered working copies of the same server. */
+  others: RelocateOther[];
+  can_relocate: boolean;
+  reason: string | null;
+}
+
+export interface RelocateResult {
+  url: string;
+  /** The working copy first, then the chosen others. */
+  outcomes: { path: string; ok: boolean; error: CommandError | null }[];
 }
 
 export interface MergeUndoResult {
