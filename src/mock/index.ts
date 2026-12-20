@@ -33,6 +33,8 @@ import { serverMock } from "./serverData";
 import { filesMock } from "./filesData";
 import { runServerScenario } from "./serverScenarios";
 import { AC_CLEAN, runAcScenario } from "./acScenarios";
+import { dpMock, dpReset, dpStatus, isDp, type DpEnv } from "./dpData";
+import { runDpScenario } from "./dpScenarios";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
 
@@ -131,6 +133,7 @@ function manyBlocks(): ConflictDetail {
 
 const BR_CLEAN = ["sw-confirm-clean", "mg-loading", "mg-preview-loading", "mg-panel", "mg-pick", "mg-sync", "mg-preview", "mg-running", "mg-done", "mg-conflict", "mg-undo-confirm", "mg-blocked-mixed", "ci-merge", "ci-rej-authz", "ci-rej-hook", "hp-branch", "hp-pick"];
 function initialStatus(name: string): SvnStatus[] {
+  if (isDp(name)) return dpStatus(name.replace(/-(dark|small)$/, ""));
   if (BR_CLEAN.includes(name) || AC_CLEAN.includes(name.replace(/-(dark|small)$/, ""))) return [];
   if (name.startsWith("sv-") && name !== "sv-settings") return cld.clStatus("cl-groups");
   if (cld.isClBoard(name)) return cld.clStatus(name);
@@ -193,6 +196,7 @@ const SAVED_ACCOUNTS: SavedAccount[] = [
   { realm: "<https://svn.partner.example.org:443> Partner Repository", server: "https://svn.partner.example.org:443", username: "zhiyuan.lin", password_cache: "simple" },
 ];
 
+dpReset(baseName);
 const state = {
   accounts: (baseName === "settings-accounts-empty" || baseName === "settings" || scenarioName === "login" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
   detection: detectionFor(scenarioName),
@@ -212,6 +216,8 @@ const state = {
   retentionDays: 14 as AppSettings["snapshot_retention_days"],
   quotaMb: 500 as AppSettings["snapshot_quota_mb"],
   autoRefresh: true,
+  diffOptions: { ignore_space: false, ignore_eol: false } as { ignore_space: boolean; ignore_eol: boolean },
+  extTools: { diff_tool: baseName.startsWith("dp-ex-set") || baseName === "dp-ex-fail" || baseName.startsWith("dp-cf") ? "kaleidoscope" : "none", merge_tool: "same", custom_diff: "", custom_merge: "" } as AppSettings["ext_tools"],
   snapshots: (baseName === "tm-empty" ? [] : snapData.sampleSnapshots(baseName === "tm-unsaved")) as snapData.MockSnapshot[],
   /** Empty change groups (kept by OpenSvn only). */
   emptyGroups: cld.clEmpty(baseName),
@@ -452,6 +458,20 @@ function handler(cmd: string, payload: unknown): unknown {
   if (server !== undefined) return server;
   const files = filesMock(cmd, a);
   if (files !== undefined) return files;
+  const dpEnv: DpEnv = {
+    scenario: baseName,
+    get status() {
+      return state.status;
+    },
+    snapshots: state.snapshots,
+    revision: state.revision,
+    emit: (e, p) => void emit(e, p),
+    err,
+    sleep,
+    never,
+  };
+  const dpOut = dpMock(cmd, a, dpEnv);
+  if (dpOut !== undefined) return dpOut;
   switch (cmd) {
     case "svn_detect":
       if (scenarioName === "set2-settings-detecting" && detectCalls++ > 0) return never();
@@ -480,6 +500,8 @@ function handler(cmd: string, payload: unknown): unknown {
         if (a.patch?.snapshot_retention_days) state.retentionDays = a.patch.snapshot_retention_days;
         if (a.patch?.snapshot_quota_mb) state.quotaMb = a.patch.snapshot_quota_mb;
         if (typeof a.patch?.auto_refresh === "boolean") state.autoRefresh = a.patch.auto_refresh;
+        if (a.patch?.diff_options) state.diffOptions = { ...state.diffOptions, ...a.patch.diff_options };
+        if (a.patch?.ext_tools) state.extTools = { ...state.extTools, ...a.patch.ext_tools };
       }
       return {
         theme: state.theme,
@@ -487,6 +509,8 @@ function handler(cmd: string, payload: unknown): unknown {
         snapshot_retention_days: state.retentionDays,
         snapshot_quota_mb: state.quotaMb,
         auto_refresh: state.autoRefresh,
+        diff_options: state.diffOptions,
+        ext_tools: state.extTools,
       } satisfies AppSettings;
     }
     case "snapshot_list":
@@ -1075,7 +1099,7 @@ export function installMock() {
       },
       appVersion: async () => pkg.version,
       revealInFolder: async () => {},
-      openDialog: async () => "/Users/linzhiyuan/Workspace",
+      openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : "/Users/linzhiyuan/Workspace"),
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
     };
   }
@@ -1290,6 +1314,7 @@ async function runBranchScenario(router: Router): Promise<boolean> {
 async function runPageScenario(router: Router) {
   if (await runBranchScenario(router)) return;
   if (await runAcScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
+  if (await runDpScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   const path = fx.workspaces[0].path;
   const wc = useWcStore();
   const view = useWsViewStore();

@@ -491,3 +491,138 @@ export const extToolMerge = (path: string, target: string, tool?: string | null)
 export const extToolTry = (command: string, kind: "diff" | "merge") => call<ExtToolOpened>("ext_tool_try", { command, kind });
 /** Mark conflicts resolved with the working file as it is (`svn resolve --accept working`, no snapshot). */
 export const svnResolveWorking = (path: string, files: string[]) => call<ResolveResult>("svn_resolve_working", { path, files });
+
+// ---- repository browser (2.3.0) ----
+import type {
+  CheckoutDepth,
+  CopyInWcResult,
+  DepthResult,
+  ExportResult,
+  ImportPreview,
+  ImportResult,
+  RepoBookmark,
+  RepoBookmarkAdded,
+  RepoCat,
+  RepoEditResult,
+  RepoEntry,
+  RepoInfo,
+  RepoLockResult,
+  RepoProp,
+} from "./types";
+
+/** Every bookmark: manual ones first, then one per repository root of the registered working copies. Hidden ones included. */
+export const repoBookmarksList = () => call<RepoBookmark[]>("repo_bookmarks_list");
+/** Checks the address with `svn info`; a repository that has a bookmark already comes back with `existed: true` (shown again when hidden). */
+export const repoBookmarkAdd = (url: string, name?: string | null, credentials?: Credentials) =>
+  call<RepoBookmarkAdded>("repo_bookmark_add", { url, name: name ?? null, credentials: credentials ?? null });
+export const repoBookmarkRename = (id: string, name: string) => call<void>("repo_bookmark_rename", { id, name });
+/** Manual bookmarks only (one taken from a working copy is hidden instead). */
+export const repoBookmarkRemove = (id: string) => call<void>("repo_bookmark_remove", { id });
+export const repoBookmarkHide = (id: string) => call<void>("repo_bookmark_hide", { id });
+export const repoBookmarkUnhide = (id: string) => call<void>("repo_bookmark_unhide", { id });
+
+/** One level of a URL at a revision (HEAD without one), with each item's repository lock. */
+export const repoListAt = (url: string, rev?: number | null, credentials?: Credentials) =>
+  call<RepoEntry[]>("repo_list", { url, rev: rev ?? null, credentials: credentials ?? null });
+export const repoInfo = (url: string, rev?: number | null, credentials?: Credentials) =>
+  call<RepoInfo>("repo_info", { url, rev: rev ?? null, credentials: credentials ?? null });
+/** `svn cat`, at most `maxBytes` (a longer file comes back `truncated`). */
+export const repoCat = (url: string, rev: number | null, maxBytes: number, credentials?: Credentials) =>
+  call<RepoCat>("repo_cat", { url, rev: rev ?? null, maxBytes, credentials: credentials ?? null });
+export const repoProps = (url: string, rev?: number | null, credentials?: Credentials) =>
+  call<RepoProp[]>("repo_props", { url, rev: rev ?? null, credentials: credentials ?? null });
+/** History of a URL (as it is at `rev`), newest first; `before` is the last revision of the previous page. */
+export const repoLog = (url: string, opts: { rev?: number | null; limit?: number; before?: number | null; credentials?: Credentials } = {}) =>
+  call<SvnLogEntry[]>("repo_log", {
+    url,
+    rev: opts.rev ?? null,
+    limit: opts.limit ?? 20,
+    before: opts.before ?? null,
+    credentials: opts.credentials ?? null,
+  });
+export const repoBlame = (url: string, rev?: number | null, credentials?: Credentials) =>
+  call<BlameLine[]>("repo_blame", { url, rev: rev ?? null, credentials: credentials ?? null });
+
+/**
+ * Changes on the server: each is one commit with `message`. They reject with "target_exists" (the name is taken),
+ * "not_found" (a path is gone), "out_of_date", "authz_denied", "hook_rejected" (`hook_output`), "invalid_name".
+ */
+export const repoMkdir = (url: string, message: string, parents = false, credentials?: Credentials) =>
+  call<RepoEditResult>("repo_mkdir", { url, message, parents, credentials: credentials ?? null });
+/** Rename (`intoDir` false: one source, `dest` is its new address) or move into the directory `dest`. History comes along. */
+export const repoMove = (sources: string[], dest: string, message: string, intoDir = false, credentials?: Credentials) =>
+  call<RepoEditResult>("repo_move", { sources, dest, intoDir, message, credentials: credentials ?? null });
+export const repoDelete = (urls: string[], message: string, credentials?: Credentials) =>
+  call<RepoEditResult>("repo_delete", { urls, message, credentials: credentials ?? null });
+/** Copy at `rev` (HEAD without one). `kind` "branch" / "tag" apply the stricter name rules of the branch dialog. */
+export const repoCopy = (p: {
+  sources: string[];
+  dest: string;
+  message: string;
+  rev?: number | null;
+  intoDir?: boolean;
+  kind?: "copy" | "branch" | "tag";
+  parents?: boolean;
+  credentials?: Credentials;
+}) =>
+  call<RepoEditResult>("repo_copy", {
+    sources: p.sources,
+    dest: p.dest,
+    message: p.message,
+    rev: p.rev ?? null,
+    intoDir: p.intoDir ?? false,
+    kind: p.kind ?? "copy",
+    parents: p.parents ?? false,
+    credentials: p.credentials ?? null,
+  });
+/** Bring back `url` as it was before the revision that deleted it (`rev`): a new revision, the deletion stays in the history. */
+export const repoRestoreDeleted = (url: string, rev: number, message?: string | null, credentials?: Credentials) =>
+  call<RepoEditResult>("repo_restore_deleted", { url, rev, message: message ?? null, credentials: credentials ?? null });
+/** Lock a file on the server. Rejects with "locked_by_other" (`owner`, `comment`) unless `steal`. */
+export const repoLock = (url: string, comment: string, steal = false, credentials?: Credentials) =>
+  call<RepoLockResult>("repo_lock", { url, comment, steal, credentials: credentials ?? null });
+export const repoUnlock = (url: string, force = false, credentials?: Credentials) =>
+  call<RepoLockResult>("repo_unlock", { url, force, credentials: credentials ?? null });
+
+/** `svnCheckout` with a depth (and a revision). Cancel with svnCancel("checkout"). */
+export const svnCheckoutAt = (
+  url: string,
+  dest: string,
+  opts: { revision?: number | null; depth?: CheckoutDepth; credentials?: Credentials } = {},
+) =>
+  call<{ revision: number }>("svn_checkout", {
+    url,
+    dest,
+    revision: opts.revision ?? null,
+    depth: opts.depth ?? null,
+    credentials: opts.credentials ?? null,
+  });
+/**
+ * Exclude a directory from the working copy ("exclude"; rejects with "has_local_changes" and `items` while it has local
+ * changes) or get it back with a depth. `target` is relative to the working copy root. Cancel with svnCancel("set_depth").
+ */
+export const svnSetDepth = (path: string, target: string, depth: CheckoutDepth | "exclude", credentials?: Credentials) =>
+  call<DepthResult>("svn_set_depth", { path, target, depth, credentials: credentials ?? null });
+
+/** What `svn import` of the folder will take and skip (svn's global-ignores; read-only). */
+export const svnImportPreview = (local: string, url?: string | null, noIgnore = false) =>
+  call<ImportPreview>("svn_import_preview", { local, url: url ?? null, noIgnore });
+/** Import a folder (or file) into the repository in one commit; progress as "svn-progress" with op "import", cancel with svnCancel("import"). */
+export const svnImport = (local: string, url: string, message: string, noIgnore = false, credentials?: Credentials) =>
+  call<ImportResult>("svn_import", { local, url, message, noIgnore, credentials: credentials ?? null });
+/**
+ * Export a clean copy of a URL (at `rev`) or of a working copy path. `dest` must not exist or be an empty directory;
+ * rejects with "dest_not_empty" / "target_exists". Progress as "svn-progress" with op "export"; cancel with svnCancel("export")
+ * (what was written is removed).
+ */
+export const svnExport = (urlOrPath: string, dest: string, opts: { rev?: number | null; ignoreExternals?: boolean; credentials?: Credentials } = {}) =>
+  call<ExportResult>("svn_export", {
+    urlOrPath,
+    rev: opts.rev ?? null,
+    dest,
+    ignoreExternals: opts.ignoreExternals ?? false,
+    credentials: opts.credentials ?? null,
+  });
+/** `svn copy` inside a working copy; a taken name gets " 2" (" 3", ...). Undo with `svnFileOpUndo(path, snapshot_id)` (reverts and removes the copy). */
+export const svnCopyInWc = (path: string, from: string, to: string) => call<CopyInWcResult>("svn_copy_in_wc", { path, from, to });
+

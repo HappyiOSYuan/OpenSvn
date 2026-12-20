@@ -280,9 +280,10 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
                 url: String,
                 dest: String,
                 revision: Option<u64>,
-                credentials: Option<crate::svn::net::Credentials>
+                credentials: Option<crate::svn::net::Credentials>,
+                depth: Option<String>
             });
-            encode(commands::svn_checkout(ctx, a.url, a.dest, a.revision, a.credentials).await)
+            encode(commands::svn_checkout(ctx, a.url, a.dest, a.revision, a.credentials, a.depth).await)
         }
         "svn_cancel" => {
             let a = args!(p, { op: String });
@@ -405,8 +406,8 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
             encode(commands::repo_branches(ctx, a.path, a.refresh.unwrap_or(false), a.credentials).await)
         }
         "repo_list" => {
-            let a = args!(p, { url: String, credentials: Option<crate::svn::net::Credentials> });
-            encode(commands::repo_list(ctx, a.url, a.credentials).await)
+            let a = args!(p, { url: String, rev: Option<u64>, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::repo_list(ctx, a.url, a.rev, a.credentials).await)
         }
         "repo_rev_exists" => {
             let a = args!(p, { url: String, revision: u64, credentials: Option<crate::svn::net::Credentials> });
@@ -695,15 +696,18 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
             let a = args!(p, { path: String });
             encode(commands::workspace_remove(ctx, a.path))
         }
-        other => match crate::server::api::dispatch(ctx, other, p).await {
+        other => match crate::repo_cmds::dispatch(ctx, other, p.clone()).await {
             Some(result) => result,
-            None => Err(CommandError::other(format!("unknown method {other}"))),
+            None => match crate::server::api::dispatch(ctx, other, p).await {
+                Some(result) => result,
+                None => Err(CommandError::other(format!("unknown method {other}"))),
+            },
         },
     }
 }
 
 /// Methods that change the working copy; the working copy is their `path` parameter.
-const WRITE_METHODS: [&str; 42] = [
+const WRITE_METHODS: [&str; 44] = [
     "svn_revert",
     "svn_add",
     "svn_cleanup",
@@ -746,6 +750,8 @@ const WRITE_METHODS: [&str; 42] = [
     "svn_patch_apply",
     "svn_patch_undo",
     "svn_resolve_working",
+    "svn_set_depth",
+    "svn_copy_in_wc",
 ];
 
 fn write_target(method: &str, params: &Value) -> Option<String> {
@@ -829,7 +835,7 @@ pub async fn run() -> i32 {
     crate::server::shutdown();
     crate::ext_tools::cleanup_temp();
     // The parent is gone: stop running svn operations (their children are killed on drop).
-    for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge", "revert_commits", "restore_rev"] {
+    for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge", "revert_commits", "restore_rev", "set_depth", "import", "export"] {
         cancel_op(op);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;

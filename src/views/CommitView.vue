@@ -9,6 +9,7 @@ import { relativeDateTime } from "../utils/format";
 import PrecommitConfirm from "../components/commit/PrecommitConfirm.vue";
 import PrecommitFailed from "../components/commit/PrecommitFailed.vue";
 import PrecommitReview from "../components/commit/PrecommitReview.vue";
+import DiffTools from "../components/diff/DiffTools.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
 import DiffSkeleton from "../components/diff/DiffSkeleton.vue";
 import type { DiffLocate } from "../components/diff/rows";
@@ -1005,6 +1006,7 @@ onBeforeUnmount(() => {
               <div class="fp trunc" :title="focusItem.s.path">{{ dirLabel(focusItem.dir) }}</div>
             </div>
             <FileStat :stat="focusStat" />
+            <DiffTools :ext="focusItem.cat === 'modified' && curDiff && !curDiff.binary ? { wcPath: path, file: focusItem.s.path } : null" />
           </div>
           <DiffPanel :path="path" :file="focusItem.s.path" :mode="narrow ? 'inline' : 'split'" :stamp="stamp" :locate="locateProp" @loaded="curDiff = $event" />
         </template>

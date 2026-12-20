@@ -87,6 +87,8 @@ pub enum ErrorKind {
     PatchFailed,
     /// External tools: the tool is not installed, or its program is gone.
     ToolNotFound,
+    /// Checkout depth: the directory has local changes (`items`), so it cannot be excluded.
+    HasLocalChanges,
     Other,
 }
 
@@ -576,6 +578,7 @@ mod tests {
             (ErrorKind::StaleDiff, "stale_diff"),
             (ErrorKind::PatchFailed, "patch_failed"),
             (ErrorKind::ToolNotFound, "tool_not_found"),
+            (ErrorKind::HasLocalChanges, "has_local_changes"),
         ] {
             assert_eq!(serde_json::to_value(CommandError::with_kind(kind, "m")).unwrap()["kind"], name);
         }

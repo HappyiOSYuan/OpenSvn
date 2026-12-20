@@ -17,6 +17,8 @@ interface Window {
     revealInFolder(target: string): Promise<void>;
     /** Save dialog; writes `text` to the chosen file and resolves to its path, or null when cancelled. */
     saveTextFile(opts: { text: string; defaultName?: string; title?: string }): Promise<string | null>;
+    /** The path of a file dropped into the window. */
+    pathForFile?(file: File): string;
     openDialog(opts: {
       directory?: boolean;
       multiple?: boolean;

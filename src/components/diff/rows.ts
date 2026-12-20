@@ -7,6 +7,8 @@ export interface Cell {
   mark: boolean;
   /** The text on the other side of a changed pair: the word-level highlight compares against it. */
   pair?: string;
+  /** The line ended with CR LF. */
+  cr?: boolean;
 }
 export type SideRow =
   | { t: "hunk"; text: string; first: boolean; label: string; ctx: string }
@@ -57,6 +59,7 @@ function cell(line: DiffLine, side: "l" | "r", pair?: string): Cell {
     kind: line.kind,
     mark: line.kind !== "del" && isConflictMark(line.text),
     pair,
+    cr: line.cr,
   };
 }
 
@@ -135,4 +138,59 @@ export function inlineRows(file: DiffFile): InlineRow[] {
     lines.forEach((line, li) => rows.push({ t: "line", line, mark: line.kind !== "del" && isConflictMark(line.text), pair: pairOf.get(li) }));
   });
   return rows;
+}
+
+/** Row ranges of the "places" (runs of changed lines with no unchanged line between): [first row, last row] in file order. */
+export function placeRanges(rows: ({ t: string } & Record<string, unknown>)[]): [number, number][] {
+  const out: [number, number][] = [];
+  let first = -1;
+  const close = (end: number) => {
+    if (first >= 0) out.push([first, end]);
+    first = -1;
+  };
+  rows.forEach((r, i) => {
+    let changed = false;
+    if (r.t === "line") {
+      if ("line" in r) changed = (r.line as DiffLine).kind !== "ctx";
+      else changed = ((r.l as Cell | null)?.kind ?? "ctx") !== "ctx" || ((r.r as Cell | null)?.kind ?? "ctx") !== "ctx";
+    }
+    if (changed) {
+      if (first < 0) first = i;
+    } else close(i - 1);
+  });
+  close(rows.length - 1);
+  return out;
+}
+
+/** Lines of a plain diff that are only a line-end change: how many, which way, and how many lines really changed. */
+export function eolSummary(file: DiffFile): { pairs: number; real: number; from: "CRLF" | "LF" | null } {
+  let pairs = 0;
+  let crDel = 0;
+  let crAdd = 0;
+  for (const h of file.hunks) {
+    let dels: DiffLine[] = [];
+    let adds: DiffLine[] = [];
+    const flush = () => {
+      const used = new Set<number>();
+      for (const d of dels) {
+        const k = adds.findIndex((a, i) => !used.has(i) && a.text === d.text && !!a.cr !== !!d.cr);
+        if (k < 0) continue;
+        used.add(k);
+        pairs++;
+        if (d.cr) crDel++;
+        else crAdd++;
+      }
+      dels = [];
+      adds = [];
+    };
+    for (const l of h.lines) {
+      if (l.kind === "del") {
+        if (adds.length) flush();
+        dels.push(l);
+      } else if (l.kind === "add") adds.push(l);
+      else flush();
+    }
+    flush();
+  }
+  return { pairs, real: Math.max(file.added, file.removed) - pairs, from: crDel === crAdd ? null : crDel > crAdd ? "CRLF" : "LF" };
 }

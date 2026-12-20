@@ -137,7 +137,7 @@ fn summarize(env: &Env, wc: &str, manifest: &Manifest, newest_update: Option<&st
             && match manifest.kind.as_str() {
                 "update" => newest_update == Some(manifest.id.as_str()),
                 "switch" | "merge" | "revert_commit" | "restore_rev" => newest_of(&manifest.kind),
-                "move" | "delete" => manifest.file_op.is_some(),
+                "move" | "delete" | "copy" => manifest.file_op.is_some(),
                 "patch" => manifest.patch.is_some(),
                 _ => false,
             },
@@ -243,7 +243,7 @@ pub fn text_diff(path: &str, old: &str, new: &str) -> DiffFile {
                         ("add", None, change.new_index().map(|i| i as u32 + 1))
                     }
                 };
-                lines.push(DiffLine { kind, old_no, new_no, text });
+                lines.push(DiffLine { kind, old_no, new_no, text, cr: false });
             }
         }
         file.hunks.push(Hunk {

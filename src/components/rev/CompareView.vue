@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, FileClock, FileX, Folder, GitCompareArrows, Monitor, RefreshCw } from "lucide-vue-next";
+import { FileDown, ArrowLeft, ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, FileClock, FileX, Folder, GitCompareArrows, Monitor, RefreshCw } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { openDialog } from "../../api/bridge";
 import { useCompareStore } from "../../stores/compare";
 import { useNarrow } from "../../composables/useNarrow";
 import { useRestoreStore } from "../../stores/restore";
+import { usePatchStore } from "../../stores/patch";
+import { useWorkspaceStore } from "../../stores/workspace";
 import { goto } from "../../stores/branch";
 import { useWsViewStore } from "../../stores/wsView";
 import { relativeDateTime } from "../../utils/format";
 import { middleEllipsis, splitPath } from "../../utils/wc";
+import DiffTools from "../diff/DiffTools.vue";
 import DiffPanel from "../diff/DiffPanel.vue";
 import Btn from "../ui/Btn.vue";
 import EmptyState from "../ui/EmptyState.vue";
@@ -21,6 +24,8 @@ import "../../styles/aftercommit.css";
 /** 比较两个版本（after-commit handoff 4.2）：占历史页整个画布。左列文件（文件名优先，路径省略），右侧差异。 */
 const cmp = useCompareStore();
 const rs = useRestoreStore();
+const pt = usePatchStore();
+const ws = useWorkspaceStore();
 const narrow = useNarrow();
 const st = cmp.st;
 const mode = ref<"split" | "inline">("inline");
@@ -82,6 +87,18 @@ async function pickOther() {
   if (p === root) return cmp.setTarget(".");
   if (p.startsWith(`${root}/`)) cmp.setTarget(p.slice(root.length + 1));
 }
+function savePatch() {
+  if (aNum.value === null || !st.b) return;
+  const a = aNum.value;
+  const b = st.b.rev;
+  const base = ws.current?.name ?? "repo";
+  void pt.openSave({
+    kind: "cmp",
+    source: { compare: { rev_a: a, rev_b: b, target: st.target === "." ? null : st.target } },
+    desc: `r${a} 到 ${b === "WORKING" ? "工作副本" : `r${b}`} 之间的差异写成补丁文件。打到 r${a} 的代码上，就得到 ${b === "WORKING" ? "工作副本" : `r${b}`} 的样子。`,
+    defaultName: `${base}-r${a}-${b === "WORKING" ? "工作副本" : `r${b}`}.patch`,
+  });
+}
 function restoreSel() {
   const f = sel.value;
   if (!f || aNum.value === null) return;
@@ -114,6 +131,7 @@ const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) :
       <span class="cmp-v" :class="{ wc: st.b?.rev === 'WORKING' }" :title="sideText(st.b, cmp.wcRev)"><b>{{ narrow ? revOnly(st.b) : "" }}</b><template v-if="!narrow"><Monitor v-if="st.b?.rev === 'WORKING'" class="ic" />{{ sideText(st.b, cmp.wcRev) }}</template></span>
     </span>
     <span class="h2-sp" />
+    <Btn variant="glass" :icon="narrow" :title="narrow ? '保存为补丁' : undefined" aria-label="保存为补丁" :disabled="st.phase !== 'ready' || !cmp.shown.length" @click="savePatch"><FileDown class="ic" /><template v-if="!narrow">保存为补丁</template></Btn>
     <span class="cmp-scope-w">
       <Btn v-if="st.single" variant="glass" disabled><Folder class="ic sm" /><span class="mono">{{ scopeLabel }}</span></Btn>
       <template v-else>
@@ -183,6 +201,7 @@ const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) :
           <span class="tag neu mono">{{ revOnly(st.a) }} → {{ revOnly(st.b) }}</span>
           <FileStat v-if="curDiff" :stat="curDiff" />
           <Seg :options="[{ value: 'split', label: '并排' }, { value: 'inline', label: '行内' }]" :model-value="mode" aria-label="差异方式" @update:model-value="mode = $event" />
+          <DiffTools :ext="!special && curDiff && aNum !== null ? { wcPath: cmp.path, file: diffFile, revA: aNum, revB: st.b?.rev ?? 'WORKING' } : null" />
           <Btn v-if="aNum !== null && sel.item !== 'added'" variant="ghost" size="sm" icon :title="`把这个文件恢复成 r${aNum} 的样子`" :aria-label="`把这个文件恢复成 r${aNum} 的样子`" @click="restoreSel"><FileClock class="ic" /></Btn>
         </div>
         <div v-if="special === 'conflict'" class="dp-card red cmp-sp">

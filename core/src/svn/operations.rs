@@ -1120,6 +1120,19 @@ pub async fn checkout(
     revision: Option<u64>,
     net: &NetSession,
     cancel: Option<&CancelHandle>,
+    on_progress: impl FnMut(&str, u32),
+) -> Result<CheckoutResult, SvnError> {
+    checkout_with_depth(url, dest, revision, None, net, cancel, on_progress).await
+}
+
+/// [`checkout`] with a depth: `empty`, `files`, `immediates` or `infinity` (the default).
+pub async fn checkout_with_depth(
+    url: &str,
+    dest: &str,
+    revision: Option<u64>,
+    depth: Option<&str>,
+    net: &NetSession,
+    cancel: Option<&CancelHandle>,
     mut on_progress: impl FnMut(&str, u32),
 ) -> Result<CheckoutResult, SvnError> {
     if url.trim().is_empty() {
@@ -1130,6 +1143,9 @@ pub async fn checkout(
     let mut verb = vec!["checkout"];
     if let Some(rev) = rev.as_deref() {
         verb.extend(["-r", rev]);
+    }
+    if let Some(depth) = depth {
+        verb.extend(["--depth", crate::repo::depth::check_depth(depth)?]);
     }
     let args = net.build(&verb, &[url, dest]);
     let mut files_done = 0u32;
