@@ -17,7 +17,8 @@ import {
   TriangleAlert,
   Upload,
 } from "lucide-vue-next";
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
+import { appInfo } from "../../api/svn";
 import { incomingTitle } from "../../utils/wc";
 import { useRoute, useRouter } from "vue-router";
 import Btn from "../ui/Btn.vue";
@@ -138,8 +139,20 @@ const coName = computed(() => ui.checkout.dest.replace(/[\\/]+$/, "").split(/[\\
 
 const det = computed(() => svn.detection);
 const envOk = computed(() => det.value?.kind === "found");
-const envText = computed(() => (det.value?.kind === "found" ? `svn ${det.value.version}` : "没有找到 svn"));
-const envTitle = computed(() => (det.value?.kind === "found" ? det.value.path : "没有找到 svn"));
+const appVer = ref("");
+onMounted(async () => {
+  try {
+    appVer.value = (await appInfo()).version;
+  } catch {
+    /* no version line when the backend can't answer */
+  }
+});
+const verPrefix = computed(() => (appVer.value ? `v${appVer.value} · ` : ""));
+const envText = computed(() => (det.value?.kind === "found" ? `${verPrefix.value}svn ${det.value.version}` : `${verPrefix.value}没有找到 svn`));
+const envTitle = computed(() => {
+  const head = appVer.value ? `OpenSvn ${appVer.value}\n` : "";
+  return head + (det.value?.kind === "found" ? det.value.path : "没有找到 svn");
+});
 </script>
 
 <template>

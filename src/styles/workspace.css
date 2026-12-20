@@ -67,7 +67,7 @@ html.rm .ws-thin i { animation: none; width: 100%; opacity: .4; }
 .ws-row .meta .stat .minus { color: var(--c-conf); }
 .ws-row.cf .nm { color: var(--c-conf); font-weight: 600; }
 .ws-row .sk { flex: none; }
-.ws-sk-end { margin-left: auto; opacity: .6; }
+.ws-sk-end { margin-left: auto; }
 .ws-row.gone { animation: wsOut 220ms var(--e-move) forwards; }
 @keyframes wsOut { to { height: 0; opacity: 0; transform: translateX(-12px); margin-top: 0; margin-bottom: 0; } }
 html.rm .ws-row.gone { animation: fadeOut 120ms linear forwards; }
@@ -88,9 +88,9 @@ html.rm .ws-row.gone { animation: fadeOut 120ms linear forwards; }
 .ws-dh .stat { margin-left: 0; font: 12px var(--mono); font-variant-numeric: tabular-nums; gap: 6px; }
 .ws-dh .stat .plus { color: var(--c-add); }
 .ws-dh .stat .minus { color: var(--c-conf); }
-.ws-sk-sub { display: block; margin-top: 7px; }
-.ws-skcode { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-.ws-skcode .sk { display: block; }
+.ws-sk-fn { height: 20px; display: flex; align-items: center; }
+.ws-sk-fp { height: 13px; display: flex; align-items: center; margin-top: 1px; }
+.ws-sk-chip { flex: none; }
 .app.small .ws-dh .btn.red-t { display: none; }
 .btn.red-t { color: var(--c-conf); }
 

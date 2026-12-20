@@ -10,6 +10,7 @@ import { formatBytes, relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
 import PopMenu from "./PopMenu.vue";
+import SvSkeleton from "./SvSkeleton.vue";
 
 const sv = useServerStore();
 const sched = computed(() => sv.node?.schedule);
@@ -115,6 +116,7 @@ async function saveDir() {
             <td>现在</td><td class="r num" /><td class="r num" /><td class="hide-min">手动</td>
             <td><span class="st-ok" style="color: var(--pri-ink)"><LoaderCircle class="ic spin" />正在复制{{ runText ? `：${runText.slice(0, 40)}` : "" }}</span></td><td />
           </tr>
+          <SvSkeleton v-if="!sv.backupsLoaded" kind="backups" />
           <tr v-for="b in sv.backups" :key="b.id" :class="{ new: sv.freshBackup === b.id, dim: !b.ok }">
             <td>{{ when(b.time) }}</td>
             <td class="r num">{{ b.ok && b.revision != null ? `r${b.revision}` : "" }}</td>
@@ -135,7 +137,7 @@ async function saveDir() {
           </tr>
         </tbody>
       </table>
-      <div v-if="!sv.backups.length && !running" class="li"><span class="t"><span>这个仓库还没有备份。点「立即备份」做第一份。</span></span></div>
+      <div v-if="sv.backupsLoaded && !sv.backups.length && !running" class="li"><span class="t"><span>这个仓库还没有备份。点「立即备份」做第一份。</span></span></div>
     </div>
   </div>
 </template>

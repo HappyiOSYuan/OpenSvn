@@ -8,6 +8,7 @@ import { mergeEligible, svnBlame, svnIncomingLog, svnLog, svnRevisionFiles, toCo
 import type { BlameLine, CommandError, DiffFile, RevisionFile, SvnLogEntry } from "../api/types";
 import BlameView from "../components/diff/BlameView.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
+import DiffSkeleton from "../components/diff/DiffSkeleton.vue";
 import FilterMenu, { type FilterItem } from "../components/history/FilterMenu.vue";
 import Btn from "../components/ui/Btn.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
@@ -601,9 +602,9 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
           <div v-if="note" class="h2-note" role="status">{{ note }}</div>
 
           <template v-if="loading">
-            <div v-for="(w, i) in skeletonRows" :key="i" class="h2-lg sk">
-              <Skeleton :w="40" />
-              <div><Skeleton :w="`${w[0]}%`" /><Skeleton :w="`${w[1] / 2}%`" /></div>
+            <div v-for="(w, i) in skeletonRows" :key="i" class="h2-lg sk-row" aria-hidden="true">
+              <span class="rv"><Skeleton :w="40" /></span>
+              <div><div class="sk-m"><Skeleton :w="`${w[0]}%`" :h="12" /></div><div class="sk-w"><Skeleton :w="44" :h="9" class="soft" /><Skeleton :w="68" :h="9" class="soft" /><Skeleton :w="46" :h="9" class="soft" /></div></div>
             </div>
           </template>
           <template v-else>
@@ -636,9 +637,9 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
 
             <template v-if="loadingMore">
               <div class="h2-more"><RefreshCw class="ic spin" />正在加载更早的版本…</div>
-              <div v-for="i in 2" :key="i" class="h2-lg sk">
-                <Skeleton :w="40" />
-                <div><Skeleton :w="i === 1 ? '80%' : '66%'" /><Skeleton :w="i === 1 ? '46%' : '38%'" /></div>
+              <div v-for="i in 2" :key="i" class="h2-lg sk-row" aria-hidden="true">
+                <span class="rv"><Skeleton :w="40" /></span>
+                <div><div class="sk-m"><Skeleton :w="i === 1 ? '80%' : '66%'" :h="12" /></div><div class="sk-w"><Skeleton :w="44" :h="9" class="soft" /><Skeleton :w="68" :h="9" class="soft" /><Skeleton :w="46" :h="9" class="soft" /></div></div>
               </div>
             </template>
             <div v-else-if="hasMore" class="h2-more">滚动加载更早的版本</div>
@@ -703,8 +704,9 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
               </div>
               <div class="hint">左侧色条越深越新；点修订号回到那次提交</div>
             </div>
-            <div v-if="!hs.file" class="h2-empty">{{ filesLoading ? "" : "这个版本没有可追溯的文件" }}</div>
-            <div v-else-if="blameLoading" class="h2-blame-sk"><div v-for="i in 12" :key="i" class="sk-line"><Skeleton class="soft sk-ln" /><Skeleton :w="`${[60, 78, 44, 70, 52, 84, 40, 66, 58, 74, 48, 62][i - 1]}%`" /></div></div>
+            <div v-if="!hs.file && !filesLoading" class="h2-empty">这个版本没有可追溯的文件</div>
+            <div v-else-if="!hs.file" class="h2-blame-sk" aria-hidden="true"><div v-for="i in 20" :key="i" class="h2-bl"><span class="h2-heat sk-heat" /><span class="h2-bwho"><Skeleton :w="36" :h="9" /><Skeleton :w="40" :h="9" class="soft" /></span><span class="h2-bln"><Skeleton :w="16" :h="8" class="soft" /></span><span class="h2-bcode"><Skeleton :w="`${[60, 78, 44, 70, 52, 84, 40, 66, 58, 74, 48, 62][i % 12]}%`" :h="10" /></span></div></div>
+            <div v-else-if="blameLoading" class="h2-blame-sk" aria-hidden="true"><div v-for="i in 20" :key="i" class="h2-bl"><span class="h2-heat sk-heat" /><span class="h2-bwho"><Skeleton :w="36" :h="9" /><Skeleton :w="40" :h="9" class="soft" /></span><span class="h2-bln"><Skeleton :w="16" :h="8" class="soft" /></span><span class="h2-bcode"><Skeleton :w="`${[60, 78, 44, 70, 52, 84, 40, 66, 58, 74, 48, 62][i % 12]}%`" :h="10" /></span></div></div>
             <div v-else-if="blameError" class="state-box compact">
               <div class="state-ic err"><CircleAlert class="ic lg" /></div>
               <div class="state-title">{{ blameError.kind === "binary" ? "二进制文件，无法逐行追溯" : "读取逐行追溯失败" }}</div>
@@ -713,7 +715,16 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             <BlameView v-else :lines="blame" :highlight="current.revision" @jump="jumpTo" />
           </template>
         </template>
-        <div v-else class="h2-empty">{{ loading ? "" : "选择一个版本查看详情" }}</div>
+        <template v-else-if="loading">
+          <div class="h2-dh" aria-hidden="true">
+            <div class="h2-dh-top"><span class="sk-r"><Skeleton :w="84" :h="16" /></span><span style="flex: 1" /><Skeleton shape="pill" :w="146" :h="28" /></div>
+            <div class="h2-msg sk-msg"><Skeleton :w="`72%`" :h="12" /></div>
+            <div class="h2-who"><Skeleton class="sk-av" :w="22" :h="22" /><Skeleton :w="52" :h="10" class="soft" /><Skeleton :w="96" :h="10" class="soft" /><Skeleton :w="48" :h="10" class="soft" /></div>
+          </div>
+          <div class="h2-files" aria-hidden="true"><div v-for="w in [60, 48, 72]" :key="w" class="h2-tr"><Skeleton shape="sq" /><Skeleton :w="`${w}%`" /></div></div>
+          <div class="h2-body"><DiffSkeleton mode="inline" :rows="20" /></div>
+        </template>
+        <div v-else class="h2-empty">选择一个版本查看详情</div>
       </section>
     </template>
   </div>

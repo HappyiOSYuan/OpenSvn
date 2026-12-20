@@ -186,12 +186,12 @@ async function redetect() {
         <div class="st-card">
           <div class="st-row">
             <div class="st-l">svn 路径</div>
-            <div class="st-v mono selectable"><span class="trunc">{{ detecting ? "正在检测…" : shownPath || "未检测到" }}</span></div>
+            <div class="st-v mono selectable"><Skeleton v-if="detecting" :w="220" :h="11" /><span v-else class="trunc">{{ shownPath || "未检测到" }}</span></div>
           </div>
           <div class="st-row">
             <div class="st-l">版本</div>
             <div class="st-v">
-              <template v-if="detecting">正在检测…</template>
+              <Skeleton v-if="detecting" :w="64" :h="11" />
               <template v-else>
                 <span class="mono">{{ shownVersion || "—" }}</span>
                 <span v-if="found" class="st-tag add">可用</span>
@@ -202,7 +202,7 @@ async function redetect() {
           </div>
           <div class="st-row">
             <div class="st-l">来源</div>
-            <div class="st-v">{{ detecting ? "正在检测…" : sourceLabel }}</div>
+            <div class="st-v"><Skeleton v-if="detecting" :w="96" :h="11" /><template v-else>{{ sourceLabel }}</template></div>
           </div>
           <div class="st-row foot">
             <Btn variant="out" size="sm" @click="change"><FolderOpen class="ic sm" />更换</Btn>
@@ -284,8 +284,11 @@ async function redetect() {
         <h2 class="st-h">服务器登录</h2>
         <div class="st-card">
           <div v-if="accountsLoading" class="st-row">
-            <div class="st-acc-sk"><Skeleton :w="180" /><Skeleton class="soft" :w="260" /></div>
-            <Skeleton class="soft" :w="88" :h="30" />
+            <div aria-hidden="true">
+              <div class="st-sk-l"><Skeleton :w="124" :h="12" /></div>
+              <div class="st-sk-sub"><Skeleton class="soft" :w="300" :h="10" /></div>
+            </div>
+            <div class="st-row-end" aria-hidden="true"><Skeleton class="soft" :w="26" :h="10" /><Skeleton shape="pill" :w="57" :h="26" /></div>
           </div>
           <div v-else-if="accountsError" class="st-row">
             <pre class="st-err selectable">{{ accountsError }}</pre>

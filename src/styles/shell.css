@@ -23,6 +23,9 @@ html[data-platform="windows"] .win-drag { right: 140px; }
 /* ---------- 侧栏 ---------- */
 .side { position: absolute; left: 8px; top: 8px; bottom: 8px; width: 224px; border-radius: 14px; background: var(--glass-1); box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec); display: flex; flex-direction: column; transition: width 280ms var(--e-move); z-index: 3; }
 .app.small .side { width: 60px; }
+/* 窄栏 60px 放不下三个红绿灯，macOS 上让侧栏整体下移，红绿灯留在它上方 */
+html:not([data-platform="windows"]) .app.small .side { top: 40px; }
+html:not([data-platform="windows"]) .app.small .side .drag { height: 8px; }
 .side .drag { height: 40px; flex: none; -webkit-app-region: drag; }
 html[data-platform="windows"] .side .drag { height: 12px; }
 .side-h { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 0 10px 6px 14px; font-size: 12px; color: var(--ink-3); font-weight: 600; flex: none; }

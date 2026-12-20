@@ -6,7 +6,7 @@ import { svnDiff, toCommandError } from "../../api/svn";
 import type { CommandError, DiffFile } from "../../api/types";
 import { formatSize } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
-import Skeleton from "../ui/Skeleton.vue";
+import DiffSkeleton from "./DiffSkeleton.vue";
 import DiffView from "./DiffView.vue";
 import type { DiffLocate } from "./rows";
 import "../../styles/diff.css";
@@ -126,11 +126,7 @@ watch(
       <pre v-if="error.kind !== 'binary'" class="state-code selectable">{{ error.message }}</pre>
       <Btn v-if="error.kind !== 'binary'" size="sm" @click="load()"><RefreshCw class="ic sm" />重试</Btn>
     </div>
-    <div v-else-if="loading && !diff" class="dv skeleton" :class="mode">
-      <div v-for="i in compact ? 6 : 12" :key="i" class="sk-line">
-        <Skeleton shape="line" class="soft sk-ln" /><Skeleton :w="`${[68, 82, 54, 76, 42, 88, 61, 49, 72, 36, 58, 80][i % 12]}%`" :class="i % 2 ? 'soft' : ''" />
-      </div>
-    </div>
+    <DiffSkeleton v-else-if="loading && !diff" :mode="mode" :compact="compact" :rows="compact ? 8 : 18" />
     <div v-else-if="diff?.binary" class="dp-ph">
       <FileIcon class="ic i" />
       <h4>二进制文件，无法显示差异</h4>

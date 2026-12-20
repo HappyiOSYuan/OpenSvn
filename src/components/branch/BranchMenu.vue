@@ -204,12 +204,15 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
               <input ref="search" v-model="m.q" type="text" placeholder="搜索分支或标签" aria-label="搜索分支或标签" />
             </label>
 
-            <div v-if="br.phase === 'loading' || br.phase === 'idle'" class="brp-list">
-              <div class="m-h"><span>正在读取仓库里的分支</span><span class="mono">svn list</span></div>
-              <div v-for="i in 5" :key="i" class="br-r sk-r">
-                <Skeleton shape="sq" class="sk-tile" />
-                <span class="br-t"><Skeleton :w="`${[96, 120, 80, 108, 90][i - 1]}px`" /><Skeleton :w="`${[70, 84, 64, 76, 60][i - 1]}px`" class="soft" /></span>
-              </div>
+            <div v-if="br.phase === 'loading' || br.phase === 'idle'" class="brp-list" role="status" aria-label="正在读取仓库里的分支">
+              <template v-for="(g, gi) in [1, 3, 2]" :key="gi">
+                <div v-if="gi" class="m-h br-sk-h"><Skeleton :w="36" :h="9" /></div>
+                <div v-for="i in g" :key="`${gi}${i}`" class="br-r sk-r" aria-hidden="true">
+                  <Skeleton class="sk-tile" :w="24" :h="24" />
+                  <span class="br-t"><span class="br-sk-n"><Skeleton :w="`${[96, 120, 80, 108, 90, 112][(gi * 2 + i) % 6]}px`" :h="12" /></span><span class="br-sk-m"><Skeleton :w="`${[70, 84, 64, 76, 60, 72][(gi + i) % 6]}px`" :h="9" class="soft" /></span></span>
+                  <Skeleton class="soft" :w="34" :h="10" />
+                </div>
+              </template>
             </div>
 
             <div v-else-if="br.phase === 'error'" class="br-err" role="alert">

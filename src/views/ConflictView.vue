@@ -3,6 +3,7 @@ import { ArchiveRestore, Check, ChevronDown, ChevronUp, Folder, GitMerge, Upload
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ConflictPanel from "../components/conflict/ConflictPanel.vue";
+import ConflictSkeleton from "../components/conflict/ConflictSkeleton.vue";
 import Btn from "../components/ui/Btn.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
@@ -274,14 +275,18 @@ onBeforeUnmount(() => {
     <Btn variant="glass" :icon="narrow" :on="tm.open" data-tm-button :title="narrow ? '时光机' : undefined" @click="tm.toggle()"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
   </header>
 
-  <div v-if="firstLoad" class="cf-canvas">
+  <div v-if="firstLoad" class="cf-canvas" aria-busy="true">
     <div class="paper cf-list">
-      <div class="cf-lh"><Skeleton :w="84" /></div>
+      <div class="cf-lh"><span class="cf-sk-t"><Skeleton :w="84" /></span></div>
       <div class="cf-rows">
-        <div v-for="i in 4" :key="i" class="cf-row"><Skeleton shape="sq" /><div class="cf-row-t"><Skeleton :w="`${60 + (i % 3) * 12}%`" /><Skeleton class="soft" :w="`${80 - (i % 2) * 20}%`" /></div></div>
+        <div v-for="i in 5" :key="i" class="cf-row cf-sk-row">
+          <Skeleton shape="sq" class="cf-sk-bd" />
+          <div class="cf-row-t"><span class="cf-sk-nm"><Skeleton :w="`${50 + (i % 3) * 14}%`" :h="12" /></span><span class="cf-sk-k2"><Skeleton class="soft" :w="`${70 - (i % 2) * 20}%`" :h="9" /></span></div>
+          <Skeleton class="cf-sk-tag" :w="44 + (i % 3) * 8" :h="20" />
+        </div>
       </div>
     </div>
-    <div class="paper cf-body" />
+    <div class="paper cf-body"><ConflictSkeleton /></div>
   </div>
   <div v-else-if="loadError" class="paper cf-fill">
     <ErrorState title="读取工作副本状态失败" :detail="loadError.message">

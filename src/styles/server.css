@@ -624,3 +624,21 @@ html.rm .nd-sc.done .nd-sc-i svg { animation: none; }
 .node-down { max-width: 560px; }
 .node-down .nd-raw { margin: 0 0 12px; }
 .node-down .fixb { margin-bottom: 4px; }
+
+/* ---------- 加载骨架（SvSkeleton）：行高、图标位置和加载完成后一致 ---------- */
+.svs-l14, .svs-l16, .svs-l17, .svs-l18, span.svs-l14, span.svs-l16, span.svs-l17, span.svs-l18 { display: flex; align-items: center; }
+.svs-l14 { height: 14px; }
+.svs-l16 { height: 16px; }
+.svs-l17 { height: 17px; }
+.svs-l18 { height: 18px; }
+.svs-st { height: 29px; }
+.svs-dot { border-radius: 50%; }
+.svs-acts { align-items: center; margin: 16px 0 0 22px; }
+.svs-ic { border-radius: 8px; }
+.svs-av { border-radius: 50%; }
+.svs-chip { border-radius: 8px; }
+.svs-chip6 { border-radius: 6px; }
+.svs-cell { margin: 0 auto; }
+.svs-ta { border-radius: 10px; }
+.svs-btn { display: flex; padding: 6px 0 10px; }
+.svc-sub.svs-l18 { height: 18.1px; }

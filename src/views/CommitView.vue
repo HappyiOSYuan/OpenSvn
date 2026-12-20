@@ -10,6 +10,7 @@ import PrecommitConfirm from "../components/commit/PrecommitConfirm.vue";
 import PrecommitFailed from "../components/commit/PrecommitFailed.vue";
 import PrecommitReview from "../components/commit/PrecommitReview.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
+import DiffSkeleton from "../components/diff/DiffSkeleton.vue";
 import type { DiffLocate } from "../components/diff/rows";
 import Btn from "../components/ui/Btn.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
@@ -805,7 +806,7 @@ onBeforeUnmount(() => {
       <!-- 左：要提交的文件 -->
       <section :class="['paper', 'cm-tree', { 'cm-lock': locked }]">
         <div class="cm-sech">
-          <template v-if="firstLoad"><Skeleton shape="sq" /><Skeleton :w="96" /></template>
+          <template v-if="firstLoad"><Skeleton class="sk-cb" :w="15" :h="15" /><Skeleton :w="96" /></template>
           <template v-else>
             <button type="button" :class="['cb', { on: allState === 'on', half: allState === 'half' }]" role="checkbox" :aria-checked="allState === 'half' ? 'mixed' : allState === 'on'" aria-label="全选可提交项" @click="setChecked(commitable.map((i) => i.s.path), allState !== 'on')">
               <Check v-if="allState === 'on'" class="ic inv xs" />
@@ -814,8 +815,11 @@ onBeforeUnmount(() => {
           </template>
         </div>
         <div v-if="grp && !firstLoad" class="scope-strip"><Layers class="ic" /><span>只提交分组「<b>{{ grp }}</b>」里的文件。提交成功后，svn 会自动把它们移出这个分组。</span></div>
-        <div v-if="firstLoad" class="cm-sk">
-          <span v-for="w in [180, 150, 200, 170]" :key="w"><Skeleton shape="sq" /><Skeleton :w="w" /></span>
+        <div v-if="firstLoad" class="cm-scroll" aria-busy="true">
+          <template v-for="g in 2" :key="g">
+            <div class="cm-tr dir" style="--d: 0"><Skeleton class="sk-cb" :w="14" :h="14" /><Skeleton class="sk-cb" :w="15" :h="15" /><Skeleton class="sk-cb" :w="15" :h="15" /><Skeleton :w="g === 1 ? 120 : 96" :h="10" /></div>
+            <div v-for="w in (g === 1 ? [150, 118, 166] : [132, 158])" :key="w" class="cm-tr file" style="--d: 1"><Skeleton class="sk-cb" :w="15" :h="15" /><Skeleton shape="sq" /><Skeleton :w="w" /></div>
+          </template>
         </div>
         <div v-else class="cm-scroll">
           <template v-for="r in rows" :key="r.kind + ':' + r.key">
@@ -864,7 +868,15 @@ onBeforeUnmount(() => {
           </div>
           <DiffPanel :path="path" :file="focusItem.s.path" :mode="narrow ? 'inline' : 'split'" :stamp="stamp" :locate="locateProp" @loaded="curDiff = $event" />
         </template>
-        <div v-else class="cm-nofocus">{{ firstLoad ? "" : "选择一个文件查看差异" }}</div>
+        <template v-else-if="firstLoad">
+          <div class="cm-dh" aria-busy="true">
+            <Skeleton shape="sq" />
+            <div class="cm-dt"><div class="ws-sk-fn"><Skeleton :w="190" :h="13" /></div><div class="ws-sk-fp"><Skeleton class="soft" :w="260" :h="9" /></div></div>
+            <Skeleton :w="52" :h="12" class="soft" />
+          </div>
+          <DiffSkeleton :mode="narrow ? 'inline' : 'split'" :rows="22" />
+        </template>
+        <div v-else class="cm-nofocus">选择一个文件查看差异</div>
       </section>
 
       <!-- 右：提交说明、提交前检查、提交 -->
@@ -916,9 +928,9 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="cm-foot">
-          <div class="cm-sum">{{ checked.length ? scope : "还没有选择文件，勾选左侧要提交的文件" }}</div>
+          <div class="cm-sum">{{ firstLoad ? "正在读取改动…" : checked.length ? scope : "还没有选择文件，勾选左侧要提交的文件" }}</div>
           <Btn class="cm-submit" variant="primary" :loading="cs.submitting || checking" :disabled="!canSubmit" dim @click="requestSubmit">
-            <Upload v-if="!cs.submitting && !checking" class="ic" />{{ cs.submitting ? "正在提交…" : checking ? "正在检查…" : `提交 ${checked.length} 个文件` }}
+            <Upload v-if="!cs.submitting && !checking" class="ic" />{{ cs.submitting ? "正在提交…" : checking ? "正在检查…" : firstLoad ? "提交" : `提交 ${checked.length} 个文件` }}
           </Btn>
         </div>
       </section>

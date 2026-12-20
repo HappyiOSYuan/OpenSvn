@@ -184,6 +184,8 @@ function windowOptions(): BrowserWindowConstructorOptions {
   if (process.platform === "darwin") {
     Object.assign(options, {
       titleBarStyle: "hidden",
+      // Inside the sidebar panel (left 8, top 8, drag strip 40): 14px from its edge, centered on the strip.
+      trafficLightPosition: { x: 22, y: 22 },
       vibrancy: "sidebar",
       visualEffectState: "followWindow",
       backgroundColor: "#00000000",
@@ -199,6 +201,18 @@ function windowOptions(): BrowserWindowConstructorOptions {
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow(windowOptions());
   win.once("ready-to-show", () => win.show());
+  if (process.platform === "darwin") {
+    // Below 1100px the sidebar is a 60px rail: pull the three buttons in so they stay inside it.
+    let railButtons = false;
+    const placeButtons = () => {
+      const rail = win.getContentSize()[0] < 1100;
+      if (rail === railButtons) return;
+      railButtons = rail;
+      win.setWindowButtonPosition({ x: rail ? 12 : 22, y: 22 });
+    };
+    win.on("resize", placeButtons);
+    win.once("ready-to-show", placeButtons);
+  }
 
   // No new windows and no navigation away from the app; http(s) links open in the browser.
   win.webContents.setWindowOpenHandler(({ url }) => {

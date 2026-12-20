@@ -174,6 +174,7 @@ export const useServerStore = defineStore("server", () => {
     repoUrls.value = null;
     users.value = null;
     backups.value = [];
+    backupsLoaded.value = false;
     hook.value = null;
     hookSelf.value = null;
     resetAcl();
@@ -362,6 +363,7 @@ export const useServerStore = defineStore("server", () => {
     hook.value = null;
     hookSelf.value = null;
     backups.value = [];
+    backupsLoaded.value = false;
     const [info, urls] = await Promise.all([api.repoAdminInfo(nid(), name), api.repoAdminUrl(nid(), name)]);
     if (curRepo.value !== name) return;
     repoInfo.value = info;
@@ -851,11 +853,17 @@ export const useServerStore = defineStore("server", () => {
 
   // ---------- backups ----------
   const backups = ref<BackupEntry[]>([]);
+  /** False until the first list of the current repository has come back (the page shows skeleton rows meanwhile). */
+  const backupsLoaded = ref(false);
   const bakRunning = ref<BackupProgress | "start" | null>(null);
   const freshBackup = ref<string | null>(null);
   async function loadBackups() {
     if (!curRepo.value) return;
-    backups.value = (await api.backupList(nid(), curRepo.value)).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+    try {
+      backups.value = (await api.backupList(nid(), curRepo.value)).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+    } finally {
+      backupsLoaded.value = true;
+    }
   }
   async function backupNow() {
     const repo = curRepo.value;
@@ -1187,7 +1195,7 @@ export const useServerStore = defineStore("server", () => {
     dirty, dirtyCount, paths, columns, loadAuthz, setWorkText, setCell, addPath, discard, setRaw, cellOf, changedCell, originalCell, loadEffective, selectPerson,
     openReview, reloadForReview, saveAuthz, openBackups, protectPreview, protectBusy, runProtect, applyProtect, podDirty,
     hook, hookPv, hookSelf, hookBusy, hookStep, hookError, hookCfg, loadHook, loadHookPreview, installHook, selftest, saveHookConfig, fixHookPermissions, uninstallHook,
-    backups, bakRunning, freshBackup, loadBackups, backupNow, restoreBackup, deleteBackup, setSchedule, setBackupDir, listenSchedule,
+    backups, backupsLoaded, bakRunning, freshBackup, loadBackups, backupNow, restoreBackup, deleteBackup, setSchedule, setBackupDir, listenSchedule,
     connectClient,
   };
 });
