@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ErrLine from "./ErrLine.vue";
 import { Check, CircleAlert, Download, ExternalLink, FolderOpen, Database, Power, RefreshCw, Settings2, Trash2, ArchiveRestore, BrickWallFire, Folder, ShieldX, Undo2, Plus } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -19,7 +20,7 @@ const sv = useServerStore();
 const router = useRouter();
 const kind = computed(() => sv.dlg?.kind);
 const close = () => (sv.dlg = null);
-const sep = computed(() => (platformName.value === "windows" ? "\\" : "/"));
+const sep = computed(() => (sv.isRemote || platformName.value !== "windows" ? "/" : "\\"));
 const trash = computed(() => (platformName.value === "windows" ? "回收站" : "废纸篓"));
 const err = ref("");
 const busy = ref(false);
@@ -65,7 +66,7 @@ async function saveConf() {
     await sv.saveConf(patch);
     close();
   } catch (e) {
-    err.value = toCommandError(e).message;
+    err.value = sv.noteErr(e);
   } finally {
     busy.value = false;
   }
@@ -76,10 +77,10 @@ const auto = ref<ServerAutostart | null>(null);
 const fw = ref<ServerFirewall | null>(null);
 watch(kind, async (k) => {
   try {
-    if (k === "autostart") auto.value = await serverAutostart("local");
-    if (k === "firewall") fw.value = await serverFirewall("local");
+    if (k === "autostart") auto.value = await serverAutostart(sv.nodeId);
+    if (k === "firewall") fw.value = await serverFirewall(sv.nodeId);
   } catch (e) {
-    err.value = toCommandError(e).message;
+    err.value = sv.noteErr(e);
   }
 });
 const saved = ref("");
@@ -94,7 +95,7 @@ async function saveAuto() {
     const where = await saveTextFile({ text, defaultName, title: a.plist_text ? "存储启动项配置" : "存储安装命令" });
     if (where) saved.value = where;
   } catch (e) {
-    err.value = toCommandError(e).message;
+    err.value = sv.noteErr(e);
   }
 }
 function openFw() {
@@ -131,10 +132,10 @@ async function createRepo() {
   try {
     const r = await sv.createRepo(name.value, layout.value);
     close();
-    await router.push(`/server/repo/${encodeURIComponent(r.name)}`);
+    await router.push(`/server/${encodeURIComponent(sv.nodeId)}/repo/${encodeURIComponent(r.name)}`);
   } catch (e) {
     const x = toCommandError(e);
-    err.value = x.kind === "duplicate_name" ? `已经有叫 ${name.value} 的仓库` : x.message;
+    err.value = x.kind === "duplicate_name" ? `已经有叫 ${name.value} 的仓库` : sv.noteErr(x);
   } finally {
     busy.value = false;
   }
@@ -155,9 +156,9 @@ async function delRepo() {
   try {
     await sv.deleteRepo(sv.curRepo, typed.value, backupFirst.value);
     close();
-    await router.push("/server");
+    await router.push(`/server/${encodeURIComponent(sv.nodeId)}`);
   } catch (e) {
-    err.value = toCommandError(e).message;
+    err.value = sv.noteErr(e);
   } finally {
     busy.value = false;
   }
@@ -187,7 +188,7 @@ async function delBackup() {
     await sv.deleteBackup(entry.value);
     close();
   } catch (e) {
-    err.value = toCommandError(e).message;
+    err.value = sv.noteErr(e);
   } finally {
     busy.value = false;
   }
@@ -216,7 +217,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
         <div class="input-row"><input id="cf-tools" v-model="toolsDir" class="input mono" type="text" spellcheck="false" :placeholder="foundSvnserve ? foundSvnserve.replace(/[\\/][^\\/]*$/, '') : '留空按默认位置查找'" /><Btn variant="out" size="sm" @click="pickToolsDir"><FolderOpen class="ic sm" />选择</Btn></div>
         <span class="sv-fh">放着 svnserve、svnadmin、svnlook 的文件夹，会先在这里找。留空就按默认位置（和 svn 同目录、Homebrew、PATH）查找。</span>
       </div>
-      <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+      <ErrLine v-if="err" :text="err" />
     </div>
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!portOk || !root.trim()" @click="saveConf">{{ needsRestart ? "保存并重启" : "保存" }}</Btn></template>
   </Dialog>
@@ -234,7 +235,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
       <div v-for="c in auto.install_commands" :key="c" class="sv-cmd"><span class="mono">{{ c }}</span><CopyBtn :text="c" title="复制命令" /></div>
       <div v-if="auto.remove_commands.length" class="note" style="margin-top: 12px"><span>以后不想要了：<span class="mono">{{ auto.remove_commands.join("；") }}</span></span></div>
     </template>
-    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <ErrLine v-if="err" :text="err" />
     <div v-if="saved" class="note info" style="margin-top: 12px"><Check class="ic" /><span>已存到 <span class="mono">{{ saved }}</span></span></div>
     <template #footer>
       <Btn variant="out" :disabled="!auto" @click="saveAuto"><Download class="ic sm" />存储为…</Btn>
@@ -260,7 +261,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
 
   <!-- 新建仓库 -->
   <Dialog :open="kind === 'newRepo'" title="新建仓库" :width="484" :icon="Database" @close="close">
-    <p class="dlg-desc">在 {{ sv.node?.root }} 下用 svnadmin create 建一个新仓库。</p>
+    <p class="dlg-desc">在 {{ sv.node?.root }} 下用 svnadmin create 建一个新仓库{{ sv.isRemote ? `，在 ${sv.node?.host} 上执行` : "" }}。</p>
     <div class="sv-form">
       <div class="field">
         <label class="label" for="nr-name">名称</label>
@@ -271,7 +272,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
       <button type="button" class="ckl" @click="layout = !layout"><span :class="['cb', { on: layout }]"><Check class="ic" /></span><span>一并建好 trunk、branches、tags<span class="muted" style="display: block">用一次提交建好三个目录，作为 r1</span></span></button>
     </div>
     <div class="sv-cmd"><span class="mono ell" style="flex: 1">svnadmin create {{ sv.node?.root }}{{ sep }}{{ name || "<名称>" }}</span></div>
-    <div v-if="err" class="sv-fe" style="margin-top: 8px"><CircleAlert />{{ err }}</div>
+    <ErrLine v-if="err" :text="err" style="margin-top: 8px" />
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!name || !!nameErr" @click="createRepo">{{ busy ? "正在创建…" : "创建仓库" }}</Btn></template>
   </Dialog>
 
@@ -280,7 +281,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
     <div class="sv-form">
       <div v-if="sv.curRepo" class="field">
         <span class="label">从仓库里选</span>
-        <PathTree :node="'local'" :repo="sv.curRepo" :model-value="path" @update:model-value="(p: string) => (path = p)" />
+        <PathTree :node="sv.nodeId" :repo="sv.curRepo" :model-value="path" @update:model-value="(p: string) => (path = p)" />
       </div>
       <div class="field">
         <label class="label" for="ap-path">仓库里的路径</label>
@@ -294,7 +295,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
 
   <!-- 删除仓库 -->
   <Dialog :open="kind === 'delRepo'" :title="`删除仓库 ${sv.curRepo}？`" :width="520" :icon="Trash2" danger @close="close">
-    <p class="dlg-desc">仓库目录会移到{{ trash }}。</p>
+    <p class="dlg-desc">{{ sv.isRemote ? "远程服务器上没有废纸篓，删除后只能从备份恢复。" : `仓库目录会移到${trash}。` }}</p>
     <div class="impact">
       <b>删除后</b>
       <ul>
@@ -308,7 +309,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
       <label class="label" for="dr-typed">输入仓库名 <b class="mono" style="color: var(--c-conf)">{{ sv.curRepo }}</b> 确认</label>
       <input id="dr-typed" v-model="typed" :class="['input mono', { 'ok-b': typed === sv.curRepo }]" type="text" spellcheck="false" :placeholder="sv.curRepo ?? ''" @keydown.enter.prevent />
     </div>
-    <div v-if="err" class="sv-fe" style="margin-top: 8px"><CircleAlert />{{ err }}</div>
+    <ErrLine v-if="err" :text="err" style="margin-top: 8px" />
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="red" :loading="busy" :disabled="typed !== sv.curRepo" @click="delRepo">删除仓库</Btn></template>
   </Dialog>
 
@@ -324,7 +325,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
         <li>恢复期间这个仓库暂时不能访问，大约 1 分钟</li>
       </ul>
     </div>
-    <div class="note info"><span>恢复前先把现在的仓库完整备份一份，恢复错了还能换回来。恢复需要先停掉不是 OpenSvn 启动的 svnserve。</span></div>
+    <div class="note info"><span v-if="sv.isRemote">恢复前，现在的仓库会整个存进备份目录，列表里标为「恢复前」，恢复错了还能换回来。服务器上的 svnserve 还在运行时不能恢复，OpenSvn 不会替你停它。</span><span v-else>恢复前先把现在的仓库完整备份一份，恢复错了还能换回来。恢复需要先停掉不是 OpenSvn 启动的 svnserve。</span></div>
     <div class="field">
       <label class="label" for="rs-typed">输入仓库名 <b class="mono" style="color: var(--c-conf)">{{ entry?.repo }}</b> 确认</label>
       <input id="rs-typed" v-model="typed" :class="['input mono', { 'ok-b': typed === entry?.repo }]" type="text" spellcheck="false" :placeholder="entry?.repo ?? ''" @keydown.enter.prevent />
@@ -342,7 +343,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
   <!-- 删除一份备份 -->
   <Dialog :open="kind === 'bakDelete'" title="删除这份备份？" :width="440" :icon="Trash2" danger @close="close">
     <p class="dlg-desc">{{ entry?.repo }} 的 {{ when(entry?.time ?? null) }} 这一份备份会被删除，不能撤销。</p>
-    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <ErrLine v-if="err" :text="err" />
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="red" :loading="busy" @click="delBackup">删除备份</Btn></template>
   </Dialog>
 
@@ -353,7 +354,7 @@ const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toIS
       <div class="fr"><Undo2 class="ic" /><span><span class="mono">pre-commit</span> 恢复为安装前的内容</span></div>
       <div class="fr"><Trash2 class="ic" /><span>删除合并检查脚本、配置和 <span class="mono">pre-commit.local</span></span></div>
     </div>
-    <div v-if="sv.hookError" class="sv-fe"><CircleAlert />{{ sv.hookError }}</div>
+    <ErrLine v-if="sv.hookError" :text="sv.hookError" />
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="red" :loading="sv.hookBusy === 'uninstall'" @click="sv.uninstallHook()">卸载</Btn></template>
   </Dialog>
 </template>

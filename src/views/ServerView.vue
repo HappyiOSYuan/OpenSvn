@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import {
-  BrickWallFire, Check, CircleAlert, Database, Download, ExternalLink, Folder, FolderOpen, HardDriveUpload, Monitor, Play, Plus, Power,
-  RefreshCw, Settings2, Square, Terminal, X,
+  BrickWallFire, Check, CircleAlert, Database, Download, Ellipsis, ExternalLink, Folder, FolderOpen, Monitor, Pencil, Play, Power,
+  RefreshCw, Server, Settings2, Square, Terminal, Trash2, X,
 } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { openDialog } from "../api/bridge";
-import { backupList } from "../api/server";
-import type { BackupEntry } from "../api/types";
 import CopyBtn from "../components/server/CopyBtn.vue";
+import NodeDown from "../components/server/NodeDown.vue";
+import NodeLower from "../components/server/NodeLower.vue";
+import PopMenu from "../components/server/PopMenu.vue";
+import RemoteOverview from "../components/server/RemoteOverview.vue";
 import Btn from "../components/ui/Btn.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
 import { useServerStore } from "../stores/server";
 import { useSvnStore } from "../stores/svn";
-import { formatBytes, relativeDateTime } from "../utils/format";
 import "../styles/setup.css";
 
 const sv = useServerStore();
@@ -22,25 +23,30 @@ const router = useRouter();
 
 const node = computed(() => sv.node);
 const st = computed(() => sv.localState);
-const recent = ref<BackupEntry[]>([]);
 const refreshing = ref(false);
-
-async function loadRecent() {
-  try {
-    recent.value = (await backupList("local")).sort((a, b) => (b.time ?? 0) - (a.time ?? 0)).slice(0, 4);
-  } catch {
-    recent.value = [];
-  }
-}
-onMounted(async () => {
-  if (!sv.loaded) await sv.load();
-  else void sv.refreshRepos();
-  void loadRecent();
-  void sv.listenSchedule();
-});
-watch(() => sv.repos.length, loadRecent);
-
 const route = useRoute();
+
+async function enter() {
+  await sv.useNode(String(route.params.node));
+  // An address with a node that is gone (removed on another run): back to the node in use.
+  if (String(route.params.node) !== sv.nodeId) void router.replace(`/server/${encodeURIComponent(sv.nodeId)}`);
+  void sv.listenSchedule();
+}
+onMounted(enter);
+watch(() => route.params.node, () => route.name === "server" && void enter());
+
+// ---- 节点更多菜单 ----
+const moreItems = computed(() => [
+  { key: "rename", label: "重命名节点", icon: Pencil },
+  { key: "settings", label: "连接设置…", icon: Settings2, disabled: !sv.isRemote },
+  { type: "sep" as const },
+  { key: "remove", label: "从 OpenSvn 里移除", sub: sv.isRemote ? "只移除这里的记录，服务器不受影响" : "本机节点不能移除", icon: Trash2, red: true, disabled: !sv.isRemote },
+]);
+function onMore(k: string) {
+  if (k === "rename") sv.dlg = { kind: "nodeRename" };
+  else if (k === "settings") sv.dlg = { kind: "nodeForm", edit: sv.nodeId };
+  else if (k === "remove") sv.dlg = { kind: "nodeRemove" };
+}
 function onFocus() {
   if (route.path.startsWith("/server") && sv.loaded) void sv.refreshCurrent();
 }
@@ -50,7 +56,6 @@ onBeforeUnmount(() => window.removeEventListener("focus", onFocus));
 async function refresh() {
   refreshing.value = true;
   await sv.load(true);
-  await loadRecent();
   refreshing.value = false;
 }
 
@@ -112,21 +117,24 @@ const lanAddr = computed(() => sv.status?.lan_urls[0] ?? "");
 const altPort = computed(() => (node.value?.port ?? 3690) + 1);
 const portNote = "svnserve: E000048: Can't bind server socket: Address already in use";
 
-const lastOf = (r: { last_date: string | null; last_author: string | null }) => (r.last_date ? relativeDateTime(r.last_date) : "");
-const bakText = (b: BackupEntry) => `${b.time ? relativeDateTime(new Date(b.time * 1000).toISOString()) : ""}${b.ok ? `，${formatBytes(b.size_bytes)}` : `，没有完成：${b.error ?? ""}`}`;
-const openRepo = (n: string) => void router.push(`/server/repo/${encodeURIComponent(n)}`);
 </script>
 
 <template>
   <div class="bar">
-    <span class="tile-s"><Monitor /></span>
+    <span class="tile-s"><Server v-if="sv.isRemote" /><Monitor v-else /></span>
     <h1>{{ node?.name ?? "这台电脑" }}</h1>
-    <span class="sub ell hide-min">本机节点，当前系统用户就是管理员</span>
+    <span class="sub ell hide-min">{{ sv.isRemote ? `${node?.user}@${node?.host}，通过 SSH 管理` : "本机节点，当前系统用户就是管理员" }}</span>
     <span class="sp" />
-    <Btn variant="glass" icon title="刷新" aria-label="刷新" @click="refresh"><RefreshCw :class="['ic', { spin: refreshing }]" /></Btn>
+    <Btn variant="glass" icon title="刷新" aria-label="刷新" @click="refresh"><RefreshCw :class="['ic', { spin: refreshing || sv.nodeConn === 'connecting' }]" /></Btn>
+    <PopMenu :items="moreItems" align="right" :width="250" @pick="onMore">
+      <template #default="{ toggle, open }"><Btn variant="glass" icon title="更多" aria-label="更多" :on="open" @click="toggle"><Ellipsis class="ic" /></Btn></template>
+    </PopMenu>
   </div>
 
-  <div v-if="!sv.loaded" class="sv-loading">正在读取本机服务…</div>
+  <div v-if="!sv.loaded" class="sv-loading">{{ sv.isRemote ? `正在连接${node?.name ?? ""}…` : "正在读取本机服务…" }}</div>
+  <!-- 远程节点 -->
+  <NodeDown v-else-if="sv.isRemote && sv.nodeConn === 'down'" />
+  <RemoteOverview v-else-if="sv.isRemote" />
   <div v-else-if="sv.loadError && !node" class="sv-scroll">
     <ErrorState title="读取本机节点失败" :detail="sv.loadError.message"><Btn variant="primary" @click="refresh"><RefreshCw class="ic sm inv" />重试</Btn></ErrorState>
   </div>
@@ -241,32 +249,7 @@ const openRepo = (n: string) => void router.push(`/server/repo/${encodeURICompon
         </div>
       </div>
 
-      <div class="sv-row">
-        <div class="paper" style="flex: 1.75">
-          <div class="ph"><h3>仓库</h3><span class="ct">{{ sv.repos.length }}</span><span class="sp" /><Btn variant="out" size="sm" @click="sv.dlg = { kind: 'newRepo' }"><Plus class="ic sm" />新建仓库</Btn></div>
-          <table v-if="sv.repos.length" class="tbl">
-            <thead><tr><th>名称</th><th class="r">大小</th><th class="r">最新版本</th><th class="hide-min">最后提交</th></tr></thead>
-            <tbody>
-              <tr v-for="r in sv.repos" :key="r.name" :class="{ new: sv.newRepoName === r.name }" @click="openRepo(r.name)">
-                <td><div class="rp-n"><span class="rp-ic"><Database /></span><span style="min-width: 0"><b>{{ r.name }}</b><span class="ell">{{ r.path }}</span></span></div></td>
-                <td class="r num">{{ formatBytes(r.size_bytes) }}</td>
-                <td class="r num">{{ r.youngest != null ? `r${r.youngest}` : "" }}</td>
-                <td class="hide-min"><span>{{ lastOf(r) }}</span> <span class="who mono">{{ r.last_author ?? "" }}</span></td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-else class="li"><span class="t"><span>这个文件夹下还没有仓库。点「新建仓库」建第一个。</span></span></div>
-        </div>
-        <div class="paper" style="flex: 1">
-          <div class="ph"><h3>最近备份</h3><span class="sp" /></div>
-          <div v-for="b in recent" :key="b.repo + b.id" class="li">
-            <span :class="['li-ic', b.ok ? 'ok' : 'red']"><Check v-if="b.ok" /><CircleAlert v-else /></span>
-            <span class="t"><b class="mono">{{ b.repo }}</b><span>{{ bakText(b) }}</span></span>
-          </div>
-          <div v-if="!recent.length" class="li"><span class="t"><span>还没有备份。在仓库页的「备份」里可以立即备份。</span></span></div>
-          <div class="pf"><HardDriveUpload class="ic sm" /><span class="mono ell">{{ node?.backup_dir }}</span></div>
-        </div>
-      </div>
+      <NodeLower />
     </div>
   </div>
 </template>

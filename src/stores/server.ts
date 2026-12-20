@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import type { Router } from "vue-router";
 import * as api from "../api/server";
+import { onHostKeyProblem } from "../api/server";
 import { onSvnProgress, svnCheckout, toCommandError } from "../api/svn";
 import type {
   AdminRepo,
@@ -20,6 +21,9 @@ import type {
   HookSelftest,
   HookStatus,
   ServerNode,
+  SshFingerprint,
+  SshNodeDraft,
+  SshProbeStep,
   ServerStatus,
   ServerToolsReport,
   UsersOverview,
@@ -30,7 +34,10 @@ import { usePodStore } from "./pod";
 import { useUiStore } from "./ui";
 import { useWorkspaceStore } from "./workspace";
 
-const NODE = api.LOCAL_NODE;
+/** Where a remote node (SSH) is: `ok`, `down` (could not connect) or `connecting`. */
+export type NodeConn = "ok" | "down" | "connecting";
+
+const NODE_KEY = "opensvn.server.node";
 const SETUP_KEY = "opensvn.server.setup";
 /** Values that cross the Electron bridge must not be Vue proxies. */
 export const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v ?? null)) as T;
@@ -58,7 +65,13 @@ export type SrvDialog =
   | { kind: "hookUninstall" }
   | { kind: "restore"; entry: BackupEntry }
   | { kind: "bakWhy"; entry: BackupEntry }
-  | { kind: "bakDelete"; entry: BackupEntry };
+  | { kind: "bakDelete"; entry: BackupEntry }
+  | { kind: "nodeForm"; edit?: string }
+  | { kind: "nodeScan" }
+  | { kind: "nodeRename" }
+  | { kind: "nodeRemove" }
+  | { kind: "fingerprint"; host: string; sshPort: number; fp: SshFingerprint; old?: SshFingerprint | null; /** the add / edit flow tries again after trusting */ flow: boolean }
+  | { kind: "remoteErr"; title: string; err: CommandError };
 
 const accessRank = { "": 0, r: 1, rw: 2 } as const;
 export const ACCESS_LABEL: Record<string, string> = { rw: "读写", r: "只读", "": "无权限" };
@@ -80,7 +93,26 @@ export function useServerErrorText(e: unknown): string {
 
 export const useServerStore = defineStore("server", () => {
   const pod = usePodStore();
-  const node = ref<ServerNode | null>(null);
+  const nodes = ref<ServerNode[]>([]);
+  const nodeId = ref(localStorage.getItem(NODE_KEY) || api.LOCAL_NODE);
+  const nid = () => nodeId.value;
+  const node = computed<ServerNode | null>({
+    get: () => nodes.value.find((n) => n.id === nodeId.value) ?? null,
+    set: (v) => {
+      if (!v) return;
+      const at = nodes.value.findIndex((n) => n.id === v.id);
+      if (at >= 0) nodes.value.splice(at, 1, v);
+      else nodes.value.push(v);
+    },
+  });
+  const isRemote = computed(() => node.value?.kind === "ssh");
+  /** Connection state of every remote node (the current one is read on entering; the others in the background). */
+  const conn = ref<Record<string, { state: NodeConn; error: CommandError | null }>>({});
+  const connOf = (id: string) => conn.value[id]?.state ?? "connecting";
+  const nodeConn = computed<NodeConn>(() => (isRemote.value ? connOf(nodeId.value) : "ok"));
+  const connError = computed(() => conn.value[nodeId.value]?.error ?? null);
+  /** The last error with a command or a path to show (remote_permission, server_busy, tool_missing). */
+  const fixErr = ref<CommandError | null>(null);
   const tools = ref<ServerToolsReport | null>(null);
   const status = ref<ServerStatus | null>(null);
   const repos = ref<AdminRepo[]>([]);
@@ -93,6 +125,29 @@ export const useServerStore = defineStore("server", () => {
   const tab = ref<RepoTab>("info");
   const newRepoName = ref<string | null>(null);
   const swapKey = ref(0);
+
+  watch(() => dlg.value?.kind, () => (fixErr.value = null));
+
+  // ---------- errors with a command to run by hand ----------
+  const hasFix = (e: CommandError) => !!(e.fix_command || e.path || e.kind === "remote_permission");
+  /** The message of `e`; remembers it when it has a command or a path to show (see ErrLine). */
+  function noteErr(e: unknown): string {
+    const err = toCommandError(e);
+    fixErr.value = hasFix(err) ? err : null;
+    return err.message;
+  }
+  /** An error in the status pod; with a command or a path it gets a button that opens the details. */
+  function failPod(id: string, title: string, e: unknown) {
+    const err = toCommandError(e);
+    pod.result({
+      id,
+      wcPath: null,
+      tone: "err",
+      title,
+      sub: err.message.split("\n")[0].slice(0, 120),
+      buttons: hasFix(err) ? [{ label: "查看命令", kind: "link", run: () => (dlg.value = { kind: "remoteErr", title, err }) }] : undefined,
+    });
+  }
 
   // ---------- node / svnserve ----------
   const localState = computed<LocalState>(() => {
@@ -108,29 +163,111 @@ export const useServerStore = defineStore("server", () => {
   });
   const toolPath = (name: string) => tools.value?.tools.find((t) => t.name === name)?.found ?? null;
   const svnVersion = computed(() => toolPath("svnserve")?.version ?? toolPath("svnadmin")?.version ?? "");
-  const canManageRepos = computed(() => !["loading", "nf", "setup"].includes(localState.value));
+  const canManageRepos = computed(() => (isRemote.value ? loaded.value && nodeConn.value === "ok" : !["loading", "nf", "setup"].includes(localState.value)));
+
+  function resetNodeState() {
+    tools.value = null;
+    status.value = null;
+    repos.value = [];
+    curRepo.value = null;
+    repoInfo.value = null;
+    repoUrls.value = null;
+    users.value = null;
+    backups.value = [];
+    hook.value = null;
+    hookSelf.value = null;
+    resetAcl();
+    dlg.value = dlg.value && ["fingerprint", "nodeScan", "nodeForm"].includes(dlg.value.kind) ? dlg.value : null;
+  }
+  function setNodeId(id: string) {
+    nodeId.value = id;
+    localStorage.setItem(NODE_KEY, id);
+  }
+  function setConn(id: string, state: NodeConn, error: CommandError | null = null) {
+    conn.value = { ...conn.value, [id]: { state, error } };
+  }
 
   async function load(refreshTools = false) {
     loadError.value = null;
     try {
-      node.value = await api.serverNodes().then((l) => l[0] ?? null);
-      tools.value = await api.serverTools(refreshTools);
-      if (!tools.value.missing.length) {
-        status.value = await api.serverStatus(NODE);
-        repos.value = await api.repoAdminList(NODE);
+      nodes.value = await api.serverNodes();
+      if (!node.value) setNodeId(api.LOCAL_NODE);
+      const id = nodeId.value;
+      if (node.value?.kind === "ssh") {
+        await loadRemote(id, refreshTools);
+      } else {
+        tools.value = await api.serverTools(refreshTools);
+        if (!tools.value.missing.length) {
+          status.value = await api.serverStatus(id);
+          repos.value = await api.repoAdminList(id);
+        }
       }
     } catch (e) {
       loadError.value = toCommandError(e);
     } finally {
       loaded.value = true;
+      void checkOthers();
     }
   }
-  async function refreshRepos() {
+  /** Connect to the current remote node and read what the pages need; a failure marks it as down. */
+  async function loadRemote(id: string, refreshTools = false) {
+    setConn(id, "connecting");
     try {
-      repos.value = await api.repoAdminList(NODE);
-      status.value = await api.serverStatus(NODE);
+      const [t, st, list] = await Promise.all([api.serverTools(refreshTools, id), api.serverStatus(id), api.repoAdminList(id)]);
+      if (nodeId.value !== id) return;
+      tools.value = t;
+      status.value = st;
+      repos.value = list;
+      setConn(id, "ok");
     } catch (e) {
-      loadError.value = toCommandError(e);
+      if (nodeId.value !== id) return;
+      status.value = null;
+      repos.value = [];
+      setConn(id, "down", toCommandError(e));
+    }
+  }
+  /** The other remote nodes: one quiet look each, so the sidebar can say 已连接 or 连不上. */
+  let checking = false;
+  async function checkOthers() {
+    if (checking) return;
+    checking = true;
+    try {
+      for (const n of nodes.value.filter((x) => x.kind === "ssh" && x.id !== nodeId.value && !conn.value[x.id])) {
+        setConn(n.id, "connecting");
+        try {
+          await api.serverStatus(n.id);
+          setConn(n.id, "ok");
+        } catch (e) {
+          setConn(n.id, "down", toCommandError(e));
+        }
+      }
+    } finally {
+      checking = false;
+    }
+  }
+  /** Make `id` the current node (the route says which). */
+  async function useNode(id: string) {
+    if (id === nodeId.value && loaded.value) {
+      void refreshRepos();
+      return;
+    }
+    if (id !== nodeId.value) {
+      setNodeId(id);
+      resetNodeState();
+    }
+    loaded.value = false;
+    await load();
+  }
+  async function refreshRepos() {
+    const id = nid();
+    try {
+      repos.value = await api.repoAdminList(id);
+      status.value = await api.serverStatus(id);
+      if (isRemote.value && nodeId.value === id) setConn(id, "ok");
+    } catch (e) {
+      if (nodeId.value !== id) return;
+      if (isRemote.value) setConn(id, "down", toCommandError(e));
+      else loadError.value = toCommandError(e);
     }
   }
 
@@ -142,7 +279,7 @@ export const useServerStore = defineStore("server", () => {
   async function start() {
     starting.value = true;
     try {
-      status.value = await api.serverStart(NODE);
+      status.value = await api.serverStart(nid());
       markSetup();
       swapKey.value++;
       pod.result({
@@ -152,7 +289,7 @@ export const useServerStore = defineStore("server", () => {
         sub: `${status.value.lan_urls[0] ?? status.value.local_url}，端口 ${status.value.port}`,
       });
     } catch (e) {
-      status.value = (await api.serverStatus(NODE).catch(() => null)) ?? status.value;
+      status.value = (await api.serverStatus(nid()).catch(() => null)) ?? status.value;
       const err = toCommandError(e);
       if (err.kind !== "port_in_use" && err.kind !== "external_svnserve") pod.result({ id: "srv-start", wcPath: null, tone: "err", title: "svnserve 没能启动", sub: err.message });
       else swapKey.value++;
@@ -162,19 +299,19 @@ export const useServerStore = defineStore("server", () => {
   }
   async function stop() {
     try {
-      status.value = await api.serverStop(NODE);
+      status.value = await api.serverStop(nid());
       swapKey.value++;
       pod.result({ id: "srv-stop", wcPath: null, title: "svnserve 已停止", sub: "正在进行的检出和提交会断开" });
     } catch (e) {
-      pod.result({ id: "srv-stop", wcPath: null, tone: "err", title: "没能停止 svnserve", sub: toCommandError(e).message });
+      failPod("srv-stop", "没能停止 svnserve", e);
     }
   }
   /** Save root / port; restarts svnserve when it was running. */
   async function saveConf(patch: { root?: string; port?: number; listen?: "all" | "local"; tools_dir?: string }) {
     const wasRunning = status.value?.state === "running";
     // Save first: a refused value (a directory that does not exist) must not leave svnserve stopped.
-    node.value = await api.serverNodeSet(NODE, patch);
-    if (wasRunning) status.value = await api.serverStop(NODE);
+    node.value = await api.serverNodeSet(nid(), patch);
+    if (wasRunning) status.value = await api.serverStop(nid());
     // A new tool location changes what is installed as far as the pages are concerned.
     if (patch.tools_dir !== undefined) await load(true);
     if (tools.value && tools.value.missing.length) return;
@@ -183,7 +320,7 @@ export const useServerStore = defineStore("server", () => {
     if (wasRunning) await start();
   }
   async function useOtherPort(port: number) {
-    node.value = await api.serverNodeSet(NODE, { port });
+    node.value = await api.serverNodeSet(nid(), { port });
     await start();
   }
 
@@ -207,7 +344,7 @@ export const useServerStore = defineStore("server", () => {
     const name = curRepo.value;
     if (!name) return;
     try {
-      const info = await api.repoAdminInfo(NODE, name);
+      const info = await api.repoAdminInfo(nid(), name);
       if (curRepo.value === name) repoInfo.value = info;
     } catch {
       // 静默：保留旧数据
@@ -225,13 +362,13 @@ export const useServerStore = defineStore("server", () => {
     hook.value = null;
     hookSelf.value = null;
     backups.value = [];
-    const [info, urls] = await Promise.all([api.repoAdminInfo(NODE, name), api.repoAdminUrl(NODE, name)]);
+    const [info, urls] = await Promise.all([api.repoAdminInfo(nid(), name), api.repoAdminUrl(nid(), name)]);
     if (curRepo.value !== name) return;
     repoInfo.value = info;
     repoUrls.value = urls;
   }
   async function createRepo(name: string, layout: boolean) {
-    const r = await api.repoAdminCreate(NODE, name, layout);
+    const r = await api.repoAdminCreate(nid(), name, layout);
     await refreshRepos();
     newRepoName.value = r.name;
     window.setTimeout(() => (newRepoName.value = null), 1500);
@@ -246,10 +383,18 @@ export const useServerStore = defineStore("server", () => {
     return r;
   }
   async function deleteRepo(name: string, confirm: string, backupFirst: boolean) {
-    if (backupFirst) await api.backupCreate(NODE, name);
-    await api.repoAdminDelete(NODE, name, confirm);
+    let backupPath = "";
+    if (isRemote.value) {
+      // The server has no trash: the backup is made first by the core, then the repository is removed.
+      const res = await api.repoAdminDelete(nid(), name, confirm, backupFirst);
+      backupPath = res.backup?.path ?? "";
+    } else {
+      if (backupFirst) backupPath = (await api.backupCreate(nid(), name)).path;
+      await api.repoAdminDelete(nid(), name, confirm, false);
+    }
     await refreshRepos();
-    pod.result({ id: "srv-repo-del", wcPath: null, title: `已删除仓库 ${name}`, sub: backupFirst ? `删除前的备份在 ${node.value?.backup_dir ?? ""}` : "仓库目录在废纸篓里", ttl: 5000 });
+    const where = backupPath ? backupPath.replace(/[\\/][^\\/]*$/, "") : (node.value?.backup_dir ?? "");
+    pod.result({ id: "srv-repo-del", wcPath: null, title: `已删除仓库 ${name}`, sub: backupFirst ? `删除前的备份在 ${where}` : isRemote.value ? "没有备份，服务器上已删除" : "仓库目录在废纸篓里", ttl: 5000 });
   }
 
   // ---------- users, groups ----------
@@ -257,41 +402,41 @@ export const useServerStore = defineStore("server", () => {
   const selPerson = ref<string | null>(null);
   const peopleView = ref<"users" | "groups">("users");
   async function loadUsers() {
-    users.value = await api.usersList(NODE);
+    users.value = await api.usersList(nid());
   }
   async function addUser(name: string, password: string | undefined, groups: string[]): Promise<CreatedCredential> {
-    const cred = await api.usersAdd(NODE, name, password);
+    const cred = await api.usersAdd(nid(), name, password);
     for (const g of groups) {
       const grp = users.value?.groups.find((x) => x.name === g);
-      if (grp) await api.usersGroupSetMembers(NODE, g, [...grp.members, name]);
+      if (grp) await api.usersGroupSetMembers(nid(), g, [...grp.members, name]);
     }
     await loadUsers();
     await loadAuthz();
     return cred;
   }
   async function resetPassword(name: string, password: string | undefined) {
-    const cred = await api.usersResetPassword(NODE, name, password);
+    const cred = await api.usersResetPassword(nid(), name, password);
     await copyText(cred.password);
     pod.result({ id: "srv-reset", wcPath: null, title: `已重置 ${name} 的密码`, sub: "新密码已复制到剪贴板" });
     return cred;
   }
   async function removeUser(name: string) {
-    await api.usersRemove(NODE, name);
+    await api.usersRemove(nid(), name);
     await Promise.all([loadUsers(), loadAuthz()]);
     if (selPerson.value === name) selPerson.value = null;
     pod.result({ id: "srv-user-del", wcPath: null, title: `已删除用户 ${name}`, ttl: 6000 });
   }
   async function addGroup(name: string, members: string[]) {
-    await api.usersGroupAdd(NODE, name);
-    if (members.length) await api.usersGroupSetMembers(NODE, name, members);
+    await api.usersGroupAdd(nid(), name);
+    if (members.length) await api.usersGroupSetMembers(nid(), name, members);
     await Promise.all([loadUsers(), loadAuthz()]);
   }
   async function setMembers(group: string, members: string[]) {
-    await api.usersGroupSetMembers(NODE, group, [...members]);
+    await api.usersGroupSetMembers(nid(), group, [...members]);
     await Promise.all([loadUsers(), loadAuthz()]);
   }
   async function removeGroup(name: string) {
-    await api.usersGroupRemove(NODE, name);
+    await api.usersGroupRemove(nid(), name);
     await Promise.all([loadUsers(), loadAuthz()]);
     if (selPerson.value === `@${name}`) selPerson.value = null;
   }
@@ -344,12 +489,12 @@ export const useServerStore = defineStore("server", () => {
   }
   async function loadAuthz() {
     const keepWork = dirty.value ? workText.value : null;
-    snapshot.value = await api.authzGet(NODE);
+    snapshot.value = await api.authzGet(nid());
     if (keepWork === null) {
       workText.value = snapshot.value.text;
       workParsed.value = snapshot.value.parsed;
     }
-    backupsAuthz.value = await api.authzBackups(NODE).catch(() => []);
+    backupsAuthz.value = await api.authzBackups(nid()).catch(() => []);
     podDirty();
   }
   async function setWorkText(text: string) {
@@ -372,7 +517,7 @@ export const useServerStore = defineStore("server", () => {
       if (at >= 0) rules.splice(Math.min(at, rules.length), 0, next);
       else rules.push(next);
     }
-    const text = await api.authzApplyEdits(NODE, [{ repo: sec?.repo ?? null, path, rules: rules.length ? rules : null }], workText.value);
+    const text = await api.authzApplyEdits(nid(), [{ repo: sec?.repo ?? null, path, rules: rules.length ? rules : null }], workText.value);
     await setWorkText(text);
     extraPaths.value = extraPaths.value.filter((p) => p !== path || !rules.length);
     void loadEffective();
@@ -437,7 +582,7 @@ export const useServerStore = defineStore("server", () => {
     await Promise.all(
       paths.value.map(async (p) => {
         try {
-          const e = await api.authzEffective(NODE, p, u, curRepo.value ?? undefined);
+          const e = await api.authzEffective(nid(), p, u, curRepo.value ?? undefined);
           out[p] = { v: e.access, inh: e.section !== p, from: e.section };
         } catch {
           out[p] = { v: "", inh: true, from: null };
@@ -458,11 +603,11 @@ export const useServerStore = defineStore("server", () => {
     previewBusy.value = true;
     dlg.value = { kind: "review", rollback };
     try {
-      const text = rollback ? await api.authzBackupText(NODE, rollback.id) : workText.value;
+      const text = rollback ? await api.authzBackupText(nid(), rollback.id) : workText.value;
       reviewText.value = text;
-      preview.value = await api.authzPreview(NODE, text, snapshot.value?.sha256);
+      preview.value = await api.authzPreview(nid(), text, snapshot.value?.sha256);
     } catch (e) {
-      previewError.value = toCommandError(e).message;
+      previewError.value = noteErr(e);
     } finally {
       previewBusy.value = false;
     }
@@ -472,7 +617,7 @@ export const useServerStore = defineStore("server", () => {
     // Take the file as it is now and replay the user's cell changes on top of it.
     const before = snapshot.value?.parsed ?? null;
     const mine = workParsed.value;
-    const fresh = await api.authzGet(NODE);
+    const fresh = await api.authzGet(nid());
     const edits: { repo: string | null; path: string; rules: AuthzRule[] | null }[] = [];
     const bm = cellMap(before);
     const mm = cellMap(mine);
@@ -484,7 +629,7 @@ export const useServerStore = defineStore("server", () => {
       const rules = mine?.sections.find((s) => s.path === p && (s.repo === null || s.repo === curRepo.value))?.rules ?? [];
       edits.push({ repo: null, path: p, rules: rules.length ? plain(rules) : null });
     }
-    if (edits.length) text = await api.authzApplyEdits(NODE, edits, fresh.text);
+    if (edits.length) text = await api.authzApplyEdits(nid(), edits, fresh.text);
     await setWorkText(text);
     await openReview();
   }
@@ -495,7 +640,7 @@ export const useServerStore = defineStore("server", () => {
     }, 220);
     try {
       const text = rollback ? reviewText.value : workText.value;
-      const res = rollback ? await api.authzRollback(NODE, rollback.id, snapshot.value?.sha256) : await api.authzSave(NODE, text, snapshot.value?.sha256);
+      const res = rollback ? await api.authzRollback(nid(), rollback.id, snapshot.value?.sha256) : await api.authzSave(nid(), text, snapshot.value?.sha256);
       saving.value = 4;
       await new Promise((r) => window.setTimeout(r, 260));
       dlg.value = null;
@@ -520,7 +665,7 @@ export const useServerStore = defineStore("server", () => {
       saving.value = null;
       const err = toCommandError(e);
       if (err.kind === "authz_changed") await openReview();
-      else previewError.value = err.message;
+      else previewError.value = noteErr(err);
     } finally {
       window.clearInterval(tick);
       saving.value = null;
@@ -528,18 +673,18 @@ export const useServerStore = defineStore("server", () => {
   }
   async function undoSave(backupId: string) {
     try {
-      await api.authzRollback(NODE, backupId, undefined);
+      await api.authzRollback(nid(), backupId, undefined);
       await loadAuthz();
       workText.value = snapshot.value?.text ?? "";
       workParsed.value = snapshot.value?.parsed ?? null;
       pod.result({ id: "srv-acl-undo", wcPath: null, title: "已撤销保存", sub: "权限回到保存前的样子" });
     } catch (e) {
-      pod.result({ id: "srv-acl-undo", wcPath: null, tone: "err", title: "没能撤销", sub: toCommandError(e).message });
+      failPod("srv-acl-undo", "没能撤销", e);
     }
   }
   /** Refreshes the authz backup list; with `show` it also opens the history menu. */
   async function openBackups(show = false) {
-    backupsAuthz.value = await api.authzBackups(NODE).catch(() => []);
+    backupsAuthz.value = await api.authzBackups(nid()).catch(() => []);
     if (show) (document.querySelector("[data-acl-baks]") as HTMLElement | null)?.click();
   }
 
@@ -549,7 +694,7 @@ export const useServerStore = defineStore("server", () => {
   async function runProtect(p: { target: string; adminGroup: string; writable?: string[]; restrictedGroups?: string[] }) {
     protectBusy.value = true;
     try {
-      protectPreview.value = await api.authzProtectPreview(NODE, plain({ repo: curRepo.value, ...p, baseText: workText.value, baseSha256: snapshot.value?.sha256 }));
+      protectPreview.value = await api.authzProtectPreview(nid(), plain({ repo: curRepo.value, ...p, baseText: workText.value, baseSha256: snapshot.value?.sha256 }));
     } finally {
       protectBusy.value = false;
     }
@@ -596,7 +741,7 @@ export const useServerStore = defineStore("server", () => {
   const hookCfg = ref<HookConfig>({ admins: [], protected: ["/trunk"], message: "" });
   async function loadHook() {
     if (!curRepo.value) return;
-    hook.value = await api.hookStatus(NODE, curRepo.value);
+    hook.value = await api.hookStatus(nid(), curRepo.value);
     if (hook.value.config) hookCfg.value = plain(hook.value.config);
     else if (!hookCfg.value.admins.length) {
       const adm = users.value?.groups.find((g) => g.name === "admins");
@@ -607,7 +752,7 @@ export const useServerStore = defineStore("server", () => {
   async function loadHookPreview() {
     if (!curRepo.value) return;
     try {
-      hookPv.value = await api.hookPreview(NODE, curRepo.value, plain(hookCfg.value));
+      hookPv.value = await api.hookPreview(nid(), curRepo.value, plain(hookCfg.value));
     } catch {
       hookPv.value = null;
     }
@@ -621,17 +766,17 @@ export const useServerStore = defineStore("server", () => {
       if (hookStep.value !== null && hookStep.value < 2) hookStep.value++;
     }, 400);
     try {
-      hook.value = await api.hookInstall(NODE, curRepo.value, plain(hookCfg.value));
+      hook.value = await api.hookInstall(nid(), curRepo.value, plain(hookCfg.value));
       window.clearInterval(tick);
       hookStep.value = 3;
-      const t = await api.hookSelftest(NODE, curRepo.value);
+      const t = await api.hookSelftest(nid(), curRepo.value);
       hookSelf.value = t;
       hookStep.value = 4;
       await new Promise((r) => window.setTimeout(r, 300));
       dlg.value = null;
       hookResultPod(t);
     } catch (e) {
-      hookError.value = toCommandError(e).message;
+      hookError.value = noteErr(e);
     } finally {
       window.clearInterval(tick);
       hookStep.value = null;
@@ -647,13 +792,13 @@ export const useServerStore = defineStore("server", () => {
     hookBusy.value = "selftest";
     const id = pod.task({ id: "srv-hook-t", wcPath: null, title: "正在自检", sub: "3 个测试事务" });
     try {
-      hookSelf.value = await api.hookSelftest(NODE, curRepo.value);
+      hookSelf.value = await api.hookSelftest(nid(), curRepo.value);
       pod.clear(id);
       if (hookSelf.value.ok) pod.result({ id: "srv-hook-t2", wcPath: null, title: "自检通过", sub: "3 个测试事务的结果都符合预期", ttl: 4000 });
       else hookResultPod(hookSelf.value);
     } catch (e) {
       pod.clear(id);
-      pod.result({ id: "srv-hook-t2", wcPath: null, tone: "err", title: "自检没能运行", sub: toCommandError(e).message });
+      failPod("srv-hook-t2", "自检没能运行", e);
     } finally {
       hookBusy.value = "";
     }
@@ -662,10 +807,10 @@ export const useServerStore = defineStore("server", () => {
     if (!curRepo.value) return;
     hookBusy.value = "install";
     try {
-      hook.value = await api.hookInstall(NODE, curRepo.value, plain(hookCfg.value));
+      hook.value = await api.hookInstall(nid(), curRepo.value, plain(hookCfg.value));
       await selftest();
     } catch (e) {
-      pod.result({ id: "srv-hook", wcPath: null, tone: "err", title: "没能保存配置", sub: toCommandError(e).message });
+      failPod("srv-hook", "没能保存配置", e);
     } finally {
       hookBusy.value = "";
     }
@@ -675,15 +820,15 @@ export const useServerStore = defineStore("server", () => {
     hookBusy.value = "install";
     try {
       const fixed = hook.value?.permission_issues ?? [];
-      hook.value = await api.hookFixPermissions(NODE, curRepo.value);
-      hookSelf.value = await api.hookSelftest(NODE, curRepo.value);
+      hook.value = await api.hookFixPermissions(nid(), curRepo.value);
+      hookSelf.value = await api.hookSelftest(nid(), curRepo.value);
       pod.result(
         hookSelf.value.ok
           ? { id: "srv-hook", wcPath: null, title: "已修正配置文件权限，自检通过", sub: `${fixed.join("、")} 的权限已修正（脚本 755，配置 644）`, ttl: 5000 }
           : { id: "srv-hook", wcPath: null, tone: "err", title: "权限已修正，但自检还没通过", sub: "看左边的自检结果" },
       );
     } catch (e) {
-      pod.result({ id: "srv-hook", wcPath: null, tone: "err", title: "没能修正权限", sub: toCommandError(e).message });
+      failPod("srv-hook", "没能修正权限", e);
     } finally {
       hookBusy.value = "";
     }
@@ -692,13 +837,13 @@ export const useServerStore = defineStore("server", () => {
     if (!curRepo.value) return;
     hookBusy.value = "uninstall";
     try {
-      hook.value = await api.hookUninstall(NODE, curRepo.value);
+      hook.value = await api.hookUninstall(nid(), curRepo.value);
       hookSelf.value = null;
       dlg.value = null;
       pod.result({ id: "srv-hook", wcPath: null, title: "已卸载钩子", sub: "pre-commit 恢复成安装前的样子", ttl: 4000 });
       await loadHookPreview();
     } catch (e) {
-      hookError.value = toCommandError(e).message;
+      hookError.value = noteErr(e);
     } finally {
       hookBusy.value = "";
     }
@@ -710,7 +855,7 @@ export const useServerStore = defineStore("server", () => {
   const freshBackup = ref<string | null>(null);
   async function loadBackups() {
     if (!curRepo.value) return;
-    backups.value = (await api.backupList(NODE, curRepo.value)).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+    backups.value = (await api.backupList(nid(), curRepo.value)).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
   }
   async function backupNow() {
     const repo = curRepo.value;
@@ -723,7 +868,7 @@ export const useServerStore = defineStore("server", () => {
       pod.progress("srv-bak", null, p.line ? `svnadmin hotcopy，${p.line}` : "svnadmin hotcopy");
     });
     try {
-      const e = await api.backupCreate(NODE, repo);
+      const e = await api.backupCreate(nid(), repo);
       await loadBackups();
       freshBackup.value = e.id;
       window.setTimeout(() => (freshBackup.value = null), 1500);
@@ -751,27 +896,27 @@ export const useServerStore = defineStore("server", () => {
     }
   }
   async function restoreBackup(entry: BackupEntry, confirm: string) {
-    const id = pod.task({ id: "srv-restore", wcPath: null, title: `正在恢复 ${entry.repo}`, sub: "先备份现在的仓库" });
+    const id = pod.task({ id: "srv-restore", wcPath: null, title: `正在恢复 ${entry.repo}`, sub: isRemote.value ? "现在的仓库会存进备份目录" : "先备份现在的仓库" });
     dlg.value = null;
     try {
-      const r = await api.backupRestore(NODE, entry.repo, entry.id, confirm);
+      const r = await api.backupRestore(nid(), entry.repo, entry.id, confirm);
       pod.clear(id);
       await Promise.all([loadBackups(), openRepo(entry.repo), refreshRepos()]);
-      pod.result({ id: "srv-restored", wcPath: null, title: `已恢复到 r${r.revision_after ?? entry.revision ?? "?"}`, sub: "恢复前的仓库已另存一份备份", ttl: 6000 });
+      pod.result({ id: "srv-restored", wcPath: null, title: `已恢复到 r${r.revision_after ?? entry.revision ?? "?"}`, sub: "恢复前的仓库已存为一份备份", ttl: 6000 });
     } catch (e) {
       pod.clear(id);
-      pod.result({ id: "srv-restored", wcPath: null, tone: "err", title: "恢复没有完成", sub: toCommandError(e).message });
+      failPod("srv-restored", "恢复没有完成", e);
     }
   }
   async function deleteBackup(entry: BackupEntry) {
-    await api.backupDelete(NODE, entry.repo, entry.id);
+    await api.backupDelete(nid(), entry.repo, entry.id);
     await loadBackups();
   }
   async function setSchedule(s: { enabled?: boolean; time?: string; keep?: number; weekdays?: number[] }) {
-    node.value = await api.serverNodeSet(NODE, { schedule: s });
+    node.value = await api.serverNodeSet(nid(), { schedule: s });
   }
   async function setBackupDir(dir: string) {
-    node.value = await api.serverNodeSet(NODE, { backup_dir: dir });
+    node.value = await api.serverNodeSet(nid(), { backup_dir: dir });
     await loadBackups();
   }
   let offSched: (() => void) | null = null;
@@ -785,6 +930,212 @@ export const useServerStore = defineStore("server", () => {
       );
       if (curRepo.value === r.repo) void loadBackups();
     });
+  }
+
+  // ---------- remote nodes: add, connection settings, host key ----------
+  /** The four steps of a connection check, shown one row at a time. `revealed` rows are final; the next one spins while `busy`. */
+  const scan = ref<{ steps: SshProbeStep[]; revealed: number; busy: boolean; error: string; draft: SshNodeDraft | null; edit: string | null; root: string }>({
+    steps: [],
+    revealed: 0,
+    busy: false,
+    error: "",
+    draft: null,
+    edit: null,
+    root: "",
+  });
+  /** What the form shows when it opens again (after a failed check, "返回修改"). */
+  const formSeed = ref<{ draft: SshNodeDraft; edit: string | null } | null>(null);
+  let retry: (() => Promise<string | null>) | null = null;
+  let scanToken = 0;
+  const pause = (ms: number) => new Promise((r) => window.setTimeout(r, document.documentElement.classList.contains("rm") ? 0 : ms));
+
+  async function reveal(steps: SshProbeStep[]) {
+    scan.value.steps = steps;
+    for (let i = 0; i < steps.length; i++) {
+      scan.value.revealed = i;
+      await pause(170);
+    }
+    scan.value.revealed = steps.length;
+    scan.value.busy = false;
+  }
+  const hostKeyStep = (steps: SshProbeStep[]) => steps.find((x) => !x.ok && (x.kind === "ssh_host_unknown" || x.kind === "ssh_host_changed"));
+  function openScan(draft: SshNodeDraft, edit: string | null) {
+    scanToken++;
+    formSeed.value = { draft: plain(draft), edit };
+    scan.value = { steps: [], revealed: 0, busy: true, error: "", draft: plain(draft), edit, root: "" };
+    dlg.value = { kind: "nodeScan" };
+  }
+  function askFingerprint(draft: SshNodeDraft | null, host: string, sshPort: number, fp: SshFingerprint | undefined, old: SshFingerprint | null | undefined, flow: boolean) {
+    if (!fp) {
+      scan.value.busy = false;
+      scan.value.error = "服务器没有给出主机指纹";
+      return;
+    }
+    dlg.value = { kind: "fingerprint", host, sshPort, fp: plain(fp), old: old ? plain(old) : null, flow };
+    void draft;
+  }
+
+  /** Check a new node and save it when all four steps pass. Resolves to the new node's id, or null. */
+  async function addNode(draft: SshNodeDraft): Promise<string | null> {
+    openScan(draft, null);
+    retry = () => addNode(draft);
+    const token = scanToken;
+    let res;
+    try {
+      res = await api.serverNodeAdd(plain(draft));
+    } catch (e) {
+      scan.value.busy = false;
+      scan.value.error = noteErr(e);
+      return null;
+    }
+    if (token !== scanToken) {
+      // Cancelled while the check was running: a node that got saved anyway is taken back.
+      if (res.saved && res.node) await api.serverNodeRemove(res.node.id).catch(() => undefined);
+      return null;
+    }
+    const bad = hostKeyStep(res.probe.steps);
+    if (bad) {
+      askFingerprint(draft, draft.host, draft.sshPort ?? 22, res.probe.fingerprint, res.probe.old_fingerprint, true);
+      return null;
+    }
+    scan.value.root = res.probe.root_found ?? "";
+    await reveal(res.probe.steps);
+    if (!res.saved || !res.node) return null;
+    await pause(280);
+    clearScan();
+    nodes.value = await api.serverNodes();
+    setNodeId(res.node.id);
+    resetNodeState();
+    dlg.value = null;
+    loaded.value = false;
+    await load();
+    pod.result({ id: "srv-node-added", wcPath: null, title: `已添加${res.node.name}`, sub: `找到 ${repos.value.length} 个仓库`, ttl: 4000 });
+    return res.node.id;
+  }
+
+  /** Save new connection settings of a remote node and check them. Empty `secret` keeps the stored one. */
+  async function editNode(id: string, draft: SshNodeDraft): Promise<boolean> {
+    openScan(draft, id);
+    retry = async () => ((await editNode(id, draft)) ? id : null);
+    try {
+      await api.serverNodeSet(
+        id,
+        { name: draft.name, host: draft.host, ssh_port: draft.sshPort ?? 22, user: draft.user, auth: draft.auth ?? "key", key_path: draft.keyPath ?? "", root: draft.root || undefined },
+        draft.secret ? draft.secret : undefined,
+      );
+      nodes.value = await api.serverNodes();
+    } catch (e) {
+      scan.value.busy = false;
+      scan.value.error = noteErr(e);
+      return false;
+    }
+    let probe;
+    try {
+      probe = await api.serverNodeProbe({ node: id });
+    } catch (e) {
+      scan.value.busy = false;
+      scan.value.error = noteErr(e);
+      return false;
+    }
+    if (hostKeyStep(probe.steps)) {
+      askFingerprint(draft, draft.host, draft.sshPort ?? 22, probe.fingerprint, probe.old_fingerprint, true);
+      return false;
+    }
+    scan.value.root = probe.root_found ?? "";
+    await reveal(probe.steps);
+    const ok = probe.steps.length === 4 && probe.steps.every((x) => x.ok);
+    if (!ok) {
+      setConn(id, "down", null);
+      return false;
+    }
+    await pause(280);
+    clearScan();
+    dlg.value = null;
+    if (id === nodeId.value) {
+      loaded.value = false;
+      await load();
+    }
+    pod.result({ id: "srv-node-saved", wcPath: null, title: "已保存连接设置", sub: `${draft.user}@${draft.host}`, ttl: 4000 });
+    return true;
+  }
+  /** The secrets typed in the form do not stay in memory once the node is saved. */
+  function clearScan() {
+    formSeed.value = null;
+    retry = null;
+    window.setTimeout(() => {
+      if (dlg.value?.kind !== "nodeScan") scan.value.draft = null;
+    }, 500);
+  }
+  function cancelScan() {
+    scanToken++;
+    scan.value.busy = false;
+    retry = null;
+    formSeed.value = null;
+    if (dlg.value?.kind === "nodeScan") dlg.value = null;
+  }
+  /** "返回修改" on a failed check. */
+  function backToForm() {
+    dlg.value = { kind: "nodeForm", edit: formSeed.value?.edit ?? undefined };
+  }
+  async function retryScan() {
+    await retry?.();
+  }
+
+  async function trustHostKey(): Promise<string | null> {
+    const d = dlg.value;
+    if (!d || d.kind !== "fingerprint") return null;
+    await api.serverNodeTrust(d.host, d.sshPort, d.fp);
+    if (d.flow && retry) return retry();
+    dlg.value = null;
+    loaded.value = false;
+    await load();
+    return nodeId.value;
+  }
+  /** "断开": the host key is not accepted; the node stays disconnected. */
+  function refuseHostKey() {
+    const d = dlg.value;
+    dlg.value = null;
+    if (!d || d.kind !== "fingerprint" || d.flow) return;
+    setConn(nodeId.value, "down", {
+      kind: d.old ? "ssh_host_changed" : "ssh_host_unknown",
+      code: null,
+      message: d.old ? `${d.host} 的主机指纹和记下的不一样，没有信任，已断开。` : `没有信任 ${d.host} 的主机指纹，没有连接。`,
+      fingerprint: d.fp,
+      old_fingerprint: d.old ?? null,
+    });
+    status.value = null;
+    repos.value = [];
+  }
+  onHostKeyProblem((id, err) => {
+    const target = id ?? nodeId.value;
+    const n = nodes.value.find((x) => x.id === target);
+    if (!n || n.kind !== "ssh") return;
+    if (target !== nodeId.value) return;
+    if (dlg.value?.kind === "fingerprint" || dlg.value?.kind === "nodeScan") return;
+    if (!err.fingerprint) return;
+    dlg.value = { kind: "fingerprint", host: n.host ?? "", sshPort: n.ssh_port ?? 22, fp: plain(err.fingerprint), old: err.old_fingerprint ? plain(err.old_fingerprint) : null, flow: false };
+  });
+
+  async function reconnect() {
+    const id = nodeId.value;
+    setConn(id, "connecting");
+    loaded.value = false;
+    await load(true);
+    if (nodeId.value === id && connOf(id) === "ok") {
+      pod.result({ id: "srv-node-recon", wcPath: null, title: `已连接${node.value?.name ?? ""}`, sub: `${node.value?.host}，${repos.value.length} 个仓库`, ttl: 4000 });
+    }
+  }
+  async function renameNode(name: string) {
+    node.value = await api.serverNodeSet(nid(), { name });
+  }
+  async function removeNode(): Promise<void> {
+    const n = node.value;
+    if (!n || n.kind !== "ssh") return;
+    await api.serverNodeRemove(n.id);
+    nodes.value = await api.serverNodes();
+    const { [n.id]: _gone, ...rest } = conn.value;
+    conn.value = rest;
+    pod.result({ id: "srv-node-removed", wcPath: null, title: `已从 OpenSvn 里移除${n.name}`, sub: "服务器不受影响", ttl: 4000 });
   }
 
   // ---------- connect a client with a repository account ----------
@@ -825,7 +1176,9 @@ export const useServerStore = defineStore("server", () => {
   }
 
   return {
-    node, tools, status, repos, loaded, loadError, starting, setupDone, dlg, tab, newRepoName, swapKey,
+    nodes, nodeId, node, isRemote, conn, connOf, nodeConn, connError, fixErr, useNode, setConn, noteErr, failPod, hasFix,
+    scan, formSeed, addNode, editNode, cancelScan, backToForm, retryScan, trustHostKey, refuseHostKey, reconnect, renameNode, removeNode, resetNodeState,
+    tools, status, repos, loaded, loadError, starting, setupDone, dlg, tab, newRepoName, swapKey,
     localState, toolPath, svnVersion, canManageRepos,
     load, refreshRepos, refreshCurrent, markSetup, start, stop, saveConf, useOtherPort, afterInstall,
     curRepo, repoInfo, repoUrls, openRepo, createRepo, deleteRepo,

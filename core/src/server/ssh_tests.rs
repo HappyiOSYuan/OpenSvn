@@ -735,9 +735,18 @@ fn repositories_users_permissions_hooks_backups_restore_and_delete_work_remotely
     assert_eq!(restored.revision_before, Some(2));
     assert_eq!(restored.revision_after, Some(1));
     assert!(!restored.restarted);
-    let kept = restored.old_copy.expect("no trash on a server: the old copy stays");
+    let kept = restored.old_copy.expect("no trash on a server: the old copy becomes a backup");
     assert!(Path::new(&kept).join("format").exists());
+    assert!(kept.starts_with(&format!("{}/", ssh::rp(&r.work.path().join("svn-backups/proj")))), "{kept}");
     assert!(repos::list_names(env).unwrap() == ["proj"], "the kept copy is not listed as a repository");
+    assert!(std::fs::read_dir(&r.root).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains("opensvn-restore")));
+    let before = backup::list(env, Some("proj")).unwrap();
+    let old = before.iter().find(|b| b.how == "before-restore").expect("listed as a backup");
+    assert!(old.ok && old.revision == Some(2) && old.size_bytes > 0 && !old.path.contains('\\'));
+    assert_eq!(before.len(), 2);
+    // The retention keeps the newest N of the scheduled and before-restore ones, never the manual one.
+    assert_eq!(backup::prune_scheduled(env, "proj", 1).unwrap(), 0);
+    assert!(backup::list(env, Some("proj")).unwrap().iter().any(|b| b.how == "manual"));
 
     // Delete: a backup first, then gone.
     let deleted = repos::delete(env, "proj", "proj", true).unwrap();
@@ -745,7 +754,7 @@ fn repositories_users_permissions_hooks_backups_restore_and_delete_work_remotely
     assert_eq!(kept_backup.how, "before-delete");
     assert!(!env.repo_path("proj").exists());
     let all = backup::list(env, Some("proj")).unwrap();
-    assert_eq!(all.len(), 2);
+    assert_eq!(all.len(), 3);
     assert!(all.iter().all(|b| b.ok));
     // Without the backup it is just removed.
     repos::create(env, "tmp1", false).unwrap();
@@ -878,4 +887,13 @@ fn memory_store_is_what_tests_use() {
     ssh::secret_store().set("unit-test-account", "x").unwrap();
     assert_eq!(ssh::secret_store().get("unit-test-account").as_deref(), Some("x"));
     ssh::secret_store().delete("unit-test-account");
+}
+
+#[test]
+fn opensvn_keyring_memory_keeps_secrets_out_of_the_system_keychain() {
+    let store = ssh::store_for(Some("memory"));
+    store.set("ssh-test-account", "s3cret").unwrap();
+    assert_eq!(store.get("ssh-test-account").as_deref(), Some("s3cret"));
+    store.delete("ssh-test-account");
+    assert_eq!(store.get("ssh-test-account"), None);
 }

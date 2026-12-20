@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import ErrLine from "./ErrLine.vue";
 import { Check, CircleAlert, Download, FolderOpen, Info, KeyRound, Lock, RefreshCw, UserPlus, UserRoundCheck, UserX, Users } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { openDialog } from "../../api/bridge";
-import { toCommandError } from "../../api/svn";
 import { platformName } from "../../platform";
 import { useServerStore } from "../../stores/server";
 import { copyText } from "../../utils/clipboard";
@@ -83,7 +83,7 @@ async function createUser() {
     sv.selPerson = cred.name;
     sv.dlg = { kind: "userCreated", cred, groups: [...picked.value] };
   } catch (e) {
-    err.value = toCommandError(e).message;
+    err.value = sv.noteErr(e);
   } finally {
     busy.value = false;
   }
@@ -104,7 +104,7 @@ async function reset() {
     await sv.resetPassword(target.value, finalPw.value);
     close();
   } catch (e) {
-    err.value = toCommandError(e).message;
+    err.value = sv.noteErr(e);
   } finally {
     busy.value = false;
   }
@@ -117,7 +117,7 @@ async function del() {
     await sv.removeUser(target.value);
     close();
   } catch (e) {
-    err.value = toCommandError(e).message;
+    err.value = sv.noteErr(e);
   } finally {
     busy.value = false;
   }
@@ -140,7 +140,7 @@ async function addGroup() {
     await sv.addGroup(gname.value, [...gpicked.value]);
     close();
   } catch (e) {
-    err.value = toCommandError(e).message;
+    err.value = sv.noteErr(e);
   } finally {
     busy.value = false;
   }
@@ -205,7 +205,7 @@ async function connect() {
       </div>
     </div>
     <div class="note"><Lock class="ic" /><span>passwd 是明文文件，密码会按原样写进去，能读这个文件的人都看得到。</span></div>
-    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <ErrLine v-if="err" :text="err" />
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!uname || !!unameErr || !pwOk" @click="createUser">{{ busy ? "正在创建…" : "创建用户" }}</Btn></template>
   </Dialog>
 
@@ -236,7 +236,7 @@ async function connect() {
       </div>
     </div>
     <div class="note"><Info class="ic" /><span>重置前会备份 passwd。重置后新密码会复制到剪贴板。</span></div>
-    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <ErrLine v-if="err" :text="err" />
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!pwOk" @click="reset">重置密码</Btn></template>
   </Dialog>
 
@@ -249,7 +249,7 @@ async function connect() {
       <div v-for="g in sv.groupsOf(target)" :key="g" class="fr"><span class="mono" style="width: 56px">authz</span><span>从 <span class="mono">@{{ g }}</span> 移出</span></div>
     </div>
     <div class="note"><Info class="ic" /><span>删除前会备份 passwd 和 authz，删错了可以从「备份与回滚」里恢复。</span></div>
-    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <ErrLine v-if="err" :text="err" />
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="red" :loading="busy" @click="del">删除用户</Btn></template>
   </Dialog>
 
@@ -269,7 +269,7 @@ async function connect() {
       </div>
     </div>
     <div class="note"><Info class="ic" /><span>新组还没有任何权限。建好后在右边的表格里给它设。</span></div>
-    <div v-if="err" class="sv-fe"><CircleAlert />{{ err }}</div>
+    <ErrLine v-if="err" :text="err" />
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" :disabled="!gname || !!gErr" @click="addGroup">新建组</Btn></template>
   </Dialog>
 
@@ -285,7 +285,7 @@ async function connect() {
       </div>
       <span class="sv-fh">{{ fresh ? "刚创建的密码已经填好。" : "忘了密码可以先重置。" }}密码只交给 svn checkout 一次，由 svn 记在{{ keychain }}里，OpenSvn 不另存。</span>
     </div>
-    <div class="note info"><Info class="ic" /><span>仓库账号和服务端的管理身份（这台电脑的系统用户）互不相干，检出后提交、更新都用 {{ cuser }}。</span></div>
+    <div class="note info"><Info class="ic" /><span>仓库账号和服务端的管理身份（{{ sv.isRemote ? `SSH 账号 ${sv.node?.user}` : "这台电脑的系统用户" }}）互不相干，检出后提交、更新都用 {{ cuser }}。</span></div>
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :disabled="!connectOk" @click="connect"><Download class="ic sm inv" />检出</Btn></template>
   </Dialog>
 </template>

@@ -177,6 +177,8 @@ const idlePages = computed(() => (page.value === "commit" ? route.meta.legacy ==
 // 服务端页：svnserve 停止时给「启动」，仓库页给地址和复制；其余时候不画空闲形态
 const srvIdle = computed<"stopped" | "addr" | null>(() => {
   if (page.value !== "server" || !sv.loaded) return null;
+  // 远程节点：svnserve 由服务器管，不给启动；连上了才给地址
+  if (sv.isRemote) return route.name === "server-repo" && sv.repoUrls && sv.nodeConn === "ok" ? "addr" : null;
   if (sv.localState === "stopped") return "stopped";
   if (route.name === "server-repo" && sv.repoUrls && (sv.localState === "running" || sv.localState === "external")) return "addr";
   return null;

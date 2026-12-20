@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { ArchiveRestore, CalendarClock, CircleAlert, CircleCheck, DatabaseBackup, Ellipsis, Folder, FolderOpen, HardDriveUpload, History, LoaderCircle, Trash2 } from "lucide-vue-next";
-import { computed } from "vue";
+import { ArchiveRestore, CalendarClock, Copy, CircleAlert, CircleCheck, DatabaseBackup, Ellipsis, Folder, FolderOpen, HardDriveUpload, History, LoaderCircle, Trash2 } from "lucide-vue-next";
+import { computed, ref } from "vue";
 import { openDialog, revealInFolder } from "../../api/bridge";
 import { platformName } from "../../platform";
 import { useServerStore } from "../../stores/server";
+import type { BackupEntry } from "../../api/types";
+import { copyText } from "../../utils/clipboard";
 import { formatBytes, relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
@@ -39,6 +41,7 @@ const KEEP = [
 ];
 const schedVal = computed(() => (!sched.value?.enabled ? "off" : days.value.length ? "week" : "day"));
 const keepVal = computed(() => String(sched.value?.keep ?? 7));
+const HOW: Record<string, string> = { manual: "手动", scheduled: "定时", "before-restore": "恢复前", "before-delete": "删除前" };
 const when = (t: number | null) => (t ? relativeDateTime(new Date(t * 1000).toISOString()) : "");
 async function pickDir() {
   const p = await openDialog({ directory: true, title: "选择备份目录", defaultPath: sv.node?.backup_dir });
@@ -46,11 +49,33 @@ async function pickDir() {
 }
 const running = computed(() => sv.bakRunning !== null);
 const runText = computed(() => (typeof sv.bakRunning === "object" && sv.bakRunning ? sv.bakRunning.line : ""));
-const moreItems = [
-  { key: "reveal", label: "", icon: FolderOpen },
+const moreItems = computed(() => [
+  sv.isRemote ? { key: "reveal", label: "复制服务器上的路径", icon: Copy } : { key: "reveal", label: `在${finder.value}中显示`, icon: FolderOpen },
   { type: "sep" as const },
   { key: "del", label: "删除这份备份", icon: Trash2, red: true },
-];
+]);
+function onMore(b: { path: string }, k: string) {
+  if (k === "reveal") void (sv.isRemote ? copyText(b.path) : revealInFolder(b.path));
+  else sv.dlg = { kind: "bakDelete", entry: b as BackupEntry };
+}
+const editingDir = ref(false);
+const dirText = ref("");
+function startDir() {
+  if (!sv.isRemote) return void pickDir();
+  dirText.value = sv.node?.backup_dir ?? "";
+  editingDir.value = true;
+}
+async function saveDir() {
+  const v = dirText.value.trim();
+  editingDir.value = false;
+  if (v && v !== sv.node?.backup_dir) {
+    try {
+      await sv.setBackupDir(v);
+    } catch (e) {
+      sv.failPod("srv-err", "没能更改备份目录", e);
+    }
+  }
+}
 </script>
 
 <template>
@@ -63,7 +88,8 @@ const moreItems = [
     <div class="bk-set">
       <div>
         <div class="l"><Folder class="ic sm" />备份目录</div>
-        <div class="v"><span class="mono">{{ sv.node?.backup_dir }}</span><Btn variant="link" size="xs" @click="pickDir">更改</Btn></div>
+        <div v-if="editingDir" class="v"><input v-model="dirText" class="input mono" style="height: 28px; flex: 1; min-width: 0" type="text" spellcheck="false" aria-label="服务器上的备份目录" data-autofocus @keydown.enter.prevent="saveDir" @keydown.esc.stop="editingDir = false" /><Btn variant="link" size="xs" @click="saveDir">保存</Btn></div>
+        <div v-else class="v"><span class="mono">{{ sv.node?.backup_dir }}</span><Btn variant="link" size="xs" @click="startDir">更改</Btn></div>
         <div class="sub">每个仓库一个子目录，每份备份是仓库的完整副本。</div>
       </div>
       <div>
@@ -93,7 +119,7 @@ const moreItems = [
             <td>{{ when(b.time) }}</td>
             <td class="r num">{{ b.ok && b.revision != null ? `r${b.revision}` : "" }}</td>
             <td class="r num">{{ b.ok ? formatBytes(b.size_bytes) : "" }}</td>
-            <td class="hide-min">{{ b.how === "manual" ? "手动" : "定时" }}</td>
+            <td class="hide-min">{{ HOW[b.how] ?? "手动" }}</td>
             <td>
               <span v-if="b.ok" class="st-ok"><CircleCheck class="ic" />完整</span>
               <span v-else class="st-bad" role="button" style="cursor: pointer" @click="sv.dlg = { kind: 'bakWhy', entry: b }"><CircleAlert class="ic" />没有完成：{{ (b.error ?? "").split("\n")[0].slice(0, 24) }}</span>
@@ -101,7 +127,7 @@ const moreItems = [
             <td class="r">
               <span class="row-acts">
                 <Btn v-if="b.ok" variant="out" size="xs" @click="sv.dlg = { kind: 'restore', entry: b }"><ArchiveRestore class="ic" />恢复…</Btn>
-                <PopMenu :items="moreItems.map((m, i) => (i === 0 ? { ...m, label: `在${finder}中显示` } : m))" align="right" :width="220" @pick="(k) => (k === 'reveal' ? revealInFolder(b.path) : (sv.dlg = { kind: 'bakDelete', entry: b }))">
+                <PopMenu :items="moreItems" align="right" :width="220" @pick="(k) => onMore(b, k)">
                   <template #default="{ toggle }"><Btn variant="ghost" size="xs" icon title="更多" aria-label="更多" @click="toggle"><Ellipsis class="ic" /></Btn></template>
                 </PopMenu>
               </span>

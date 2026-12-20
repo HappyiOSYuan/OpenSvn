@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import ErrLine from "./ErrLine.vue";
 import { ArrowRight, Check, CircleAlert, CircleCheck, CircleDot, Folder, History, ListChecks, LoaderCircle, ShieldCheck, TriangleAlert } from "lucide-vue-next";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { repoAdminTree } from "../../api/server";
 import { toCommandError } from "../../api/svn";
 import type { AdminTreeEntry } from "../../api/types";
@@ -89,7 +90,7 @@ async function loadSubDirs() {
   if (!sv.curRepo || !target.value.startsWith("/")) return;
   treeBusy.value = true;
   try {
-    const dirs = await repoAdminTree("local", sv.curRepo, target.value);
+    const dirs = await repoAdminTree(sv.nodeId, sv.curRepo, target.value);
     if (seq !== treeSeq) return;
     subDirs.value = dirs;
     writable.value = writable.value.filter((n) => dirs.some((d) => d.name === n));
@@ -142,6 +143,16 @@ const addedRules = computed(() => {
 const protectDiffBad = computed(() => !!sv.protectPreview && (!sv.protectPreview.preview.valid || sv.protectPreview.preview.locked_out));
 
 // ---- 安装钩子 ----
+// 保存出错时，错误和命令在可滚动区域的最下面：滚到能看见
+const rvBody = ref<HTMLElement | null>(null);
+watch(
+  () => sv.previewError,
+  async (e) => {
+    if (!e) return;
+    await nextTick();
+    rvBody.value?.querySelector(".errline")?.scrollIntoView({ block: "end", behavior: "smooth" });
+  },
+);
 const hookFiles = computed(() => sv.hookPv?.files ?? []);
 const HOOK_STEPS = ["备份 hooks 目录里会改动的文件", "写入新文件", "改写 pre-commit 并设为可执行", "自检：3 个测试事务"];
 const roleText: Record<string, [string, string]> = { chain: ["改写为串联入口", "mod"], guard: ["新建", "add"], config: ["新建", "add"] };
@@ -151,8 +162,8 @@ const roleText: Record<string, [string, string]> = { chain: ["改写为串联入
   <!-- 保存 / 回滚审阅层 -->
   <Dialog :open="kind === 'review'" :title="title" :width="600" :closable="sv.saving === null" :backdrop-close="sv.saving === null" @close="close">
     <template #icon><LoaderCircle v-if="sv.saving !== null" class="spin" /><History v-else-if="rollback" /><ListChecks v-else /></template>
-    <p class="dlg-desc" style="margin-bottom: 8px">{{ sv.curRepo }} 的 conf/authz</p>
-    <div class="rv-body">
+    <p class="dlg-desc" style="margin-bottom: 8px">{{ sv.curRepo }} 的 conf/authz{{ sv.isRemote ? `，在 ${sv.node?.host} 上` : "" }}</p>
+    <div ref="rvBody" class="rv-body">
       <div v-if="sv.previewBusy" class="sv-loading" style="min-height: 120px">正在检查…</div>
       <div v-else-if="sv.previewError && !pv" class="note red"><CircleAlert class="ic" /><span>{{ sv.previewError }}</span></div>
       <template v-else-if="pv">
@@ -195,8 +206,10 @@ const roleText: Record<string, [string, string]> = { chain: ["改写为串联入
               <span v-else class="cmd-hint hide-min">sha256</span>
             </div>
           </div>
-          <p class="rv-foot-n">保存时先把现在的 authz 备份，再写入临时文件、校验通过后整体替换，不会出现写了一半的文件。svnserve 在下一次连接时读取新规则，不用重启。</p>
-          <div v-if="sv.previewError" class="sv-fe"><CircleAlert />{{ sv.previewError }}</div>
+          <div v-if="sv.isRemote" class="note warn remote-n"><TriangleAlert class="ic" /><span>这是 {{ sv.node?.name }}（{{ sv.node?.host }}）上的文件。authz 写错会把整个组锁在外面，而且只能登录服务器手动改回来。</span></div>
+          <p v-if="sv.isRemote" class="rv-foot-n">会先备份原文件，写入临时文件校验后整体替换，并重新读取确认。写入在 {{ sv.node?.host }} 上进行，svnserve 在下一次连接时读取新规则，不用重启。</p>
+          <p v-else class="rv-foot-n">保存时先把现在的 authz 备份，再写入临时文件、校验通过后整体替换，不会出现写了一半的文件。svnserve 在下一次连接时读取新规则，不用重启。</p>
+          <ErrLine v-if="sv.previewError" :text="sv.previewError" />
         </template>
       </template>
     </div>
@@ -259,7 +272,7 @@ const roleText: Record<string, [string, string]> = { chain: ["改写为串联入
   <!-- 安装钩子 -->
   <Dialog :open="kind === 'hookInstall'" :title="sv.hookStep !== null ? '正在安装钩子' : '安装钩子：只允许管理员合并'" :width="600" :closable="sv.hookStep === null" :backdrop-close="sv.hookStep === null" @close="close">
     <template #icon><LoaderCircle v-if="sv.hookStep !== null" class="spin" /><ShieldCheck v-else /></template>
-    <p class="dlg-desc" style="margin-bottom: 8px">{{ sv.curRepo }} 的 hooks 目录</p>
+    <p class="dlg-desc" style="margin-bottom: 8px">{{ sv.curRepo }} 的 hooks 目录{{ sv.isRemote ? `，在 ${sv.node?.host} 上` : "" }}</p>
     <div class="rv-body">
       <div class="sv-sec">会改动的文件</div>
       <div class="eff">
@@ -275,8 +288,11 @@ const roleText: Record<string, [string, string]> = { chain: ["改写为串联入
           </div>
         </div>
       </template>
-      <p v-else class="rv-foot-n">安装后立刻自检：用 svnmucc 以测试账号向 <span class="mono">file://</span> 地址提交 3 个测试事务，看钩子会不会按预期拒绝或放行。测试事务都会被拒绝，不会产生新版本。</p>
-      <div v-if="sv.hookError" class="sv-fe" style="margin-top: 8px"><CircleAlert />{{ sv.hookError }}</div>
+      <template v-else>
+        <div v-if="sv.isRemote" class="note warn remote-n"><TriangleAlert class="ic" /><span>会改动 {{ sv.node?.host }} 上的 hooks 目录。原来的文件先备份，写入临时文件校验后整体替换，并重新读取确认。</span></div>
+        <p class="rv-foot-n">安装后立刻自检：用 svnmucc 以测试账号向 <span class="mono">file://</span> 地址提交 3 个测试事务，看钩子会不会按预期拒绝或放行。测试事务都会被拒绝，不会产生新版本。</p>
+      </template>
+      <ErrLine v-if="sv.hookError" :text="sv.hookError" style="margin-top: 8px" />
     </div>
     <template #footer>
       <template v-if="sv.hookStep === null"><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" @click="sv.installHook()"><ShieldCheck class="ic sm inv" />安装并自检</Btn></template>

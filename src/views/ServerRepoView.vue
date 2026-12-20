@@ -3,6 +3,7 @@ import { Copy, Database, Ellipsis, FolderOpen, Trash2 } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { revealInFolder } from "../api/bridge";
+import NodeDown from "../components/server/NodeDown.vue";
 import PopMenu from "../components/server/PopMenu.vue";
 import RepoAcl from "../components/server/RepoAcl.vue";
 import RepoBackup from "../components/server/RepoBackup.vue";
@@ -27,11 +28,11 @@ const TABS: { value: RepoTab; label: string }[] = [
 ];
 const finder = computed(() => (platformName.value === "windows" ? "资源管理器" : "访达"));
 
+const nodeParam = computed(() => String(route.params.node));
 async function enter() {
-  if (!sv.loaded) await sv.load();
-  else void sv.refreshRepos();
-  if (!sv.repos.some((r) => r.name === name.value)) {
-    void router.replace("/server");
+  await sv.useNode(nodeParam.value);
+  if (nodeParam.value !== sv.nodeId || !sv.repos.some((r) => r.name === name.value)) {
+    void router.replace(`/server/${encodeURIComponent(sv.nodeId)}`);
     return;
   }
   await sv.openRepo(name.value);
@@ -45,7 +46,7 @@ function loadTab(t: RepoTab) {
   if (t === "bak") void sv.loadBackups();
 }
 onMounted(enter);
-watch(name, enter);
+watch([name, nodeParam], enter);
 watch(() => sv.tab, loadTab);
 
 function onKey(e: KeyboardEvent) {
@@ -68,20 +69,20 @@ onBeforeUnmount(() => {
 
 const moreItems = computed(() => [
   { key: "copy", label: "复制地址", icon: Copy },
-  { key: "reveal", label: `在${finder.value}中显示`, icon: FolderOpen },
+  sv.isRemote ? { key: "reveal", label: "复制服务器上的路径", icon: Copy } : { key: "reveal", label: `在${finder.value}中显示`, icon: FolderOpen },
   { type: "sep" as const },
   { key: "del", label: "删除仓库…", icon: Trash2, red: true },
 ]);
 function onMore(k: string) {
   if (k === "copy") void copyText(url.value);
-  else if (k === "reveal" && sv.repoInfo) void revealInFolder(sv.repoInfo.path);
+  else if (k === "reveal" && sv.repoInfo) void (sv.isRemote ? copyText(sv.repoInfo.path) : revealInFolder(sv.repoInfo.path));
   else if (k === "del") sv.dlg = { kind: "delRepo" };
 }
 </script>
 
 <template>
   <div class="bar">
-    <span class="crumb" @click="router.push('/server')">{{ sv.node?.name ?? "这台电脑" }}</span><span class="crumb-sep">/</span>
+    <span class="crumb" @click="router.push(`/server/${encodeURIComponent(sv.nodeId)}`)">{{ sv.node?.name ?? "这台电脑" }}</span><span class="crumb-sep">/</span>
     <span class="tile-s"><Database /></span>
     <h1 class="mono" style="font-size: 16px">{{ name }}</h1>
     <span class="sub ell hide-min">{{ url }}</span>
@@ -91,7 +92,8 @@ function onMore(k: string) {
       <template #default="{ toggle, open }"><Btn variant="glass" icon title="更多" aria-label="更多" :on="open" @click="toggle"><Ellipsis class="ic" /></Btn></template>
     </PopMenu>
   </div>
-  <div v-if="!sv.repoInfo" class="sv-loading">正在读取仓库…</div>
+  <NodeDown v-if="sv.isRemote && sv.loaded && sv.nodeConn === 'down'" />
+  <div v-else-if="!sv.repoInfo" class="sv-loading">正在读取仓库…</div>
   <div v-else-if="sv.tab === 'info'" class="sv-scroll"><RepoInfo /></div>
   <div v-else-if="sv.tab === 'acl'" class="sv-tab" style="padding-bottom: 8px"><RepoAcl /></div>
   <div v-else-if="sv.tab === 'hook'" class="sv-tab" style="padding-bottom: 8px"><RepoHook /></div>

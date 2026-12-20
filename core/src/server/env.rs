@@ -24,6 +24,16 @@ impl Env {
         Env::new(Arc::new(LocalNode::new()), cfg)
     }
 
+    /// A path as shown in the interface: a remote path always uses `/`, even from a Windows client.
+    pub fn shown(&self, path: &std::path::Path) -> String {
+        let text = path.to_string_lossy().into_owned();
+        if self.node.is_local() {
+            text
+        } else {
+            text.replace('\\', "/")
+        }
+    }
+
     pub fn root(&self) -> PathBuf {
         PathBuf::from(&self.cfg.root)
     }

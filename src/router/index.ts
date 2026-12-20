@@ -21,8 +21,11 @@ const router = createRouter({
     { path: "/history", name: "history", component: HistoryView, meta: { legacy: false } },
     { path: "/conflict", name: "conflict", component: ConflictView, meta: { legacy: false } },
     { path: "/settings", name: "settings", component: SettingsView, meta: { legacy: false } },
-    { path: "/server", name: "server", component: ServerView, meta: { legacy: false } },
-    { path: "/server/repo/:name", name: "server-repo", component: ServerRepoView, meta: { legacy: false } },
+    // The node is part of the address; the old addresses go to the node last used (the local one at first).
+    { path: "/server", redirect: () => `/server/${encodeURIComponent(localStorage.getItem("opensvn.server.node") || "local")}` },
+    { path: "/server/repo/:name", redirect: (to) => `/server/local/repo/${String(to.params.name)}` },
+    { path: "/server/:node", name: "server", component: ServerView, meta: { legacy: false } },
+    { path: "/server/:node/repo/:name", name: "server-repo", component: ServerRepoView, meta: { legacy: false } },
   ],
 });
 
