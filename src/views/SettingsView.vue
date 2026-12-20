@@ -7,6 +7,10 @@ import appIcon from "../assets/app-icon.png";
 import { appInfo, svnAuthList, svnDetect, svnSetCustomPath, toCommandError } from "../api/svn";
 import type { SavedAccount, SvnDetection, ThemeMode } from "../api/types";
 import ExtToolsSection from "../components/settings/ExtToolsSection.vue";
+import IssueSection from "../components/settings/IssueSection.vue";
+import CacheSection from "../components/settings/CacheSection.vue";
+import CertSection from "../components/settings/CertSection.vue";
+import SshSection from "../components/settings/SshSection.vue";
 import SavedAccountsDialog from "../components/dialogs/SavedAccountsDialog.vue";
 import Btn from "../components/ui/Btn.vue";
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue";
@@ -141,6 +145,11 @@ onMounted(async () => {
     await nextTick();
     document.getElementById("st-ext")?.scrollIntoView({ block: "start", behavior: document.documentElement.classList.contains("rm") ? "auto" : "smooth" });
   }
+  const target = { certs: "st-certs", ssh: "st-ssh", cache: "st-cache", issue: "st-issue" }[String(route.query.section)];
+  if (target) {
+    await nextTick();
+    document.getElementById(target)?.scrollIntoView({ block: "start", behavior: document.documentElement.classList.contains("rm") ? "auto" : "smooth" });
+  }
   if (route.query.section === "snapshots") {
     await nextTick();
     snapEl.value?.scrollIntoView({ block: "start", behavior: document.documentElement.classList.contains("rm") ? "auto" : "smooth" });
@@ -249,6 +258,8 @@ async function redetect() {
 
       <ExtToolsSection />
 
+      <IssueSection />
+
       <section id="st-snap" ref="snapEl" class="st-sec">
         <h2 class="st-h">时光机<span class="set-hs">OpenSvn 自动存的，退回到操作之前</span></h2>
         <div class="st-card">
@@ -300,6 +311,8 @@ async function redetect() {
         </div>
       </section>
 
+      <CacheSection />
+
       <section class="st-sec">
         <h2 class="st-h">服务器登录</h2>
         <div class="st-card">
@@ -326,6 +339,10 @@ async function redetect() {
           </div>
         </div>
       </section>
+
+      <CertSection />
+
+      <SshSection />
 
       <section class="st-sec">
         <h2 class="st-h">关于</h2>

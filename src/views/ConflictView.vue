@@ -7,6 +7,8 @@ import ConflictSkeleton from "../components/conflict/ConflictSkeleton.vue";
 import Btn from "../components/ui/Btn.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
+import WcFormatCard from "../components/access/WcFormatCard.vue";
+import { useAccessStore } from "../stores/access";
 import Skeleton from "../components/ui/Skeleton.vue";
 import { useCommitStore } from "../stores/commit";
 import { useConflictStore } from "../stores/conflict";
@@ -28,7 +30,9 @@ const tm = useTmStore();
 const route = useRoute();
 const router = useRouter();
 
+const access = useAccessStore();
 const path = computed(() => ws.currentPath ?? "");
+const fmtIssue = computed(() => access.issueOf(path.value));
 const snap = computed(() => wc.snap(path.value));
 const firstLoad = computed(() => !!path.value && !snap.value && !wc.errors[path.value]);
 const loadError = computed(() => (path.value ? wc.errors[path.value] : null));
@@ -270,12 +274,13 @@ onBeforeUnmount(() => {
 <template>
   <header class="ws-bar">
     <h1>解决冲突</h1>
-    <span v-if="unresolved.length" class="cf-sub">{{ unresolved.length }} 个文件</span>
+    <span v-if="unresolved.length && !fmtIssue" class="cf-sub">{{ unresolved.length }} 个文件</span>
     <span class="cf-sp" />
-    <Btn variant="glass" :icon="narrow" :on="tm.open" data-tm-button :title="narrow ? '时光机' : undefined" @click="tm.toggle()"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
+    <Btn v-if="!fmtIssue" variant="glass" :icon="narrow" :on="tm.open" data-tm-button :title="narrow ? '时光机' : undefined" @click="tm.toggle()"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
   </header>
 
-  <div v-if="firstLoad" class="cf-canvas" aria-busy="true">
+  <WcFormatCard v-if="fmtIssue" :path="path" :narrow="narrow" />
+  <div v-else-if="firstLoad" class="cf-canvas" aria-busy="true">
     <div class="paper cf-list">
       <div class="cf-lh"><span class="cf-sk-t"><Skeleton :w="84" /></span></div>
       <div class="cf-rows">

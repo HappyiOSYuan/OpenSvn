@@ -27,6 +27,7 @@ import ServerSide from "../server/ServerSide.vue";
 import RepoSide from "../repo/RepoSide.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import { openWorkspaceDialog } from "../../actions";
+import { useAccessStore } from "../../stores/access";
 import { useBranchStore } from "../../stores/branch";
 import { useUptoStore } from "../../stores/upto";
 import "../../styles/aftercommit.css";
@@ -53,6 +54,7 @@ const pod = usePodStore();
 const svn = useSvnStore();
 const settings = useSettingsStore();
 const br = useBranchStore();
+const access = useAccessStore();
 const upto = useUptoStore();
 const mg = useMergeStore();
 
@@ -84,6 +86,7 @@ const VIEWS = [
 ] as const;
 const viewIndex = computed(() => VIEWS.findIndex((v) => v.name === route.name));
 function countOf(name: string, path: string): number | undefined {
+  if (access.issueOf(path)) return undefined;
   const m = ws.meta[path];
   if (!m) return undefined;
   if (name === "workspace") return m.changed || undefined;
@@ -183,12 +186,13 @@ const envTitle = computed(() => {
 
     <div class="wcs">
       <div v-if="!hasWc && !checkingOut" class="side-empty">暂无工作副本</div>
-      <div v-for="w in ws.list" :key="w.path" :class="['wc', { cur: w.path === ws.currentPath && route.name !== 'repo', lit: br.lit === w.path }]" :style="hueStyle(w.path)">
+      <div v-for="w in ws.list" :key="w.path" :class="['wc', { cur: w.path === ws.currentPath && route.name !== 'repo', lit: br.lit === w.path, 'ah-old': !!access.issueOf(w.path) }]" :style="hueStyle(w.path)">
         <button type="button" class="wc-row" :title="`${w.name}  ${w.branch ?? ''}`" :aria-current="w.path === ws.currentPath" @click="selectWc(w.path)">
           <span :class="['wc-tile', { busy: taskText(w.path) !== undefined }]"><component :is="tileIcon(w.branch)" class="ic" /></span>
           <span class="wc-t">
             <div class="wc-n">{{ w.name }}</div>
             <div v-if="taskText(w.path)" class="wc-b task">{{ taskText(w.path) }}</div>
+            <div v-else-if="access.issueOf(w.path)" class="wc-b ah-wst">{{ access.issueOf(w.path)?.kind === "new" ? "需要更新的 svn" : "需要升级" }}</div>
             <div v-else-if="w.path === ws.currentPath && w.branch" class="wc-b chip-line">
               <span
                 :class="['wc-br', { 'open-pop': br.menu.open }]"
@@ -210,7 +214,7 @@ const envTitle = computed(() => {
             </div>
             <div v-else class="wc-b">{{ w.branch ?? "" }}</div>
           </span>
-          <span class="wc-badges">
+          <span v-if="!access.issueOf(w.path)" class="wc-badges">
             <span v-if="mg.recordOf(w.path)" class="bdg mg" aria-label="有一次合并还没提交" title="有一次合并还没提交"><Merge class="ic" /></span>
             <span v-if="ws.meta[w.path]?.conflicts || pod.failedPaths.has(w.path)" class="bdg conf" :title="`${ws.meta[w.path]?.conflicts ?? 0} 个冲突`">
               <GitMerge v-if="ws.meta[w.path]?.conflicts" class="ic" /><TriangleAlert v-else class="ic" />{{ ws.meta[w.path]?.conflicts || "" }}
@@ -219,7 +223,7 @@ const envTitle = computed(() => {
               <ArrowDownToLine class="ic" />{{ ws.meta[w.path].incomingFiles || ws.meta[w.path].incoming }}
             </span>
           </span>
-          <span v-if="ws.meta[w.path]?.conflicts" class="pip" />
+          <span v-if="ws.meta[w.path]?.conflicts && !access.issueOf(w.path)" class="pip" />
         </button>
         <div class="wc-nav">
           <div>

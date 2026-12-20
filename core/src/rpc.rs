@@ -700,9 +700,12 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
             Some(result) => result,
             None => match crate::repo_cmds::dispatch(ctx, other, p.clone()).await {
                 Some(result) => result,
-                None => match crate::server::api::dispatch(ctx, other, p).await {
+                None => match crate::extras::cmds::dispatch(ctx, other, p.clone()).await {
                     Some(result) => result,
-                    None => Err(CommandError::other(format!("unknown method {other}"))),
+                    None => match crate::server::api::dispatch(ctx, other, p).await {
+                        Some(result) => result,
+                        None => Err(CommandError::other(format!("unknown method {other}"))),
+                    },
                 },
             },
         },
@@ -793,6 +796,12 @@ pub async fn run() -> i32 {
 
     crate::server::spawn_scheduler(ctx.clone());
     tokio::task::spawn_blocking(crate::ext_tools::sweep_old_temp);
+    tokio::task::spawn_blocking(crate::extras::preview::sweep_old_temp);
+    {
+        // The command log starts before the first svn call so that every call is recorded.
+        let days = crate::svn::store::load_settings(&ctx.config_dir).cmdlog_retention_days;
+        crate::extras::cmdlog::init(&ctx.config_dir, days);
+    }
 
     tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
@@ -838,6 +847,7 @@ pub async fn run() -> i32 {
     ctx.watch.stop_all();
     crate::server::shutdown();
     crate::ext_tools::cleanup_temp();
+    crate::extras::preview::cleanup_temp();
     // The parent is gone: stop running svn operations (their children are killed on drop).
     for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge", "revert_commits", "restore_rev", "set_depth", "import", "export", "history_cache", "history_search"] {
         cancel_op(op);
