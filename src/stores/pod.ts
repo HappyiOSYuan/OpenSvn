@@ -58,7 +58,7 @@ export interface PodEntry {
   sideText?: string;
   /** 自动消失的毫秒数（从它成为当前显示的那一刻起算）。 */
   ttl?: number;
-  undo?: { total: number; remaining: number; onUndo: () => void; onView?: () => void; /** 主按钮文字，缺省「撤销」（更新是「撤销更新」）。 */ label?: string; /** 链接按钮文字，缺省「查看快照」。 */ viewLabel?: string };
+  undo?: { total: number; remaining: number; onUndo: () => void; onView?: () => void; onDetail?: () => void; /** 主按钮文字，缺省「撤销」（更新是「撤销更新」）。 */ label?: string; /** 链接按钮文字，缺省「查看快照」。 */ viewLabel?: string };
   seq: number;
   onClose?: () => void;
 }
@@ -209,12 +209,12 @@ export const usePodStore = defineStore("pod", () => {
     });
   }
 
-  function undo(o: EntryInput & { seconds?: number; label?: string; viewLabel?: string; onUndo: () => void; onView?: () => void }): string {
+  function undo(o: EntryInput & { seconds?: number; label?: string; viewLabel?: string; onUndo: () => void; onView?: () => void; onDetail?: () => void }): string {
     endUndo();
     const total = (o.seconds ?? 10) * 1000;
     const id = add(LEVEL.undo, "ok", { closable: true, ...o });
     const e = entries.value.find((x) => x.id === id);
-    if (e) e.undo = { total, remaining: total, onUndo: o.onUndo, onView: o.onView, label: o.label, viewLabel: o.viewLabel };
+    if (e) e.undo = { total, remaining: total, onUndo: o.onUndo, onView: o.onView, onDetail: o.onDetail, label: o.label, viewLabel: o.viewLabel };
     return id;
   }
 

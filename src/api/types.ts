@@ -486,6 +486,59 @@ export interface SvnProgress {
   files_total?: number;
 }
 
+/** One file or folder in a transfer plan. `path` is relative to the working copy root, forward slashes. */
+export interface TransferPlanFile {
+  path: string;
+  action: "add" | "modify" | "delete" | "replace";
+  /** Commit only: the content looks binary. */
+  bin?: boolean;
+  /** Bytes of content; null for folders, deletions, property-only changes and unknown sizes. */
+  size: number | null;
+  dir: boolean;
+}
+
+/**
+ * `svn-transfer` event, kind "plan": what a commit will upload or an update will bring, sent once before the
+ * work starts. Commit: `bytes_total` is the sum of the local file sizes. Update: `bytes_total` is null when
+ * sizes are unknown (more than 2000 files, no answer in 10 s); no plan event at all when even the list failed
+ * (then only the progress events below arrive, with `files_total` null). Checkout never has a plan.
+ */
+export interface TransferPlan {
+  op: "commit" | "update";
+  kind: "plan";
+  files: TransferPlanFile[];
+  bytes_total: number | null;
+  /** Update only: the revision it goes to (null when unknown). */
+  target_revision?: number | null;
+}
+
+/**
+ * `svn-transfer` event, kind "progress" (at most one per 50 ms, the last one always arrives).
+ * Commit phases: "prepare" (svn lists `path`), "transmit" (`files_done` files are uploaded, `path` is the one on the
+ * wire now, "" after the last), "finalize", "done" (`revision`). `index` is the position of `path` in the plan (null
+ * when not in it). Update / checkout: phase "fetch" per svn status line (`path`, `action`), then "done"
+ * (`revision`, `conflicts`). `bytes_*` are null without a plan; update `files_total` is null for a checkout.
+ */
+export interface TransferProgress {
+  op: "commit" | "update" | "checkout";
+  kind: "progress";
+  phase: "prepare" | "transmit" | "finalize" | "fetch" | "done";
+  path?: string;
+  index?: number | null;
+  /** Update / checkout fetch: U, A, D, G, C, E, R or "tree-conflict". */
+  action?: string;
+  files_done: number;
+  files_total: number | null;
+  bytes_done: number | null;
+  bytes_total?: number | null;
+  /** Phase "done" only. */
+  revision?: number;
+  /** Phase "done" of an update: paths in conflict. */
+  conflicts?: string[];
+}
+
+export type TransferEvent = TransferPlan | TransferProgress;
+
 /** A saved svn.simple login from svn's authentication cache. */
 export interface SavedAccount {
   realm: string;

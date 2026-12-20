@@ -34,6 +34,10 @@ import { useUiStore } from "../../stores/ui";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { svnCancel } from "../../api/svn";
+import { useTransferStore, isActive } from "../../stores/transfer";
+import TransferPod from "../transfer/TransferPod.vue";
+import { podForm, podTall } from "../transfer/podForm";
+import "../../styles/transfer.css";
 import { categoryOf, checkoutPodName, incomingTitle, isCommitable } from "../../utils/wc";
 
 /**
@@ -56,6 +60,7 @@ const router = useRouter();
 const sv = useServerStore();
 const repoStore = useRepoStore();
 const access = useAccessStore();
+const tf = useTransferStore();
 
 // ---- 工作副本格式不对：状态舱安静地写一行，没有更新、提交按钮 ----
 const fmtPods = computed(() =>
@@ -123,10 +128,12 @@ watch(
     if (!r || r.closed) return;
     const n = r.result.conflicts.length;
     const snapId = r.result.snapshot_id;
+    const xs = tf.latestOf(r.path);
+    const detail = xs && xs.rows.length ? { label: "详情", kind: "link" as const, run: () => tf.openPanel(xs.id) } : null;
     if (r.kind === "upto" && !n) {
       void upto.refreshPinned(r.path);
-      if (tm.offerUpdateUndo(r.path, r.result, "工作副本停在这个版本")) return;
-      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 10000, title: `已更新到 r${r.result.revision}`, sub: "工作副本停在这个版本" });
+      if (tm.offerUpdateUndo(r.path, r.result, "工作副本停在这个版本", detail?.run)) return;
+      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 10000, title: `已更新到 r${r.result.revision}`, sub: "工作副本停在这个版本", buttons: [...(detail ? [detail] : [])] });
       return;
     }
     if (r.kind === "choices" && r.choices) {
@@ -138,7 +145,7 @@ watch(
       const sum = parts.join("，");
       const view = { label: "查看结果", kind: "link" as const, run: () => upf.openResult(r.path) };
       if (n) {
-        pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "warn", persistent: true, title: `已更新到 r${r.result.revision}，还有 ${n} 个冲突`, sub: sum || undefined, buttons: [...(run ? [view] : []), { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") }] });
+        pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "warn", persistent: true, title: `已更新到 r${r.result.revision}，还有 ${n} 个冲突`, sub: sum || undefined, buttons: [...(run ? [view] : []), ...(detail ? [detail] : []), { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") }] });
       } else if (snapId) {
         pod.undo({
           id: `update-result:${r.path}`,
@@ -149,18 +156,19 @@ watch(
           viewLabel: run ? "查看结果" : undefined,
           onUndo: () => void tm.openDrawer({ snapId, step: "undo" }),
           onView: () => (run ? upf.openResult(r.path) : void tm.openDrawer({ snapId })),
+          onDetail: detail ? detail.run : undefined,
         });
-      } else pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 6000, title: `已更新到 r${r.result.revision}`, sub: sum || "没有冲突", buttons: run ? [view] : [] });
+      } else pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 6000, title: `已更新到 r${r.result.revision}`, sub: sum || "没有冲突", buttons: [...(run ? [view] : []), ...(detail ? [detail] : [])] });
       return;
     }
     if (r.kind === "latest") {
       void upto.refreshPinned(r.path);
-      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: n ? "warn" : "ok", persistent: n > 0, ttl: 4000, title: n ? `已回到最新，r${r.result.revision}，${n} 个文件有冲突` : `已回到最新，r${r.result.revision}`, sub: n ? undefined : "没有冲突", buttons: n ? [{ label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") }] : [] });
+      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: n ? "warn" : "ok", persistent: n > 0, ttl: 4000, title: n ? `已回到最新，r${r.result.revision}，${n} 个文件有冲突` : `已回到最新，r${r.result.revision}`, sub: n ? undefined : "没有冲突", buttons: n ? [...(detail ? [detail] : []), { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") }] : [...(detail ? [detail] : [])] });
       return;
     }
     void upto.refreshPinned(r.path);
     // 更新前有本地改动存了快照：状态舱进入撤销形态（撤销更新 + 查看快照）；有冲突时先解决冲突才能撤销
-    if (!n && tm.offerUpdateUndo(r.path, r.result)) return;
+    if (!n && tm.offerUpdateUndo(r.path, r.result, undefined, detail?.run)) return;
     pod.result({
       id: `update-result:${r.path}`,
       wcPath: r.path,
@@ -171,9 +179,10 @@ watch(
       buttons: n
         ? [
             ...(snapId ? [{ label: "在时光机里看", kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
+            ...(detail ? [detail] : []),
             { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") },
           ]
-        : [],
+        : [...(detail ? [detail] : [])],
     });
   },
 );
@@ -188,6 +197,11 @@ watch(
     const id = "checkout";
     if (phase === "running" || phase === "cancelling") {
       const cancelling = phase === "cancelling";
+      const live = tf.latestOf(null);
+      const xid = live && live.op === "checkout" && isActive(live) ? live.id : tf.begin({ op: "checkout", wcPath: null, podId: id });
+      const xs = tf.get(xid);
+      if (xs && cancelling) xs.cancelling = true;
+      if (xs && file) xs.curPath = file;
       pod.task({
         id,
         wcPath: null,
@@ -196,7 +210,14 @@ watch(
         sideText: cancelling ? "正在取消…" : "正在检出…",
         buttons: cancelling ? [] : [{ label: "取消", kind: "secondary", run: () => void cancelCheckout() }],
       });
-    } else pod.clear(id);
+    } else {
+      pod.clear(id);
+      const live = tf.latestOf(null);
+      if (live && live.op === "checkout" && isActive(live)) {
+        tf.finish(live.id);
+        tf.dismiss(live.id);
+      }
+    }
   },
 );
 async function cancelCheckout() {
@@ -250,6 +271,16 @@ const commitCount = computed(() => {
 });
 
 const entry = computed<PodEntry | null>(() => pod.current);
+// 传输（提交 / 更新 / 检出）进行中和没成的结果用自己的形态；更高优先级的页面状态（过去时、冲突、提交前检查）仍然盖在上面。
+const xf = computed(() => {
+  void tf.tick;
+  const x = tf.podSession(ws.currentPath);
+  if (!x) return null;
+  const c = pod.current;
+  if (isActive(x)) return c && c.id === x.podId ? x : null;
+  return !c || c.level >= LEVEL.attention ? x : null;
+});
+const xfForm = computed(() => (xf.value ? podForm(xf.value, tf.panelId === xf.value.id, page.value === "commit") : null));
 // 冲突页的空闲形态是「冲突进度」，由冲突视图（后续任务）通过 pod.conflict() 提供；没有进度时不画。
 // 提交页的空闲形态等 CommitView 改版（route.meta.legacy === false）后再出：现在的提交页底栏自己写着「将提交 N 个文件」，叠上去会盖住它。
 const idlePages = computed(() => (page.value === "commit" ? route.meta.legacy === false : page.value === "workspace" || page.value === "history"));
@@ -268,10 +299,11 @@ const srvAddrParts = computed(() => {
   return [srvAddr.value.slice(0, i), srvAddr.value.slice(i + 1)];
 });
 const repoIdle = computed(() => page.value === "repo" && repoStore.current !== null && !repoStore.wide);
-const shown = computed(() => entry.value !== null || (idlePages.value && cur.value !== null) || srvIdle.value !== null || repoIdle.value);
-const quietForm = computed(() => !entry.value && page.value === "workspace" && pod.quiet);
+const shown = computed(() => xf.value !== null || entry.value !== null || (idlePages.value && cur.value !== null) || srvIdle.value !== null || repoIdle.value);
+const quietForm = computed(() => !entry.value && !xf.value && page.value === "workspace" && pod.quiet);
 /** Which content block is on: a change of key crossfades; the same key updates in place. */
 const key = computed(() => {
+  if (xf.value) return `xf:${xf.value.id}:${xfForm.value}`;
   if (entry.value) return `e:${entry.value.id}:${entry.value.line2 ? "2" : "1"}`;
   if (quietForm.value) return "quiet";
   if (srvIdle.value) return `idle:srv:${srvIdle.value}:${srvAddr.value}`;
@@ -290,7 +322,7 @@ const ICON: Record<string, unknown> = {
 };
 const iconOf = (e: PodEntry) => ICON[e.tone];
 const btnClass = (b: PodButton) => (b.kind === "primary" ? "pp" : b.kind === "link" ? "lk" : "pg");
-const assertive = computed(() => entry.value?.tone === "err");
+const assertive = computed(() => entry.value?.tone === "err" || xfForm.value === "fail");
 
 // ---- 撤销 ----
 const RING = 81.7;
@@ -383,7 +415,7 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
   <Transition name="podw">
     <div v-if="shown" :class="['pod-wrap', inset]">
       <div
-        :class="['pod', { q: quietForm }]"
+        :class="['pod', { q: quietForm, 'xf-tall': xf && xfForm && podTall(xfForm) }]"
         :style="{ width: w + 'px', height: h + 'px' }"
         role="status"
         :aria-live="assertive ? 'assertive' : 'polite'"
@@ -395,8 +427,10 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
         @focusout="onFocusOut"
       >
         <Transition name="podc" appear @enter="track">
+          <!-- 传输：上传 / 更新 / 检出的进度，确认，没成的结果 -->
+          <TransferPod v-if="xf && xfForm" :key="key" :session="xf" :form="xfForm" />
           <!-- 有条目：消息 / 进行中 / 撤销 / 两行 -->
-          <div v-if="entry" :key="key" :class="['pod-in']">
+          <div v-else-if="entry" :key="key" :class="['pod-in']">
             <template v-if="entry.undo">
               <span class="pi ok"><CircleCheck /></span>
               <span class="pt" style="max-width: 400px">{{ entry.title }}</span>
@@ -412,6 +446,7 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
                 </span>{{ entry.undo.label ?? "撤销" }}
               </button>
               <button v-if="entry.undo.onView" type="button" class="btn lk" @click="entry.undo.onView?.()">{{ entry.undo.viewLabel ?? "在时光机里看" }}</button>
+              <button v-if="entry.undo.onDetail" type="button" class="btn lk" @click="entry.undo.onDetail?.()">详情</button>
               <button type="button" class="btn ic" aria-label="关闭" @click="pod.clear(entry.id)"><X /></button>
             </template>
             <template v-else>

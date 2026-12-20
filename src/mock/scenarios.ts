@@ -5,6 +5,7 @@ import { rbScenarios } from "./rbScenarios";
 import { ahScenarios } from "./ahScenarios";
 import { exScenarios } from "./exScenarios";
 import { upfScenarios } from "./upfScenarios";
+import { xfScenarios } from "./xfScenarios";
 /** Demo-mode scenarios: one per design board. Tests screenshot every entry via ?scenario=<name>[&theme=dark]. */
 export interface ScenarioInfo {
   name: string;
@@ -346,6 +347,6 @@ export const scenarios: ScenarioInfo[] = [
   { name: "mg-loading", board: "合并面板：读取可合并版本（骨架，对照 mg-panel）" },
   { name: "mg-preview-loading", board: "合并：预览读取中（骨架，对照 mg-preview）" },
 ];
-scenarios.push(...serverScenarios, ...acScenarios, ...dpScenarios, ...rbScenarios, ...ahScenarios, ...exScenarios, ...upfScenarios);
+scenarios.push(...serverScenarios, ...acScenarios, ...dpScenarios, ...rbScenarios, ...ahScenarios, ...exScenarios, ...upfScenarios, ...xfScenarios);
 
 export const scenarioNames = scenarios.map((s) => s.name);

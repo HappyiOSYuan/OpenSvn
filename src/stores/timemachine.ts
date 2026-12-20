@@ -698,7 +698,7 @@ export const useTmStore = defineStore("timemachine", () => {
     return true;
   }
   /** 更新完成且更新前有本地改动：「撤销更新」进抽屉确认（要联网，必须让用户看清）。普通更新有冲突时状态舱先给「去解决」，撤销在时光机里（有冲突也能撤）。 */
-  function offerUpdateUndo(p: string, r: UpdateResult, sub = "更新前的本地改动已存快照"): boolean {
+  function offerUpdateUndo(p: string, r: UpdateResult, sub = "更新前的本地改动已存快照", onDetail?: () => void): boolean {
     const id = r.snapshot_id;
     if (!id || r.conflicts.length) return false;
     pod.undo({
@@ -709,6 +709,7 @@ export const useTmStore = defineStore("timemachine", () => {
       label: "撤销更新",
       onUndo: () => void openDrawer({ snapId: id, step: "undo" }),
       onView: () => void openDrawer({ snapId: id }),
+      onDetail,
     });
     return true;
   }

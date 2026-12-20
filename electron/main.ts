@@ -231,7 +231,7 @@ const METHODS = new Set([
   "preview_file",
 ]);
 
-const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch"]);
+const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch"]);
 
 app.setName("OpenSvn");
 

@@ -29,6 +29,7 @@ use crate::svn::executor::{cancel_op, configure_svn_executable, register_cancel}
 use crate::svn::locate::{self, SvnDetection};
 use crate::svn::net::{self, Credentials, NetCall};
 use crate::svn::pins;
+use crate::svn::transfer;
 use crate::svn::relocate::{self, RelocateCheck, RelocateResult};
 use crate::snapshot::rev_ops::{self as rev_snapshots, RestoreUndoResult};
 use crate::svn::rev_ops::{self as rev_ops, CompareResult, RestoreOptions, RevertPrecheck, Side};
@@ -534,6 +535,26 @@ pub(crate) struct SvnProgress {
     pub(crate) files_total: Option<u32>,
 }
 
+/// Sends the `svn-transfer` plan of an update (when one can be had in time) and returns the
+/// sink and tracker for its progress events.
+async fn start_update_transfer(
+    ctx: &Ctx,
+    path: &str,
+    revision: Option<u64>,
+    session: &crate::svn::net::NetSession,
+) -> (transfer::Sink, transfer::UpdateTransfer) {
+    let plan = transfer::update_plan(path, revision, session).await;
+    if let Some(plan) = &plan {
+        ctx.emit(transfer::EVENT, transfer::update_plan_event(plan));
+    }
+    (transfer::Sink::new(ctx), transfer::UpdateTransfer::new("update", plan))
+}
+
+/// Ends the transfer events: the `done` event on success, otherwise just what was held back.
+fn finish_transfer(sink: transfer::Sink, tracker: &transfer::UpdateTransfer, done: Option<(u64, &[String])>) {
+    sink.finish(done.map(|(revision, conflicts)| tracker.done(revision, conflicts)));
+}
+
 /// Streams each output line as an `svn-progress` event
 /// `{ op: "update", line, files_done }`; `svn_cancel("update")` stops it.
 ///
@@ -550,6 +571,7 @@ pub async fn svn_update(
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
     let cancel = register_cancel("update");
+    let (sink, mut tracker) = start_update_transfer(ctx, &path, revision, &call.session).await;
     let mut files_done = 0u32;
     let result = snapshot::protect::update(
         &snapshot_env(ctx),
@@ -561,6 +583,9 @@ pub async fn svn_update(
             if operations::is_status_line(line) {
                 files_done += 1;
             }
+            if let Some(event) = tracker.on_line(line) {
+                sink.send(event);
+            }
             let _ = ctx.emit(
                 "svn-progress",
                 SvnProgress { op: "update", line: line.to_string(), files_done, phase: None, files_total: None },
@@ -569,7 +594,9 @@ pub async fn svn_update(
         skip_snapshot,
     )
     .await;
-    let (result, snapshot_id) = call.finish(result).await?;
+    let result = call.finish(result).await;
+    finish_transfer(sink, &tracker, result.as_ref().ok().map(|(r, _)| (r.revision, r.conflicts.as_slice())));
+    let (result, snapshot_id) = result?;
     // An update to an older revision is remembered as "stay at rN"; any update to the latest
     // (no revision, or one that is the newest) forgets it.
     let pinned_revision = match revision {
@@ -625,9 +652,18 @@ pub async fn svn_commit(
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
     let group = changelist.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    let plan = transfer::commit_plan(&path, &files, group.as_deref()).await;
+    if let Some(plan) = &plan {
+        ctx.emit(transfer::EVENT, transfer::commit_plan_event(plan));
+    }
+    let sink = transfer::Sink::new(ctx);
+    let cancel = register_cancel("commit");
+    let root = std::path::PathBuf::from(&path);
+    let mut tracker = transfer::CommitTransfer::new(plan, move |p: &str| root.join(p).is_file());
     let result = call
         .finish(
-            operations::commit_with(&path, &files, &message, group.as_deref(), &call.session, |p| {
+            operations::commit_cancellable(&path, &files, &message, group.as_deref(), &call.session, Some(&cancel), |p| {
+                sink.send(tracker.on_progress(&p));
                 ctx.emit(
                     "svn-progress",
                     SvnProgress {
@@ -641,7 +677,12 @@ pub async fn svn_commit(
             })
             .await,
         )
-        .await?;
+        .await;
+    match &result {
+        Ok(done) => sink.finish(Some(tracker.done(done.revision))),
+        Err(_) => sink.finish(None),
+    }
+    let result = result?;
     // The commit succeeded; failing to remember the message must not fail it.
     if let Ok(dir) = config_dir(ctx) {
         let _ = store::push_message(&dir, &message, Some(result.revision));
@@ -728,14 +769,21 @@ pub async fn svn_checkout(
     let dir = config_dir_opt(ctx);
     let call = NetCall::for_url(dir.as_deref(), &url, credentials.as_ref()).await;
     let cancel = register_cancel("checkout");
+    let sink = transfer::Sink::new(ctx);
+    let mut tracker = transfer::UpdateTransfer::new("checkout", None);
     let result = operations::checkout_with_depth(&url, &dest, revision, depth.as_deref(), &call.session, Some(&cancel), |line, files_done| {
+        if let Some(event) = tracker.on_line(line) {
+            sink.send(event);
+        }
         let _ = ctx.emit(
             "svn-progress",
             SvnProgress { op: "checkout", line: line.to_string(), files_done, phase: None, files_total: None },
         );
     })
     .await;
-    let result = call.finish(result).await?;
+    let result = call.finish(result).await;
+    finish_transfer(sink, &tracker, result.as_ref().ok().map(|r| (r.revision, &[][..])));
+    let result = result?;
     if let Some(dir) = dir {
         // The checkout succeeded; failing to remember it must not fail it.
         let _ = store::add_workspace(&dir, &dest).await;
@@ -743,13 +791,14 @@ pub async fn svn_checkout(
     Ok(result)
 }
 
-/// Stops the running `"checkout"`, `"update"`, `"precommit"`, `"restore"`, `"undo_update"`, `"stash"`,
+/// Stops the running `"checkout"`, `"commit"`, `"update"`, `"precommit"`, `"restore"`, `"undo_update"`, `"stash"`,
 /// `"switch"`, `"undo_switch"`, `"merge"`, `"revert_commits"`, `"restore_rev"`, `"set_depth"`, `"import"` or `"export"`.
 /// Returns whether one was running.
 pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
     if !matches!(
         op.as_str(),
         "checkout"
+            | "commit"
             | "update"
             | "precommit"
             | "restore"
@@ -1745,6 +1794,7 @@ pub async fn svn_update_with_choices(
     }
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
     let cancel = register_cancel("update");
+    let (sink, mut tracker) = start_update_transfer(ctx, &path, Some(revision), &call.session).await;
     let mut files_done = 0u32;
     let result = snapshot::protect::update_with_choices(
         &snapshot_env(ctx),
@@ -1757,6 +1807,9 @@ pub async fn svn_update_with_choices(
             if operations::is_status_line(line) {
                 files_done += 1;
             }
+            if let Some(event) = tracker.on_line(line) {
+                sink.send(event);
+            }
             let _ = ctx.emit(
                 "svn-progress",
                 SvnProgress { op: "update", line: line.to_string(), files_done, phase: None, files_total: None },
@@ -1765,7 +1818,9 @@ pub async fn svn_update_with_choices(
         skip_snapshot,
     )
     .await;
-    let (result, snapshot_id) = call.finish(result).await?;
+    let result = call.finish(result).await;
+    finish_transfer(sink, &tracker, result.as_ref().ok().map(|(r, _)| (r.revision, r.still_conflicted.as_slice())));
+    let (result, snapshot_id) = result?;
     let newest = operations::head_revision(&path, &call.session).await.unwrap_or(u64::MAX);
     let pinned_revision = if revision < newest && pins::set(&ctx.config_dir, &path, result.revision).is_ok() {
         Some(result.revision)
