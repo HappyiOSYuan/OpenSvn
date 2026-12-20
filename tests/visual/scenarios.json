@@ -1,0 +1,270 @@
+{
+ "_说明": "每项默认 浅色+深色 × 1280x800；themes / size 可覆盖。name 是 ?scenario= 的值（见 src/mock/*Scenarios.ts）。",
+ "scenarios": [
+  {
+   "name": "workspace"
+  },
+  {
+   "name": "ws-clean"
+  },
+  {
+   "name": "ws-loading"
+  },
+  {
+   "name": "ws-error-locked"
+  },
+  {
+   "name": "ws2-multi"
+  },
+  {
+   "name": "ws2-fold"
+  },
+  {
+   "name": "ws2-500"
+  },
+  {
+   "name": "ws-props"
+  },
+  {
+   "name": "files"
+  },
+  {
+   "name": "files-loading"
+  },
+  {
+   "name": "commit"
+  },
+  {
+   "name": "commit-out-of-date"
+  },
+  {
+   "name": "commit-loading"
+  },
+  {
+   "name": "precommit-review"
+  },
+  {
+   "name": "history"
+  },
+  {
+   "name": "history-diff"
+  },
+  {
+   "name": "history-incoming"
+  },
+  {
+   "name": "history-loading"
+  },
+  {
+   "name": "conflict-text"
+  },
+  {
+   "name": "conflict-tree"
+  },
+  {
+   "name": "conflict-binary"
+  },
+  {
+   "name": "tm-list"
+  },
+  {
+   "name": "tm-preview"
+  },
+  {
+   "name": "rb-hist"
+  },
+  {
+   "name": "rb-multi"
+  },
+  {
+   "name": "pod-message"
+  },
+  {
+   "name": "pod-task"
+  },
+  {
+   "name": "pod-fail"
+  },
+  {
+   "name": "up-pinned"
+  },
+  {
+   "name": "up-latest"
+  },
+  {
+   "name": "upf-idle"
+  },
+  {
+   "name": "upf-sheet"
+  },
+  {
+   "name": "upf-sheet-text"
+  },
+  {
+   "name": "upf-result-conflict"
+  },
+  {
+   "name": "settings"
+  },
+  {
+   "name": "settings-accounts"
+  },
+  {
+   "name": "srv-local"
+  },
+  {
+   "name": "srv-repo-info"
+  },
+  {
+   "name": "srv-acl"
+  },
+  {
+   "name": "srv-loading"
+  },
+  {
+   "name": "cl-groups"
+  },
+  {
+   "name": "br-menu"
+  },
+  {
+   "name": "mg-panel"
+  },
+  {
+   "name": "welcome"
+  },
+  {
+   "name": "ex-tl-hover"
+  },
+  {
+   "name": "ex-log-run"
+  },
+  {
+   "name": "precommit-confirm"
+  },
+  {
+   "name": "ws-revert-confirm"
+  },
+  {
+   "name": "mg-undo-confirm"
+  },
+  {
+   "name": "st-dialog"
+  },
+  {
+   "name": "nb-dialog"
+  },
+  {
+   "name": "srv-remote"
+  },
+  {
+   "name": "hp-pick"
+  },
+  {
+   "name": "ah-is-dlg"
+  },
+  {
+   "name": "rb-mkdir-err"
+  },
+  {
+   "name": "workspace-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  },
+  {
+   "name": "commit-submitting-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  },
+  {
+   "name": "history-path-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  },
+  {
+   "name": "conflict-text-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  },
+  {
+   "name": "up-pinned-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  },
+  {
+   "name": "upf-sheet-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  },
+  {
+   "name": "srv-local-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  },
+  {
+   "name": "settings-accounts-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  },
+  {
+   "name": "welcome-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  },
+  {
+   "name": "cl-groups-small",
+   "themes": [
+    "light"
+   ],
+   "size": [
+    960,
+    600
+   ]
+  }
+ ]
+}

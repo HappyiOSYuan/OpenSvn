@@ -1,8 +1,3 @@
-.mfile { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
-.mfile:last-child { border-bottom: 0; }
-.mfile-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.mfile-name { font-weight: 600; color: var(--ink); }
-.mfile-dir { font-size: 11.5px; color: var(--ink-3); }
 /* 差异视图（虚拟滚动） */
 .dpanel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .dv { flex: 1; min-height: 0; overflow: auto; position: relative; font: 12px/20px var(--mono); }

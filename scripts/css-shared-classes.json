@@ -1,0 +1,17 @@
+{
+  "_说明": "shared = 有意共享，不报；known = 已发现、待修的撞车（目前为空），只放行已有的，新增重复类名会让检查失败。",
+  "shared": {
+    "ic": "通用图标尺寸类：global.css / ui.css 定义，各处在父级下按场景覆盖",
+    "on": "通用选中态，总是和各自组件的类连写（.xx.on），不会单独匹配",
+    "chip": "ui.css 定义本体，history / workspace 在父级下微调，conflict.css 只加 .c-conflict.on 状态",
+    "c-conflict": "chip 的冲突态：ui.css 定义，conflict.css 只在冲突页补选中态",
+    "dlg": "global.css 只设 -webkit-app-region，ui.css 设外观；其余是 .dlg.wNNN 宽度变体",
+    "scrim": "global.css 只设 -webkit-app-region，ui.css 设外观",
+    "menu-pop": "global.css 只设 -webkit-app-region，ui.css 设外观；其余是各菜单的 .menu-pop.xxx 变体",
+    "mono": "base.css 与 server.css 两处声明完全相同（只设 font-family），其余是父级下的覆盖",
+    "ell": "branch.css 与 server.css 两处声明完全相同（省略号），其余是父级下的覆盖",
+    "h2-blame": "history.css 定义本体，diff.css 只补底部留白，repo.css 在 .ins-b 下覆盖",
+    "ws-row": "workspace.css 定义本体，changelist.css 只补 transition，其余是状态类（.back .flash .ql-on）"
+  },
+  "known": {}
+}

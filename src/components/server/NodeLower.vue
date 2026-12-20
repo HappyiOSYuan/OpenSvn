@@ -40,7 +40,7 @@ const openRepo = (n: string) => void router.push(`/server/${encodeURIComponent(s
           <td><div class="rp-n"><span class="rp-ic"><Database /></span><span style="min-width: 0"><b>{{ r.name }}</b><span class="ell">{{ r.path }}</span></span></div></td>
           <td class="r num">{{ formatBytes(r.size_bytes) }}</td>
           <td class="r num">{{ r.youngest != null ? `r${r.youngest}` : "" }}</td>
-          <td class="hide-min"><span>{{ lastOf(r) }}</span> <span class="who mono">{{ r.last_author ?? "" }}</span></td>
+          <td class="hide-min"><span>{{ lastOf(r) }}</span> <span class="sv-who mono">{{ r.last_author ?? "" }}</span></td>
         </tr>
       </tbody>
     </table>

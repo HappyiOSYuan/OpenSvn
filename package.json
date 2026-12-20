@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "dev:mock": "vite --mode mock",
-    "build": "vue-tsc --noEmit && vite build",
+    "check": "node scripts/check-css-classes.mjs && node scripts/check-rpc.mjs",
+    "build": "npm run check && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "core:build": "cargo build --manifest-path core/Cargo.toml",
     "core:build:release": "cargo build --release --manifest-path core/Cargo.toml",
@@ -15,7 +16,9 @@
     "dist": "node scripts/stage-core.mjs && npm run build && npm run build:electron && electron-builder --dir",
     "install-app": "node scripts/install-app.mjs",
     "dist:installer": "node scripts/stage-core.mjs && npm run build && npm run build:electron && electron-builder",
-    "dist:mac-universal": "node scripts/stage-core.mjs --universal && npm run build && npm run build:electron && electron-builder --mac dmg --universal"
+    "dist:mac-universal": "node scripts/stage-core.mjs --universal && npm run build && npm run build:electron && electron-builder --mac dmg --universal",
+    "visual": "node scripts/visual-snapshots.mjs",
+    "visual:update": "node scripts/visual-snapshots.mjs --update"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
