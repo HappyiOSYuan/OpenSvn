@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { Database, LayoutDashboard, Monitor, Plus } from "lucide-vue-next";
+import { Database, LayoutDashboard, Monitor, Plus, Server } from "lucide-vue-next";
 import { computed, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useServerStore } from "../../stores/server";
+import type { ServerNode } from "../../api/types";
+import Btn from "../ui/Btn.vue";
 
-/** 侧栏（服务端模式）：只有本机节点的一张卡，当前节点展开成概览 + 仓库列表 + 新建仓库。 */
+/** 侧栏（服务端模式）：每个节点一张卡（本机在前），当前节点展开成概览 + 仓库列表 + 新建仓库。 */
 const sv = useServerStore();
 const route = useRoute();
 const router = useRouter();
@@ -13,7 +15,19 @@ onMounted(() => {
   if (!sv.loaded) void sv.load();
 });
 
-const st = computed<[string, string]>(() => {
+const HUE_LOCAL = 176;
+const HUE_REMOTE = 330;
+const cards = computed(() => [...sv.nodes].sort((a, b) => Number(b.kind === "local") - Number(a.kind === "local")));
+const isCur = (n: ServerNode) => n.id === sv.nodeId;
+
+/** [dot kind, label] of a node card. */
+function stateOf(n: ServerNode): [string, string] {
+  if (n.kind === "ssh") {
+    const c = sv.connOf(n.id);
+    if (isCur(n) && !sv.loaded) return ["off", "正在连接"];
+    return c === "ok" ? ["", "已连接"] : c === "down" ? ["bad", "连不上"] : ["off", "正在连接"];
+  }
+  if (!isCur(n)) return ["off", ""];
   switch (sv.localState) {
     case "running":
     case "external":
@@ -31,44 +45,54 @@ const st = computed<[string, string]>(() => {
     default:
       return ["off", "已停止"];
   }
-});
-const dotColor = computed(() => (st.value[0] === "bad" ? "var(--c-conf)" : st.value[0] === "off" ? "var(--c-unv)" : "var(--c-ok)"));
-const sub = computed(() => (["nf", "setup", "loading"].includes(sv.localState) ? "本机" : `本机  端口 ${sv.node?.port ?? 3690}`));
+}
+const dotColor = (k: string) => (k === "bad" ? "var(--c-conf)" : k === "off" ? "var(--c-unv)" : "var(--c-ok)");
+function subOf(n: ServerNode): string {
+  if (n.kind === "ssh") return `${n.user ?? ""}@${n.host ?? ""}`;
+  return isCur(n) && ["nf", "setup", "loading"].includes(sv.localState) ? "本机" : `本机  端口 ${n.port ?? 3690}`;
+}
+const listRepos = computed(() => sv.canManageRepos);
 const onOverview = computed(() => route.name === "server");
 const curRepo = computed(() => (route.name === "server-repo" ? String(route.params.name) : null));
-const go = (name: string) => void router.push(`/server/repo/${encodeURIComponent(name)}`);
+const goNode = (id: string) => void router.push(`/server/${encodeURIComponent(id)}`);
+const go = (name: string) => void router.push(`/server/${encodeURIComponent(sv.nodeId)}/repo/${encodeURIComponent(name)}`);
 </script>
 
 <template>
   <div class="side-body side-sw-in">
-    <div class="side-h"><span>服务端节点</span></div>
+    <div class="side-h">
+      <span>服务端节点</span>
+      <Btn variant="ghost" size="sm" icon title="添加远程节点（SSH）" aria-label="添加远程节点" @click="sv.dlg = { kind: 'nodeForm' }"><Plus /></Btn>
+    </div>
     <div class="wcs">
-      <div class="wc cur" style="--wh: 176; --wsc: 1">
-        <button type="button" class="wc-row" :title="`${sv.node?.name ?? '这台电脑'}  ${st[1]}`" @click="router.push('/server')">
-          <span :class="['wc-tile', { off: st[0] === 'off' }]"><Monitor class="ic" /></span>
-          <span class="nd-dot" :style="{ background: dotColor }" />
+      <div v-for="n in cards" :key="n.id" :class="['wc', { cur: isCur(n) }]" :style="{ '--wh': n.kind === 'ssh' ? HUE_REMOTE : HUE_LOCAL, '--wsc': 1 }">
+        <button type="button" class="wc-row" :title="`${n.name}  ${stateOf(n)[1]}`" :aria-current="isCur(n)" @click="goNode(n.id)">
+          <span :class="['wc-tile', { off: stateOf(n)[0] === 'off', busy: stateOf(n)[1] === '正在连接' }]"><component :is="n.kind === 'ssh' ? Server : Monitor" class="ic" /></span>
+          <span class="nd-dot" :style="{ background: dotColor(stateOf(n)[0]) }" />
           <span class="wc-t">
-            <div class="wc-n">{{ sv.node?.name ?? "这台电脑" }}</div>
-            <div class="wc-b">{{ sub }}</div>
+            <div class="wc-n">{{ n.name }}</div>
+            <div class="wc-b">{{ subOf(n) }}</div>
           </span>
-          <span class="wc-badges"><span class="nd-st">{{ st[1] }}</span></span>
+          <span class="wc-badges"><span class="nd-st">{{ stateOf(n)[1] }}</span></span>
         </button>
         <div class="wc-nav">
           <div>
-            <button type="button" :class="['nv', { on: onOverview }]" title="概览" @click="router.push('/server')"><LayoutDashboard class="ic" /><span>概览</span></button>
-            <div v-if="sv.repos.length && sv.canManageRepos" class="nv-sec"><span>仓库</span><span class="ct">{{ sv.repos.length }}</span></div>
-            <template v-if="sv.canManageRepos">
-              <button
-                v-for="r in sv.repos"
-                :key="r.name"
-                type="button"
-                :class="['nv repo', { on: curRepo === r.name, 'repo-new': sv.newRepoName === r.name }]"
-                :title="r.name"
-                @click="go(r.name)"
-              >
-                <Database class="ic" /><span class="mono-ic">{{ r.name.slice(0, 2) }}</span><span class="ell" style="flex: 1">{{ r.name }}</span><span class="ct mono">{{ r.youngest != null ? `r${r.youngest}` : "" }}</span>
-              </button>
-              <button type="button" class="nv add" title="新建仓库" @click="sv.dlg = { kind: 'newRepo' }"><Plus class="ic" /><span>新建仓库</span></button>
+            <template v-if="isCur(n)">
+              <button type="button" :class="['nv', { on: onOverview }]" title="概览" @click="goNode(n.id)"><LayoutDashboard class="ic" /><span>概览</span></button>
+              <div v-if="sv.repos.length && listRepos" class="nv-sec"><span>仓库</span><span class="ct">{{ sv.repos.length }}</span></div>
+              <template v-if="listRepos">
+                <button
+                  v-for="r in sv.repos"
+                  :key="r.name"
+                  type="button"
+                  :class="['nv repo', { on: curRepo === r.name, 'repo-new': sv.newRepoName === r.name }]"
+                  :title="r.name"
+                  @click="go(r.name)"
+                >
+                  <Database class="ic" /><span class="mono-ic">{{ r.name.slice(0, 2) }}</span><span class="ell" style="flex: 1">{{ r.name }}</span><span class="ct mono">{{ r.youngest != null ? `r${r.youngest}` : "" }}</span>
+                </button>
+                <button type="button" class="nv add" title="新建仓库" @click="sv.dlg = { kind: 'newRepo' }"><Plus class="ic" /><span>新建仓库</span></button>
+              </template>
             </template>
           </div>
         </div>

@@ -583,3 +583,49 @@ html.rm .cp-ok svg { animation: none; }
 
 /* 保护分支里的目录勾选 */
 .ck-row .ckl.dis { opacity: .55; cursor: default; }
+
+/* ---------- 远程节点（SSH）---------- */
+/* 添加 / 连接设置：认证方式切换时整块重排（高度 240ms ease-out，新内容淡入） */
+.nf-auth { overflow: hidden; margin: -3px; padding: 3px; }
+.nf-auth-in { animation: authIn 240ms var(--e-out) both; }
+@keyframes authIn { from { opacity: 0; transform: translateY(4px); } }
+html.rm .nf-auth { transition: none !important; }
+html.rm .nf-auth-in { animation: fadeIn 120ms linear both; }
+.nf-auth .input-row .input { min-width: 0; flex: 1; }
+.nf-auth .two { grid-template-columns: 1.25fr 1fr; }
+
+/* 连接步骤：4 行，逐行出结果；失败停在那一行 */
+.nd-scan { border-radius: 14px; background: var(--paper-2); padding: 6px; margin: 2px 0 12px; }
+.nd-sc { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; font-size: 12.5px; border-radius: 10px; transition: background-color 200ms var(--e-move), opacity 200ms var(--e-move), color 200ms var(--e-move); }
+.nd-sc.wait { opacity: .5; }
+.nd-sc.run { background: var(--glass-2); }
+.nd-sc.run .nd-sc-i, .nd-sc.run .muted { color: var(--pri-ink); }
+.nd-sc.done .nd-sc-i { color: var(--c-add); }
+.nd-sc.bad { background: var(--c-conf-bg); color: var(--c-conf); }
+.nd-sc.bad .muted { color: var(--c-conf); }
+.nd-sc-i { width: 16px; display: inline-flex; flex: none; color: var(--ink-3); }
+.nd-sc-i svg { width: 14px; height: 14px; }
+.nd-sc.done .nd-sc-i svg { animation: ckPop 240ms var(--spring) both; }
+@keyframes ckPop { from { transform: scale(.6); opacity: .5; } }
+html.rm .nd-sc.done .nd-sc-i svg { animation: none; }
+.nd-sc-d { margin-left: 8px; font-size: 11.5px; }
+.nd-raw { margin: 0 0 10px; }
+.nd-raw summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; user-select: none; }
+.fixb { margin: 0 0 8px; }
+.fixb-p { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 8px; }
+.fixb-p .mono { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; font-size: 12px; }
+.fixb-n { font-size: 12px; margin: 6px 0 2px; }
+.errline { margin-top: 8px; }
+
+/* 主机指纹 */
+.fpbox { border-radius: 12px; background: var(--paper-2); padding: 12px 14px; margin: 4px 0 12px; }
+.fpbox .alg { font-size: 11.5px; color: var(--ink-3); margin-bottom: 4px; }
+.fpbox .fp { font: 13px/1.5 var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: text; letter-spacing: .01em; }
+.fpbox.red { background: var(--c-conf-bg); }
+.fpbox .old { color: var(--ink-3); text-decoration: line-through; font-size: 12px; }
+.remote-n { margin: 0 0 10px; }
+
+/* 连不上：沿用环境检查的单列版式 */
+.node-down { max-width: 560px; }
+.node-down .nd-raw { margin: 0 0 12px; }
+.node-down .fixb { margin-bottom: 4px; }

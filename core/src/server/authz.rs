@@ -512,7 +512,7 @@ pub fn sha_of(text: &str) -> String {
 pub fn get(env: &Env) -> NodeResult<AuthzSnapshot> {
     let (text, exists) = read_current(env)?;
     Ok(AuthzSnapshot {
-        path: env.authz_path().to_string_lossy().into_owned(),
+        path: env.shown(&env.authz_path()),
         exists,
         sha256: sha_of(&text),
         parsed: parse(&text),

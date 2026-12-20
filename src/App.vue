@@ -44,7 +44,7 @@ const withWc = computed(() => !bare.value && route.name !== "welcome" && !!ws.cu
 // 服务端模式：整块光场换成节点色相（本机青绿 176）
 const inServer = computed(() => String(route.name ?? "").startsWith("server"));
 watchEffect(() => {
-  const { h, sc } = inServer.value ? { h: 176, sc: 1 } : withWc.value ? settings.hueOf(ws.currentPath) : { h: 258, sc: 1 };
+  const { h, sc } = inServer.value ? { h: String(route.params.node ?? "").startsWith("ssh-") ? 330 : 176, sc: 1 } : withWc.value ? settings.hueOf(ws.currentPath) : { h: 258, sc: 1 };
   const root = document.documentElement.style;
   root.setProperty("--h", String(h));
   root.setProperty("--sc", String(sc));

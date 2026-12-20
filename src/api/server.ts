@@ -3,6 +3,7 @@
 import { invoke, listen, type UnlistenFn } from "./bridge";
 import { toCommandError } from "./svn";
 import type {
+  CommandError,
   AdminRepo,
   AdminRepoInfo,
   AdminRepoUrls,
@@ -39,11 +40,23 @@ import type {
   UsersOverview,
 } from "./types";
 
+type HostKeyHandler = (node: string | null, err: CommandError) => void;
+let hostKeyHandler: HostKeyHandler | null = null;
+/** Called with the node and the error when any call fails because the host key is unknown or changed (the store opens the fingerprint dialog). */
+export function onHostKeyProblem(fn: HostKeyHandler | null) {
+  hostKeyHandler = fn;
+}
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(cmd, args);
   } catch (e) {
-    throw toCommandError(e);
+    const err = toCommandError(e);
+    if (err.kind === "ssh_host_unknown" || err.kind === "ssh_host_changed") {
+      const node = args && typeof args.node === "string" ? args.node : null;
+      hostKeyHandler?.(node, err);
+    }
+    throw err;
   }
 }
 
