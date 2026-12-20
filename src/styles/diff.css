@@ -5,7 +5,13 @@
 
 /* ---------- 代码区 ---------- */
 .dpanel .dv.dv { flex: 1; min-height: 0; overflow: auto; position: relative; font: 12px/20px var(--mono); background: transparent; scrollbar-width: thin; }
-.dpanel .dv.dv.skeleton { overflow: hidden; padding-top: 4px; }
+.dpanel .dv.dv.skeleton { overflow: hidden; }
+.dpanel .dv.dv.skeleton .dv-row { display: block; }
+.dpanel .dv.dv.skeleton .dv-row.split { display: grid; }
+.dpanel .dv.dv.skeleton .hunk { gap: 10px; }
+.dpanel .dv.dv.skeleton .dl .code, .dpanel .dv.dv.skeleton .dl .ln { display: flex; align-items: center; }
+.dpanel .dv.dv.skeleton .dl .ln { justify-content: flex-end; padding-right: 8px; }
+.dpanel .dv.dv.skeleton .dl .code { padding-right: 12px; }
 .dpanel .dv.dv:focus-visible { outline: 2px solid var(--border-focused); outline-offset: -2px; }
 .dpanel .dv-body { position: relative; }
 .dpanel .dv-rows { position: absolute; left: 0; right: 0; top: 0; }

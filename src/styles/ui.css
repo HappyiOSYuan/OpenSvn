@@ -224,16 +224,15 @@ html.rm .pop-enter-from, html.rm .pop-leave-to { transform: none; }
 .err-card-in .state-acts { margin-top: 16px; }
 
 /* ---------- 骨架（明暗呼吸 1400ms）与进度条 ---------- */
-.sk { display: inline-block; height: 11px; border-radius: 6px; background: var(--paper-3); flex-shrink: 0; animation: skp 1400ms var(--e-move) infinite alternate; }
-.sk.soft { background: var(--paper-2); }
+.sk { display: inline-block; height: 11px; border-radius: 6px; background: var(--background-skeleton); flex-shrink: 0; animation: skp 1400ms var(--e-move) infinite alternate; }
+.sk.soft { background: var(--background-skeleton-subtle); }
+.sk.sk-cb { border-radius: 5px; }
 .sk.sq { width: 18px; height: 18px; border-radius: 6px; }
-.sk.pill { height: 24px; border-radius: 12px; }
+.sk.pill { height: 24px; border-radius: 999px; }
 .sk.input { height: 30px; width: 220px; border-radius: 10px; }
 .sk.seg-box { height: 26px; width: 92px; border-radius: 13px; }
 @keyframes skp { from { opacity: 1; } to { opacity: .45; } }
 html.rm .sk { animation: none; }
-.sk-line { display: flex; align-items: center; gap: 12px; height: 22px; padding: 0 12px; }
-.sk-ln { width: 26px; height: 9px; border-radius: 3px; }
 .pbar { position: relative; height: 3px; width: 100%; background: var(--line); overflow: hidden; flex-shrink: 0; }
 .pbar-fill { position: absolute; top: 0; bottom: 0; left: 0; width: 34%; background: var(--pri); border-radius: 2px; animation: indet 1200ms var(--e-move) infinite; }
 .pbar-fill.det { animation: none; width: 66%; transition: width 240ms var(--e-out); }

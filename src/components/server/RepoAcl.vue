@@ -6,6 +6,7 @@ import { relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
 import AclCell from "./AclCell.vue";
+import SvSkeleton from "./SvSkeleton.vue";
 import PopMenu, { type PopItem } from "./PopMenu.vue";
 
 const sv = useServerStore();
@@ -17,8 +18,8 @@ const avHue = (s: string) => {
 };
 const avTxt = (s: string) => s.replace(/[^a-z]/gi, " ").trim().split(/\s+/).map((x) => x[0]).join("").slice(0, 2).toUpperCase() || s.slice(0, 2).toUpperCase();
 const VIEWS = computed(() => [
-  { value: "users" as const, label: `用户 ${u.value?.users.length ?? 0}` },
-  { value: "groups" as const, label: `组 ${u.value?.groups.length ?? 0}` },
+  { value: "users" as const, label: u.value ? `用户 ${u.value.users.length}` : "用户" },
+  { value: "groups" as const, label: u.value ? `组 ${u.value.groups.length}` : "组" },
 ]);
 const sharedNote = computed(() => {
   const used = (sv.snapshot?.shared_by?.length ? sv.snapshot.shared_by : u.value?.authz.used_by) ?? [];
@@ -148,7 +149,8 @@ watch(() => sv.selPerson, () => void sv.loadEffective());
       </Btn>
     </div>
     <div class="pl-scroll">
-      <template v-if="sv.peopleView === 'users'">
+      <SvSkeleton v-if="!u" kind="people" />
+      <template v-else-if="sv.peopleView === 'users'">
         <div v-for="x in u?.users ?? []" :key="x.name" :class="['pu', { cur: sv.selPerson === x.name }]">
           <div class="pu-r" role="button" tabindex="0" @click="sv.selectPerson(x.name)" @keydown.enter="sv.selectPerson(x.name)">
             <span class="av" :style="{ '--ah': avHue(x.name) }">{{ avTxt(x.name) }}</span>
@@ -225,7 +227,7 @@ watch(() => sv.selPerson, () => void sv.loadEffective());
         <User class="ic sm" /><span>右侧一列是 <b>{{ selUser }}</b> 的实际权限：{{ sv.groupsOf(selUser).map((g) => `@${g}`).join("、") || "不在任何组里" }}，同一路径的多条规则取最大，越具体的路径越优先。</span>
         <span class="sp" /><span class="cmd-hint hide-min">svnauthz accessof</span>
       </div>
-      <div v-if="!sv.snapshot" class="sv-loading">正在读取权限…</div>
+      <SvSkeleton v-if="!sv.snapshot" kind="matrix" />
       <div v-else class="acl-scroll">
         <table class="mx">
           <thead>

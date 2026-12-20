@@ -51,7 +51,12 @@
 .snap .t2.prose { font: 11.5px var(--ui); }
 .snap .t3 { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; flex-wrap: wrap; }
 .snap.open { background: var(--paper); box-shadow: 0 0 0 .5px var(--rim-2), var(--shadow-p); margin: 6px 8px; }
-.tm-sk { display: flex; flex-direction: column; gap: 6px; flex: 1; padding-top: 2px; }
+.tm-sk-day { display: flex; align-items: center; height: 17.4px; }
+.tm-sk-si { width: 30px; height: 30px; border-radius: 9px; }
+.tm-sk-l { display: flex; align-items: center; }
+.tm-sk-l.t1 { height: 18.8px; }
+.tm-sk-l.t2 { height: 16px; }
+.tm-sk-l.t3 { height: 16.7px; margin-top: 2px; }
 .snap-x { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 280ms var(--spring); }
 .snap.open .snap-x { grid-template-rows: 1fr; }
 .snap-x > div { min-height: 0; overflow: hidden; }
@@ -175,3 +180,4 @@ html.rm .snap-leave-active { transition: opacity 120ms linear; }
 html.rm .pv-bar, html.rm .rf-note { animation: none; }
 html.rm .ws-row.back { animation: tmFade 120ms linear both; }
 html.rm .ws-row.back-fade { transition: none; }
+.tm-sk-use { vertical-align: middle; margin: 0 2px; }

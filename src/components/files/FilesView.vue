@@ -62,12 +62,13 @@ import {
   type ColKey,
 } from "../../utils/files";
 import Btn from "../ui/Btn.vue";
+import Skeleton from "../ui/Skeleton.vue";
 import Chip from "../ui/Chip.vue";
 import FileDialogs from "./FileDialogs.vue";
 import FilesMenu, { type FMenuItem } from "./FilesMenu.vue";
 import Inspector from "./Inspector.vue";
 import StatusCell from "./StatusCell.vue";
-import { buildRows, countChanges, type ItemRow, type Row } from "./fileRows";
+import { buildRows, countChanges, type InfoRow, type ItemRow, type Row } from "./fileRows";
 import { useFileActions } from "./useFileActions";
 import "../../styles/files.css";
 
@@ -848,8 +849,11 @@ const fromText = (i: DirItem) => {
   return "";
 };
 const chevOf = (r: ItemRow) => r.expandable && r.item.kind === "dir" && !isIgnored(r.item) && !searching.value;
-const skW = [0, 190, 230, 160];
-const skCol = [220, 150, 180, 130, 200, 110, 170, 140, 210, 120, 190, 160, 230, 100, 180, 150];
+const skW = [0, 150, 190, 120];
+const skCol = [150, 110, 130, 90, 140, 100, 120, 160, 96, 126, 108, 134, 144, 84, 118, 102];
+const skName = (r: InfoRow) => (r.dir === "" ? skCol[(r.n ?? 0) % skCol.length] : skW[r.n ?? 1]);
+const SK_CELL: Record<string, number> = { st: 52, rev: 30, who: 42, date: 84, size: 30, kind: 56, wrev: 30, mtime: 84, owner: 48 };
+const skCell = (k: string, r: InfoRow) => ((SK_CELL[k] ?? 50) * (0.8 + (((r.n ?? 0) * 7) % 5) * 0.05));
 
 defineExpose({ focusTable: () => scroller.value?.focus() });
 </script>
@@ -959,10 +963,14 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
             <div v-else-if="v.r.t === 'loading'" :data-key="v.r.key" class="fr ld" :style="{ ...rowStyle(v.r, v.i), paddingLeft: `${8 + v.r.depth * 16 + 28}px` }">
               <LoaderCircle class="loader" /><span>正在读取 {{ v.r.name }}</span><span class="cmd">svn status -v --depth immediates</span>
             </div>
-            <!-- 骨架 -->
-            <div v-else-if="v.r.t === 'skeleton'" :data-key="v.r.key" class="fr" :style="{ ...rowStyle(v.r, v.i), paddingLeft: `${8 + v.r.depth * 16 + 28}px` }" aria-hidden="true">
-              <span class="fsk" :style="{ width: `${v.r.dir === '' ? skCol[(v.r.n ?? 0) % skCol.length] : skW[v.r.n ?? 1]}px` }" /><span style="flex: 1" />
-              <span class="fsk" :style="{ width: `${v.r.dir === '' ? 52 + ((v.r.n ?? 0) % 3) * 14 : [0, 40, 52, 36][v.r.n ?? 1]}px`, marginRight: narrow ? '120px' : '300px', opacity: 0.7 }" />
+            <!-- 骨架：列、缩进、图标位置和真实行一致 -->
+            <div v-else-if="v.r.t === 'skeleton'" :data-key="v.r.key" :class="['fr', { zz: v.i % 2 === 1 }]" :style="rowStyle(v.r, v.i)" aria-hidden="true">
+              <div class="fr-zb" />
+              <div class="fc fc-name" :style="{ paddingLeft: `${8 + v.r.depth * 16}px` }">
+                <span class="fchev none" /><Skeleton class="fsk-ic" :w="16" :h="16" /><Skeleton :w="skName(v.r)" :h="11" />
+              </div>
+              <div v-for="c in cols" :key="c.key" :class="['fc', `fc-${c.key}`, 'col-anim']"><Skeleton class="soft" :w="skCell(c.key, v.r)" :h="9" /></div>
+              <div class="fc fc-end" />
             </div>
             <!-- 读取失败 -->
             <div v-else-if="v.r.t === 'error'" :data-key="v.r.key" class="fr err" :style="{ ...rowStyle(v.r, v.i), paddingLeft: `${8 + v.r.depth * 16 + 28}px` }">

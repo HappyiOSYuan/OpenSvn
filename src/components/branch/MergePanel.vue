@@ -36,7 +36,7 @@ const modeOptions = [
   { value: "pick" as const, label: "只挑几个" },
 ];
 const countText = computed(() => (p.mode === "pick" ? `已选 ${p.picked.length} / ${p.eligible.length}` : `${p.eligible.length} 个版本`));
-const mergeLabel = computed(() => `合并 ${mg.count} 个版本`);
+const mergeLabel = computed(() => (p.elPhase === "ready" ? `合并 ${mg.count} 个版本` : "合并"));
 const blocked = computed(() => !!mg.block);
 
 // ---- 来源菜单（fixed 定位，面板内容区会裁剪 absolute 的弹出层） ----
@@ -135,7 +135,7 @@ watch(
         </div>
         <template v-if="p.pvPhase === 'loading'">
           <div class="dry-sum"><span class="muted" style="margin-left: 0">正在预览，工作副本没有变化…</span></div>
-          <div class="dry"><div v-for="i in 6" :key="i" class="fr"><Skeleton shape="sq" /><Skeleton :w="`${[60, 72, 52, 66, 58, 70][i - 1]}%`" /></div></div>
+          <div class="dry" aria-hidden="true"><div v-for="i in 6" :key="i" class="fr"><Skeleton shape="sq" /><Skeleton :w="`${[60, 72, 52, 66, 58, 70][i - 1]}%`" /><Skeleton class="soft mg-sk-r" :w="36" :h="10" /></div></div>
         </template>
         <div v-else-if="p.pvPhase === 'error'" class="note red" role="alert">
           <CircleAlert class="ic" /><span>没能预览。<span class="mono selectable" style="display: block; margin-top: 2px; font-size: 11px">{{ p.pvError }}</span></span>
@@ -215,9 +215,13 @@ watch(
         </div>
 
         <div class="mg-sec">合并哪些版本<span class="ct">{{ p.elPhase === "ready" ? countText : "" }}</span></div>
-        <div v-if="p.elPhase === 'loading' || p.elPhase === 'idle'" class="revs">
-          <div v-for="i in 3" :key="i" class="rvr"><span class="node" /><Skeleton :w="40" /><Skeleton :w="`${[70, 54, 62][i - 1]}%`" /></div>
-        </div>
+        <template v-if="p.elPhase === 'loading' || p.elPhase === 'idle'">
+          <div class="mg-sec" style="margin-top: 0" aria-hidden="true"><Skeleton shape="pill" :w="168" :h="28" /></div>
+          <div class="revs" aria-hidden="true">
+            <div v-for="i in 4" :key="i" class="rvr"><span class="node" /><Skeleton :w="36" /><Skeleton :w="`${[70, 54, 62, 48][i - 1]}%`" /><Skeleton class="soft" :w="64" :h="10" /></div>
+          </div>
+          <div class="mg-cmd" aria-hidden="true"><span>将执行</span><Skeleton class="soft" :w="260" :h="10" /></div>
+        </template>
         <div v-else-if="p.elPhase === 'error'" class="note red" role="alert">
           <CircleAlert class="ic" /><span>没能读取可以合并的版本。<span class="mono selectable" style="display: block; margin-top: 2px; font-size: 11px; overflow-wrap: anywhere">{{ p.elError }}</span><Btn variant="out" size="xs" style="margin-top: 6px" @click="mg.loadEligible()">重试</Btn></span>
         </div>

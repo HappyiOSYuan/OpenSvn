@@ -6,6 +6,7 @@ import type { StashFile, StashSummary } from "../../api/types";
 import { useStashStore } from "../../stores/stash";
 import { useTmStore } from "../../stores/timemachine";
 import Btn from "../ui/Btn.vue";
+import SnapSkeleton from "../timemachine/SnapSkeleton.vue";
 import Skeleton from "../ui/Skeleton.vue";
 import DrawerTabs from "./DrawerTabs.vue";
 import { dayLabel, fileNameOf, hm, sizeText } from "../timemachine/tmUtil";
@@ -60,6 +61,8 @@ function toSettings() {
   tm.close();
   void router.push({ name: "settings", query: { section: "snapshots" } });
 }
+/** The first read of the stash list is still running. */
+const loadingFirst = computed(() => (st.phase === "loading" || st.phase === "idle") && !st.list.length);
 const none = computed(() => !st.canStashAny);
 </script>
 
@@ -70,8 +73,8 @@ const none = computed(() => !st.canStashAny);
       <Btn variant="ton" :disabled="none" :title="none ? '没有可贮藏的改动' : undefined" @click="st.openDialog()"><Package />贮藏当前改动…</Btn>
     </div>
     <div ref="scroller" class="tm-scroll" @keydown="onKey">
-      <template v-if="st.phase === 'loading' && !st.list.length">
-        <div v-for="i in 2" :key="i" class="snap"><div class="snap-r"><Skeleton shape="sq" /><div class="tm-sk"><Skeleton :w="`${60 + i * 8}%`" /><Skeleton class="soft" :w="`${80 - i * 10}%`" /><Skeleton class="soft" :w="90" /></div></div></div>
+      <template v-if="loadingFirst">
+        <SnapSkeleton :rows="3" />
       </template>
       <div v-else-if="st.phase === 'error'" class="tm-empty q">
         <p>{{ st.loadError || "没能读取贮藏" }}</p>
@@ -127,7 +130,7 @@ const none = computed(() => !st.canStashAny);
     </div>
     <div class="tm-foot">
       <div class="tm-use-t st-foot">
-        <span>贮藏共 <b>{{ sizeText(st.bytes) }}</b></span>
+        <span>贮藏共 <Skeleton v-if="loadingFirst" :w="44" :h="10" class="tm-sk-use" /><b v-else>{{ sizeText(st.bytes) }}</b></span>
         <span class="tm-keep wide">不会自动清理，删除后释放空间</span>
         <span class="tm-sp" />
         <Btn variant="ghost" size="xs" icon title="快照与贮藏设置" @click="toSettings"><Settings /></Btn>

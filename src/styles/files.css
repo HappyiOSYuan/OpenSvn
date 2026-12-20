@@ -101,9 +101,7 @@ html.rm .fr.locate .fr-hov { animation: none; }
 .fr.ld .loader { width: 14px; height: 14px; color: var(--icon-brand); animation: spin 800ms linear infinite; }
 .fr.ld .cmd { font: 11.5px var(--mono); color: var(--text-subtlest); opacity: .85; }
 html.rm .fr.ld .loader { animation: none; }
-.fsk { display: inline-block; height: 9px; border-radius: 5px; background: var(--background-neutral); animation: fSk 1400ms var(--e-move) infinite alternate; flex: none; }
-@keyframes fSk { to { opacity: .45; } }
-html.rm .fsk { animation: none; }
+.fsk-ic { border-radius: 4px; }
 .fr.err { gap: 8px; font-size: 12.5px; }
 .fr.err .eb { position: absolute; inset: 2px 6px; border-radius: 8px; background: var(--background-danger); }
 .fr.err svg.ei { width: 15px; height: 15px; color: var(--icon-danger); flex: none; }

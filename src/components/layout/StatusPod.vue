@@ -165,6 +165,8 @@ const commitSummary = computed(() => {
   if (add) parts.push(`新增 ${add}`);
   return n ? `${parts.join("，")}，提交到 ${branchShort.value || "当前分支"}` : "";
 });
+/** False until the first status of the current working copy is in: the commit page then says it is reading instead of "no files". */
+const commitReady = computed(() => !!(ws.currentPath && wc.snap(ws.currentPath)));
 const commitCount = computed(() => {
   const path = ws.currentPath;
   const snap = path ? wc.snap(path) : null;
@@ -351,7 +353,7 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
           <!-- 空闲：提交页 = 将提交 N 个文件 -->
           <div v-else-if="page === 'commit'" :key="key" class="pod-in">
             <span class="wcdot" />
-            <span class="pt">{{ commitCount ? `将提交 ${commitCount} 个文件` : "没有可提交的文件" }}</span>
+            <span class="pt">{{ !commitReady ? "正在读取改动" : commitCount ? `将提交 ${commitCount} 个文件` : "没有可提交的文件" }}</span>
             <span v-if="commitSummary" class="ps">{{ commitSummary }}</span>
             <span v-else style="width: 8px" />
           </div>

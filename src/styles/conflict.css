@@ -235,3 +235,16 @@ html.rm .ck-fold-enter-from, html.rm .ck-fold-leave-to { grid-template-rows: 1fr
   .cf-err-enter-active, .cf-err-leave-active { transition: opacity 120ms linear; }
   .cf-err-enter-from { transform: none; }
 }
+
+/* ---------- 加载骨架：和列表行、文件头、冲突块一一对应 ---------- */
+.cf-sk-t { height: 17.4px; display: flex; align-items: center; }
+.cf-sk-row { align-items: flex-start; }
+.cf-sk-bd { margin-top: 1px; }
+.cf-sk-nm { height: 18.8px; display: flex; align-items: center; }
+.cf-sk-k2 { height: 14px; display: flex; align-items: center; }
+.cf-sk-tag { margin-top: 1px; margin-left: auto; }
+.cf-sk-fn { height: 20.3px; display: flex; align-items: center; }
+.cf-sk-fp { height: 13px; display: flex; align-items: center; }
+.cf-sk-ckh { min-height: 60px; }
+.cf-sk-ckb { padding: 4px 0 2px; }
+.cf-sk-ln { height: 20px; display: flex; align-items: center; padding: 0 12px; }

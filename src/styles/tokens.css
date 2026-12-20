@@ -44,6 +44,8 @@
   --background-neutral-subtle-pressed: oklch(0.300 calc(0.030 * var(--sc)) var(--h) / 0.12);
   --background-neutral-bold: oklch(0.420 calc(0.016 * var(--sc)) var(--h));
   --background-disabled: oklch(0.300 calc(0.030 * var(--sc)) var(--h) / 0.07);
+  --background-skeleton: oklch(0.300 calc(0.030 * var(--sc)) var(--h) / 0.12);
+  --background-skeleton-subtle: oklch(0.300 calc(0.030 * var(--sc)) var(--h) / 0.075);
   --elevation-surface: oklch(0.996 calc(0.003 * var(--sc)) var(--h));
   --elevation-surface-sunken: oklch(0.975 calc(0.008 * var(--sc)) var(--h));
   --elevation-surface-raised: oklch(0.996 calc(0.003 * var(--sc)) var(--h));
@@ -229,6 +231,8 @@ html.dark {
   --background-neutral-subtle-pressed: oklch(1.000 0.000 0 / 0.13);
   --background-neutral-bold: oklch(0.800 calc(0.012 * var(--sc)) var(--h));
   --background-disabled: oklch(1.000 0.000 0 / 0.085);
+  --background-skeleton: oklch(1.000 0.000 0 / 0.085);
+  --background-skeleton-subtle: oklch(1.000 0.000 0 / 0.055);
   --elevation-surface: oklch(0.205 calc(0.008 * var(--sc)) var(--h));
   --elevation-surface-sunken: oklch(0.180 calc(0.010 * var(--sc)) var(--h));
   --elevation-surface-raised: oklch(0.235 calc(0.010 * var(--sc)) var(--h));

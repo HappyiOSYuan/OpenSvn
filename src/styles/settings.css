@@ -37,7 +37,8 @@ html.rm .st-sub-enter-from, html.rm .st-sub-leave-to { grid-template-rows: 1fr; 
 .st-acc-user { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; }
 .st-acc-name { font-weight: 600; color: var(--ink-2); flex-shrink: 0; }
 .st-acc-note { margin-top: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-acc-sk { display: flex; flex-direction: column; gap: 8px; }
+.st-sk-l { height: 18.8px; display: flex; align-items: center; }
+.st-sk-sub { height: 18px; margin-top: 2px; display: flex; align-items: center; }
 .st-err { margin: 0; flex: 1; min-width: 0; font: 12px/1.5 var(--mono); color: var(--c-conf); white-space: pre-wrap; overflow-wrap: anywhere; }
 .st-about { display: flex; align-items: center; gap: 12px; }
 .st-logo { width: 36px; height: 36px; flex-shrink: 0; border-radius: 11px; }

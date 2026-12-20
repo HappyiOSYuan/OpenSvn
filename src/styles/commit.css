@@ -61,8 +61,6 @@ html.rm .cm-lock .cm-scroll, html.rm .cm-lock .cm-msg-body { transition-duration
 .cm-tr .link-btn { margin-left: 6px; white-space: nowrap; flex: none; }
 .cm-tr.blocked .nm { flex: 0 1 auto; }
 .cm-tr.blocked .why { margin-left: auto; }
-.cm-sk { padding: 6px 14px; display: flex; flex-direction: column; gap: 12px; }
-.cm-sk > span { display: flex; align-items: center; gap: 8px; }
 .app.small .cm-tr.dir { padding-left: calc(6px + var(--d, 0) * 12px); }
 .app.small .cm-tr.file { padding-left: calc(6px + var(--d, 0) * 12px + 15px); }
 
