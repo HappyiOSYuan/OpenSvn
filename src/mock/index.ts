@@ -25,6 +25,7 @@ import * as stashData from "./stashData";
 import { setTmClock } from "../components/timemachine/tmUtil";
 import { useTmStore } from "../stores/timemachine";
 import { plat } from "../utils/conflict";
+import { auInit, createUpdateMock } from "./updateMock";
 import { isPrecommit, precommitDiff, precommitFindings, precommitStatus } from "./precommitData";
 import { scenarios } from "./scenarios";
 import * as cld from "./clData";
@@ -44,6 +45,7 @@ import * as upf from "./upfData";
 import { runUpfScenario } from "./upfScenarios";
 import { runXfScenario } from "./xfScenarios";
 import { runRbScenario } from "./rbScenarios";
+import { runAuScenario } from "./auScenarios";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
 
@@ -1187,6 +1189,7 @@ export function installMock() {
       openPath: async () => "",
       openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : "/Users/linzhiyuan/Workspace"),
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
+      update: createUpdateMock(pkg.version, auInit(params.get("update") ?? (baseName.startsWith("au-") ? baseName.slice(3) : null))),
     };
   }
 }
@@ -1405,6 +1408,7 @@ async function runPageScenario(router: Router) {
   if (await runUpfScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runXfScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runAhScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
+  if (await runAuScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runRbScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   const path = fx.workspaces[0].path;
   const wc = useWcStore();
@@ -2301,7 +2305,7 @@ async function runPageScenario(router: Router) {
 
 /** Boot the app like production, then put the UI into the scenario's state. */
 export async function runScenario(router: Router) {
-  if (scenarioName.startsWith("settings") || scenarioName.startsWith("set2-settings")) await router.replace("/settings");
+  if (scenarioName.startsWith("settings") || scenarioName.startsWith("au-set") || scenarioName.startsWith("set2-settings")) await router.replace("/settings");
   await boot(router);
   if (scenarioName.startsWith("srv-")) {
     await runServerScenario(router, baseName);

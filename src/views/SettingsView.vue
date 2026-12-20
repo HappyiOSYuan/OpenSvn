@@ -11,6 +11,7 @@ import IssueSection from "../components/settings/IssueSection.vue";
 import CacheSection from "../components/settings/CacheSection.vue";
 import TerminalSection from "../components/settings/TerminalSection.vue";
 import CmdLogSection from "../components/settings/CmdLogSection.vue";
+import UpdateSettings from "../components/updater/UpdateSettings.vue";
 import CertSection from "../components/settings/CertSection.vue";
 import SshSection from "../components/settings/SshSection.vue";
 import SavedAccountsDialog from "../components/dialogs/SavedAccountsDialog.vue";
@@ -373,6 +374,8 @@ async function redetect() {
       <SshSection />
 
       <CmdLogSection />
+
+      <UpdateSettings />
 
       <section class="st-sec">
         <h2 class="st-h">关于</h2>

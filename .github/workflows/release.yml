@@ -64,9 +64,9 @@ jobs:
           ONLY: ${{ github.event.inputs.only }}
         run: |
           all='[
-            {"platform":"mac","os":"macos-latest","target":"aarch64-apple-darwin","builder":"--mac dmg --arm64","files":"release/*.dmg"},
-            {"platform":"mac","os":"macos-latest","target":"x86_64-apple-darwin","builder":"--mac dmg --x64","files":"release/*.dmg"},
-            {"platform":"windows","os":"windows-latest","target":"x86_64-pc-windows-msvc","builder":"--win nsis --x64","files":"release/*.exe"}
+            {"platform":"mac","os":"macos-latest","target":"aarch64-apple-darwin","builder":"--mac dmg zip --arm64"},
+            {"platform":"mac","os":"macos-latest","target":"x86_64-apple-darwin","builder":"--mac dmg zip --x64"},
+            {"platform":"windows","os":"windows-latest","target":"x86_64-pc-windows-msvc","builder":"--win nsis --x64"}
           ]'
           matrix=$(jq -c --arg only "$ONLY" '{include: [.[] | select($only == "" or $only == "all" or .platform == $only)]}' <<<"$all")
           echo "$matrix"
@@ -98,10 +98,19 @@ jobs:
       - run: npm run build
       - run: npm run build:electron
       - run: npx electron-builder ${{ matrix.builder }} --publish never
+      # The two mac jobs both write latest-mac.yml; keep them apart here and merge them in the release job.
+      - name: Collect installers and update files
+        shell: bash
+        run: |
+          mkdir -p upload
+          cp release/*.dmg release/*.zip release/*.exe release/*.blockmap upload/ 2>/dev/null || true
+          if [ -f release/latest-mac.yml ]; then cp release/latest-mac.yml "upload/latest-mac-${{ matrix.target }}.yml"; fi
+          if [ -f release/latest.yml ]; then cp release/latest.yml upload/latest.yml; fi
+          ls -la upload
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.target }}
-          path: ${{ matrix.files }}
+          path: upload/*
           if-no-files-found: error
 
   release:
@@ -115,6 +124,17 @@ jobs:
         with:
           path: dist-installers
           merge-multiple: true
+      # The app's updater reads one latest-mac.yml listing the zip of each architecture (it picks its own by file name).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Merge latest-mac.yml
+        run: |
+          parts=(dist-installers/latest-mac-*.yml)
+          if [ -e "${parts[0]}" ]; then
+            node scripts/merge-mac-yml.mjs dist-installers/latest-mac.yml "${parts[@]}"
+            rm "${parts[@]}"
+          fi
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -6,6 +6,7 @@ import SideBar from "./components/layout/SideBar.vue";
 import StatusPod from "./components/layout/StatusPod.vue";
 import TransferPanel from "./components/transfer/TransferPanel.vue";
 import { useTransferStore } from "./stores/transfer";
+import UpdatePanel from "./components/updater/UpdatePanel.vue";
 import UpfHost from "./components/preflight/UpfHost.vue";
 import QuickLookPanel from "./components/quicklook/QuickLookPanel.vue";
 import { usePodStore } from "./stores/pod";
@@ -105,5 +106,6 @@ const blob = (i: number) => {
     <DialogHost />
     <QuickLookPanel />
     <UpfHost />
+    <UpdatePanel v-if="!bare" />
   </div>
 </template>

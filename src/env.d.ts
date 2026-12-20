@@ -23,6 +23,8 @@ interface Window {
     saveTextFile(opts: { text: string; defaultName?: string; title?: string }): Promise<string | null>;
     /** The path of a file dropped into the window. */
     pathForFile?(file: File): string;
+    /** Update reminder and self-update (electron/updater.ts). */
+    update?: import("./api/updateTypes").UpdateBridge;
     openDialog(opts: {
       directory?: boolean;
       multiple?: boolean;
