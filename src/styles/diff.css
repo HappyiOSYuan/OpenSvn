@@ -6,7 +6,7 @@
 /* ---------- 代码区 ---------- */
 .dpanel .dv.dv { flex: 1; min-height: 0; overflow: auto; position: relative; font: 12px/20px var(--mono); background: transparent; scrollbar-width: thin; }
 .dpanel .dv.dv.skeleton { overflow: hidden; padding-top: 4px; }
-.dpanel .dv.dv:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
+.dpanel .dv.dv:focus-visible { outline: 2px solid var(--border-focused); outline-offset: -2px; }
 .dpanel .dv-body { position: relative; }
 .dpanel .dv-rows { position: absolute; left: 0; right: 0; top: 0; }
 .dpanel .dv-row { display: block; height: 20px; overflow: hidden; }
@@ -60,7 +60,7 @@
 .dpanel .dv.dv .dl.conf-mark .ln { background: transparent; color: var(--c-mod); }
 .dpanel .dv.dv .dl.conf-mark .sign { color: var(--c-mod); font-weight: 700; }
 .dpanel .dv.dv .dl.conf-mark .code { color: var(--c-mod); font-weight: 600; }
-.dpanel .dv.dv .dl.dl-hit { box-shadow: inset 0 0 0 1.5px var(--pri); border-radius: 4px; animation: none; }
+.dpanel .dv.dv .dl.dl-hit { box-shadow: inset 0 0 0 1.5px var(--border-focused); border-radius: 4px; animation: none; }
 .dpanel .dv.dv .dl.dl-hit .ln { background: transparent; color: var(--pri-ink); font-weight: 700; }
 .dpanel .dv.dv .dl.dl-hit .sign { color: var(--pri-ink); font-weight: 700; }
 .dpanel .dv.dv .dl.dl-hit .code { color: var(--ink); font-weight: 600; }

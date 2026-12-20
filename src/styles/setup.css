@@ -12,7 +12,7 @@ html.rm .su { animation: fadeIn 120ms linear both; }
 .su-steps i { font-style: normal; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font: 600 11px var(--mono); box-shadow: inset 0 0 0 1px var(--line-2); }
 .su-steps i svg { width: 11px; height: 11px; stroke-width: 3; color: currentColor; }
 .su-steps .on { color: var(--ink); font-weight: 600; }
-.su-steps .on i { background: var(--pri); color: var(--on-pri); box-shadow: none; }
+.su-steps .on i { background: var(--background-brand-bold); color: var(--text-on-brand); box-shadow: none; }
 .su-steps .done i { background: var(--pri-c); color: var(--on-pri-c); box-shadow: none; }
 .su-steps b { width: 28px; height: 1px; background: var(--line-2); }
 
@@ -67,11 +67,11 @@ html.solid .su-ic, html.solid .su-card, html.solid .su-scan { -webkit-backdrop-f
 .su-prog-l i.indet { width: 34%; animation: suIndet 1200ms var(--e-move) infinite; }
 @keyframes suIndet { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 html.rm .su-prog-l i.indet { animation: none; width: 100%; opacity: .5; }
-.su-log { text-align: left; height: 200px; overflow: auto; border-radius: 14px; padding: 10px 14px; background: oklch(0.2 0.015 var(--h)); color: oklch(0.86 0.01 var(--h)); font: 11.5px/19px var(--mono); box-shadow: var(--shadow-p); user-select: text; }
+.su-log { text-align: left; height: 200px; overflow: auto; border-radius: 14px; padding: 10px 14px; background: var(--surface-inverse-solid); color: var(--text-on-inverse); font: 11.5px/19px var(--mono); box-shadow: var(--shadow-p); user-select: text; }
 .app.small .su-log { height: 140px; }
 .su-log div { overflow-wrap: anywhere; }
-.su-log .h { color: oklch(0.82 0.09 var(--h)); }
-.su-log .e { color: oklch(0.78 0.14 25); }
+.su-log .h { color: var(--text-brand-on-inverse); }
+.su-log .e { color: var(--text-danger-on-inverse); }
 .su-log .caret { display: inline-block; width: 7px; height: 14px; background: currentColor; vertical-align: middle; animation: suBlink 1000ms steps(1) infinite; }
 @keyframes suBlink { 50% { opacity: 0; } }
 html.rm .su-log .caret { animation: none; }
@@ -87,18 +87,17 @@ html.rm .su-log .caret { animation: none; }
 .wl-in { width: 560px; max-width: 100%; text-align: center; animation: scrIn 260ms var(--e-out) both; }
 html.rm .wl-in { animation: fadeIn 120ms linear both; }
 .app.small .wl-in { width: 520px; }
-.wl-lens { position: relative; width: 168px; height: 168px; margin: 0 auto 28px; border-radius: 50%; display: grid; place-items: center; background: oklch(0.99 0.01 var(--h) / .28);
+.wl-lens { position: relative; width: 168px; height: 168px; margin: 0 auto 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-glass);
   -webkit-backdrop-filter: blur(18px) saturate(1.8); backdrop-filter: blur(18px) saturate(1.8);
-  box-shadow: inset 0 0 0 .5px var(--rim), inset 0 2px 0 var(--spec), inset 0 -18px 40px -20px oklch(0.5 0.12 var(--h) / .35), 0 30px 60px -24px oklch(0.35 0.12 var(--h) / .45);
+  box-shadow: inset 0 0 0 .5px var(--rim), inset 0 2px 0 var(--spec), inset 0 -18px 40px -20px var(--shadow-c), 0 30px 60px -24px var(--shadow-c);
   animation: wlLensIn 300ms var(--e-out) both; }
-html.dark .wl-lens { background: oklch(0.4 0.04 var(--h) / .22); }
 .wl-lens::before { content: ""; position: absolute; inset: -60px; border-radius: 50%; background: var(--blob-a); filter: blur(60px); opacity: .55; z-index: -1; }
 @keyframes wlLensIn { from { opacity: 0; transform: scale(.94); } }
 html.rm .wl-lens { animation: fadeIn 120ms linear both; }
 html.solid .wl-lens { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--paper); }
 html.solid .wl-lens::before { display: none; }
 .app.small .wl-lens { width: 132px; height: 132px; margin-bottom: 20px; }
-.wl-lens-ic { width: 76px; height: 76px; border-radius: 24px; display: grid; place-items: center; background: var(--pri); color: var(--on-pri); box-shadow: inset 0 1px 0 oklch(1 0 0 / .3), 0 12px 28px -8px oklch(0.35 0.15 var(--h) / .55); }
+.wl-lens-ic { width: 76px; height: 76px; border-radius: 24px; display: grid; place-items: center; background: var(--pri); color: var(--on-pri); box-shadow: inset 0 1px 0 oklch(1 0 0 / .3), 0 12px 28px -8px var(--shadow-c); }
 .wl-lens-ic svg { width: 36px; height: 36px; stroke-width: 1.7; color: currentColor; }
 .app.small .wl-lens-ic { width: 60px; height: 60px; border-radius: 19px; }
 .app.small .wl-lens-ic svg { width: 28px; height: 28px; }
@@ -129,5 +128,5 @@ html.solid .wl-lens::before { display: none; }
 .dg-remember .check-row { height: auto; }
 .dg-remember .sub { font-size: 12px; color: var(--ink-3); }
 .note .link-btn { margin-left: 6px; white-space: nowrap; }
-.note .link-btn:disabled { opacity: .5; }
+.note .link-btn:disabled { color: var(--text-disabled); }
 .auth-clear-err { display: block; margin-top: 4px; font: 12px/1.5 var(--mono); color: var(--c-conf); white-space: pre-wrap; overflow-wrap: anywhere; }

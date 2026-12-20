@@ -660,7 +660,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
               </div>
               <div class="h2-msg selectable">{{ current.message }}</div>
               <div class="h2-who">
-                <span class="h2-av" :style="{ background: `oklch(0.58 0.12 ${hueOf(current.author)})` }">{{ current.author.slice(0, 1) }}</span>
+                <span class="h2-av" :style="{ background: `oklch(var(--avatar-l) var(--avatar-c) ${hueOf(current.author)})` }">{{ current.author.slice(0, 1) }}</span>
                 <span class="n">{{ current.author }}</span><span class="mono">{{ fullDateTime(current.date) }}</span><span>{{ fileCount(current) }} 个文件</span>
               </div>
             </div>
