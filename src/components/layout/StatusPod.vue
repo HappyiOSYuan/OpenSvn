@@ -33,6 +33,7 @@ import { Play } from "lucide-vue-next";
 import { useUiStore } from "../../stores/ui";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
+import { useUpdatePod } from "../../composables/useUpdatePod";
 import { svnCancel } from "../../api/svn";
 import { useTransferStore, isActive } from "../../stores/transfer";
 import TransferPod from "../transfer/TransferPod.vue";
@@ -47,6 +48,7 @@ import { categoryOf, checkoutPodName, incomingTitle, isCommitable } from "../../
  * 设置、欢迎、向导页不显示空闲形态。
  */
 const pod = usePodStore();
+useUpdatePod();
 const br = useBranchStore();
 const ws = useWorkspaceStore();
 const wc = useWcStore();
@@ -320,7 +322,7 @@ const ICON: Record<string, unknown> = {
   past: History,
   scan: ScanSearch,
 };
-const iconOf = (e: PodEntry) => ICON[e.tone];
+const iconOf = (e: PodEntry) => e.icon ?? ICON[e.tone];
 const btnClass = (b: PodButton) => (b.kind === "primary" ? "pp" : b.kind === "link" ? "lk" : "pg");
 const assertive = computed(() => entry.value?.tone === "err" || xfForm.value === "fail");
 

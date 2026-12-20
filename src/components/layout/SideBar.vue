@@ -29,6 +29,7 @@ import Btn from "../ui/Btn.vue";
 import ServerSide from "../server/ServerSide.vue";
 import RepoSide from "../repo/RepoSide.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
+import UpdateRow from "../updater/UpdateRow.vue";
 import { openWorkspaceDialog } from "../../actions";
 import { openContextMenu } from "../../composables/useContextMenu";
 import { revealInFolder } from "../../api/bridge";
@@ -282,6 +283,7 @@ const envTitle = computed(() => {
       <button type="button" :class="['nv', { on: route.name === 'settings' }]" title="设置" @click="router.push('/settings')">
         <Settings class="ic" /><span>设置</span>
       </button>
+      <UpdateRow />
       <button type="button" :class="['env', 'env-b', { on: route.name === 'log' }]" :title="`命令记录：OpenSvn 运行过的 svn 命令（${envTitle}）`" @click="cmdlog.openFor()">
         <i :class="['dot', { bad: !envOk }]" /><span>{{ envText }}</span><span class="env-r"><ScrollText class="ic" /><span>命令记录</span></span>
       </button>
