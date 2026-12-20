@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::{clean_item, temp_file_with};
+use super::{clean_rel, temp_file_with};
 use crate::snapshot::capture::{norm, Planned};
 use crate::snapshot::protect::run_protected;
 use crate::snapshot::Env;
@@ -64,7 +64,8 @@ fn planned(wc: &str, rel: &str) -> Planned {
 
 /// Set a property (the value goes through `-F`, so it may span lines).
 pub async fn set(env: &Env, wc: &str, target: &str, name: &str, value: &str) -> Result<PropResult, SvnError> {
-    let rel = clean_item(target)?;
+    // The working copy root is allowed: its svn:ignore, svn:global-ignores and svn:externals are edited here.
+    let rel = clean_rel(target)?;
     check_name(name)?;
     check_value(name, value, &rel)?;
     let t = normalize_diff_target(&rel);
@@ -80,7 +81,8 @@ pub async fn set(env: &Env, wc: &str, target: &str, name: &str, value: &str) -> 
 
 /// Delete a property.
 pub async fn delete(env: &Env, wc: &str, target: &str, name: &str) -> Result<PropResult, SvnError> {
-    let rel = clean_item(target)?;
+    // The working copy root is allowed: its svn:ignore, svn:global-ignores and svn:externals are edited here.
+    let rel = clean_rel(target)?;
     check_name(name)?;
     let t = normalize_diff_target(&rel);
     let op = async { execute_svn(&["propdel", name, "--", t.as_str()], Some(wc)).await };

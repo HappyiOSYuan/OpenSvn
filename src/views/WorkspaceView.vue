@@ -5,6 +5,7 @@ import {
   CircleCheck,
   Copy,
   Ellipsis,
+  FilePenLine,
   FileSearch,
   FolderOpen,
   GitBranch,
@@ -38,6 +39,7 @@ import GroupTray from "../components/changelist/GroupTray.vue";
 import MovePicker from "../components/changelist/MovePicker.vue";
 import { useClDrag } from "../components/changelist/useClDrag";
 import DiffPanel from "../components/diff/DiffPanel.vue";
+import FilesView from "../components/files/FilesView.vue";
 import StashDialog from "../components/stash/StashDialog.vue";
 import StashPreview from "../components/stash/StashPreview.vue";
 import SnapNote from "../components/timemachine/SnapNote.vue";
@@ -65,6 +67,7 @@ import { usePodStore } from "../stores/pod";
 import { useStashStore } from "../stores/stash";
 import { useTmStore } from "../stores/timemachine";
 import { useSettingsStore } from "../stores/settings";
+import { useFilesStore } from "../stores/files";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
@@ -75,6 +78,7 @@ import { copyText } from "../utils/clipboard";
 import { badgeKind, CAT_LABEL, CAT_ORDER, categoryOf, splitPath, type Cat } from "../utils/wc";
 import "../styles/workspace.css";
 import "../styles/changelist.css";
+import "../styles/files.css";
 
 const router = useRouter();
 const ws = useWorkspaceStore();
@@ -90,6 +94,7 @@ const mg = useMergeStore();
 const st = useStashStore();
 const cs = useCommitStore();
 const narrow = useNarrow();
+const files = useFilesStore();
 const inGroups = computed(() => cl.view === "group");
 
 const path = computed(() => ws.currentPath ?? "");
@@ -97,6 +102,15 @@ const snap = computed(() => wc.snap(path.value));
 const phase = computed(() => wc.busy(path.value));
 const error = computed(() => wc.errors[path.value] ?? null);
 const updating = computed(() => wc.updating !== null && wc.updating.path === path.value);
+const tab = computed(() => (path.value ? files.tabOf(path.value) : "changes"));
+const allTab = computed(() => tab.value === "all");
+const searchModel = computed({
+  get: () => (allTab.value && path.value ? files.of(path.value).search : view.search),
+  set: (v: string) => {
+    if (allTab.value && path.value) files.of(path.value).search = v;
+    else view.search = v;
+  },
+});
 const firstLoad = computed(() => !snap.value && !error.value);
 const refreshing = computed(() => phase.value === "refreshing");
 /** A write operation of this page is running (revert, delete, add, cleanup). */
@@ -115,6 +129,8 @@ const allItems = computed<Item[]>(() => {
   for (const s of snap.value?.items ?? []) {
     const cat = categoryOf(s);
     if (!cat) continue;
+    // A move is a delete plus an add with history: one row, shown on the new name.
+    if (s.moved_to && s.status_code === "deleted") continue;
     out.push({ s, cat, ...splitPath(s.path) });
   }
   // Array.sort is stable: files keep the order svn gave (by path) inside each group.
@@ -203,6 +219,23 @@ const fileOrder = computed(() =>
     ? [...layout.value.trays.filter((t) => !t.folded).flatMap((t) => t.items), ...unShown.value].map((i) => i.s.path)
     : rows.value.filter((r): r is Extract<Row, { t: "file" }> => r.t === "file").map((r) => r.item.s.path),
 );
+const pairByPath = computed(() => {
+  const m = new Map<string, ReturnType<typeof files.pairOf>>();
+  if (!path.value) return m;
+  for (const c of files.livePairs(path.value)) {
+    m.set(c.missing, c);
+    m.set(c.untracked, c);
+  }
+  return m;
+});
+const pairList = computed(() => (path.value ? files.livePairs(path.value) : []));
+watch(
+  () => [path.value, snap.value?.items.some((x) => x.status === "missing") && snap.value?.items.some((x) => x.status === "unversioned")],
+  ([p, both]) => {
+    if (p && both) void files.loadPairs(p as string);
+  },
+  { immediate: true },
+);
 const itemByPath = computed(() => new Map(allItems.value.map((i) => [i.s.path, i])));
 const conflictPaths = computed(() => allItems.value.filter((i) => i.cat === "conflict").map((i) => i.s.path));
 watch(
@@ -220,7 +253,9 @@ function rowView(item: Item) {
   const st = item.cat === "conflict" ? cf.get(path.value, item.s.path) : null;
   const d = st?.detail;
   const isDir = !!d?.is_dir && d.kind === "property";
-  const dirText = isDir ? d!.props.map((p) => p.name).join("、") : item.s.path === "." || item.s.path === "" ? "根目录" : segEllipsis(item.dir, 64);
+  const from = item.s.moved_from;
+  const fromText = from ? (splitPath(from).dir === item.dir ? `改名自 ${splitPath(from).name}` : `移动自 ${from}`) : "";
+  const dirText = isDir ? d!.props.map((p) => p.name).join("、") : fromText ? fromText : item.s.path === "." || item.s.path === "" ? "根目录" : segEllipsis(item.dir, 64);
   const resolved = cf.resolvedTags[`${path.value}\u0000${item.s.path}`];
   let tag: { text: string; cls: string; check?: boolean } | null = null;
   const mark = tm.marks[item.s.path];
@@ -229,6 +264,7 @@ function rowView(item: Item) {
     const t = conflictTag(d ?? null, item.s.conflict_kinds ?? (item.s.conflict_kind ? [item.s.conflict_kind] : []), cf.chosenCount(st), st?.save ?? "idle");
     tag = { text: t.text, cls: ({ err: "conf", warn: "mod", ok: "ok", mine: "pri", neutral: "neu" } as const)[t.tone] };
   } else if (resolved) tag = { text: resolved, cls: "ok", check: true };
+  else if ((item.cat === "missing" || item.cat === "untracked") && pairByPath.value.get(item.s.path)) tag = { text: "可能改名", cls: "mod" };
   else if (item.cat === "added" && item.s.history) tag = { text: "新增（带历史）", cls: "pri" };
   else if (item.cat === "missing") tag = { text: "磁盘上没有", cls: "neu" };
   else if (item.cat === "modified" && item.s.status_code === "normal" && item.s.prop_status !== "none") tag = { text: "属性", cls: "neu" };
@@ -394,6 +430,7 @@ const canRefresh = computed(() => !firstLoad.value && !updating.value && working
 const hasError = computed(() => !!error.value);
 function refresh() {
   if (path.value) void wc.refresh(path.value);
+  if (path.value && allTab.value) void files.refreshAll(path.value);
 }
 
 const selectedItems = computed(() => view.selected.map((p) => itemByPath.value.get(p)).filter((i): i is Item => !!i));
@@ -411,6 +448,10 @@ function askRevert(files: string[]) {
 /** Added / deleted / replaced directories are reverted together with everything below them, so list those items too. */
 function withRevertedChildren(files: string[]): string[] {
   const out = new Set(files);
+  for (const p of files) {
+    const from = itemByPath.value.get(p)?.s.moved_from;
+    if (from) out.add(from);
+  }
   const whole = files.filter((p) => ["added", "deleted", "replaced"].includes(itemByPath.value.get(p)?.s.status_code ?? ""));
   if (whole.length) {
     for (const i of allItems.value) {
@@ -652,8 +693,13 @@ function menuFor(item: Item): MenuItem[] {
   }
   const p = item.s.path;
   const grp = groupMenuItems([item]);
+  const pair = pairByPath.value.get(p);
+  const showAll: MenuItem = { label: "在全部文件中显示", icon: FolderOpen, run: () => void files.showInAll(path.value, p) };
+  const fix: MenuItem[] = pair ? [{ label: "按改名修复（svn move）", icon: FilePenLine, run: () => void files.fixRename(path.value, pair.missing, pair.untracked) }, SEP] : [];
   if (item.cat === "untracked") {
     return [
+      ...fix,
+      showAll,
       { label: "加入", icon: Plus, run: () => askAdd([p]) },
       { label: `删除（移到${trashName()}）`, icon: Trash2, danger: true, run: () => askDelete([p]) },
       SEP,
@@ -664,6 +710,7 @@ function menuFor(item: Item): MenuItem[] {
   }
   if (item.cat === "conflict") {
     return [
+      showAll,
       { label: "解决冲突", icon: GitMerge, run: () => goConflict(p) },
       SEP,
       ...grp,
@@ -673,6 +720,8 @@ function menuFor(item: Item): MenuItem[] {
     ];
   }
   return [
+    ...fix,
+    showAll,
     { label: "还原", icon: Undo2, run: () => askRevert([p]) },
     SEP,
     ...grp,
@@ -899,17 +948,52 @@ const SK_ROWS = [
   [112, 70], [84, 52], [128, 80], [96, 60], [70, 44],
 ];
 const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
+
+// ---- the two views: changes / all files ----
+const changedN = computed(() => allItems.value.length);
+const ticking = ref(false);
+watch(changedN, () => {
+  ticking.value = false;
+  void nextTick(() => (ticking.value = true));
+});
+const viewAnim = ref("");
+function setTabView(t: "changes" | "all") {
+  if (!path.value || tab.value === t) return;
+  viewAnim.value = t === "all" ? "vin-r" : "vin-l";
+  files.setTab(path.value, t);
+  window.setTimeout(() => (viewAnim.value = ""), 260);
+}
+const vsegEl = ref<HTMLElement | null>(null);
+const vsegReady = ref(false);
+const knobStyle = ref<Record<string, string>>({});
+function placeKnob() {
+  const el = vsegEl.value;
+  const on = el?.querySelector<HTMLElement>("button.on");
+  if (!el || !on) return;
+  knobStyle.value = { left: `${on.offsetLeft}px`, width: `${on.offsetWidth}px` };
+  vsegReady.value = true;
+}
+watch([tab, changedN, path, narrow], () => void nextTick(placeKnob), { flush: "post" });
+onMounted(() => void nextTick(placeKnob));
+async function fixAllPairs() {
+  for (const c of [...pairList.value]) await files.fixRename(path.value, c.missing, c.untracked);
+}
 </script>
 
 <template>
   <header class="ws-bar">
     <h1>工作区</h1>
+    <div v-if="path" ref="vsegEl" :class="['vseg', { ready: vsegReady }]" role="tablist" aria-label="视图">
+      <span class="knob" :style="knobStyle" />
+      <button type="button" role="tab" :aria-selected="!allTab" :class="{ on: !allTab }" @click="setTabView('changes')">改动<span :class="['n', { tick: ticking }]"><span :key="changedN">{{ changedN }}</span></span></button>
+      <button type="button" role="tab" :aria-selected="allTab" :class="{ on: allTab }" @click="setTabView('all')">全部文件</button>
+    </div>
     <span v-if="!narrow" class="ws-sub trunc" :title="path">{{ path }}</span>
     <span class="ws-sp" />
-    <label :class="['field-in', 'ws-search', { filled: view.search }]">
+    <label :class="['field-in', 'ws-search', { filled: searchModel }]">
       <Search class="ic sm" aria-hidden="true" />
-      <input v-model="view.search" type="text" placeholder="搜索文件名或路径" :disabled="firstLoad || hasError" />
-      <button v-if="view.search" type="button" class="ws-clr" aria-label="清除搜索" @click="view.search = ''"><X class="ic xs" /></button>
+      <input v-model="searchModel" type="text" :placeholder="allTab ? '按文件名查找' : '搜索文件名或路径'" :disabled="!allTab && (firstLoad || hasError)" />
+      <button v-if="searchModel" type="button" class="ws-clr" aria-label="清除搜索" @click="searchModel = ''"><X class="ic xs" /></button>
     </label>
     <Btn id="st-btn" variant="glass" :icon="narrow && !st.count" :on="tm.open && tm.tab === 'stash'" title="贮藏" :disabled="firstLoad || hasError" :aria-label="st.count ? `贮藏，${st.count} 条` : '贮藏'" :aria-pressed="tm.open && tm.tab === 'stash'" @click="st.toggleTab('stash')"><Package class="ic" /><template v-if="!narrow">贮藏</template><span v-if="st.count" class="bn">{{ st.count }}</span></Btn>
     <Btn variant="glass" :icon="narrow" :on="tm.open && tm.tab === 'tm'" data-tm-button :title="narrow ? '时光机' : undefined" :disabled="tm.busy === 'undo'" :aria-pressed="tm.open && tm.tab === 'tm'" @click="st.toggleTab('tm')"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
@@ -919,10 +1003,12 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
     <Btn variant="glass" icon title="更多" :on="!!menu && menu.right" :disabled="firstLoad" @click="openMore"><Ellipsis /></Btn>
   </header>
 
-  <div class="ws-canvas">
+  <div :class="['ws-canvas', viewAnim]" :key="undefined">
     <!-- 时光机预览（过去时） -->
     <TmPreview v-if="tm.previewing && !firstLoad" :items="previewItems" :mode="mode" :base-label="baseLabel" @pick="pickFromPreview" />
     <StashPreview v-else-if="st.previewing && !firstLoad" :items="previewItems" :mode="mode" @pick="pickFromPreview" />
+
+    <FilesView v-else-if="allTab && !firstLoad" />
 
     <!-- 首次加载：骨架 -->
     <template v-else-if="firstLoad">
@@ -1010,6 +1096,14 @@ const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
               <Chip v-for="c in chipCats" :key="c" :active="view.filter === c" :tone="c === 'conflict' ? 'conflict' : undefined" :count="counts[c]" @click="view.filter = view.filter === c ? 'all' : c">{{ CAT_LABEL[c] }}</Chip>
             </div>
           </template>
+        </div>
+        <div v-if="pairList.length" class="pairban">
+          <FilePenLine class="ic" />
+          <div class="pb-t"><b>{{ pairList.length }} 处可能是在{{ fileManagerName() }}里改的名</b>
+            <span v-for="c in pairList.slice(0, 2)" :key="c.missing" class="mono pb-r">{{ splitPath(c.missing).name }} → {{ splitPath(c.untracked).name }}</span>
+            <span v-if="pairList.length > 2" class="pb-r">等</span>
+          </div>
+          <Btn variant="ton" size="xs" :disabled="locked" @click="fixAllPairs">按改名修复</Btn>
         </div>
         <div v-if="refreshing" class="ws-thin"><i /></div>
         <div ref="listEl" class="ws-scroll" tabindex="0" role="listbox" aria-label="改动的文件" aria-multiselectable="true" @scroll.passive="onListScroll" @keydown="onKey">
