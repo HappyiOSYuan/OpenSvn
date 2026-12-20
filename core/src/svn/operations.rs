@@ -569,6 +569,8 @@ pub struct IncomingCount {
     pub base: u64,
     pub head: u64,
     pub count: u64,
+    /// Files an update would change (directories, e.g. property-only changes, not counted).
+    pub files: u64,
 }
 
 async fn head_revision(path: &str, net: &NetSession) -> Result<u64, SvnError> {
@@ -582,16 +584,16 @@ async fn incoming_entries(
     path: &str,
     target: Option<&str>,
     net: &NetSession,
-) -> Result<(u64, u64, Vec<SvnLogEntry>), SvnError> {
+) -> Result<(u64, u64, Vec<SvnLogEntry>, u64), SvnError> {
     let base = info(path).await?;
     let head = head_revision(path, net).await?;
     if head <= base.revision {
-        return Ok((base.revision, head, Vec::new()));
+        return Ok((base.revision, head, Vec::new(), 0));
     }
     let args = net.build(&["status", "-u", "-v", "--xml"], &[]);
     let updates = parse_status_updates_xml(&net.run(&args, Some(path)).await?)?;
     if updates.out_of_date.is_empty() {
-        return Ok((base.revision, head, Vec::new()));
+        return Ok((base.revision, head, Vec::new(), 0));
     }
     let low = updates.min_revision.unwrap_or(base.revision).min(base.revision);
     let range = format!("HEAD:{}", low + 1);
@@ -604,6 +606,33 @@ async fn incoming_entries(
             || a.strip_prefix(b).is_some_and(|r| r.starts_with('/'))
             || b.strip_prefix(a).is_some_and(|r| r.starts_with('/'))
     };
+    // Files an update would touch: directories are skipped. A path that exists locally is
+    // checked on disk; one added on the server is looked up in the log's kind.
+    let mut log_kinds: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    for entry in &log {
+        for cp in &entry.changed_paths {
+            if !cp.kind.is_empty() {
+                log_kinds.insert(relative_to_wc(&cp.path, &wc_repo_path), cp.kind.as_str());
+            }
+        }
+    }
+    let files = updates
+        .out_of_date
+        .iter()
+        .filter(|(p, _)| {
+            if target.is_some_and(|t| !touches(p, t)) {
+                return false;
+            }
+            let local = std::path::Path::new(path).join(p);
+            if local.is_dir() {
+                return false;
+            }
+            if local.exists() {
+                return true;
+            }
+            log_kinds.get(p.as_str()).is_none_or(|k| *k != "dir")
+        })
+        .count() as u64;
     let kept = log
         .into_iter()
         .filter(|entry| {
@@ -619,12 +648,12 @@ async fn incoming_entries(
             })
         })
         .collect();
-    Ok((base.revision, head, kept))
+    Ok((base.revision, head, kept, files))
 }
 
 pub async fn incoming_count(path: &str, net: &NetSession) -> Result<IncomingCount, SvnError> {
-    let (base, head, entries) = incoming_entries(path, None, net).await?;
-    Ok(IncomingCount { base, head, count: entries.len() as u64 })
+    let (base, head, entries, files) = incoming_entries(path, None, net).await?;
+    Ok(IncomingCount { base, head, count: entries.len() as u64, files })
 }
 
 // ---- history ---------------------------------------------------------------

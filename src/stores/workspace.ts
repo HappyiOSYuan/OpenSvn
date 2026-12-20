@@ -11,6 +11,8 @@ export interface WcMeta {
   commitable: number;
   conflicts: number;
   incoming: number;
+  /** Files an update would change (undefined: not known yet, show the version count). */
+  incomingFiles?: number;
 }
 
 const COMMITABLE = new Set(["modified", "added", "deleted", "replaced"]);
@@ -51,7 +53,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     try {
       // Background poll: no auth prompts here (not wrapped in runWithAuth).
       const inc = await svnIncomingCount(path);
-      meta.value[path] = { ...(meta.value[path] ?? prev), incoming: inc.count };
+      meta.value[path] = { ...(meta.value[path] ?? prev), incoming: inc.count, incomingFiles: inc.files };
     } catch {
       /* offline or auth needed */
     }
