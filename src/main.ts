@@ -14,17 +14,31 @@ import "./styles/ui.css";
 import "./styles/server.css";
 import "./styles/access.css";
 import { initRenderPrefs } from "./theme";
+import "./splash";
+
+/** End the launch splash. Safe to call more than once. */
+function endSplash() {
+  window.__osSplashDone?.();
+}
 
 async function start() {
-  initRenderPrefs();
-  const pinia = createPinia();
-  const app = createApp(App).use(pinia).use(router);
-  // Demo mode (npm run dev:mock): stripped from production builds by the constant condition below.
-  const mock = import.meta.env.MODE === "mock" ? await import("./mock") : null;
-  mock?.installMock();
-  app.mount("#app");
-  if (mock) await mock.runScenario(router);
-  else await boot(router);
+  try {
+    initRenderPrefs();
+    const pinia = createPinia();
+    const app = createApp(App).use(pinia).use(router);
+    // Demo mode (npm run dev:mock): stripped from production builds by the constant condition below.
+    const mock = import.meta.env.MODE === "mock" ? await import("./mock") : null;
+    mock?.installMock();
+    app.mount("#app");
+    if (mock) {
+      await mock.runScenario(router);
+    } else {
+      await boot(router);
+    }
+  } finally {
+    // First screen is ready (or the core failed): hand over on the next painted frame.
+    requestAnimationFrame(() => requestAnimationFrame(endSplash));
+  }
 }
 
 void start();
