@@ -27,6 +27,10 @@ use crate::svn::error::CommandError;
 use crate::svn::executor::{cancel_op, configure_svn_executable, register_cancel};
 use crate::svn::locate::{self, SvnDetection};
 use crate::svn::net::{self, Credentials, NetCall};
+use crate::svn::pins;
+use crate::svn::relocate::{self, RelocateCheck, RelocateResult};
+use crate::snapshot::rev_ops::{self as rev_snapshots, RestoreUndoResult};
+use crate::svn::rev_ops::{self as rev_ops, CompareResult, RestoreOptions, RevertPrecheck, Side};
 use crate::svn::operations::{
     BlameLine, CheckoutResult, CommitResult, IncomingCount, LogQuery, RevisionFile, UpdateResult,
 };
@@ -322,12 +326,21 @@ pub fn wc_unwatch(ctx: &Ctx, path: String) -> Result<(), CommandError> {
     Ok(())
 }
 
-pub async fn svn_info(path: String) -> Result<SvnInfo, CommandError> {
+pub async fn svn_info(ctx: &Ctx, path: String) -> Result<SvnInfo, CommandError> {
     validate_wc_path(&path)?;
     let mut info = operations::info(&path).await?;
     if let Ok(newest) = operations::working_revision(&path).await {
         info.revision = info.revision.max(newest);
     }
+    // The "stay at rN" note only holds while the working copy still is at rN.
+    info.pinned_revision = match pins::get(&ctx.config_dir, &path) {
+        Some(pinned) if pinned == info.revision => Some(pinned),
+        Some(_) => {
+            pins::clear(&ctx.config_dir, &path);
+            None
+        }
+        None => None,
+    };
     Ok(info)
 }
 
@@ -518,7 +531,8 @@ pub async fn svn_update(
     path: String,
     credentials: Option<Credentials>,
     skip_snapshot: bool,
-) -> Result<WithSnapshot<UpdateResult>, CommandError> {
+    revision: Option<u64>,
+) -> Result<WithSnapshot<UpdateOutcome>, CommandError> {
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
     let cancel = register_cancel("update");
@@ -526,6 +540,7 @@ pub async fn svn_update(
     let result = snapshot::protect::update(
         &snapshot_env(ctx),
         &path,
+        revision,
         &call.session,
         Some(&cancel),
         |line| {
@@ -540,7 +555,34 @@ pub async fn svn_update(
         skip_snapshot,
     )
     .await;
-    call.finish(result).await.map(with_snapshot)
+    let (result, snapshot_id) = call.finish(result).await?;
+    // An update to an older revision is remembered as "stay at rN"; any update to the latest
+    // (no revision, or one that is the newest) forgets it.
+    let pinned_revision = match revision {
+        Some(n) => {
+            let newest = operations::head_revision(&path, &call.session).await.unwrap_or(u64::MAX);
+            if n < newest && pins::set(&ctx.config_dir, &path, result.revision).is_ok() {
+                Some(result.revision)
+            } else {
+                pins::clear(&ctx.config_dir, &path);
+                None
+            }
+        }
+        None => {
+            pins::clear(&ctx.config_dir, &path);
+            None
+        }
+    };
+    Ok(WithSnapshot { value: UpdateOutcome { result, pinned_revision }, snapshot_id })
+}
+
+/// What `svn_update` returns: the update result and the revision the working copy is told to
+/// stay at (None: no such note).
+#[derive(Serialize)]
+pub struct UpdateOutcome {
+    #[serde(flatten)]
+    pub result: UpdateResult,
+    pub pinned_revision: Option<u64>,
 }
 
 pub async fn svn_incoming_count(
@@ -550,7 +592,12 @@ pub async fn svn_incoming_count(
 ) -> Result<IncomingCount, CommandError> {
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
-    call.finish(operations::incoming_count(&path, &call.session).await).await
+    let count = call.finish(operations::incoming_count(&path, &call.session).await).await?;
+    // The working copy is at the newest revision: a "stay at rN" note has no meaning any more.
+    if count.base >= count.head {
+        pins::clear(&ctx.config_dir, &path);
+    }
+    Ok(count)
 }
 
 pub async fn svn_commit(
@@ -682,12 +729,22 @@ pub async fn svn_checkout(
 }
 
 /// Stops the running `"checkout"`, `"update"`, `"precommit"`, `"restore"`, `"undo_update"`, `"stash"`,
-/// `"switch"`, `"undo_switch"` or `"merge"`.
+/// `"switch"`, `"undo_switch"`, `"merge"`, `"revert_commits"` or `"restore_rev"`.
 /// Returns whether one was running.
 pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
     if !matches!(
         op.as_str(),
-        "checkout" | "update" | "precommit" | "restore" | "undo_update" | "stash" | "switch" | "undo_switch" | "merge"
+        "checkout"
+            | "update"
+            | "precommit"
+            | "restore"
+            | "undo_update"
+            | "stash"
+            | "switch"
+            | "undo_switch"
+            | "merge"
+            | "revert_commits"
+            | "restore_rev"
     ) {
         return Err(format!("未知的操作：{op}").into());
     }
@@ -768,7 +825,11 @@ pub async fn snapshot_undo_update(
         );
     })
     .await;
-    call.finish(result).await
+    let result = call.finish(result).await;
+    if result.is_ok() {
+        pins::clear(&ctx.config_dir, &path);
+    }
+    result
 }
 
 pub fn snapshot_delete(ctx: &Ctx, path: String, id: String) -> Result<(), CommandError> {
@@ -1221,6 +1282,243 @@ pub async fn svn_merge(
 pub async fn merge_undo(ctx: &Ctx, path: String, snapshot_id: String) -> Result<MergeUndoResult, CommandError> {
     validate_wc_path(&path)?;
     Ok(branch_ops::merge_undo(&snapshot_env(ctx), &path, &snapshot_id).await?)
+}
+
+
+// ---- after commit: revert commits, restore to a revision, compare, relocate ------------
+
+/// What stands in the way of reverting `revisions`: local changes, conflicts, mixed revisions,
+/// revisions newer than the working copy, commits that only created a branch or tag. Also the
+/// details of each commit (author, message, file count). `can_revert` says whether it may run.
+pub async fn svn_revert_commits_precheck(
+    ctx: &Ctx,
+    path: String,
+    revisions: Vec<u64>,
+    credentials: Option<Credentials>,
+) -> Result<RevertPrecheck, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(rev_ops::revert_precheck(&path, &revisions, &call.session).await).await
+}
+
+#[derive(Serialize)]
+pub struct RevertPreview {
+    pub files: Vec<MergeFile>,
+    pub skipped: Vec<String>,
+}
+
+/// `svn merge --dry-run -c -rN,... <current URL> .` (newest first): what reverting would change
+/// and what would conflict. The working copy is not touched.
+pub async fn svn_revert_commits_preview(
+    ctx: &Ctx,
+    path: String,
+    revisions: Vec<u64>,
+    credentials: Option<Credentials>,
+) -> Result<RevertPreview, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let parsed = call.finish(rev_ops::revert_preview(&path, &revisions, &call.session).await).await?;
+    Ok(RevertPreview { files: parsed.files, skipped: parsed.skipped })
+}
+
+#[derive(Serialize)]
+pub struct RevertResult {
+    pub changed: u32,
+    pub conflicts: Vec<String>,
+    pub files: Vec<MergeFile>,
+    /// `svn:mergeinfo` changed (svn records which revisions were reverted).
+    pub mergeinfo_changed: bool,
+    /// The snapshot (kind `revert_commit`); `merge_undo` goes back to before the revert.
+    pub snapshot_id: Option<String>,
+    /// `撤销 r4821：<说明首行>`; several commits: `撤销 r4821、r4817`, a blank line, one line each.
+    pub suggested_message: String,
+}
+
+/// Reverse-merge the commits into the working copy (newest first). Fails with
+/// `not_in_working_copy`, `not_clean` or `mixed_revisions` first. A snapshot is always stored.
+/// Streams `svn-progress` events with `op: "revert_commits"`; `svn_cancel("revert_commits")` stops
+/// it (kind `cancelled`, the snapshot id in the error's `snapshot_id`).
+pub async fn svn_revert_commits(
+    ctx: &Ctx,
+    path: String,
+    revisions: Vec<u64>,
+    credentials: Option<Credentials>,
+) -> Result<RevertResult, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let cancel = register_cancel("revert_commits");
+    let mut files_done = 0u32;
+    let result = rev_snapshots::revert_commits(&snapshot_env(ctx), &path, &revisions, &call.session, Some(&cancel), |line| {
+        if operations::is_status_line(line) {
+            files_done += 1;
+        }
+        let _ = ctx.emit(
+            "svn-progress",
+            SvnProgress { op: "revert_commits", line: line.to_string(), files_done, phase: None, files_total: None },
+        );
+    })
+    .await;
+    match result {
+        Ok(done) => Ok(RevertResult {
+            changed: done.parsed.files.iter().filter(|f| !f.mergeinfo || !f.status.is_empty()).count() as u32,
+            conflicts: done.parsed.files.iter().filter(|f| f.conflict).map(|f| f.path.clone()).collect(),
+            mergeinfo_changed: done.parsed.files.iter().any(|f| f.mergeinfo),
+            files: done.parsed.files,
+            snapshot_id: done.snapshot_id,
+            suggested_message: done.suggested_message,
+        }),
+        Err(failed) => Err(failed_error(&call, failed).await),
+    }
+}
+
+/// How `target` stands between revision `revision` and now: `normal`, `renamed` (where it is
+/// now), `deleted` (when, by whom) or `absent`. The interface offers its choices from this.
+pub async fn svn_restore_options(
+    ctx: &Ctx,
+    path: String,
+    target: String,
+    revision: u64,
+    credentials: Option<Credentials>,
+) -> Result<RestoreOptions, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(rev_ops::restore_options(&path, &target, revision, &call.session).await).await
+}
+
+#[derive(Serialize)]
+pub struct RestoreRevResult {
+    /// `file` or `dir`.
+    pub node_kind: String,
+    /// `overwrite` (svn export over the file), `copy` (added back with history) or `merge` (directory).
+    pub action: &'static str,
+    /// Where the result is, relative to the working copy.
+    pub path: String,
+    /// The command that ran.
+    pub command: String,
+    pub changed: u32,
+    pub files: Vec<MergeFile>,
+    pub conflicts: Vec<String>,
+    /// The snapshot (kind `restore_rev`); `svn_restore_undo` goes back to before the restore.
+    pub snapshot_id: Option<String>,
+}
+
+/// Restore `target` to its state at `revision`. `mode` only matters for an item renamed since:
+/// `current` (default) writes into the file under its new name, `original` adds the old name back
+/// with history. A deleted item is added back with history. A directory goes back as a whole
+/// (it must be clean and at one revision). A snapshot is always stored. `svn_cancel("restore_rev")`
+/// stops it.
+pub async fn svn_restore_to_revision(
+    ctx: &Ctx,
+    path: String,
+    target: String,
+    revision: u64,
+    mode: Option<String>,
+    credentials: Option<Credentials>,
+) -> Result<RestoreRevResult, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let cancel = register_cancel("restore_rev");
+    let mut files_done = 0u32;
+    let result = rev_snapshots::restore_to_revision(
+        &snapshot_env(ctx),
+        &path,
+        &target,
+        revision,
+        mode.as_deref().unwrap_or(""),
+        &call.session,
+        Some(&cancel),
+        |line| {
+            files_done += 1;
+            let _ = ctx.emit(
+                "svn-progress",
+                SvnProgress { op: "restore_rev", line: line.to_string(), files_done, phase: None, files_total: None },
+            );
+        },
+    )
+    .await;
+    match result {
+        Ok(done) => {
+            let action = match done.action {
+                rev_ops::RestoreAction::Export { .. } => "overwrite",
+                rev_ops::RestoreAction::Copy { .. } => "copy",
+                rev_ops::RestoreAction::MergeDir { .. } => "merge",
+            };
+            Ok(RestoreRevResult {
+                node_kind: done.options.node_kind.clone(),
+                action,
+                path: done.action.dest().to_string(),
+                command: done.action.command(revision),
+                changed: done.run.files.iter().filter(|f| !f.mergeinfo).count() as u32,
+                conflicts: done.run.conflicts,
+                files: done.run.files,
+                snapshot_id: done.snapshot_id,
+            })
+        }
+        Err(failed) => Err(failed_error(&call, failed).await),
+    }
+}
+
+/// Go back to before a `svn_restore_to_revision`: revert the restored path, delete what it left
+/// and write the local content of that time back.
+pub async fn svn_restore_undo(ctx: &Ctx, path: String, snapshot_id: String) -> Result<RestoreUndoResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(rev_snapshots::restore_undo(&snapshot_env(ctx), &path, &snapshot_id).await?)
+}
+
+/// The files that differ between two revisions (`rev_b` a revision, or `"WORKING"` for the
+/// working copy) below `target` (whole working copy when absent).
+pub async fn svn_compare(
+    ctx: &Ctx,
+    path: String,
+    target: Option<String>,
+    rev_a: u64,
+    rev_b: Side,
+    credentials: Option<Credentials>,
+) -> Result<CompareResult, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(rev_ops::compare(&path, target.as_deref(), rev_a, rev_b, &call.session).await).await
+}
+
+/// The difference of one file between two revisions (or a revision and the working copy).
+pub async fn svn_compare_file(
+    ctx: &Ctx,
+    path: String,
+    target: String,
+    rev_a: u64,
+    rev_b: Side,
+    credentials: Option<Credentials>,
+) -> Result<DiffFile, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(rev_ops::compare_file(&path, &target, rev_a, rev_b, &call.session).await).await
+}
+
+/// Is `new_url` the same repository (UUID), where would the working copy be, and which other
+/// registered working copies of the old server could change with it.
+pub async fn svn_relocate_check(
+    ctx: &Ctx,
+    path: String,
+    new_url: String,
+    credentials: Option<Credentials>,
+) -> Result<RelocateCheck, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_url(config_dir_opt(ctx).as_deref(), &new_url, credentials.as_ref()).await;
+    call.finish(relocate::check(&ctx.config_dir, &path, &new_url, &call.session).await).await
+}
+
+/// `svn relocate` for the working copy and the chosen `others` (paths from the check). Changes no
+/// file, stores no snapshot. Fails with `uuid_mismatch` for another repository.
+pub async fn svn_relocate(
+    ctx: &Ctx,
+    path: String,
+    new_url: String,
+    others: Vec<String>,
+    credentials: Option<Credentials>,
+) -> Result<RelocateResult, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_url(config_dir_opt(ctx).as_deref(), &new_url, credentials.as_ref()).await;
+    call.finish(relocate::relocate(&ctx.config_dir, &path, &new_url, &others, &call.session).await).await
 }
 
 

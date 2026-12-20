@@ -8,10 +8,15 @@ pub mod locate;
 pub mod net;
 pub mod operations;
 pub mod parser;
+pub mod pins;
 pub mod precommit;
+pub mod relocate;
+pub mod rev_ops;
 pub mod store;
 #[cfg(test)]
 mod branch_tests;
+#[cfg(test)]
+mod rev_tests;
 #[cfg(test)]
 mod tests;
 pub mod types;

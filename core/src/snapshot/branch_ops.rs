@@ -233,6 +233,7 @@ pub async fn merge(
         base_rev: before.revision,
         status_before: status_before.clone(),
         incomplete,
+        targets: Vec::new(),
     };
     let cap = capture::begin(env, wc, "merge", format!("合并 {} 前", label_of(source_url)), Vec::new()).await?;
     match br::merge_run(wc, source_url, revs, net, cancel, on_line).await {
@@ -280,11 +281,11 @@ pub struct MergeUndoResult {
 /// snapshot recorded). What is in the working copy now is stored as a snapshot first.
 pub async fn merge_undo(env: &Env, wc: &str, id: &str) -> Result<MergeUndoResult, SvnError> {
     let (dir, mut manifest) = load(&env.config_dir, wc, id)?;
-    let Some(info) = manifest.merge.clone().filter(|_| manifest.kind == "merge") else {
-        return Err(SvnError::Refused("这不是一条合并快照".into()));
+    let Some(info) = manifest.merge.clone().filter(|_| matches!(manifest.kind.as_str(), "merge" | "revert_commit")) else {
+        return Err(SvnError::Refused("这不是一条合并或撤销提交的快照".into()));
     };
     if manifest.undone {
-        return Err(SvnError::Refused("这次合并已经撤销过了".into()));
+        return Err(SvnError::Refused("这次操作已经退回过了".into()));
     }
     let planned = capture::plan_all_changes(wc).await?;
     let reverted = planned.len() as u32;

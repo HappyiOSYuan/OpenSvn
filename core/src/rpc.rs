@@ -129,7 +129,7 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
         }
         "svn_info" => {
             let a = args!(p, { path: String });
-            encode(commands::svn_info(a.path).await)
+            encode(commands::svn_info(ctx, a.path).await)
         }
         "svn_diff" => {
             let a = args!(p, {
@@ -206,9 +206,10 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
             let a = args!(p, {
                 path: String,
                 credentials: Option<crate::svn::net::Credentials>,
-                skip_snapshot: Option<bool>
+                skip_snapshot: Option<bool>,
+                revision: Option<u64>
             });
-            encode(commands::svn_update(ctx, a.path, a.credentials, a.skip_snapshot.unwrap_or(false)).await)
+            encode(commands::svn_update(ctx, a.path, a.credentials, a.skip_snapshot.unwrap_or(false), a.revision).await)
         }
         "svn_incoming_count" => {
             let a = args!(p, { path: String, credentials: Option<crate::svn::net::Credentials> });
@@ -459,6 +460,74 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
             });
             encode(commands::svn_merge(ctx, a.path, a.source_url, a.revs.unwrap_or_default(), a.credentials).await)
         }
+        "svn_revert_commits_precheck" => {
+            let a = args!(p, { path: String, revisions: Vec<u64>, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::svn_revert_commits_precheck(ctx, a.path, a.revisions, a.credentials).await)
+        }
+        "svn_revert_commits_preview" => {
+            let a = args!(p, { path: String, revisions: Vec<u64>, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::svn_revert_commits_preview(ctx, a.path, a.revisions, a.credentials).await)
+        }
+        "svn_revert_commits" => {
+            let a = args!(p, { path: String, revisions: Vec<u64>, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::svn_revert_commits(ctx, a.path, a.revisions, a.credentials).await)
+        }
+        "svn_restore_options" => {
+            let a = args!(p, {
+                path: String,
+                target: String,
+                revision: u64,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_restore_options(ctx, a.path, a.target, a.revision, a.credentials).await)
+        }
+        "svn_restore_to_revision" => {
+            let a = args!(p, {
+                path: String,
+                target: String,
+                revision: u64,
+                mode: Option<String>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_restore_to_revision(ctx, a.path, a.target, a.revision, a.mode, a.credentials).await)
+        }
+        "svn_restore_undo" => {
+            let a = args!(p, { path: String, snapshot_id: String });
+            encode(commands::svn_restore_undo(ctx, a.path, a.snapshot_id).await)
+        }
+        "svn_compare" => {
+            let a = args!(p, {
+                path: String,
+                target: Option<String>,
+                rev_a: u64,
+                rev_b: crate::svn::rev_ops::Side,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_compare(ctx, a.path, a.target, a.rev_a, a.rev_b, a.credentials).await)
+        }
+        "svn_compare_file" => {
+            let a = args!(p, {
+                path: String,
+                target: String,
+                rev_a: u64,
+                rev_b: crate::svn::rev_ops::Side,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_compare_file(ctx, a.path, a.target, a.rev_a, a.rev_b, a.credentials).await)
+        }
+        "svn_relocate_check" => {
+            let a = args!(p, { path: String, new_url: String, credentials: Option<crate::svn::net::Credentials> });
+            encode(commands::svn_relocate_check(ctx, a.path, a.new_url, a.credentials).await)
+        }
+        "svn_relocate" => {
+            let a = args!(p, {
+                path: String,
+                new_url: String,
+                others: Option<Vec<String>>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(commands::svn_relocate(ctx, a.path, a.new_url, a.others.unwrap_or_default(), a.credentials).await)
+        }
         "merge_undo" => {
             let a = args!(p, { path: String, snapshot_id: String });
             encode(commands::merge_undo(ctx, a.path, a.snapshot_id).await)
@@ -574,7 +643,7 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
 }
 
 /// Methods that change the working copy; the working copy is their `path` parameter.
-const WRITE_METHODS: [&str; 34] = [
+const WRITE_METHODS: [&str; 38] = [
     "svn_revert",
     "svn_add",
     "svn_cleanup",
@@ -598,6 +667,10 @@ const WRITE_METHODS: [&str; 34] = [
     "switch_undo",
     "svn_merge",
     "merge_undo",
+    "svn_revert_commits",
+    "svn_restore_to_revision",
+    "svn_restore_undo",
+    "svn_relocate",
     "svn_lock",
     "svn_unlock",
     "svn_ignore",
@@ -690,7 +763,7 @@ pub async fn run() -> i32 {
     ctx.watch.stop_all();
     crate::server::shutdown();
     // The parent is gone: stop running svn operations (their children are killed on drop).
-    for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge"] {
+    for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge", "revert_commits", "restore_rev"] {
         cancel_op(op);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;

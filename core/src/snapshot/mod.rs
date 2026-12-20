@@ -21,6 +21,7 @@ use crate::svn::executor::SvnError;
 pub mod branch_ops;
 pub mod capture;
 pub mod protect;
+pub mod rev_ops;
 pub mod query;
 pub mod restore;
 pub mod stash;
@@ -117,7 +118,7 @@ pub struct SwitchInfo {
     pub incomplete: bool,
 }
 
-/// What a merge started from (kind `merge`). The working copy was clean, so no file content is
+/// What a merge started from (kind `merge`; kinds `revert_commit` and `restore_rev` use the same record). The working copy was clean, so no file content is
 /// stored; `status_before` lists every path `svn status` reported then (untracked ones too), which
 /// tells later what the merge left behind.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -132,6 +133,9 @@ pub struct MergeInfo {
     /// The merge stopped before it finished.
     #[serde(default)]
     pub incomplete: bool,
+    /// Kind `restore_rev`: the paths (relative to the working copy) the restore wrote to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
 }
 
 /// One rename or move (kind `move`).
@@ -169,7 +173,7 @@ pub struct FileOpInfo {
 pub struct Manifest {
     pub id: String,
     /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update`, `switch`, `merge`,
-    /// `move`, `delete`, `ignore`, `prop`, `restore` or `stash` (kept until deleted, outside the retention and space limits).
+    /// `revert_commit`, `restore_rev`, `move`, `delete`, `ignore`, `prop`, `restore` or `stash` (kept until deleted, outside the retention and space limits).
     pub kind: String,
     pub title: String,
     /// Unix time in milliseconds.

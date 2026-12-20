@@ -31,6 +31,10 @@ pub enum ErrorKind {
     NotClean,
     /// A mixed-revision working copy blocks a merge.
     MixedRevisions,
+    /// The revision is newer than the working copy, so reverting it has nothing to work on.
+    NotInWorkingCopy,
+    /// `svn relocate`: the new address is another repository (different UUID).
+    UuidMismatch,
     /// The server's authorization (authz) refused the write.
     AuthzDenied,
     /// A server hook (pre-commit) refused the commit; see `hook_output`.
@@ -393,6 +397,10 @@ impl From<SvnError> for CommandError {
             SvnError::MixedRevisions(message) => {
                 CommandError::plain(ErrorKind::MixedRevisions, None, message)
             }
+            SvnError::NotInWorkingCopy(message) => {
+                CommandError::plain(ErrorKind::NotInWorkingCopy, None, message)
+            }
+            SvnError::UuidMismatch(message) => CommandError::plain(ErrorKind::UuidMismatch, None, message),
             SvnError::PathNotFound(message) => {
                 let (code, text) = parse_stderr(&message);
                 CommandError::plain(ErrorKind::NotFound, code, text)
@@ -542,6 +550,8 @@ mod tests {
             (ErrorKind::LockLost, "lock_lost"),
             (ErrorKind::TargetExists, "target_exists"),
             (ErrorKind::InvalidValue, "invalid_value"),
+            (ErrorKind::NotInWorkingCopy, "not_in_working_copy"),
+            (ErrorKind::UuidMismatch, "uuid_mismatch"),
         ] {
             assert_eq!(serde_json::to_value(CommandError::with_kind(kind, "m")).unwrap()["kind"], name);
         }

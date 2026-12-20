@@ -71,4 +71,11 @@ pub struct SvnInfo {
     pub revision: u64,
     pub node_kind: String,
     pub schedule: String,
+    /// The repository UUID (empty when svn did not report it).
+    #[serde(default)]
+    pub uuid: String,
+    /// OpenSvn's own note that the working copy stays at this revision (set by `svn_update`
+    /// with a revision; svn has no such state). Filled in by `svn_info`.
+    #[serde(default)]
+    pub pinned_revision: Option<u64>,
 }
