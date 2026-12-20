@@ -905,6 +905,9 @@ async fn every_new_method_is_reachable_through_rpc_with_camel_case_parameters() 
 
     call("svn_prop_set", json!({"path": wc, "target": "a.txt", "name": "doc:k", "value": "v"})).await.unwrap();
     call("svn_prop_delete", json!({"path": wc, "target": "a.txt", "name": "doc:k"})).await.unwrap();
+    // The working copy root takes properties too (its svn:ignore rules are edited this way).
+    call("svn_prop_set", json!({"path": wc, "target": ".", "name": "doc:root", "value": "v"})).await.unwrap();
+    call("svn_prop_delete", json!({"path": wc, "target": ".", "name": "doc:root"})).await.unwrap();
 
     let moved = call("svn_move", json!({"path": wc, "from": "a.txt", "to": "z.txt"})).await.unwrap();
     assert_eq!(moved["moved"][0]["to"], "z.txt");
