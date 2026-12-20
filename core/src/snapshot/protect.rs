@@ -214,13 +214,14 @@ pub async fn resolve_tree(
 pub async fn update(
     env: &Env,
     wc: &str,
+    revision: Option<u64>,
     net: &NetSession,
     cancel: Option<&CancelHandle>,
     on_line: impl FnMut(&str),
     skip: bool,
 ) -> Result<(UpdateResult, Option<String>), SvnError> {
     if skip {
-        return Ok((ops::update(wc, net, cancel, on_line).await?, None));
+        return Ok((ops::update(wc, revision, net, cancel, on_line).await?, None));
     }
     let planned = capture::plan_update(wc).await?;
     let local_changed = planned.iter().filter(|p| p.node == "file").count() as u32;
@@ -231,7 +232,7 @@ pub async fn update(
         "更新".to_string(),
         planned,
         true,
-        ops::update(wc, net, cancel, on_line),
+        ops::update(wc, revision, net, cancel, on_line),
         |result, manifest| {
             // The revision before the update (the newest the changed files were at).
             let from_rev = manifest.base_rev;

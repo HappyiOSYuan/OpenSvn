@@ -233,7 +233,7 @@ async fn whole_file_conflict_replacement_restores_my_version_as_a_plain_modifica
     write(&b, "f.txt", "from B local\n");
     // The update itself keeps a snapshot of the local change.
     let (updated, update_id) =
-        protect::update(&fx.env, &b, &none(), None, |_| {}, false).await.unwrap();
+        protect::update(&fx.env, &b, None, &none(), None, |_| {}, false).await.unwrap();
     assert_eq!(updated.conflicts, vec!["f.txt".to_string()]);
     assert!(update_id.is_some());
     assert_eq!(code(&b, "f.txt"), "C");
@@ -324,7 +324,7 @@ async fn undo_update_goes_back_to_the_old_revision_with_local_changes() {
     write(&a, "other.txt", "o2 from server\n");
     svn(&["commit", "-m", "A edits other"], Path::new(&a));
 
-    let (result, id) = protect::update(&fx.env, &b, &none(), None, |_| {}, false).await.unwrap();
+    let (result, id) = protect::update(&fx.env, &b, None, &none(), None, |_| {}, false).await.unwrap();
     let id = id.expect("update snapshot");
     assert_eq!(result.revision, 2);
     assert_eq!(read(&b, "other.txt"), "o2 from server\n");
@@ -359,7 +359,7 @@ async fn undo_update_is_refused_with_open_conflicts_and_only_for_the_newest_upda
     write(&a, "f.txt", "f2 server\n");
     svn(&["commit", "-m", "r2"], Path::new(&a));
     write(&b, "f.txt", "f1 local\n");
-    let (result, id) = protect::update(&fx.env, &b, &none(), None, |_| {}, false).await.unwrap();
+    let (result, id) = protect::update(&fx.env, &b, None, &none(), None, |_| {}, false).await.unwrap();
     assert_eq!(result.conflicts.len(), 1);
     let id = id.unwrap();
     match restore::undo_update(&fx.env, &b, &id, &none(), None, |_| {}).await {
@@ -374,7 +374,7 @@ async fn undo_update_is_refused_with_open_conflicts_and_only_for_the_newest_upda
     svn(&["resolve", "--accept", "working", "f.txt"], Path::new(&b));
     write(&a, "g.txt", "g2 server\n");
     svn(&["commit", "-m", "r3"], Path::new(&a));
-    let (_, second) = protect::update(&fx.env, &b, &none(), None, |_| {}, false).await.unwrap();
+    let (_, second) = protect::update(&fx.env, &b, None, &none(), None, |_| {}, false).await.unwrap();
     let second = second.unwrap();
     assert!(matches!(
         restore::undo_update(&fx.env, &b, &id, &none(), None, |_| {}).await,
@@ -394,7 +394,7 @@ async fn an_update_that_changes_nothing_leaves_no_snapshot() {
     let fx = Fixture::new();
     let wc = fx.seeded("wc", &[("f.txt", "f1\n")]);
     write(&wc, "f.txt", "local\n");
-    let (result, id) = protect::update(&fx.env, &wc, &none(), None, |_| {}, false).await.unwrap();
+    let (result, id) = protect::update(&fx.env, &wc, None, &none(), None, |_| {}, false).await.unwrap();
     assert_eq!(result.changed, 0);
     assert!(id.is_none());
     assert!(query::list(&fx.env, &wc).is_empty());
@@ -432,7 +432,7 @@ async fn a_snapshot_that_cannot_be_written_stops_the_operation_unless_skipped() 
     let denied = protect::delete_unversioned_with(&fx.env, &wc, &s(&["x.log"]), remove, false).await;
     assert!(matches!(denied, Err(SvnError::SnapshotFailed(_))));
     assert!(Path::new(&wc).join("x.log").exists());
-    let denied = protect::update(&fx.env, &wc, &none(), None, |_| {}, false).await;
+    let denied = protect::update(&fx.env, &wc, None, &none(), None, |_| {}, false).await;
     assert!(matches!(denied, Err(SvnError::SnapshotFailed(_))));
 }
 

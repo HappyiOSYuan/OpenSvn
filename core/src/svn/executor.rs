@@ -60,6 +60,12 @@ pub enum SvnError {
     /// A path (a parent directory, a source) does not exist in the repository.
     #[error("{0}")]
     PathNotFound(String),
+    /// The revision is not in the working copy yet (newer than its revision), so it cannot be reverted.
+    #[error("{0}")]
+    NotInWorkingCopy(String),
+    /// The new address belongs to another repository (different UUID).
+    #[error("{0}")]
+    UuidMismatch(String),
     /// An error that already is the frontend's: kind and details decided by the caller.
     #[error("{}", .0.message)]
     Structured(Box<super::error::CommandError>),

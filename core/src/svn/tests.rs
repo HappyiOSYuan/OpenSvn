@@ -107,7 +107,7 @@ async fn update_reports_conflicts_and_incoming_count_before_it() {
     assert_eq!((incoming.base, incoming.head, incoming.count), (1, 2, 1));
 
     let mut lines = Vec::new();
-    let result = ops::update(&b, &none(), None, |l| lines.push(l.to_string())).await.unwrap();
+    let result = ops::update(&b, None, &none(), None, |l| lines.push(l.to_string())).await.unwrap();
     assert_eq!(result.revision, 2);
     assert_eq!(result.conflicts, vec!["f.txt".to_string()]);
     assert!(result.changed >= 1);
@@ -750,7 +750,7 @@ async fn credentials_reach_svn_as_the_commit_author_and_through_stdin() {
     let log = ops::log(&wc, &query(1), &net).await.unwrap();
     assert_eq!(log[0].author, "carol");
     // update streams through the same session (stdin piped).
-    let up = ops::update(&wc, &net, None, |_| {}).await.unwrap();
+    let up = ops::update(&wc, None, &net, None, |_| {}).await.unwrap();
     assert_eq!(up.revision, 2);
 }
 

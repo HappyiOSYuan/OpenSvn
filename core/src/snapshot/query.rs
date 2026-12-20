@@ -16,7 +16,7 @@ use crate::svn::operations::{self as ops, normalize_diff_target, DIFF_SIZE_LIMIT
 pub struct SnapshotSummary {
     pub id: String,
     /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update`, `move`, `delete`,
-    /// `ignore`, `prop` or `restore`.
+    /// `ignore`, `prop`, `restore`, `revert_commit` or `restore_rev`.
     pub kind: String,
     pub title: String,
     /// Unix time in milliseconds.
@@ -135,7 +135,7 @@ fn summarize(env: &Env, wc: &str, manifest: &Manifest, newest_update: Option<&st
         undoable: !manifest.undone
             && match manifest.kind.as_str() {
                 "update" => newest_update == Some(manifest.id.as_str()),
-                "switch" | "merge" => newest_of(&manifest.kind),
+                "switch" | "merge" | "revert_commit" | "restore_rev" => newest_of(&manifest.kind),
                 "move" | "delete" => manifest.file_op.is_some(),
                 _ => false,
             },

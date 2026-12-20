@@ -462,6 +462,7 @@ pub fn parse_info_xml(xml: &str) -> Result<SvnInfo, SvnError> {
     let mut revision: u64 = 0;
     let mut node_kind = String::new();
     let mut schedule = String::new();
+    let mut uuid = String::new();
 
     let mut in_entry = false;
     let mut in_wc_info = false;
@@ -502,7 +503,7 @@ pub fn parse_info_xml(xml: &str) -> Result<SvnInfo, SvnError> {
                             }
                         }
                     }
-                    "url" | "root" | "schedule" => {
+                    "url" | "root" | "schedule" | "uuid" => {
                         current_tag = tag;
                     }
                     _ => {}
@@ -513,6 +514,7 @@ pub fn parse_info_xml(xml: &str) -> Result<SvnInfo, SvnError> {
                 match current_tag.as_str() {
                     "url" => url = text,
                     "root" => repository_root = text,
+                    "uuid" => uuid = text,
                     "schedule" if in_wc_info => schedule = text,
                     _ => {}
                 }
@@ -544,6 +546,8 @@ pub fn parse_info_xml(xml: &str) -> Result<SvnInfo, SvnError> {
         revision,
         node_kind,
         schedule,
+        uuid,
+        pinned_revision: None,
     })
 }
 

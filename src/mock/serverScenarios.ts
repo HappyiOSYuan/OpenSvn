@@ -72,6 +72,11 @@ export const serverScenarios: { name: string; board: string; theme?: "light" | "
   { name: "srv-node-unreach", board: "服务端：连接失败，主机不可达（node-unreach）" },
   { name: "srv-node-auth", board: "服务端：连接失败，SSH 认证失败（node-auth）" },
   { name: "srv-node-nosvn", board: "服务端：连接失败，没有 svnadmin（node-nosvn）" },
+  { name: "srv-loading", board: "服务端：概览读取中（骨架，对照 srv-local）" },
+  { name: "srv-repo-loading", board: "服务端：仓库页读取中（骨架，对照 srv-repo-info）" },
+  { name: "srv-acl-loading", board: "服务端：用户与权限读取中（骨架，对照 srv-acl）" },
+  { name: "srv-hook-loading", board: "服务端：钩子读取中（骨架，对照 srv-hook）" },
+  { name: "srv-bak-loading", board: "服务端：备份读取中（骨架，对照 srv-bak）" },
   { name: "srv-node-perm", board: "服务端：连接失败，没有权限读 conf（node-perm）" },
 ];
 
@@ -116,6 +121,17 @@ async function runRemoteScenario(router: Router, name: string) {
 export async function runServerScenario(router: Router, name: string) {
   if (name.startsWith("srv-remote") || name.startsWith("srv-node-")) return runRemoteScenario(router, name);
   const sv = useServerStore();
+  if (name.endsWith("-loading")) {
+    // Loading boards: the held command keeps the skeleton on screen.
+    if (name === "srv-loading") return void (await router.push("/server/local"));
+    await router.push("/server/local/repo/team-docs");
+    if (name !== "srv-repo-loading") {
+      await waitFor(() => sv.loaded);
+      if (name !== "srv-acl-loading") await waitFor(() => sv.repoInfo);
+      sv.tab = name === "srv-acl-loading" ? "acl" : name === "srv-hook-loading" ? "hook" : "bak";
+    }
+    return;
+  }
   const inRepo = !["srv-local", "srv-local-stopped", "srv-local-busy", "srv-local-nf", "srv-local-setup", "srv-local-conf", "srv-autostart", "srv-firewall"].includes(name);
   await router.push(inRepo ? "/server/local/repo/team-docs" : "/server/local");
   await waitFor(() => sv.loaded);
