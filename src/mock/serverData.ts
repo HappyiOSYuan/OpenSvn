@@ -53,40 +53,59 @@ export const node: ServerNode = {
   tools_dir: "",
 };
 
-/** A remote node for the demo data; `server_nodes` lists it after the local one. */
+/** A remote node for the demo data (DesignMockups/server: 运营内网); `server_nodes` lists it after the local one. */
 export const sshNode: ServerNode = {
-  id: "ssh-5e0c91ab",
+  id: "ssh-3f8a21c4",
   kind: "ssh",
-  name: "办公室服务器",
+  name: "运营内网",
   root: "/srv/svn",
   port: 3690,
-  backup_dir: "/srv/svn-backups",
+  backup_dir: "/srv/svn-backup",
   schedule: { enabled: false, time: "03:00", keep: 7, weekdays: [], last_run: null },
   listen: "all",
   tools_dir: "",
-  host: "svn.example.cn",
+  host: "10.20.8.14",
   ssh_port: 22,
-  user: "deploy",
+  user: "ops",
   auth: "key",
   key_path: "~/.ssh/id_ed25519",
 };
 
-const sshFingerprint = { algo: "ED25519", sha256: "dUAf/m4+I5wfEsrHWUtnVtoRTQA+q6dslopWavDl9IY" };
+const sshFingerprint = { algo: "ED25519", sha256: "q3J8vXk0d2bQe7mR1tYw5LcN9sHf4GzPaUo6KiE2jVw" };
+const sshNewFingerprint = { algo: "ED25519", sha256: "Zt0pR6mWq1kD8vXy3NbC5eLh7JfA2sGu9TiO4oPa1Ec" };
 
-const sshProbe = (trusted: boolean): SshProbeResult =>
-  trusted
-    ? {
-        steps: [
-          { key: "connect", ok: true },
-          { key: "auth", ok: true },
-          { key: "tools", ok: true, output: "svnadmin  1.14.2  /usr/bin/svnadmin\nsvnserve  1.14.2  /usr/bin/svnserve\nsvnlook  1.14.2  /usr/bin/svnlook" },
-          { key: "root", ok: true, output: "/srv/svn" },
-        ],
+const toolsOut = "svnadmin  1.14.1  /usr/bin/svnadmin\nsvnserve  1.14.1  /usr/bin/svnserve\nsvnlook  1.14.1  /usr/bin/svnlook";
+/** The four steps of a connection check; `fail` names the scenario that stops at one of them. */
+const sshProbe = (fail: string | null): SshProbeResult => {
+  const ok: SshProbeResult["steps"] = [
+    { key: "connect", ok: true },
+    { key: "auth", ok: true },
+    { key: "tools", ok: true, output: toolsOut },
+    { key: "root", ok: true, output: "/srv/svn" },
+  ];
+  switch (fail) {
+    case "unknown":
+      return { steps: [{ key: "connect", ok: false, kind: "ssh_host_unknown", message: "第一次连接 10.20.8.14，需要先确认它的指纹" }], fingerprint: sshFingerprint };
+    case "changed":
+      return { steps: [{ key: "connect", ok: false, kind: "ssh_host_changed", message: "10.20.8.14 的主机指纹变了" }], fingerprint: sshNewFingerprint, old_fingerprint: sshFingerprint };
+    case "unreach":
+      return { steps: [{ key: "connect", ok: false, kind: "ssh_unreachable", message: "ssh: connect to host 10.20.8.14 port 22: Operation timed out" }] };
+    case "auth":
+      return { steps: [ok[0], { key: "auth", ok: false, kind: "ssh_auth_failed", message: "ops@10.20.8.14: Permission denied (publickey,password)." }], fingerprint: sshFingerprint };
+    case "nosvn":
+      return {
+        steps: [ok[0], ok[1], { key: "tools", ok: false, kind: "tool_missing", message: "服务器上找不到 svnadmin、svnlook", output: "svnadmin  没有找到\nsvnlook  没有找到\nsvnserve  1.14.1  /usr/bin/svnserve", fix_command: "sudo apt install subversion", fix_note: "检测到 Ubuntu 22.04。安装要用 sudo，OpenSvn 不会替你执行" }],
         fingerprint: sshFingerprint,
-        os: "Linux",
-        root_found: "/srv/svn",
-      }
-    : { steps: [{ key: "connect", ok: false, kind: "ssh_host_unknown", message: "第一次连接 svn.example.cn，需要先确认它的指纹" }], fingerprint: sshFingerprint };
+      };
+    case "perm":
+      return {
+        steps: [ok[0], ok[1], ok[2], { key: "root", ok: false, message: "ops 没有权限读 /srv/svn/ops-console/conf/authz", fix_command: "sudo usermod -aG svn ops", fix_note: "改完要断开重连 SSH 才生效" }],
+        fingerprint: sshFingerprint,
+      };
+    default:
+      return { steps: ok, fingerprint: sshFingerprint, os: "Linux", root_found: "/srv/svn" };
+  }
+};
 
 export const tools: ServerToolsReport = {
   tools: [
@@ -116,6 +135,14 @@ export const repos: AdminRepo[] = [
   { name: "team-docs", path: `${ROOT}/team-docs`, size_bytes: 86 * MB, youngest: 412, last_date: iso(dayAt(0, 11, 20)), last_author: "lin.zy", last_message: "补充对账差异处理流程的截图", uuid: "6f1c2a90-3b7e-4d55-9c1a-2e8f4b7d0c13" },
   { name: "settle-sandbox", path: `${ROOT}/settle-sandbox`, size_bytes: 214 * MB, youngest: 1093, last_date: iso(dayAt(1, 18, 2)), last_author: "lin.zy", last_message: "试验阶梯费率的新算法", uuid: "a83d5e12-90c4-4f1b-b6e2-7c4d1a9f5e08" },
   { name: "design-assets", path: `${ROOT}/design-assets`, size_bytes: 2.4 * GB, youngest: 287, last_date: iso(dayAt(4, 15, 44)), last_author: "xu.jn", last_message: "结算单模板 v3 设计稿", uuid: "0c9b7f34-1d2e-4a6b-8f50-3e1c9d7a2b64" },
+];
+
+const OPS = "/srv/svn";
+export const opsRepos: AdminRepo[] = [
+  { name: "ops-console", path: `${OPS}/ops-console`, size_bytes: 1.8 * GB, youngest: 3310, last_date: iso(dayAt(0, 15, 2)), last_author: "zhou.mh", last_message: "优惠券模板列表支持按渠道筛选", uuid: "d4e1b7a2-6c35-4f08-9b1d-58a2e3c7f901" },
+  { name: "coupon-engine", path: `${OPS}/coupon-engine`, size_bytes: 640 * MB, youngest: 1287, last_date: iso(dayAt(0, 10, 41)), last_author: "gao.yuan", last_message: "叠加券的互斥规则改为配置", uuid: "7a2c9e41-0b6d-43f5-a8e7-1f3d5c9b2e60" },
+  { name: "report-center", path: `${OPS}/report-center`, size_bytes: 312 * MB, youngest: 904, last_date: iso(dayAt(2, 9, 30)), last_author: "chen.sq", last_message: "日报导出改为异步任务", uuid: "3b8f0d65-e2a1-4c97-b5d3-9a6e1f2c8d47" },
+  { name: "infra-scripts", path: `${OPS}/infra-scripts`, size_bytes: 18 * MB, youngest: 226, last_date: iso(dayAt(7, 20, 15)), last_author: "zhou.mh", last_message: "备份脚本保留天数改为 14", uuid: "e5c1a3f7-4d29-4b80-9e6a-0c7b2d8f1a35" },
 ];
 
 export const repoInfo = (name: string): AdminRepoInfo => ({
@@ -325,6 +352,12 @@ const live = {
   permFixed: false,
   sshTrusted: false,
 };
+/** Which step of a connection check the demo fails at (`null`: all four pass). */
+const sshFail = (): string | null => {
+  for (const k of ["unreach", "auth", "nosvn", "perm"]) if (has(`srv-node-${k}`)) return k;
+  if (live.sshTrusted) return null;
+  return has("srv-node-fp-changed") ? "changed" : "unknown";
+};
 const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 const mkHookFiles = (cfg: HookConfig): HookPreview["files"] => [
   { name: "pre-commit", role: "chain", content: ["#!/bin/sh", "# 由 OpenSvn 改写：按顺序运行下面的检查，任何一个拒绝，提交就被拒绝", 'DIR="$(dirname "$0")"', '"$DIR/opensvn-merge-guard.sh" "$1" "$2" || exit 1', "exit 0"].join("\n") },
@@ -345,9 +378,11 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
       Object.assign(node, a.patch, { schedule: { ...node.schedule, ...(a.patch?.schedule ?? {}) } });
       return { ...node };
     case "server_node_probe":
-      return sshProbe(live.sshTrusted);
-    case "server_node_add":
-      return { saved: live.sshTrusted, node: live.sshTrusted ? { ...sshNode } : null, probe: sshProbe(live.sshTrusted) };
+      return wait(has("srv-node-scan") ? 60_000 : 300).then(() => sshProbe(sshFail()));
+    case "server_node_add": {
+      const fail = sshFail();
+      return wait(has("srv-node-scan") ? 60_000 : 600).then(() => ({ saved: !fail, node: fail ? null : { ...sshNode }, probe: sshProbe(fail) }));
+    }
     case "server_node_trust":
       live.sshTrusted = true;
       return { trusted: true };
@@ -364,7 +399,8 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
         : tools;
     case "server_status":
       if (a.node === sshNode.id) {
-        return { ...status, state: "running", pid: 412, uptime_secs: 86400, started_at: null, local_url: "svn://svn.example.cn", lan_urls: [], lan_addresses: [], remote: true, manager: "systemd", message: "运行中（由 systemd 管理）", ssh: "deploy@svn.example.cn:22", fingerprint: sshFingerprint };
+        if (has("srv-remote-down")) throw { ...err("ssh_unreachable", "ssh: connect to host 10.20.8.14 port 22: Connection refused") };
+        return { ...status, state: "running", pid: 412, uptime_secs: 41 * 86400, started_at: null, local_url: "svn://10.20.8.14", lan_urls: [], lan_addresses: [], remote: true, manager: "systemd", message: "运行中（由 systemd 管理）", ssh: "ops@10.20.8.14:22", fingerprint: sshFingerprint, root: "/srv/svn" };
       }
       return node.listen === "local" ? { ...live.status, lan_urls: [], lan_addresses: [] } : live.status;
     case "server_start":
@@ -379,6 +415,17 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
 }
 
 function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise<unknown> {
+  const remote = a.node === sshNode.id;
+  if (remote && has("srv-remote-down") && !["server_tools"].includes(cmd)) throw err("ssh_unreachable", "ssh: connect to host 10.20.8.14 port 22: Connection refused");
+  if (remote && cmd === "repo_admin_list") return opsRepos;
+  if (remote && cmd === "repo_admin_info") return { ...repoInfo(a.name), ...(opsRepos.find((r) => r.name === a.name) ?? opsRepos[0]), path: `${OPS}/${a.name}` };
+  if (remote && cmd === "repo_admin_url") return { local: `svn://10.20.8.14/${a.name}`, lan: [] };
+  if (remote && cmd === "authz_save" && has("srv-remote-perm"))
+    throw { kind: "remote_permission", code: null, message: "ops 没有权限写入：/srv/svn/conf/authz", path: "/srv/svn/conf/authz", fix_command: "sudo chgrp svn /srv/svn/conf/authz && sudo chmod 664 /srv/svn/conf/authz", fix_note: "OpenSvn 不会替你执行 sudo" } satisfies CommandError;
+  if (remote && cmd === "repo_admin_delete") {
+    if (a.confirm !== a.name) throw err("confirm_mismatch", "输入的仓库名和要删除的不一致，没有删除");
+    return { backup: a.backupFirst ? { ...backups[0], repo: a.name, id: stamp(new Date()), how: "before-delete", time: unix(new Date()), path: `${sshNode.backup_dir}/${a.name}/${stamp(new Date())}` } : null };
+  }
   switch (cmd) {
     case "server_start":
       if (live.status.state === "port_in_use") throw err("port_in_use", `svnserve: E000048: Can't bind server socket: Address already in use`);

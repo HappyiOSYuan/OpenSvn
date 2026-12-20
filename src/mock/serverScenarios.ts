@@ -1,6 +1,7 @@
 // Demo scenarios of the server pages (npm run dev:mock, ?scenario=srv-...). The data side is in serverData.ts.
 import type { Router } from "vue-router";
 import { useServerStore } from "../stores/server";
+import { sshNode } from "./serverData";
 
 export const serverScenarios: { name: string; board: string; theme?: "light" | "dark"; size?: [number, number] }[] = [
   { name: "srv-local", board: "服务端：本机概览，svnserve 运行中（DesignMockups/server local-win 的 macOS 版）" },
@@ -54,6 +55,24 @@ export const serverScenarios: { name: string; board: string; theme?: "light" | "
   { name: "srv-bak-running", board: "服务端：备份中（bak-running）" },
   { name: "srv-bak-failed", board: "服务端：备份失败（bak-failed）" },
   { name: "srv-bak-restore", board: "服务端：从备份恢复（bak-restore）" },
+  { name: "srv-remote", board: "服务端：远程节点概览，systemd 运行中（srv-remote）" },
+  { name: "srv-remote-dark", board: "服务端：远程节点概览（深色）", theme: "dark" },
+  { name: "srv-remote-small", board: "服务端：远程节点概览（最小窗口）", size: [960, 600] },
+  { name: "srv-remote-down", board: "服务端：远程节点连不上（node-down）" },
+  { name: "srv-remote-repo", board: "服务端：远程节点的仓库概况（repo-info）" },
+  { name: "srv-remote-del", board: "服务端：删除远程仓库（repo-del-remote）" },
+  { name: "srv-remote-perm", board: "服务端：远程写入没有权限，给出命令（remote_permission）" },
+  { name: "srv-remote-more", board: "服务端：节点更多菜单（250）" },
+  { name: "srv-remote-conf", board: "服务端：连接设置（密码和口令留空表示不改）" },
+  { name: "srv-node-add", board: "服务端：添加远程节点，私钥（node-add）" },
+  { name: "srv-node-add-pw", board: "服务端：添加远程节点，密码（node-add-pw）" },
+  { name: "srv-node-fp", board: "服务端：第一次连接，核对主机指纹（node-fp）" },
+  { name: "srv-node-fp-changed", board: "服务端：主机指纹变了（node-fp-changed）" },
+  { name: "srv-node-scan", board: "服务端：正在连接，四步检查（node-scan）" },
+  { name: "srv-node-unreach", board: "服务端：连接失败，主机不可达（node-unreach）" },
+  { name: "srv-node-auth", board: "服务端：连接失败，SSH 认证失败（node-auth）" },
+  { name: "srv-node-nosvn", board: "服务端：连接失败，没有 svnadmin（node-nosvn）" },
+  { name: "srv-node-perm", board: "服务端：连接失败，没有权限读 conf（node-perm）" },
 ];
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
@@ -61,10 +80,44 @@ async function waitFor(cond: () => unknown, ms = 4000) {
   for (let i = 0; i < ms / 20 && !cond(); i++) await sleep(20);
 }
 
+/** The remote scenarios: the dialogs of adding a node, and the pages of the 运营内网 node. */
+async function runRemoteScenario(router: Router, name: string) {
+  const sv = useServerStore();
+  const base = `/server/${sshNode.id}`;
+  const draft = { name: "运营内网", host: "10.20.8.14", sshPort: 22, user: "ops", auth: "key" as const, keyPath: "~/.ssh/id_ed25519", secret: "demo-passphrase", root: "" };
+  if (name.startsWith("srv-node-")) {
+    await router.push("/server/local");
+    await waitFor(() => sv.loaded);
+    if (name === "srv-node-add") sv.dlg = { kind: "nodeForm" };
+    else if (name === "srv-node-add-pw") {
+      sv.formSeed = { draft: { ...draft, auth: "password", keyPath: undefined, secret: "" }, edit: null };
+      sv.dlg = { kind: "nodeForm" };
+    } else void sv.addNode(draft);
+    return;
+  }
+  const repo = ["srv-remote-repo", "srv-remote-del", "srv-remote-perm"].includes(name);
+  await router.push(repo ? `${base}/repo/ops-console` : base);
+  await waitFor(() => sv.loaded);
+  if (name === "srv-remote-conf") sv.dlg = { kind: "nodeForm", edit: sshNode.id };
+  if (name === "srv-remote-more") window.setTimeout(() => (document.querySelector(".bar .menu-btn:last-of-type button") as HTMLElement | null)?.click(), 300);
+  if (!repo) return;
+  await waitFor(() => sv.repoInfo);
+  if (name === "srv-remote-del") sv.dlg = { kind: "delRepo" };
+  if (name === "srv-remote-perm") {
+    sv.tab = "acl";
+    await waitFor(() => sv.users && sv.snapshot);
+    await sv.setCell("/trunk", "@dev", "r");
+    await sv.openReview();
+    await sleep(200);
+    void sv.saveAuthz();
+  }
+}
+
 export async function runServerScenario(router: Router, name: string) {
+  if (name.startsWith("srv-remote") || name.startsWith("srv-node-")) return runRemoteScenario(router, name);
   const sv = useServerStore();
   const inRepo = !["srv-local", "srv-local-stopped", "srv-local-busy", "srv-local-nf", "srv-local-setup", "srv-local-conf", "srv-autostart", "srv-firewall"].includes(name);
-  await router.push(inRepo ? "/server/repo/team-docs" : "/server");
+  await router.push(inRepo ? "/server/local/repo/team-docs" : "/server/local");
   await waitFor(() => sv.loaded);
   if (!inRepo) {
     if (name === "srv-local-conf") sv.dlg = { kind: "conf" };

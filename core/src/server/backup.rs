@@ -31,7 +31,7 @@ pub type ProgressFn<'a> = &'a dyn Fn(Progress);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Meta {
-    /// `manual` or `scheduled`
+    /// `manual`, `scheduled` or `before-restore` (the repository as it was before a remote restore)
     how: String,
     ok: bool,
     #[serde(default)]
@@ -109,13 +109,8 @@ fn youngest_of(env: &Env, path: &str) -> Option<u64> {
     out.success().then(|| out.stdout.trim().parse().ok()).flatten()
 }
 
-/// Back up one repository. A failed backup leaves a record (`ok: false` with the reason) and
-/// returns the error too.
-pub fn create(env: &Env, repo: &str, how: &str, progress: ProgressFn) -> NodeResult<BackupEntry> {
-    let source = require_repo(env, repo)?;
-    let _busy = BusyGuard::take(repo)?;
+fn fresh_id(env: &Env, repo: &str) -> String {
     let dir = repo_backup_dir(env, repo);
-    env.node.mkdir_all(&dir)?;
     let base = stamp_local(unix_now());
     let mut id = base.clone();
     let mut n = 2;
@@ -123,6 +118,17 @@ pub fn create(env: &Env, repo: &str, how: &str, progress: ProgressFn) -> NodeRes
         id = format!("{base}-{n}");
         n += 1;
     }
+    id
+}
+
+/// Back up one repository. A failed backup leaves a record (`ok: false` with the reason) and
+/// returns the error too.
+pub fn create(env: &Env, repo: &str, how: &str, progress: ProgressFn) -> NodeResult<BackupEntry> {
+    let source = require_repo(env, repo)?;
+    let _busy = BusyGuard::take(repo)?;
+    let dir = repo_backup_dir(env, repo);
+    env.node.mkdir_all(&dir)?;
+    let id = fresh_id(env, repo);
     let dest = dir.join(&id);
     let report = |line: &str, files: u32, phase: &'static str| {
         progress(Progress { op: "backup", repo: repo.to_string(), line: line.to_string(), files_done: files, phase })
@@ -155,14 +161,14 @@ pub fn create(env: &Env, repo: &str, how: &str, progress: ProgressFn) -> NodeRes
     let meta = Meta { how: how.into(), ok: true, error: None, revision, size_bytes: size };
     write_meta(env, repo, &id, &meta)?;
     report("备份完成", files, "done");
-    Ok(entry(repo, &id, &dest, &meta))
+    Ok(entry(env, repo, &id, &dest, &meta))
 }
 
-fn entry(repo: &str, id: &str, dest: &std::path::Path, meta: &Meta) -> BackupEntry {
+fn entry(env: &Env, repo: &str, id: &str, dest: &std::path::Path, meta: &Meta) -> BackupEntry {
     BackupEntry {
         repo: repo.into(),
         id: id.into(),
-        path: dest.to_string_lossy().into_owned(),
+        path: env.shown(dest),
         time: parse_stamp_local(id),
         size_bytes: meta.size_bytes,
         revision: meta.revision,
@@ -201,7 +207,7 @@ fn list_repo(env: &Env, repo: &str) -> Vec<BackupEntry> {
                     size_bytes: env.node.dir_size(&dest),
                 }
             });
-            entry(repo, &id, &dest, &meta)
+            entry(env, repo, &id, &dest, &meta)
         })
         .collect();
     out.sort_by(|a, b| b.id.cmp(&a.id));
@@ -252,13 +258,13 @@ pub fn delete(env: &Env, repo: &str, id: &str) -> NodeResult<()> {
     Ok(())
 }
 
-/// Keep the newest `keep` scheduled backups of a repository (0 keeps all); manual ones stay.
+/// Keep the newest `keep` scheduled and before-restore backups of a repository (0 keeps all); manual ones stay.
 pub fn prune_scheduled(env: &Env, repo: &str, keep: u32) -> NodeResult<u32> {
     if keep == 0 {
         return Ok(0);
     }
     let mut removed = 0;
-    let scheduled: Vec<BackupEntry> = list_repo(env, repo).into_iter().filter(|b| b.how == "scheduled").collect();
+    let scheduled: Vec<BackupEntry> = list_repo(env, repo).into_iter().filter(|b| b.how != "manual").collect();
     for old in scheduled.iter().skip(keep as usize) {
         delete(env, repo, &old.id)?;
         removed += 1;
@@ -272,7 +278,7 @@ pub struct RestoreResult {
     pub revision_after: Option<u64>,
     /// svnserve was running and OpenSvn started it again.
     pub restarted: bool,
-    /// Remote nodes: where the repository as it was before the restore was kept (no trash there).
+    /// Remote nodes: the backup (a folder in the backup directory) that holds the repository as it was before the restore (no trash there).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old_copy: Option<String>,
 }
@@ -320,7 +326,16 @@ pub fn restore(
     if ours {
         manager.stop(env)?;
     }
-    let aside = env.root().join(format!(".opensvn-restore-{repo}-{}", stamp_local(unix_now())));
+    // Local: the old copy waits next to the repositories until it goes to the trash. Remote: it is
+    // moved into the backup directory right away, as a backup of its own.
+    let aside_id = remote.then(|| fresh_id(env, repo));
+    let aside = match &aside_id {
+        Some(id) => {
+            env.node.mkdir_all(&repo_backup_dir(env, repo))?;
+            repo_backup_dir(env, repo).join(id)
+        }
+        None => env.root().join(format!(".opensvn-restore-{repo}-{}", stamp_local(unix_now()))),
+    };
     let outcome = (|| -> NodeResult<()> {
         env.node.rename(&current, &aside)?;
         let mut files = 0u32;
@@ -352,11 +367,19 @@ pub fn restore(
         return Err(e);
     }
     // The old copy goes to the trash (not deleted for good). A remote node has no trash:
-    // the old copy stays next to the repositories, hidden, and the result says where.
-    let (trash_result, old_copy) = if remote {
-        (Ok(()), Some(aside.to_string_lossy().replace('\\', "/")))
-    } else {
-        (env.node.trash(&aside), None)
+    // the old copy became a backup, and the result says where.
+    let (trash_result, old_copy) = match &aside_id {
+        Some(id) => {
+            let meta = Meta {
+                how: "before-restore".into(),
+                ok: true,
+                error: None,
+                revision: revision_before,
+                size_bytes: env.node.dir_size(&aside),
+            };
+            (write_meta(env, repo, id, &meta), Some(env.shown(&aside)))
+        }
+        None => (env.node.trash(&aside), None),
     };
     let restarted = restart(env, manager);
     report("恢复完成", 0, "done");

@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { CircleAlert, Database, File, Folder, History, Info, Key, KeyRound, Plus, ShieldCheck, Trash2, User, UserPlus, Users, X, Download } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
-import { toCommandError } from "../../api/svn";
 import { parentOf, useServerStore, type Cell } from "../../stores/server";
-import { usePodStore } from "../../stores/pod";
 import { relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
@@ -11,7 +9,6 @@ import AclCell from "./AclCell.vue";
 import PopMenu, { type PopItem } from "./PopMenu.vue";
 
 const sv = useServerStore();
-const pod = usePodStore();
 const u = computed(() => sv.users);
 const avHue = (s: string) => {
   let h = 0;
@@ -34,7 +31,7 @@ async function guard(fn: () => Promise<unknown>, title: string) {
   try {
     await fn();
   } catch (e) {
-    pod.result({ id: "srv-err", wcPath: null, tone: "err", title, sub: toCommandError(e).message.split("\n")[0].slice(0, 140) });
+    sv.failPod("srv-err", title, e);
   }
 }
 const leave = (user: string, g: string) => guard(() => sv.setMembers(g, (u.value?.groups.find((x) => x.name === g)?.members ?? []).filter((m) => m !== user)), "没能移出组");

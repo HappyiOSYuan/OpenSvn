@@ -116,14 +116,17 @@ static STORE: Mutex<Option<Arc<dyn SecretStore>>> = Mutex::new(None);
 pub fn secret_store() -> Arc<dyn SecretStore> {
     let mut guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
     guard
-        .get_or_insert_with(|| {
-            if cfg!(test) {
-                Arc::new(MemoryStore::default())
-            } else {
-                Arc::new(KeychainStore)
-            }
-        })
+        .get_or_insert_with(|| store_for(std::env::var("OPENSVN_KEYRING").ok().as_deref()))
         .clone()
+}
+
+/// `OPENSVN_KEYRING=memory` keeps secrets in memory (end-to-end tests only); anything else is the system keychain.
+pub fn store_for(setting: Option<&str>) -> Arc<dyn SecretStore> {
+    if cfg!(test) || setting == Some("memory") {
+        Arc::new(MemoryStore::default())
+    } else {
+        Arc::new(KeychainStore)
+    }
 }
 
 pub fn set_secret_store(store: Arc<dyn SecretStore>) {

@@ -218,12 +218,12 @@ pub fn overview(env: &Env) -> NodeResult<UsersOverview> {
         users,
         groups,
         passwd: FileUse {
-            path: env.passwd_path().to_string_lossy().into_owned(),
+            path: env.shown(&env.passwd_path()),
             exists: env.node.exists(&env.passwd_path()),
             used_by: repos::shared_users(env, "password-db", &env.passwd_path()),
         },
         authz: FileUse {
-            path: env.authz_path().to_string_lossy().into_owned(),
+            path: env.shown(&env.authz_path()),
             exists: authz_exists,
             used_by: repos::shared_users(env, "authz-db", &env.authz_path()),
         },

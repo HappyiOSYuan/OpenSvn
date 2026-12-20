@@ -82,7 +82,7 @@ fn summarize(env: &Env, name: &str) -> RepoSummary {
     RepoSummary {
         name: name.to_string(),
         size_bytes: env.node.dir_size(&path),
-        path: p,
+        path: env.shown(&path),
         youngest,
         last_date,
         last_author,
