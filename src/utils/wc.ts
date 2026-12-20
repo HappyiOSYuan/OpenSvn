@@ -96,3 +96,8 @@ export function mergeDelta(items: SvnStatus[], d: { upsert: SvnStatus[]; remove:
   out.push(...fresh.values());
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
+
+/** Text for the "new on the server" notice: versions and, when known and non-zero, the files an update changes. */
+export function incomingTitle(versions: number, files?: number): string {
+  return files ? `服务器有 ${versions} 个新版本，更新会改动 ${files} 个文件` : `服务器有 ${versions} 个新版本`;
+}

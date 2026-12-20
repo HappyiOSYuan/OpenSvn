@@ -861,6 +861,31 @@ async fn incoming_ignores_revisions_already_in_a_mixed_revision_working_copy() {
 }
 
 #[tokio::test]
+async fn incoming_count_reports_files_not_directories() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let a = fx.seeded("a", &[("one.txt", "0\n"), ("two.txt", "0\n")]);
+    let b = fx.checkout("b");
+    // r2: edit two files; r3: add a new file and set a property on the root directory.
+    std::fs::write(Path::new(&b).join("one.txt"), "1\n").unwrap();
+    std::fs::write(Path::new(&b).join("two.txt"), "1\n").unwrap();
+    svn(&["commit", "-m", "edit two"], Path::new(&b));
+    svn(&["update"], Path::new(&b));
+    std::fs::write(Path::new(&b).join("three.txt"), "new\n").unwrap();
+    svn(&["add", "three.txt"], Path::new(&b));
+    svn(&["propset", "svn:ignore", "*.log", "."], Path::new(&b));
+    svn(&["commit", "-m", "add and dir prop"], Path::new(&b));
+
+    let count = ops::incoming_count(&a, &none()).await.unwrap();
+    assert_eq!((count.count, count.files), (2, 3), "{count:?}");
+    svn(&["update"], Path::new(&a));
+    let after = ops::incoming_count(&a, &none()).await.unwrap();
+    assert_eq!((after.count, after.files), (0, 0));
+}
+
+#[tokio::test]
 async fn status_tells_a_property_only_change_from_a_content_change() {
     if !tools_available() {
         return;

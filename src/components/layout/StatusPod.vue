@@ -25,7 +25,7 @@ import { useUiStore } from "../../stores/ui";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { svnCancel } from "../../api/svn";
-import { categoryOf, checkoutPodName, isCommitable } from "../../utils/wc";
+import { categoryOf, checkoutPodName, incomingTitle, isCommitable } from "../../utils/wc";
 
 /**
  * 状态舱（handoff 3.2）：画布底部居中、距底 14px 的反色玻璃药丸。
@@ -142,6 +142,9 @@ const cur = computed(() => ws.current);
 const branchShort = computed(() => (cur.value?.branch ?? "").split("/").pop() ?? "");
 const rev = computed(() => (ws.currentPath ? wc.snap(ws.currentPath)?.revision ?? cur.value?.revision ?? null : null));
 const incoming = computed(() => (ws.currentPath ? wc.snap(ws.currentPath)?.incoming?.count ?? ws.currentMeta?.incoming ?? 0 : 0));
+const incomingFiles = computed(() => (ws.currentPath ? wc.snap(ws.currentPath)?.incoming?.files ?? ws.currentMeta?.incomingFiles : undefined));
+const incomingBadge = computed(() => incomingFiles.value || incoming.value);
+const incomingText = computed(() => incomingTitle(incoming.value, incomingFiles.value));
 const commitN = computed(() => (ws.currentPath ? wc.commitableCount(ws.currentPath) : 0));
 const commitSummary = computed(() => {
   const path = ws.currentPath;
@@ -330,7 +333,7 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
           <div v-else-if="quietForm" :key="key" class="pod-in q">
             <span class="wcdot" />
             <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
-            <span v-if="incoming" class="qn" :title="`服务器有 ${incoming} 个新版本`"><ArrowDownToLine class="ic" />{{ incoming }}</span>
+            <span v-if="incoming" class="qn" :title="incomingText"><ArrowDownToLine class="ic" />{{ incomingBadge }}</span>
           </div>
 
           <!-- 空闲：服务端 -->
@@ -358,7 +361,7 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
             <span class="wcdot" />
             <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
             <span class="sep" />
-            <button v-if="incoming" type="button" class="btn lk" @click="go('/history')">服务器有 {{ incoming }} 个新版本</button>
+            <button v-if="incoming" type="button" class="btn lk" @click="go('/history')">{{ incomingText }}</button>
             <span v-else class="ps" style="padding-right: 6px">已是最新</span>
             <button type="button" class="btn pg" :disabled="wc.isBusy" @click="goUpdate"><ArrowDownToLine class="ic" />更新</button>
             <button type="button" class="btn pp" :disabled="!commitN" @click="go('/commit')"><Upload class="ic" />提交{{ commitN ? ` ${commitN}` : "" }}</button>
