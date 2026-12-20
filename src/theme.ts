@@ -18,6 +18,8 @@ function apply() {
     animTimer = window.setTimeout(() => el.classList.remove("theme-anim"), 340);
   }
   el.classList.toggle("dark", dark);
+  // The launch splash (index.html) follows these two classes once the theme is known.
+  el.classList.toggle("light", !dark);
 }
 
 /** Apply a theme mode to <html>. `system` follows prefers-color-scheme live. */

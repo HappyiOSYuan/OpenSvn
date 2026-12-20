@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#235EB2"/><stop offset="1" stop-color="#174A93"/></linearGradient>
+    <linearGradient id="fb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#235EB2"/><stop offset="1" stop-color="#174A93"/></linearGradient>
+    <linearGradient id="ff" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4885DF"/><stop offset="1" stop-color="#2F70CE"/></linearGradient>
+    <linearGradient id="up" gradientUnits="userSpaceOnUse" x1="0" y1="590" x2="0" y2="420"><stop offset="0" stop-color="#FFB547"/><stop offset="1" stop-color="#F2780C"/></linearGradient>
+    <linearGradient id="dn" gradientUnits="userSpaceOnUse" x1="0" y1="420" x2="0" y2="590"><stop offset="0" stop-color="#6EA0E8"/><stop offset="1" stop-color="#2F70CE"/></linearGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="12.0" stdDeviation="14.0" flood-color="#000" flood-opacity=".20"/></filter>
+    <filter id="cs" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="9.0" stdDeviation="11.0" flood-color="#0B2A5B" flood-opacity=".24"/></filter>
+    <filter id="ws" x="-60%" y="-30%" width="220%" height="160%"><feDropShadow dx="0" dy="7.0" stdDeviation="8.0" flood-color="#9A3A00" flood-opacity=".30"/></filter>
+  </defs>
+  <g id="plate"><g filter="url(#sh)"><rect x="100" y="100" width="824" height="824" rx="185" fill="#FFFFFF"/></g>
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#E2E8F0" stroke-width="2"/></g>
+  <g id="server" filter="url(#cs)">
+    <g id="server-1">
+    <rect x="318" y="228" width="388" height="84" rx="24" fill="url(#sv)"/>
+    <path d="M344 231.5 H680" stroke="#FFFFFF" stroke-opacity=".22" stroke-width="5" stroke-linecap="round"/>
+    <path d="M360 270 H494" stroke="#FFFFFF" stroke-opacity=".42" stroke-width="11" stroke-linecap="round"/>
+    <circle cx="662" cy="270" r="10" fill="#CFE1FC"/>
+    <circle cx="626" cy="270" r="10" fill="#CFE1FC"/>
+    </g>
+    <g id="server-2">
+    <rect x="318" y="326" width="388" height="84" rx="24" fill="url(#sv)"/>
+    <path d="M344 329.5 H680" stroke="#FFFFFF" stroke-opacity=".22" stroke-width="5" stroke-linecap="round"/>
+    <path d="M360 368 H494" stroke="#FFFFFF" stroke-opacity=".42" stroke-width="11" stroke-linecap="round"/>
+    <circle cx="662" cy="368" r="10" fill="#CFE1FC"/>
+    <circle cx="626" cy="368" r="10" fill="#CFE1FC"/>
+    </g>
+  </g>
+  <g id="arrow-up" filter="url(#ws)" fill="none" stroke="url(#up)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"><path d="M458 562 V440"/><path d="M422 476 L458 440 L494 476"/></g>
+  <g id="arrow-down" fill="none" stroke="url(#dn)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"><path d="M566 440 V562"/><path d="M530 526 L566 562 L602 526"/></g>
+  <g id="folder" filter="url(#cs)">
+    <path d="M298 618.8 Q298 590 326.8 590 L408.4 590 Q426.4 590 438.441 603.379 L453.959 620.621 Q466 634 484 634 L690 634 Q726 634 726 670 L726 764 Q726 800 690 800 L334 800 Q298 800 298 764 Z" fill="url(#fb)"/>
+    <path d="M298 704 Q298 668 334 668 L690 668 Q726 668 726 704 L726 764 Q726 800 690 800 L334 800 Q298 800 298 764 Z" fill="url(#ff)"/>
+    <path d="M332 680 H692" stroke="#FFFFFF" stroke-opacity=".32" stroke-width="9" stroke-linecap="round"/>
+  </g>
+</svg>

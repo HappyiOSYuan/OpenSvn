@@ -1,5 +1,5 @@
 // Electron main process: window, native dialogs, and the `opensvn-core` backend process.
-import { app, BrowserWindow, dialog, ipcMain, shell, type BrowserWindowConstructorOptions, type OpenDialogOptions, type SaveDialogOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type BrowserWindowConstructorOptions, type OpenDialogOptions, type SaveDialogOptions } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -251,6 +251,9 @@ function windowsHasMica(): boolean {
   return Number.isFinite(build) && build >= 22000;
 }
 
+/** Opaque window colour before the page paints (Windows without Mica). Keep equal to the .os-splash background (--surface-canvas) in index.html. */
+const SPLASH_BG = { light: "#DFE9F7", dark: "#0D131C" };
+
 function windowOptions(): BrowserWindowConstructorOptions {
   const options: BrowserWindowConstructorOptions = {
     title: "OpenSvn",
@@ -278,7 +281,7 @@ function windowOptions(): BrowserWindowConstructorOptions {
   } else if (windowsHasMica()) {
     Object.assign(options, { backgroundMaterial: "mica", backgroundColor: "#00000000" });
   } else {
-    options.backgroundColor = "#ffffff";
+    options.backgroundColor = nativeTheme.shouldUseDarkColors ? SPLASH_BG.dark : SPLASH_BG.light;
   }
   return options;
 }
@@ -312,7 +315,7 @@ function createWindow(): BrowserWindow {
   });
 
   if (isDev) void win.loadURL(process.env.OPENSVN_URL ?? DEV_URL);
-  else void win.loadFile(path.join(app.getAppPath(), "dist", "index.html"));
+  else void win.loadFile(path.join(app.getAppPath(), "dist", "index.html"), process.env.OPENSVN_NO_SPLASH ? { query: { nosplash: "1" } } : undefined);
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;
   });

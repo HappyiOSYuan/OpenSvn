@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="sv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#235EB2"/><stop offset="1" stop-color="#174A93"/></linearGradient>
+    <linearGradient id="fb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#235EB2"/><stop offset="1" stop-color="#174A93"/></linearGradient>
+    <linearGradient id="ff" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4885DF"/><stop offset="1" stop-color="#2F70CE"/></linearGradient>
+    <linearGradient id="up" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FFB547"/><stop offset="1" stop-color="#F2780C"/></linearGradient>
+    <linearGradient id="dn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6EA0E8"/><stop offset="1" stop-color="#2F70CE"/></linearGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="0.61" stdDeviation="0.71" flood-color="#000" flood-opacity=".20"/></filter>
+    <filter id="cs" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="0.46" stdDeviation="0.56" flood-color="#0B2A5B" flood-opacity=".24"/></filter>
+    <filter id="ws" x="-60%" y="-30%" width="220%" height="160%"><feDropShadow dx="0" dy="0.36" stdDeviation="0.41" flood-color="#9A3A00" flood-opacity=".30"/></filter>
+  </defs>
+  <rect x="3" y="3" width="42" height="42" rx="10" fill="#FFFFFF" filter="url(#sh)"/>
+  <rect x="3.25" y="3.25" width="41.5" height="41.5" rx="9.75" fill="none" stroke="#D5DDE8" stroke-width="0.5"/>
+  <rect x="14" y="10" width="20" height="5" rx="1.5" fill="url(#sv)"/>
+  <rect x="14" y="16" width="20" height="5" rx="1.5" fill="url(#sv)"/>
+  <circle cx="30.5" cy="12.5" r="1" fill="#CFE1FC"/>
+  <circle cx="30.5" cy="18.5" r="1" fill="#CFE1FC"/>
+  <path d="M20.5 22.5 L24 26 L22 26 L22 29.5 L19 29.5 L19 26 L17 26 Z" fill="#F5850F"/>
+  <path d="M27.5 29.5 L31 26 L29 26 L29 22.5 L26 22.5 L26 26 L24 26 Z" fill="#4885DF"/>
+  <path d="M13 32.28 Q13 31 14.28 31 L18.4 31 Q19.2 31 19.7352 31.5946 L20.4648 32.4054 Q21 33 21.8 33 L33.4 33 Q35 33 35 34.6 L35 37.4 Q35 39 33.4 39 L14.6 39 Q13 39 13 37.4 Z" fill="url(#fb)"/>
+  <path d="M13 35.6 Q13 34 14.6 34 L33.4 34 Q35 34 35 35.6 L35 37.4 Q35 39 33.4 39 L14.6 39 Q13 39 13 37.4 Z" fill="url(#ff)"/>
+</svg>
