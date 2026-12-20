@@ -50,8 +50,11 @@ html.rm .ws-thin i { animation: none; width: 100%; opacity: .4; }
 .ws-grp .act:hover { background: var(--state); }
 .ws-row { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 6px; padding: 0 8px 0 6px; border-radius: 8px; cursor: default; transition: background-color 120ms var(--e-move); }
 .ws-row:hover { background: var(--state); }
-.ws-row.sel { background: var(--sel); }
-.ws-scroll:focus-visible .ws-row.focus { box-shadow: inset 0 0 0 2px var(--pri); }
+.ws-row.sel { background: var(--background-selected); box-shadow: inset 0 0 0 1px var(--border-selected); }
+.ws-row.sel:hover { background: var(--background-selected-hovered); }
+.ws-row.sel .nm { color: var(--text-selected); font-weight: 600; }
+/* 焦点只表示键盘位置：2px 内缩外环，和选中的 1px 描边同时存在 */
+.ws-scroll:focus-visible .ws-row.focus { outline: 2px solid var(--border-focused); outline-offset: -2px; }
 .ws-row .cb { display: none; width: 15px; height: 15px; }
 .ws-row.multi .cb { display: grid; }
 .ws-row .badge { cursor: default; }

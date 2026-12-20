@@ -31,7 +31,7 @@ a { color: inherit; text-decoration: none; }
 .scrim, .menu-pop, .pod-wrap, .dlg { -webkit-app-region: no-drag; }
 /* 焦点：只在键盘操作时出现，2px 主色外描边、偏移 2px（状态舱内用 --pod-pri，输入框用 2px 内描边） */
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--border-focused); outline-offset: 2px; }
 .pod :focus-visible { outline-color: var(--pod-pri); }
 input:focus-visible, textarea:focus-visible { outline: none; }
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
