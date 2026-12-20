@@ -18,7 +18,8 @@ import { computed, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import "../../styles/aftercommit.css";
 import { useRoute, useRouter } from "vue-router";
 import { useBranchStore } from "../../stores/branch";
-import { usePodStore, type PodButton, type PodEntry } from "../../stores/pod";
+import { LEVEL, usePodStore, type PodButton, type PodEntry } from "../../stores/pod";
+import { useAccessStore } from "../../stores/access";
 import { useTmStore } from "../../stores/timemachine";
 import { useUptoStore } from "../../stores/upto";
 import { useCommitStore } from "../../stores/commit";
@@ -50,6 +51,28 @@ const route = useRoute();
 const router = useRouter();
 const sv = useServerStore();
 const repoStore = useRepoStore();
+const access = useAccessStore();
+
+// ---- 工作副本格式不对：状态舱安静地写一行，没有更新、提交按钮 ----
+const fmtPods = computed(() =>
+  ws.list.map((w): [string, string] => {
+    const i = access.issueOf(w.path);
+    const up = access.upgradeOf(w.path);
+    const quiet = !i || up?.phase === "running" || up?.phase === "done";
+    return [w.path, quiet ? "" : `格式 ${i.format ?? "?"}，${i.kind === "new" ? "本机 svn 打不开" : "升级后才能用"}`];
+  }),
+);
+watch(
+  fmtPods,
+  (list) => {
+    for (const [p, t] of list) {
+      const id = `fmt:${p}`;
+      if (!t) pod.clear(id);
+      else if (pod.entries.find((e) => e.id === id)?.title !== t) pod.add(LEVEL.attention, "info", { id, wcPath: p, title: t });
+    }
+  },
+  { immediate: true, deep: true },
+);
 
 // ---- 页面与工作副本同步给 store ----
 const page = computed(() => {

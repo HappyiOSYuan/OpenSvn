@@ -8,6 +8,10 @@ import RevHost from "../rev/RevHost.vue";
 import PatchHost from "../patch/PatchHost.vue";
 import ServerDialogs from "../server/ServerDialogs.vue";
 import RepoDialogs from "../repo/RepoDialogs.vue";
+import ClientCertDialog from "../access/ClientCertDialog.vue";
+import SshReasonDialog from "../access/SshReasonDialog.vue";
+import IssueWarnDialog from "../access/IssueWarnDialog.vue";
+import IssueTip from "../access/IssueTip.vue";
 </script>
 
 <template>
@@ -20,4 +24,8 @@ import RepoDialogs from "../repo/RepoDialogs.vue";
   <PatchHost />
   <ServerDialogs />
   <RepoDialogs />
+  <ClientCertDialog />
+  <SshReasonDialog />
+  <IssueWarnDialog />
+  <IssueTip />
 </template>

@@ -52,6 +52,8 @@ import ConfirmDialog from "../components/ui/ConfirmDialog.vue";
 import Dialog from "../components/ui/Dialog.vue";
 import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
+import WcFormatCard from "../components/access/WcFormatCard.vue";
+import { useAccessStore } from "../stores/access";
 import FileStat from "../components/ui/FileStat.vue";
 import Seg from "../components/ui/Seg.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
@@ -98,7 +100,10 @@ const st = useStashStore();
 const narrow = useNarrow();
 const files = useFilesStore();
 
+const access = useAccessStore();
 const path = computed(() => ws.currentPath ?? "");
+/** 工作副本比本机 svn 旧或新：整块画布换成格式卡。 */
+const fmtIssue = computed(() => access.issueOf(path.value));
 const snap = computed(() => wc.snap(path.value));
 const phase = computed(() => wc.busy(path.value));
 const error = computed(() => wc.errors[path.value] ?? null);
@@ -807,29 +812,31 @@ async function fixAllPairs() {
 <template>
   <header class="ws-bar">
     <h1>工作区</h1>
-    <div v-if="path" ref="vsegEl" :class="['vseg', { ready: vsegReady }]" role="tablist" aria-label="视图">
+    <div v-if="path && !fmtIssue" ref="vsegEl" :class="['vseg', { ready: vsegReady }]" role="tablist" aria-label="视图">
       <span class="knob" :style="knobStyle" />
       <button type="button" role="tab" :aria-selected="!allTab" :class="{ on: !allTab }" @click="setTabView('changes')">改动<span :class="['n', { tick: ticking }]"><Skeleton v-if="firstLoad" :w="14" :h="9" /><span v-else :key="changedN">{{ changedN }}</span></span></button>
       <button type="button" role="tab" :aria-selected="allTab" :class="{ on: allTab }" @click="setTabView('all')">全部文件</button>
     </div>
-    <span v-if="!narrow" class="ws-sub trunc" :title="path">{{ path }}</span>
+    <span v-if="!narrow || fmtIssue" class="ws-sub trunc" :title="path">{{ path }}</span>
     <span class="ws-sp" />
-    <label :class="['field-in', 'ws-search', { filled: searchModel }]">
+    <label v-if="!fmtIssue" :class="['field-in', 'ws-search', { filled: searchModel }]">
       <Search class="ic sm" aria-hidden="true" />
       <input v-model="searchModel" type="text" :placeholder="allTab ? '按文件名查找' : '搜索文件名或路径'" :disabled="!allTab && (firstLoad || hasError)" />
       <button v-if="searchModel" type="button" class="ws-clr" aria-label="清除搜索" @click="searchModel = ''"><X class="ic xs" /></button>
     </label>
-    <Btn id="st-btn" variant="glass" :icon="narrow && !st.count" :on="tm.open && tm.tab === 'stash'" title="贮藏" :disabled="firstLoad || hasError" :aria-label="st.count ? `贮藏，${st.count} 条` : '贮藏'" :aria-pressed="tm.open && tm.tab === 'stash'" @click="st.toggleTab('stash')"><Package class="ic" /><template v-if="!narrow">贮藏</template><span v-if="st.count" class="bn">{{ st.count }}</span></Btn>
-    <Btn variant="glass" :icon="narrow" :on="tm.open && tm.tab === 'tm'" data-tm-button :title="narrow ? '时光机' : undefined" :disabled="tm.busy === 'undo'" :aria-pressed="tm.open && tm.tab === 'tm'" @click="st.toggleTab('tm')"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
-    <Btn variant="glass" :loading="refreshing" :disabled="!canRefresh" :title="refreshing ? '刷新中' : '刷新'" @click="refresh">
+    <Btn v-if="!fmtIssue" id="st-btn" variant="glass" :icon="narrow && !st.count" :on="tm.open && tm.tab === 'stash'" title="贮藏" :disabled="firstLoad || hasError" :aria-label="st.count ? `贮藏，${st.count} 条` : '贮藏'" :aria-pressed="tm.open && tm.tab === 'stash'" @click="st.toggleTab('stash')"><Package class="ic" /><template v-if="!narrow">贮藏</template><span v-if="st.count" class="bn">{{ st.count }}</span></Btn>
+    <Btn v-if="!fmtIssue" variant="glass" :icon="narrow" :on="tm.open && tm.tab === 'tm'" data-tm-button :title="narrow ? '时光机' : undefined" :disabled="tm.busy === 'undo'" :aria-pressed="tm.open && tm.tab === 'tm'" @click="st.toggleTab('tm')"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
+    <Btn v-if="!fmtIssue" variant="glass" :loading="refreshing" :disabled="!canRefresh" :title="refreshing ? '刷新中' : '刷新'" @click="refresh">
       <RefreshCw v-if="!refreshing" class="ic" /><template v-if="refreshing && !narrow">刷新中</template>
     </Btn>
-    <Btn variant="glass" icon title="更多" :on="!!menu && menu.right" :disabled="firstLoad" @click="openMore"><Ellipsis /></Btn>
+    <Btn v-if="!fmtIssue" variant="glass" icon title="更多" :on="!!menu && menu.right" :disabled="firstLoad" @click="openMore"><Ellipsis /></Btn>
   </header>
 
   <div :class="['ws-canvas', viewAnim]" :key="undefined">
+    <WcFormatCard v-if="fmtIssue" :path="path" :narrow="narrow" />
+
     <!-- 时光机预览（过去时） -->
-    <TmPreview v-if="tm.previewing && !firstLoad" :items="previewItems" :mode="mode" :base-label="baseLabel" @pick="pickFromPreview" />
+    <TmPreview v-else-if="tm.previewing && !firstLoad" :items="previewItems" :mode="mode" :base-label="baseLabel" @pick="pickFromPreview" />
     <StashPreview v-else-if="st.previewing && !firstLoad" :items="previewItems" :mode="mode" @pick="pickFromPreview" />
 
     <FilesView v-else-if="allTab && !firstLoad" />

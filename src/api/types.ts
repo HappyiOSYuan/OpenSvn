@@ -2292,3 +2292,189 @@ export interface AppSettings {
   /** Rules typed in on this computer, by working copy root. */
   bugtraq_manual?: Record<string, BugtraqManualRule>;
 }
+
+// ---- images, timeline, command log, terminal, quick look (2.5.0) ----
+
+export interface CommandError {
+  /** tool_not_found of the terminal: the terminals that can be used instead (ids). */
+  candidates?: string[];
+}
+
+export interface AppSettings {
+  /** How long the command log keeps records without a note. */
+  cmdlog_retention_days?: 7 | 30 | 90;
+  /** The terminal "open in terminal" uses; null is the platform default. */
+  terminal_app?: TerminalId | null;
+}
+
+export type TerminalId = "terminal" | "iterm" | "windows_terminal" | "powershell" | "cmd";
+
+/** Where one side of an image comparison comes from: the file on disk, its pristine copy, a revision of it (through the working copy) or an address. */
+export type ImageSource = "WORKING" | "BASE" | number | { url: string; rev?: number | null };
+
+export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" | "psd" | "tiff" | "unknown";
+
+export interface ImageSide {
+  /** False when the file did not exist on this side (a new or deleted image). */
+  present: boolean;
+  /** What the file header says it is. */
+  format: ImageFormat;
+  /** What the file name claims, when it claims an image format. */
+  name_format: ImageFormat | null;
+  /** The name says one format and the header another. */
+  format_mismatch: boolean;
+  /** Size of the file in bytes. */
+  size: number;
+  width: number | null;
+  height: number | null;
+  /** The app can show it (PNG, JPEG, GIF, WebP, SVG, BMP, ICO). */
+  previewable: boolean;
+  /** `base64` holds a smaller picture than the file (longer side over 4096 or file over 40 MB). */
+  resized: boolean;
+  shown_width: number | null;
+  shown_height: number | null;
+  mime: string | null;
+  base64: string | null;
+}
+
+export interface ImageVersions {
+  left: ImageSide;
+  right: ImageSide;
+  /** Both sides exist and are different formats. */
+  formats_differ: boolean;
+  name: string;
+}
+
+export interface TimelineTarget {
+  /** A path relative to the working copy. */
+  path?: string;
+  /** Or a repository address. */
+  url?: string;
+  /** Continue a lane: `next_path`, `next_peg` and `root` of the last answer. */
+  before_path?: string;
+  peg?: number;
+  root?: string;
+}
+
+export interface TimelineCopyFrom {
+  path: string;
+  rev: number;
+}
+
+export interface TimelinePoint {
+  rev: number;
+  author: string;
+  date: string;
+  /** The first line of the commit message. */
+  message: string;
+  action: "add" | "modify" | "replace" | "rename" | "copy" | "delete";
+  /** The path of the target in this revision (repository path). */
+  path: string;
+  kind: "file" | "dir" | "";
+  old_path: string | null;
+  copy_from: TimelineCopyFrom | null;
+}
+
+export interface TimelineLane {
+  target: string;
+  name: string;
+  repo_path: string;
+  url: string;
+  root: string;
+  kind: string;
+  /** Newest first. */
+  points: TimelinePoint[];
+  renames: { rev: number; old_path: string; new_path: string }[];
+  copies: { rev: number; path: string; from_path: string; from_rev: number }[];
+  deletions: { rev: number; path: string }[];
+  has_more: boolean;
+  /** To read older commits: `before_rev` = next_before, target `before_path` = next_path, `peg` = next_peg. */
+  next_before: number | null;
+  next_path: string | null;
+  next_peg: number | null;
+  from_cache: boolean;
+  /** The cache was used but the newest commits could not be asked for. */
+  cache_stale: boolean;
+  /** Why this lane has nothing (the path is not in the repository, ...). */
+  error: string | null;
+}
+
+export interface CmdLogFilter {
+  /** Only calls made in this working copy (its root). */
+  wc?: string;
+  /** Searched in the command, the output, the note and the working copy. */
+  query?: string;
+  result?: "all" | "ok" | "failed" | "cancelled" | "running" | "slow";
+}
+
+export interface CmdLogItem {
+  id: number;
+  started_ms: number;
+  /** null while the call runs. */
+  duration_ms: number | null;
+  wc: string | null;
+  cwd: string | null;
+  subcommand: string;
+  /** The masked command line. */
+  command: string;
+  result: "ok" | "failed" | "cancelled" | "running";
+  has_note: boolean;
+  /** Size of binary output that was not stored. */
+  binary_size: number | null;
+}
+
+export interface CmdLogEntry extends CmdLogItem {
+  /** The masked arguments, including the ones OpenSvn adds (`--non-interactive`). */
+  args: string[];
+  stdout: string;
+  stderr: string;
+  /** The output was longer than 64 KB and cut. */
+  truncated: boolean;
+  note: string;
+}
+
+export interface CmdLogPage {
+  items: CmdLogItem[];
+  total: number;
+}
+
+export interface CmdLogStats {
+  count: number;
+  size_bytes: number;
+}
+
+export interface TerminalInfo {
+  id: TerminalId;
+  name: string;
+  available: boolean;
+}
+
+export interface TerminalList {
+  terminals: TerminalInfo[];
+  /** What is used when nothing is chosen; null when no terminal was found. */
+  default: TerminalId | null;
+}
+
+export interface TerminalOpened {
+  app: TerminalId;
+  name: string;
+  dir: string;
+}
+
+export interface FilePreview {
+  kind: "text" | "image" | "pdf" | "other";
+  path: string;
+  name: string;
+  size: number;
+  mime: string | null;
+  /** kind text: the beginning of the file. */
+  text: string | null;
+  /** The file is longer than the text shown. */
+  truncated: boolean;
+}
+
+export interface QuickLookExported {
+  path: string;
+  name: string;
+  size: number;
+}

@@ -164,6 +164,17 @@ pub struct Settings {
     /// Issue tracker rules typed in on this computer, by working copy root.
     #[serde(default)]
     pub bugtraq_manual: std::collections::BTreeMap<String, crate::access::bugtraq::ManualRule>,
+    /// How long the command log keeps records without a note: 7, 30 or 90 days.
+    #[serde(default = "default_cmdlog_days")]
+    pub cmdlog_retention_days: u32,
+    /// The terminal "open in terminal" uses (`terminal`, `iterm`, `windows_terminal`, `powershell`, `cmd`);
+    /// None is the platform's default.
+    #[serde(default)]
+    pub terminal_app: Option<String>,
+}
+
+fn default_cmdlog_days() -> u32 {
+    crate::extras::cmdlog::DEFAULT_RETENTION_DAYS
 }
 
 fn default_auto_refresh() -> bool {
@@ -197,6 +208,8 @@ impl Default for Settings {
             ext_tools: ExtToolsSettings::default(),
             ssh_program: Default::default(),
             bugtraq_manual: Default::default(),
+            cmdlog_retention_days: default_cmdlog_days(),
+            terminal_app: None,
         }
     }
 }
@@ -283,6 +296,20 @@ pub fn apply_settings_patch(
     }
     if let Some(program) = map.get("ssh_program") {
         next.ssh_program = crate::access::sshconn::apply_patch(&next.ssh_program, program)?;
+    }
+    if let Some(days) = map.get("cmdlog_retention_days") {
+        match days.as_u64().and_then(|d| u32::try_from(d).ok()) {
+            Some(d) if crate::extras::cmdlog::RETENTION_CHOICES.contains(&d) => next.cmdlog_retention_days = d,
+            _ => return Err("cmdlog_retention_days 只能是 7、30 或 90".into()),
+        }
+    }
+    if let Some(app) = map.get("terminal_app") {
+        next.terminal_app = match app {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(a) if crate::extras::terminal::KNOWN.contains(&a.as_str()) => Some(a.clone()),
+            serde_json::Value::String(a) if a.is_empty() => None,
+            _ => return Err("terminal_app 只能是 terminal、iterm、windows_terminal、powershell、cmd 或 null".into()),
+        };
     }
     if let Some(path) = map.get("svn_path") {
         next.svn_path = match path {

@@ -8,6 +8,9 @@ import { onSvnProgress, svnCheckoutAt, toCommandError } from "../../api/svn";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
 import Seg from "../ui/Seg.vue";
+import SshNote from "../access/SshNote.vue";
+import { useAccessStore } from "../../stores/access";
+import { isSshKind } from "../../utils/access";
 import { usePodStore } from "../../stores/pod";
 import { checkoutRepoName } from "../../utils/wc";
 import "../../styles/setup.css";
@@ -22,7 +25,10 @@ const toast = useToastStore();
 const router = useRouter();
 const pod = usePodStore();
 const repo = useRepoStore();
+const access = useAccessStore();
 const c = ui.checkout;
+/** 检出失败是 svn+ssh 的问题：失败对话框里给「看原因」。 */
+const sshErr = ref<import("../../api/types").CommandError | null>(null);
 /** 检出失败：换成「检出失败」对话框（关闭 / 重试），表单里的内容保留。 */
 const failed = ref(false);
 
@@ -107,7 +113,8 @@ async function submit() {
   const dest = c.dest.trim();
   const rev = c.revMode === "rev" ? Number(c.rev.trim()) : null;
   try {
-    await runWithAuth((cred) => svnCheckoutAt(url, dest, { revision: rev, depth: c.fromRepo ? c.depth : undefined, credentials: cred }));
+    sshErr.value = null;
+    await runWithAuth((cred) => svnCheckoutAt(url, dest, { revision: rev, depth: c.fromRepo ? c.depth : undefined, credentials: cred }), { action: `检出 ${checkoutRepoName(url)}` });
     c.open = false;
     await ws.load();
     ws.select(dest);
@@ -131,7 +138,9 @@ async function submit() {
             : err.kind === "cert_untrusted"
               ? "已拒绝服务器证书。"
               : err.message;
-      failed.value = !["dest_not_empty", "auth_required", "cert_untrusted"].includes(err.kind);
+      failed.value = !["dest_not_empty", "auth_required", "cert_untrusted", "client_cert_required", "client_cert_rejected"].includes(err.kind);
+      if (isSshKind(err.kind)) sshErr.value = err;
+      if (err.kind === "client_cert_required" || err.kind === "client_cert_rejected") c.error = "没有选客户端证书。";
     }
   } finally {
     off?.();
@@ -165,6 +174,7 @@ onBeforeUnmount(() => off?.());
         <label class="label" for="co-url">仓库地址</label>
         <input id="co-url" v-model="c.url" :readonly="c.fixedUrl" :class="['input', 'mono', { ro: c.fixedUrl }]" type="text" placeholder="svn://、https://、file:// ……" spellcheck="false" autocapitalize="off" data-autofocus @keydown.enter.prevent="submit" />
       </div>
+      <SshNote v-if="!c.fixedUrl" :url="c.url" />
       <div class="field">
         <label class="label" for="co-dest">本地目录</label>
         <div class="input-row">
@@ -210,6 +220,7 @@ onBeforeUnmount(() => off?.());
     <p class="dlg-desc" style="margin-bottom: 8px">{{ failDesc }}</p>
     <pre class="dg-raw">{{ c.error }}</pre>
     <template #footer>
+      <Btn v-if="sshErr" variant="out" @click="access.showSsh(sshErr, retry)">看原因和办法</Btn>
       <Btn variant="out" @click="close">关闭</Btn>
       <Btn variant="primary" @click="retry">重试</Btn>
     </template>
