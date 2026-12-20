@@ -220,10 +220,17 @@ async fn move_tracked(wc: &str, from: &str, to: &str) -> Result<(), SvnError> {
     svn_move(wc, from, &temp).await?;
     match svn_move(wc, &temp, to).await {
         Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = svn_move(wc, &temp, from).await;
-            Err(e)
-        }
+        Err(e) => match svn_move(wc, &temp, from).await {
+            Ok(()) => Err(e),
+            Err(back) => {
+                // Last resort: the file system, so the item does not stay under the temporary name.
+                let (t, f) = (Path::new(wc).join(&temp), Path::new(wc).join(from));
+                match std::fs::rename(&t, &f) {
+                    Ok(()) => Err(e),
+                    Err(_) => Err(SvnError::CommandFailed(format!("{e}；改回原名也失败了（{back}），文件现在叫 {temp}"))),
+                }
+            }
+        },
     }
 }
 
@@ -411,8 +418,7 @@ async fn undo_record(wc: &str, rec: &MoveRecord) -> Result<(), String> {
         }
         return std::fs::rename(&full_to, &full_from).map_err(|e| e.to_string());
     }
-    let holding = full_to.with_file_name(unique("undo"));
-    std::fs::rename(&full_to, &holding).map_err(|e| format!("无法移动 {}：{e}", rec.to))?;
+    let mut holding = Holding::take(&full_to, &rec.to)?;
     for path in [&rec.to, &rec.from] {
         let t = normalize_diff_target(path);
         // An item svn does not know (any more) is fine: there is nothing to revert.
@@ -423,9 +429,70 @@ async fn undo_record(wc: &str, rec: &MoveRecord) -> Result<(), String> {
         if let Ok(meta) = full_from.symlink_metadata() {
             let _ = if meta.is_dir() { std::fs::remove_dir_all(&full_from) } else { std::fs::remove_file(&full_from) };
         }
-        return std::fs::rename(&holding, &full_to).map_err(|e| e.to_string());
+        return holding.put_back().map_err(|e| format!("无法放回 {}：{e}", rec.to));
     }
-    overlay(&holding, &full_from).map_err(|e| format!("无法放回 {}：{e}", rec.from))
+    match overlay(&holding.path, &full_from) {
+        Ok(()) => {
+            holding.done();
+            Ok(())
+        }
+        Err(e) => Err(holding.fail(format!("无法放回 {}：{e}", rec.from))),
+    }
+}
+
+/// An item set aside under an OpenSvn temporary name while an undo works on its path. Whatever
+/// way the undo ends, the item must not stay in the working copy under that name: it goes back
+/// to `home` (also when the future is dropped half way), and when even that fails the error says
+/// where it is.
+struct Holding {
+    path: PathBuf,
+    home: PathBuf,
+    armed: bool,
+}
+
+impl Holding {
+    fn take(home: &Path, label: &str) -> Result<Holding, String> {
+        let path = home.with_file_name(unique("undo"));
+        std::fs::rename(home, &path).map_err(|e| format!("无法移动 {label}：{e}"))?;
+        Ok(Holding { path, home: home.to_path_buf(), armed: true })
+    }
+
+    /// Everything was taken out of the holding place.
+    fn done(&mut self) {
+        self.armed = false;
+    }
+
+    fn put_back(&mut self) -> Result<(), String> {
+        if !self.armed {
+            return Ok(());
+        }
+        match std::fs::rename(&self.path, &self.home) {
+            Ok(()) => {
+                self.armed = false;
+                Ok(())
+            }
+            Err(e) => {
+                self.armed = false;
+                Err(format!("{e}（内容还在 {}）", self.path.display()))
+            }
+        }
+    }
+
+    /// The undo failed with `message`: put the item back and say what could not be done.
+    fn fail(&mut self, message: String) -> String {
+        match self.put_back() {
+            Ok(()) => message,
+            Err(e) => format!("{message}；放回原处也失败了：{e}"),
+        }
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::rename(&self.path, &self.home);
+        }
+    }
 }
 
 /// Undo the records (last first) and clean up the parent directories the move created.
@@ -869,6 +936,7 @@ async fn do_fix(wc: &str, missing: &str, untracked: &str) -> Result<Parents, Svn
     };
     match attempt.await {
         Ok(created) => {
+            // The repair is done; a leftover temporary name is hidden from every list.
             let _ = std::fs::remove_file(&aside);
             Ok(created)
         }
@@ -878,8 +946,10 @@ async fn do_fix(wc: &str, missing: &str, untracked: &str) -> Result<Parents, Svn
             if let Some(parent) = full_new.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let _ = std::fs::rename(&aside, &full_new);
-            Err(e)
+            match std::fs::rename(&aside, &full_new) {
+                Ok(()) => Err(e),
+                Err(back) => Err(SvnError::CommandFailed(format!("{e}；放回 {untracked} 也失败了：{back}（内容还在 {}）", aside.display()))),
+            }
         }
     }
 }

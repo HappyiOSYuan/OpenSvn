@@ -35,6 +35,21 @@ pub(crate) fn slashes(path: &str) -> String {
     }
 }
 
+/// A name OpenSvn gave a file for a moment (`.opensvn-<tag>-<pid>-<n>`) while it moved things
+/// around. It is never shown to the user and never triggers a refresh.
+pub fn is_temp_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(".opensvn-") else { return false };
+    let mut parts = rest.rsplitn(3, '-');
+    let (Some(seq), Some(pid), Some(tag)) = (parts.next(), parts.next(), parts.next()) else { return false };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits(seq) && digits(pid) && !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Any component of the path (`/` or `\\` separated) is such a name.
+pub fn has_temp_component(path: &str) -> bool {
+    path.split(['/', '\\']).any(is_temp_name)
+}
+
 pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
     let mut statuses = Vec::new();
     let mut reader = Reader::from_str(xml);
@@ -170,6 +185,7 @@ pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
         buf.clear();
     }
 
+    statuses.retain(|s| !has_temp_component(&s.path));
     Ok(statuses)
 }
 
