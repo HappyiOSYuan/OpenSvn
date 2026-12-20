@@ -276,7 +276,7 @@ html.rm .brp-step-fwd-enter-active, html.rm .brp-step-back-enter-active { transi
 .h2-lg.pickable .rv { display: flex; align-items: flex-start; gap: 8px; }
 .h2-lg.pickable .rv .cb { width: 15px; height: 15px; margin-top: 1px; cursor: pointer; }
 .h2-lg.pickable .rv .cb.dis { opacity: .35; pointer-events: auto; cursor: default; }
-.h2-lg.picked { background: var(--sel); }
+.h2-lg.mg-picked { background: var(--sel); }
 .h2-ctxbar { display: flex; align-items: center; gap: 6px; height: 36px; margin: 2px 8px 6px; padding: 0 4px 0 12px; border-radius: 12px; background: var(--pri-c); color: var(--on-pri-c); font-weight: 600; font-size: 12px; animation: scrIn 180ms var(--e-out) both; }
 .h2-ctxbar .grow { flex: 1; }
 .h2-ctxbar .btn { color: var(--on-pri-c); }

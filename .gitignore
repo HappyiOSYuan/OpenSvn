@@ -15,3 +15,9 @@ build/core-bin/
 .agents/
 AGENTS.md
 .claude/worktrees/
+
+# Screenshot baselines and reports (npm run visual:update / visual)
+tests/visual/baseline/
+tests/visual/current/
+tests/visual/report/
+dist-visual/

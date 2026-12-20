@@ -1,0 +1,52 @@
+# Screenshot comparison of the demo app. Differences only warn (intended UI changes are common).
+# The baseline is the artifact "visual-baseline" of the last successful run on main.
+name: Visual
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  visual:
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Download the baseline of the last successful run on main
+        id: baseline
+        continue-on-error: true
+        run: |
+          id=$(gh run list --workflow visual.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$id" ] && gh run download "$id" -n visual-baseline -D tests/visual/baseline; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare with the baseline
+        if: steps.baseline.outputs.found == 'true'
+        run: npm run visual
+      - name: No baseline yet, create one (nothing to compare)
+        if: steps.baseline.outputs.found != 'true'
+        run: npm run visual:update
+      - name: Upload the report
+        if: steps.baseline.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-report
+          path: tests/visual/report
+          if-no-files-found: ignore
+      - name: Upload the current screenshots as the new baseline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baseline
+          path: ${{ steps.baseline.outputs.found == 'true' && 'tests/visual/current' || 'tests/visual/baseline' }}

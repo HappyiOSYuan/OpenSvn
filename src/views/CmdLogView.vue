@@ -453,7 +453,7 @@ const empty = computed(() => !loading.value && !err.value && items.value.length 
           <div v-else-if="!lines.length" class="cl-bin"><Info class="ic" /><span>{{ curTab === "err" ? "没有错误输出" : detail.result === "running" ? "等待输出…" : "没有输出" }}</span></div>
           <div v-else :class="['cl-out', 'mono', curTab]">
             <div v-for="(l, k) in lines" :key="k" class="ol"><span class="g">{{ k + 1 }}</span><span class="c"><template v-for="(m, j) in mark(l)" :key="j"><mark v-if="m.hit">{{ m.text }}</mark><template v-else>{{ m.text }}</template></template>{{ l ? "" : " " }}</span></div>
-            <div v-if="detail.result === 'running'" class="ol"><span class="g"></span><span class="c"><span class="caret"></span></span></div>
+            <div v-if="detail.result === 'running'" class="ol"><span class="g"></span><span class="c"><span class="cl-caret"></span></span></div>
             <div v-if="detail.truncated" class="ol more"><span class="g"></span><span class="c">输出太长，只存了前 64 KB。导出后看已存的部分</span></div>
           </div>
         </div>

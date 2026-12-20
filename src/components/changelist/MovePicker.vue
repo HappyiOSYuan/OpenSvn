@@ -159,7 +159,7 @@ async function pick(e: Entry) {
             <X class="ic" /><span class="m-t"><span>移出分组</span><span class="m-s">文件回到未分组，内容不变</span></span>
           </button>
         </template>
-        <div v-if="why.length" class="pk-note">
+        <div v-if="why.length" class="cl-pk-note">
           <TriangleAlert class="ic" />
           <span>{{ okIds.length ? `会跳过 ${skipText(why)}：` : `${skipText(why)}不能放进分组：` }}svn 的分组只能放已加入版本控制的文件，一个文件只能在一个分组里。</span>
         </div>

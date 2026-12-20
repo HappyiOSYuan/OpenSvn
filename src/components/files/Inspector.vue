@@ -512,10 +512,10 @@ const copyUrl = () => url.value && props.actions.copyText(url.value, " URL");
               <div v-if="adding" class="pe-row edit">
                 <div class="pe-k">
                   <template v-if="adding.custom">
-                    <div class="inp-s focus"><input id="fpropname" v-model="adding.name" spellcheck="false" placeholder="例如 settle:owner" /><ChevronDown @click.stop="adding.menu = !adding.menu" /></div>
+                    <div class="fi-inp-s focus"><input id="fpropname" v-model="adding.name" spellcheck="false" placeholder="例如 settle:owner" /><ChevronDown @click.stop="adding.menu = !adding.menu" /></div>
                     <div v-if="customBad" class="fh" style="color: var(--text-danger)">{{ customBad }}</div>
                   </template>
-                  <button v-else type="button" :class="['inp-s', { focus: adding.menu }]" @click="adding.menu = !adding.menu"><span class="mono">{{ adding.name }}</span><span v-if="!adding.name" class="ph">属性名</span><ChevronDown /></button>
+                  <button v-else type="button" :class="['fi-inp-s', { focus: adding.menu }]" @click="adding.menu = !adding.menu"><span class="mono">{{ adding.name }}</span><span v-if="!adding.name" class="ph">属性名</span><ChevronDown /></button>
                   <div v-if="adding.menu" class="pe-menu">
                     <button v-for="s in suggestions" :key="s.name" type="button" class="mi" @click="pickSuggest(s.name)"><span class="m2"><span class="mono">{{ s.name }}</span><small>{{ s.desc }}</small></span></button>
                     <div class="msep" />
