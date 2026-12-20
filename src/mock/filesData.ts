@@ -67,6 +67,7 @@ const tree: Record<string, DirItem[]> = {
     dir("src", { child_changes: 4 }),
     dir("docs", { child_changes: 1, mtime: day(0, 9, 30).getTime() }),
     dir("libs", { has_props: true, props: ["svn:externals"], external: false, child_changes: 0 }),
+    dir("archive", { status: "excluded", depth: "exclude", revision: null, commit_revision: null, commit_author: null, commit_date: null, mtime: null }),
     dir("build", { status: "ignored", revision: null, commit_revision: null, commit_author: null, commit_date: null }),
     item("pom.xml", { size: 6184 }),
     item("README.md", { status: "modified", size: 3120, mtime: day(0, 10, 4).getTime() }),

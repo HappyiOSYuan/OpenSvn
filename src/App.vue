@@ -7,6 +7,7 @@ import StatusPod from "./components/layout/StatusPod.vue";
 import { usePodStore } from "./stores/pod";
 import { useSettingsStore } from "./stores/settings";
 import { useTmStore } from "./stores/timemachine";
+import { useRepoStore } from "./stores/repo";
 import { useWorkspaceStore } from "./stores/workspace";
 
 const route = useRoute();
@@ -15,6 +16,7 @@ const tm = useTmStore();
 const ws = useWorkspaceStore();
 const settings = useSettingsStore();
 const pod = usePodStore();
+const repoStore = useRepoStore();
 
 const bare = computed(() => route.meta.bare === true);
 /** Pages that are not redesigned yet sit inside one paper panel; redesigned routes set meta.legacy = false and draw their own panels. */
@@ -44,7 +46,8 @@ const withWc = computed(() => !bare.value && route.name !== "welcome" && !!ws.cu
 // 服务端模式：整块光场换成节点色相（本机青绿 176）
 const inServer = computed(() => String(route.name ?? "").startsWith("server"));
 watchEffect(() => {
-  const { h, sc } = inServer.value ? { h: String(route.params.node ?? "").startsWith("ssh-") ? 330 : 176, sc: 1 } : withWc.value ? settings.hueOf(ws.currentPath) : { h: 258, sc: 1 };
+  const onRepo = route.name === "repo";
+  const { h, sc } = onRepo ? repoStore.hue : inServer.value ? { h: String(route.params.node ?? "").startsWith("ssh-") ? 330 : 176, sc: 1 } : withWc.value ? settings.hueOf(ws.currentPath) : { h: 258, sc: 1 };
   const root = document.documentElement.style;
   root.setProperty("--h", String(h));
   root.setProperty("--sc", String(sc));
@@ -67,6 +70,7 @@ const DRIFT: Record<string, [number, number][]> = {
   history: [[180, 330], [0, -60], [160, -80]],
   conflict: [[420, 120], [-280, 0], [60, 40]],
   settings: [[260, -40], [-200, -120], [0, 0]],
+  repo: [[140, 210], [-60, -40], [100, 60]],
   server: [[300, -60], [-120, -40], [80, 40]],
   "server-repo": [[620, 40], [-60, -90], [-80, 60]],
   welcome: [[420, 260], [-160, -60], [-200, -120]],

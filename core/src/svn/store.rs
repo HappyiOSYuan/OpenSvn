@@ -84,7 +84,7 @@ fn push_message_at(dir: &Path, message: &str, revision: Option<u64>, date: Optio
 }
 
 /// The current time as `YYYY-MM-DDTHH:MM:SSZ`.
-fn utc_now() -> String {
+pub(crate) fn utc_now() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -92,7 +92,7 @@ fn utc_now() -> String {
     format_utc(secs)
 }
 
-fn format_utc(secs: i64) -> String {
+pub(crate) fn format_utc(secs: i64) -> String {
     let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days + 719_468;
@@ -158,6 +158,12 @@ pub struct Settings {
     /// The external compare / merge tool choice.
     #[serde(default)]
     pub ext_tools: ExtToolsSettings,
+    /// The ssh program svn+ssh uses.
+    #[serde(default)]
+    pub ssh_program: crate::access::sshconn::SshProgram,
+    /// Issue tracker rules typed in on this computer, by working copy root.
+    #[serde(default)]
+    pub bugtraq_manual: std::collections::BTreeMap<String, crate::access::bugtraq::ManualRule>,
 }
 
 fn default_auto_refresh() -> bool {
@@ -189,6 +195,8 @@ impl Default for Settings {
             auto_refresh: default_auto_refresh(),
             diff_options: DiffOptions::default(),
             ext_tools: ExtToolsSettings::default(),
+            ssh_program: Default::default(),
+            bugtraq_manual: Default::default(),
         }
     }
 }
@@ -273,6 +281,9 @@ pub fn apply_settings_patch(
     if let Some(tools) = map.get("ext_tools") {
         next.ext_tools = crate::ext_tools::apply_patch(&next.ext_tools, tools)?;
     }
+    if let Some(program) = map.get("ssh_program") {
+        next.ssh_program = crate::access::sshconn::apply_patch(&next.ssh_program, program)?;
+    }
     if let Some(path) = map.get("svn_path") {
         next.svn_path = match path {
             serde_json::Value::Null => None,
@@ -327,7 +338,13 @@ pub async fn add_workspace(dir: &Path, path: &str) -> Result<Workspace, SvnError
     if !Path::new(&path).is_dir() {
         return Err(SvnError::InvalidArguments(format!("目录不存在：{path}")));
     }
-    operations::info(&path).await?;
+    // A working copy from an older or newer svn is still one: it is listed so it can be upgraded.
+    match operations::info(&path).await {
+        Err(SvnError::CommandFailed(text)) if text.contains("E155036") || text.contains("E155021") => {}
+        other => {
+            other?;
+        }
+    }
     let mut list = workspaces(dir);
     if let Some(existing) = list.iter().find(|w| w.path == path) {
         return Ok(existing.clone());
@@ -396,7 +413,7 @@ pub async fn list_workspaces(dir: &Path) -> Vec<WorkspaceEntry> {
     entries
 }
 
-pub(super) fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

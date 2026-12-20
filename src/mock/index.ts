@@ -35,6 +35,8 @@ import { runServerScenario } from "./serverScenarios";
 import { AC_CLEAN, runAcScenario } from "./acScenarios";
 import { dpMock, dpReset, dpStatus, isDp, type DpEnv } from "./dpData";
 import { runDpScenario } from "./dpScenarios";
+import { rbMock, rbReset } from "./rbData";
+import { runRbScenario } from "./rbScenarios";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
 
@@ -197,6 +199,7 @@ const SAVED_ACCOUNTS: SavedAccount[] = [
 ];
 
 dpReset(baseName);
+rbReset(baseName);
 const state = {
   accounts: (baseName === "settings-accounts-empty" || baseName === "settings" || scenarioName === "login" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
   detection: detectionFor(scenarioName),
@@ -472,6 +475,8 @@ function handler(cmd: string, payload: unknown): unknown {
   };
   const dpOut = dpMock(cmd, a, dpEnv);
   if (dpOut !== undefined) return dpOut;
+  const rbOut = rbMock(cmd, a, { scenario: baseName, sleep, never, emit: (e, p) => emit(e, p), workspacePath: fx.workspaces[0].path });
+  if (rbOut !== undefined) return rbOut;
   switch (cmd) {
     case "svn_detect":
       if (scenarioName === "set2-settings-detecting" && detectCalls++ > 0) return never();
@@ -1099,6 +1104,8 @@ export function installMock() {
       },
       appVersion: async () => pkg.version,
       revealInFolder: async () => {},
+      appPath: async (n: string) => (n === "desktop" ? "/Users/linzhiyuan/Desktop" : n === "open" ? "/tmp/opensvn-open" : "/Users/linzhiyuan"),
+      openPath: async () => "",
       openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : "/Users/linzhiyuan/Workspace"),
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
     };
@@ -1315,6 +1322,7 @@ async function runPageScenario(router: Router) {
   if (await runBranchScenario(router)) return;
   if (await runAcScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runDpScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
+  if (await runRbScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   const path = fx.workspaces[0].path;
   const wc = useWcStore();
   const view = useWsViewStore();

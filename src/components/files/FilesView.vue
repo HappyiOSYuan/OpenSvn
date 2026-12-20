@@ -32,17 +32,22 @@ import {
   GitMerge,
   Pencil,
   Info,
+  CopyPlus,
+  FolderDown,
+  FolderTree,
 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { DirItem } from "../../api/types";
 import { useNarrow } from "../../composables/useNarrow";
 import { platformName } from "../../platform";
+import { useRouter } from "vue-router";
+import { useRepoStore } from "../../stores/repo";
 import { useFilesStore } from "../../stores/files";
 import { usePodStore } from "../../stores/pod";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { fileManagerName, trashName } from "../../utils/conflict";
-import {
+import { joinPath,
   checkName,
   COLS,
   extOf,
@@ -83,6 +88,15 @@ const fs = computed(() => files.of(wc.value));
 const prefs = computed(() => files.prefs(wc.value));
 const snap = computed(() => wcs.snap(wc.value));
 const actions = useFileActions(() => wc.value);
+const excludedN = computed(() => Object.values(fs.value.dirs).reduce((n, d) => n + (d.items?.filter((i) => i.status === "excluded").length ?? 0), 0));
+const rp = useRepoStore();
+const router = useRouter();
+async function browseExcluded(p: string) {
+  const b = await rp.openForWorkspace(wc.value);
+  if (!b) return;
+  await router.push("/repo");
+  await rp.cd(joinPath(rp.dir, p));
+}
 const mac = computed(() => platformName.value !== "windows" && platformName.value !== "linux");
 const ROW = 28;
 
@@ -526,12 +540,12 @@ function renameBlur(i: DirItem) {
 }
 
 // ---- drag to move ----
-interface DragState { paths: string[]; x: number; y: number; over: string | null; hoverOpen: boolean }
+interface DragState { paths: string[]; x: number; y: number; over: string | null; hoverOpen: boolean; copy: boolean }
 const drag = ref<DragState | null>(null);
 let pending: { x: number; y: number; path: string; id: number } | null = null;
 let hoverTimer = 0;
 let scrollRaf = 0;
-const draggable = (i: DirItem) => !isUnversioned(i) && i.status !== "missing" && i.status !== "external" && !i.external && i.status !== "deleted";
+const draggable = (i: DirItem) => !isUnversioned(i) && i.status !== "excluded" && i.status !== "missing" && i.status !== "external" && !i.external && i.status !== "deleted";
 function rowDown(e: PointerEvent, r: ItemRow) {
   if (e.button !== 0 || fs.value.renaming || searching.value || !draggable(r.item)) return;
   if ((e.target as HTMLElement).closest(".fchev,.rn")) return;
@@ -540,11 +554,11 @@ function rowDown(e: PointerEvent, r: ItemRow) {
   window.addEventListener("pointerup", dragUp);
   window.addEventListener("keydown", dragKey, true);
 }
-const validTarget = (r: Row | undefined, paths: string[]): r is ItemRow => {
-  if (!r || r.t !== "item" || r.item.kind !== "dir" || isUnversioned(r.item) || ["missing", "deleted", "external"].includes(r.item.status) || r.item.external) return false;
+const validTarget = (r: Row | undefined, paths: string[], copy = false): r is ItemRow => {
+  if (!r || r.t !== "item" || r.item.kind !== "dir" || isUnversioned(r.item) || ["missing", "deleted", "external", "excluded"].includes(r.item.status) || r.item.external) return false;
   const t = r.item.path;
   if (paths.some((p) => t === p || t.startsWith(`${p}/`))) return false;
-  if (paths.every((p) => parentOf(p) === t)) return false;
+  if (!copy && paths.every((p) => parentOf(p) === t)) return false;
   return true;
 };
 function dragMove(e: PointerEvent) {
@@ -558,19 +572,20 @@ function dragMove(e: PointerEvent) {
     });
     if (!paths.length) return cleanup();
     if (!selSet.value.has(p)) select([p]);
-    drag.value = { paths, x: e.clientX, y: e.clientY, over: null, hoverOpen: false };
+    drag.value = { paths, x: e.clientX, y: e.clientY, over: null, hoverOpen: false, copy: e.altKey };
     document.body.style.cursor = "grabbing";
   }
   const d = drag.value;
   d.x = e.clientX;
   d.y = e.clientY;
+  d.copy = e.altKey;
   const sc = scroller.value;
   if (!sc) return;
   const rect = sc.getBoundingClientRect();
   const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
   const idx = Math.floor((e.clientY - rect.top + sc.scrollTop) / ROW);
   const row = inside ? rows.value[idx] : undefined;
-  const over = validTarget(row, d.paths) ? row.item.path : null;
+  const over = validTarget(row, d.paths, d.copy) ? row.item.path : null;
   if (over !== d.over) {
     d.over = over;
     d.hoverOpen = false;
@@ -605,7 +620,12 @@ function dragUp() {
   const target = d?.over ?? null;
   const paths = d?.paths ?? [];
   cleanup();
-  if (d && target !== null) files.openDialog({ kind: "move", sources: paths, dest: target });
+  if (d && target !== null && d.copy) {
+    // Copy inside the working copy asks nothing: a taken name gets " 2", and the pod offers an undo for 10 seconds.
+    void (async () => {
+      for (const p of paths) await files.copyInWc(wc.value, p, joinPath(target, nameOf(p)));
+    })();
+  } else if (d && target !== null) files.openDialog({ kind: "move", sources: paths, dest: target });
 }
 function dragKey(e: KeyboardEvent) {
   if (e.key === "Escape") {
@@ -718,6 +738,15 @@ function menuFor(r: ItemRow): FMenuItem[] {
   const reveal: FMenuItem = { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => actions.reveal(i.path) };
   const copy: FMenuItem = { label: "复制路径", icon: Copy, kb: kb("⌥⌘C", "Ctrl+Shift+C"), run: () => void actions.copyPath([i.path]) };
   const url: FMenuItem = { label: "复制 URL", icon: Link2, run: () => void copyUrl(i) };
+  if (i.status === "excluded") {
+    return [
+      head,
+      { label: "取回这个目录…", sub: "从服务器把它放回工作副本", icon: FolderDown, run: () => actions.fetch(i.path) },
+      { label: "在仓库里浏览", icon: FolderTree, run: () => void browseExcluded(i.path) },
+      SEP,
+      { label: "复制路径", icon: Copy, run: () => void actions.copyPath([i.path]) },
+    ];
+  }
   if (isIgnored(i)) return [head, { label: "不再忽略…", icon: Eye, run: () => actions.unignore(i.path) }, SEP, reveal, copy];
   if (i.status === "unversioned") {
     return [
@@ -771,6 +800,9 @@ function menuFor(r: ItemRow): FMenuItem[] {
   out.push({ label: "改名", icon: Pencil, kb: mac.value ? "↩" : "F2", disabled: !ren, why: "这一项不能改名", run: () => actions.rename(i.path) });
   out.push({ label: "移动到…", icon: FolderInput, disabled: !draggable(i), why: "这一项不能移动", run: () => actions.move([i.path]) });
   out.push({ label: "删除…", icon: Trash2, danger: true, kb: kb("⌘⌫", "Delete"), run: () => actions.del([i.path]) });
+  out.push({ label: "复制…", sub: "带着历史复制（svn copy）", icon: CopyPlus, disabled: i.status === "added" && !i.copied && dir, why: "还没提交的新目录不能复制", run: () => actions.copy(i.path) });
+  if (dir && i.path !== "." && i.path !== "" && i.status !== "added") out.push({ label: "从工作副本中排除这个目录…", sub: "本地删掉，服务器上不变", icon: EyeOff, run: () => actions.exclude(i.path) });
+  if (dir && i.depth && i.depth !== "infinity" && i.depth !== "exclude") out.push({ label: "取回这个目录…", sub: i.depth === "empty" ? "现在是空的，只取了目录本身" : "里面还有没取回的内容", icon: FolderDown, run: () => actions.fetch(i.path) });
   out.push(SEP, { label: "查看历史", icon: History, run: () => actions.history(i.path) });
   if (i.status !== "unversioned" && i.status !== "added") out.push({ label: "恢复到某个版本…", sub: "在历史里挑一个版本，把它恢复回来", icon: History, run: () => actions.history(i.path) });
   if (!dir) out.push({ label: "逐行追溯", icon: FileSearch, disabled: i.status === "added" && !i.copied, run: () => actions.history(i.path, true) });
@@ -823,6 +855,7 @@ const rowClass = (r: ItemRow, i: number) => ({
   zz: i % 2 === 1,
   "dir-row": r.item.kind === "dir",
   ign: isIgnored(r.item),
+  excl: r.item.status === "excluded",
   msel: selSet.value.size > 1 && selSet.value.has(r.item.path),
   "sel-row": single.value && selSet.value.has(r.item.path),
   "focus-row": fs.value.focus === r.item.path,
@@ -849,7 +882,7 @@ const fromText = (i: DirItem) => {
   if (i.moved_to) return parentOf(i.moved_to) === parentOf(i.path) ? `已改名为 ${nameOf(i.moved_to)}` : `已移到 ${i.moved_to}`;
   return "";
 };
-const chevOf = (r: ItemRow) => r.expandable && r.item.kind === "dir" && !isIgnored(r.item) && !searching.value;
+const chevOf = (r: ItemRow) => r.expandable && r.item.kind === "dir" && !isIgnored(r.item) && r.item.status !== "excluded" && !searching.value;
 const skW = [0, 150, 190, 120];
 const skCol = [150, 110, 130, 90, 140, 100, 120, 160, 96, 126, 108, 134, 144, 84, 118, 102];
 const skName = (r: InfoRow) => (r.dir === "" ? skCol[(r.n ?? 0) % skCol.length] : skW[r.n ?? 1]);
@@ -867,6 +900,7 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
       <Chip :active="showIgnored" :aria-pressed="showIgnored" @click="files.setShowIgnored(wc, !showIgnored)"><component :is="showIgnored ? Eye : EyeOff" class="ic" />显示忽略的文件</Chip>
       <button v-if="rootHint" type="button" class="roothint" :title="`${rootHint}，点一下在改动视图里看`" @click="actions.inChanges('.')"><Info class="ic" /><span class="trunc">{{ rootHint }}</span></button>
       <span class="sp" />
+      <span v-if="excludedN" class="xtag" :title="`${excludedN} 个目录已从工作副本中排除，服务器上还在`"><EyeOff />{{ excludedN }} 个目录已排除</span>
       <span v-if="crawling && searching" class="found"><LoaderCircle class="ic sm spin" style="vertical-align: -2px; margin-right: 4px" />正在读取整个工作副本，已找到 <b>{{ foundN }}</b> 项</span>
       <span v-else-if="searching" class="found">找到 <b>{{ foundN }}</b> 项</span>
       <Btn variant="ghost" size="sm" icon class="tbi" title="全部收起" :disabled="!Object.keys(fs.open).length" @click="collapseAll"><ChevronsDownUp /></Btn>
@@ -958,6 +992,7 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
                 <template v-else>{{ plainCell(c.key, v.r.item) }}</template>
               </div>
               <div class="fc fc-end" />
+              <Btn v-if="v.r.item.status === 'excluded'" variant="out" size="xs" class="get" @click.stop="actions.fetch(v.r.item.path)"><FolderDown class="ic sm" />取回</Btn>
             </div>
 
             <!-- 正在读取 -->
@@ -1027,7 +1062,7 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
           <component :is="dragItem.kind === 'dir' ? Folder : kindOf(dragItem)[1]" :class="['ficon', { dir: dragItem.kind === 'dir' }]" /><span class="nm">{{ dragItem.name }}</span>
           <span v-if="drag.paths.length > 1" class="dcount">{{ drag.paths.length }}</span>
         </div>
-        <div v-if="drag.over !== null" class="dtip" :style="{ left: `${drag.x + 28}px`, top: `${drag.y + 44}px` }"><FolderInput />移到 {{ dropName }}<template v-if="drag.hoverOpen">　停一下会展开</template></div>
+        <div v-if="drag.over !== null" class="dtip" :style="{ left: `${drag.x + 28}px`, top: `${drag.y + 44}px` }"><component :is="drag.copy ? CopyPlus : FolderInput" />{{ drag.copy ? "复制到" : "移到" }} {{ dropName }}<template v-if="drag.hoverOpen && !drag.copy">　停一下会展开</template></div>
       </template>
     </Teleport>
   </section>

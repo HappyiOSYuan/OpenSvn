@@ -27,9 +27,11 @@ import {
   Undo2,
   Server,
   X,
+  FolderTree,
 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { useRouter } from "vue-router";
+import { useRepoStore } from "../stores/repo";
 import { svnAdd, svnDeleteUnversioned, svnRevert, toCommandError } from "../api/svn";
 import type { DiffFile, SvnStatus } from "../api/types";
 import FileRow from "../components/changelist/FileRow.vue";
@@ -79,6 +81,7 @@ import "../styles/changelist.css";
 import "../styles/files.css";
 
 const router = useRouter();
+const rp = useRepoStore();
 const ws = useWorkspaceStore();
 const wc = useWcStore();
 const settings = useSettingsStore();
@@ -697,6 +700,10 @@ function savePatchOf(files: string[]) {
     defaultName: one ? `${one}-本地改动.patch` : `${wsName.value}${rev != null ? `-r${rev}` : ""}-本地改动.patch`,
   });
 }
+async function browseInRepo() {
+  const b = await rp.openForWorkspace(path.value);
+  if (b) void router.push("/repo");
+}
 function openMore(e: MouseEvent) {
   const anchor = e.currentTarget as HTMLElement;
   const r = anchor.getBoundingClientRect();
@@ -706,6 +713,8 @@ function openMore(e: MouseEvent) {
     y: r.bottom + 6,
     right: true,
     items: [
+      { label: "在仓库里浏览", sub: `打开 ${ws.list.find((x) => x.path === path.value)?.name ?? ""}，停在 ${br.cur.name}`, icon: FolderTree, run: () => void browseInRepo() },
+      SEP,
       { label: "切换分支或标签…", sub: "⌘B", icon: GitBranch, run: () => br.openMenu(anchor) },
       { label: "新建分支或标签…", icon: GitBranchPlus, run: () => br.openNew("branch") },
       { label: `合并到 ${br.cur.name}…`, icon: Merge, run: () => void mg.openPanel() },

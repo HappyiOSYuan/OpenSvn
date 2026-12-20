@@ -83,6 +83,22 @@ export type ErrorKind =
   | "tool_not_found"
   /** Checkout depth: the directory has local changes (`items`), so it cannot be excluded from the working copy. */
   | "has_local_changes"
+  /** The working copy was made by an older svn: `svnUpgrade` first. See `wc_format`, `expected_format`, `wc_svn_version`, `svn_version`. */
+  | "wc_too_old"
+  /** The working copy was made by a newer svn than the local one. See `wc_format`, `expected_format`, `svn_version`. */
+  | "wc_too_new"
+  /** https: the server asks for a client certificate (`server`). */
+  | "client_cert_required"
+  /** https: the server refused the client certificate (`server`, `reject_reason`, `cert_expired`). */
+  | "client_cert_rejected"
+  /** The PKCS#12 file did not open with this passphrase. */
+  | "cert_bad_passphrase"
+  /** The certificate file holds no private key. */
+  | "cert_no_key"
+  /** svn+ssh: no private key on this computer (and ssh-agent holds none). */
+  | "ssh_no_key"
+  /** svn+ssh: the private key has a passphrase and ssh-agent does not hold it. */
+  | "ssh_key_locked"
   | "other";
 
 /** A host key as OpenSSH shows it: `algo` is `ED25519`, `RSA`, `ECDSA`; `sha256` is base64 without padding (no `SHA256:` prefix). */
@@ -526,7 +542,9 @@ export type SnapshotKind =
   /** An applied patch (undo with svnPatchUndo). */
   | "patch"
   /** A conflict file before an external merge tool changed it (restore with snapshotRestore). */
-  | "extmerge";
+  | "extmerge"
+  /** A copy made inside the working copy (undo with svnFileOpUndo; it removes the copy). */
+  | "copy";
 
 export interface SnapshotSwitchInfo {
   from_url: string;
@@ -2026,4 +2044,251 @@ export interface CopyInWcResult {
   to: string;
   /** The wanted name was taken: " 2" (or the next free number) was added. */
   renamed: boolean;
+}
+
+// ---- access and history (2.4.0): working copy format, client certificates, svn+ssh, history cache and search, issue links ----
+
+/** What the access errors carry on top of kind and message (all optional; present for the kinds named). */
+export interface CommandError {
+  /** wc_too_old / wc_too_new / a failed upgrade: the working copy's format number. */
+  wc_format?: number;
+  /** The format the local svn works with (31 for svn 1.8 to 1.14). */
+  expected_format?: number;
+  /** The svn versions that use `wc_format`, as text ("1.7", "1.8 到 1.14"); absent when unknown. */
+  wc_svn_version?: string;
+  /** The local svn ("1.14.5"). */
+  svn_version?: string;
+  /** A failed upgrade (locked, E155004): the svn that made the working copy has to clean up first. */
+  needs_old_svn_cleanup?: boolean;
+  /** The command to run with that old svn ("svn cleanup"). */
+  old_svn_command?: string;
+  /** client_cert_required / client_cert_rejected: "https://host:port". */
+  server?: string;
+  /** client_cert_rejected. */
+  reject_reason?: "expired" | "unknown_ca" | "bad_certificate" | "revoked" | "other";
+  cert_expired?: boolean;
+  /** svn+ssh errors (ssh_host_unknown, ssh_host_changed, ssh_no_key, ssh_key_locked, ssh_auth_failed, ssh_unreachable). */
+  ssh_host?: string;
+  ssh_user?: string;
+  ssh_port?: number;
+  /** The command that was run, to show and copy. */
+  ssh_command?: string;
+  /** What ssh printed on standard error. */
+  ssh_output?: string;
+  /** The private keys found on this computer (~/.ssh/id_*). */
+  key_files?: string[];
+}
+
+export type WcFormatState = "ok" | "too_old" | "too_new";
+
+/** `wcFormatCheck`: reads the working copy's format without running svn. */
+export interface WcFormat {
+  wc_root: string;
+  format: number;
+  expected_format: number | null;
+  svn_version: string | null;
+  wc_svn_version: string | null;
+  state: WcFormatState;
+}
+
+export interface UpgradeResult {
+  /** How many "Upgraded 'path'" lines svn printed. */
+  upgraded: number;
+  format_before: number | null;
+  format_after: number | null;
+}
+
+/** One saved client certificate (`clientCertList`, `clientCertSet`). */
+export interface ClientCertEntry {
+  /** "https://host:port". */
+  server: string;
+  file: string;
+  /** The certificate's common name. */
+  subject: string;
+  issuer: string;
+  /** UTC, "YYYY-MM-DDTHH:MM:SSZ". */
+  not_before: string;
+  not_after: string;
+  /** "AA:BB:..." */
+  fingerprint_sha1: string;
+  /** The passphrase is in the system keychain (true) or asked for each run (false). */
+  remember: boolean;
+  last_reminded?: string;
+  added_at: number;
+  /** Negative once it ended. */
+  days_left: number;
+  expired: boolean;
+  /** Ends within 14 days (or ended). */
+  expires_soon: boolean;
+  file_exists: boolean;
+  /** "keychain", "memory" (typed this run) or "ask". */
+  passphrase: "keychain" | "memory" | "ask";
+}
+
+export interface CertDetails {
+  subject: string;
+  subject_full: string;
+  issuer: string;
+  not_before: string;
+  not_after: string;
+  days_left: number;
+  expired: boolean;
+  fingerprint_sha1: string;
+  has_private_key: boolean;
+}
+
+/** `ssh_program` of the settings: "system" (ssh on the path), "openssh" / "tortoiseplink" (a program at `path`) or "custom" (a whole command). */
+export interface SshProgram {
+  kind: "system" | "openssh" | "tortoiseplink" | "custom";
+  path: string | null;
+}
+
+export interface SshInfo {
+  program: SshProgram;
+  /** The program that will run. */
+  executable: string;
+  found: boolean;
+  keys: { path: string; encrypted: boolean }[];
+  agent_has_keys: boolean;
+  known_hosts: string;
+}
+
+export interface SshTestResult {
+  ok: boolean;
+  host: string;
+  user: string | null;
+  port: number | null;
+  /** The command that was run. */
+  command: string;
+  /** The key the server accepted, when ssh said. */
+  key_used: string | null;
+  keys_tried: string[];
+}
+
+export interface SshTrustResult {
+  /** "trusted" (written to known_hosts) or "already_trusted". */
+  state: "trusted" | "already_trusted";
+  fingerprint: SshFingerprint;
+}
+
+export type HistoryCacheState = "none" | "partial" | "complete";
+
+export interface HistoryCacheStatus {
+  state: HistoryCacheState;
+  uuid: string;
+  root: string;
+  /** The cache holds revisions 1 to this. */
+  last_rev: number;
+  /** The newest revision at the last fill. */
+  head_rev: number;
+  revision_count: number;
+  size_bytes: number;
+  updated_at: string | null;
+  /** A fill is running now. */
+  building: boolean;
+}
+
+/** The `history-cache-progress` event. */
+export interface HistoryCacheProgress {
+  path: string;
+  uuid: string;
+  done: number;
+  total: number;
+}
+
+export type HistoryField = "message" | "author" | "path" | "revision";
+
+export interface HistoryRange {
+  since_days?: number;
+  /** "YYYY-MM-DD", inclusive (UTC days). */
+  from_date?: string;
+  to_date?: string;
+  from_rev?: number;
+  to_rev?: number;
+}
+
+export interface HistoryHit extends SvnLogEntry {
+  /** Which fields matched. */
+  matched: HistoryField[];
+  /** The changed paths that matched. */
+  matched_paths: string[];
+}
+
+export interface HistorySearchResult {
+  source: "cache" | "server";
+  hits: HistoryHit[];
+  /** Matches in the range (cache only). */
+  total: number | null;
+  /** Matches outside the range (cache only). */
+  outside_range: number | null;
+  /** Every revision was looked at (a server search stops once the page is full). */
+  complete: boolean;
+  scanned_rev: number | null;
+  scanned: number;
+  found: number;
+  elapsed_ms: number;
+  cache: HistoryCacheStatus;
+  /** The query is a revision number ("4790", "r4790"). */
+  revision_query: number | null;
+}
+
+/** The `history-search-batch` event of a search on the server. */
+export interface HistorySearchBatch {
+  search_id: string | null;
+  hits: HistoryHit[];
+  scanned_rev: number;
+  scanned: number;
+}
+
+/** What links an issue number: the address and how the number is found. */
+export interface BugtraqRule {
+  /** With %BUGID% where the number goes. */
+  url: string;
+  /** One regex, or two (the first finds the phrase, the second the numbers inside it). */
+  logregex: string[];
+  message?: string;
+  /** Confirm once before a commit without an issue number. */
+  warn_if_no_issue: boolean;
+}
+
+/** A rule typed in on this computer. */
+export interface BugtraqManualRule {
+  format: "hash" | "bracket" | "prefix" | "custom";
+  prefix?: string | null;
+  regex?: string | null;
+  url: string;
+}
+
+export interface BugtraqRepoRule extends BugtraqRule {
+  /** The folder the properties are on, relative to the working copy ("." for its root). */
+  set_on: string;
+}
+
+export interface BugtraqRules {
+  /** Where the rule in use comes from; the repository's wins. */
+  source: "repo" | "manual" | "none";
+  rule: BugtraqRule | null;
+  repo: BugtraqRepoRule | null;
+  manual: BugtraqManualRule | null;
+  /** Why the rule cannot match (a regex that cannot be compiled). */
+  error: string | null;
+}
+
+/** One issue number found in a message. `start` / `end` are UTF-16 code units (JavaScript string indexes). */
+export interface BugtraqMatch {
+  start: number;
+  end: number;
+  byte_start: number;
+  byte_end: number;
+  /** The text that is the link. */
+  text: string;
+  id: string;
+  /** The address with the number put in. */
+  url: string;
+}
+
+export interface AppSettings {
+  ssh_program?: SshProgram;
+  /** Rules typed in on this computer, by working copy root. */
+  bugtraq_manual?: Record<string, BugtraqManualRule>;
 }

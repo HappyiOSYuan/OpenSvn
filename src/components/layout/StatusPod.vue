@@ -22,6 +22,7 @@ import { usePodStore, type PodButton, type PodEntry } from "../../stores/pod";
 import { useTmStore } from "../../stores/timemachine";
 import { useUptoStore } from "../../stores/upto";
 import { useCommitStore } from "../../stores/commit";
+import { useRepoStore } from "../../stores/repo";
 import { useServerStore } from "../../stores/server";
 import CopyBtn from "../server/CopyBtn.vue";
 import { Play } from "lucide-vue-next";
@@ -48,6 +49,7 @@ const upto = useUptoStore();
 const route = useRoute();
 const router = useRouter();
 const sv = useServerStore();
+const repoStore = useRepoStore();
 
 // ---- 页面与工作副本同步给 store ----
 const page = computed(() => {
@@ -60,6 +62,8 @@ const page = computed(() => {
     case "server":
     case "server-repo":
       return "server" as const;
+    case "repo":
+      return "repo" as const;
     default:
       return "hidden" as const;
   }
@@ -210,13 +214,15 @@ const srvAddrParts = computed(() => {
   const i = srvAddr.value.lastIndexOf("/");
   return [srvAddr.value.slice(0, i), srvAddr.value.slice(i + 1)];
 });
-const shown = computed(() => entry.value !== null || (idlePages.value && cur.value !== null) || srvIdle.value !== null);
+const repoIdle = computed(() => page.value === "repo" && repoStore.current !== null && !repoStore.wide);
+const shown = computed(() => entry.value !== null || (idlePages.value && cur.value !== null) || srvIdle.value !== null || repoIdle.value);
 const quietForm = computed(() => !entry.value && page.value === "workspace" && pod.quiet);
 /** Which content block is on: a change of key crossfades; the same key updates in place. */
 const key = computed(() => {
   if (entry.value) return `e:${entry.value.id}:${entry.value.line2 ? "2" : "1"}`;
   if (quietForm.value) return "quiet";
   if (srvIdle.value) return `idle:srv:${srvIdle.value}:${srvAddr.value}`;
+  if (repoIdle.value) return `idle:repo:${repoStore.currentId}:${repoStore.dir}:${repoStore.rev}`;
   return `idle:${page.value}`;
 });
 
@@ -316,7 +322,7 @@ function onEsc() {
   const e = entry.value;
   if (e?.undo) pod.clear(e.id);
 }
-const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "inset-drawer" : page.value === "commit" ? "inset-commit" : ""));
+const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-repo-wide" : "inset-repo") : pod.drawerOpen && page.value === "workspace" ? "inset-drawer" : page.value === "commit" ? "inset-commit" : ""));
 </script>
 
 <template>
@@ -399,6 +405,14 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
             <i class="live" /><span class="addr-p">{{ srvAddrParts[0] }}<i>/</i>{{ srvAddrParts[1] }}</span>
             <span class="sep" />
             <CopyBtn :text="srvAddr" label="复制地址" class="pg" />
+          </div>
+
+          <!-- 空闲：仓库页 = 书签名、当前层，和「检出」 -->
+          <div v-else-if="repoIdle && repoStore.current" :key="key" class="pod-in">
+            <span class="wcdot" />
+            <span class="pt mono">{{ repoStore.dir ? repoStore.dir.split("/").slice(-2).join("/") : "/" }}</span><span v-if="repoStore.head" class="pt mono">r{{ repoStore.rev ?? repoStore.head }}</span>
+            <span class="sep" />
+            <button type="button" class="btn lk" @click="repoStore.openCheckout()">检出 {{ repoStore.dir ? repoStore.dir.split("/").pop() : repoStore.nameOfBm(repoStore.current) }}…</button>
           </div>
 
           <!-- 空闲：提交页 = 将提交 N 个文件 -->

@@ -7,6 +7,7 @@ import BranchHost from "../branch/BranchHost.vue";
 import RevHost from "../rev/RevHost.vue";
 import PatchHost from "../patch/PatchHost.vue";
 import ServerDialogs from "../server/ServerDialogs.vue";
+import RepoDialogs from "../repo/RepoDialogs.vue";
 </script>
 
 <template>
@@ -18,4 +19,5 @@ import ServerDialogs from "../server/ServerDialogs.vue";
   <RevHost />
   <PatchHost />
   <ServerDialogs />
+  <RepoDialogs />
 </template>

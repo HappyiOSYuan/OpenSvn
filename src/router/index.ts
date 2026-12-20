@@ -8,6 +8,7 @@ import ConflictView from "../views/ConflictView.vue";
 import SettingsView from "../views/SettingsView.vue";
 import ServerView from "../views/ServerView.vue";
 import ServerRepoView from "../views/ServerRepoView.vue";
+import RepoView from "../views/RepoView.vue";
 import { useWorkspaceStore } from "../stores/workspace";
 
 const router = createRouter({
@@ -21,6 +22,7 @@ const router = createRouter({
     { path: "/history", name: "history", component: HistoryView, meta: { legacy: false } },
     { path: "/conflict", name: "conflict", component: ConflictView, meta: { legacy: false } },
     { path: "/settings", name: "settings", component: SettingsView, meta: { legacy: false } },
+    { path: "/repo", name: "repo", component: RepoView, meta: { legacy: false } },
     // The node is part of the address; the old addresses go to the node last used (the local one at first).
     { path: "/server", redirect: () => `/server/${encodeURIComponent(localStorage.getItem("opensvn.server.node") || "local")}` },
     { path: "/server/repo/:name", redirect: (to) => `/server/local/repo/${String(to.params.name)}` },

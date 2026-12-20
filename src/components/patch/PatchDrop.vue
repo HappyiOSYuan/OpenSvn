@@ -11,7 +11,7 @@ const pt = usePatchStore();
 const ws = useWorkspaceStore();
 const router = useRouter();
 let depth = 0;
-const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+const hasFiles = (e: DragEvent) => router.currentRoute.value.name !== "repo" && !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
 
 function enter(e: DragEvent) {
   if (!hasFiles(e) || !ws.currentPath) return;

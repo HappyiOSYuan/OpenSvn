@@ -40,6 +40,9 @@ export function useFileActions(wcPath: () => string) {
     },
     del: (paths: string[]) => files.openDialog({ kind: "delete", targets: [...paths] }),
     move: (paths: string[]) => files.openDialog({ kind: "move", sources: [...paths] }),
+    exclude: (path: string) => files.openDialog({ kind: "exclude", path }),
+    fetch: (path: string) => files.openDialog({ kind: "fetch", path }),
+    copy: (path: string) => files.openDialog({ kind: "wccopy", path }),
     rename: (path: string) => files.startRename(wcPath(), path),
     history: (path: string, blame = false) => void router.push({ name: "history", query: blame ? { path, blame: "1" } : { path } }),
     resolve: (path: string) => {

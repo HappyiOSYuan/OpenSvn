@@ -70,6 +70,12 @@ export const useSettingsStore = defineStore("settings", () => {
     }
     if (changed) localStorage.setItem(HUE_KEY, JSON.stringify(hues.value));
   }
+  /** A hue for something that is not a working copy (a repository bookmark): the next free one, kept like the others. */
+  function ensureHueFor(key: string) {
+    if (hues.value[key]) return;
+    hues.value[key] = { h: pickHue(Object.values(hues.value).map((x) => x.h)), sc: 1 };
+    localStorage.setItem(HUE_KEY, JSON.stringify(hues.value));
+  }
   const hueOf = (path: string | null | undefined): WcHue => (path && hues.value[path]) || { h: 258, sc: 1 };
 
   async function load() {
@@ -138,5 +144,5 @@ export const useSettingsStore = defineStore("settings", () => {
     await setTheme(dark ? "light" : "dark");
   }
 
-  return { theme, autoRefresh, setAutoRefresh, diffOptions, showInvisible, extTools, setDiffOptions, setShowInvisible, setExtTools, diffAltered, load, setTheme, toggleTheme, hues, ensureHues, hueOf };
+  return { theme, autoRefresh, setAutoRefresh, diffOptions, showInvisible, extTools, setDiffOptions, setShowInvisible, setExtTools, diffAltered, load, setTheme, toggleTheme, hues, ensureHues, ensureHueFor, hueOf };
 });

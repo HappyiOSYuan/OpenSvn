@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FilePenLine } from "lucide-vue-next";
+import { EyeOff, FilePenLine } from "lucide-vue-next";
 import { computed } from "vue";
 import type { DirItem } from "../../api/types";
 import { STATUS } from "../../utils/files";
@@ -26,7 +26,8 @@ const showCount = computed(() => (props.count ?? 0) > 0 && props.item.status !==
 </script>
 
 <template>
-  <template v-if="moved">
+  <span v-if="item.status === 'excluded'" class="xtag"><EyeOff />已排除</span>
+  <template v-else-if="moved">
     <span class="badge A plus" title="新增（带历史）">A</span><span class="st-w dim">{{ movedWord }}</span>
   </template>
   <template v-else-if="st && item.status !== 'external'">

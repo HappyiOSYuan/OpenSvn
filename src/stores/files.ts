@@ -7,7 +7,9 @@ import {
   svnDelete,
   svnDeleteUnversioned,
   svnDiff,
+  svnCopyInWc,
   svnFileOpUndo,
+  svnSetDepth,
   svnFixRename,
   svnIgnore,
   svnLock,
@@ -65,7 +67,10 @@ export type FileDialog =
   | { kind: "unignore"; path: string }
   | { kind: "move"; sources: string[]; dest?: string }
   | { kind: "delete"; targets: string[] }
-  | { kind: "pair"; missing: string };
+  | { kind: "pair"; missing: string }
+  | { kind: "exclude"; path: string }
+  | { kind: "fetch"; path: string }
+  | { kind: "wccopy"; path: string };
 
 interface Prefs {
   tab: "changes" | "all";
@@ -607,6 +612,79 @@ export const useFilesStore = defineStore("files", () => {
     });
   }
 
+  // ---- exclude / get back / copy (2.3.0) ----
+  /** Take a directory out of the working copy (it is deleted locally, the server keeps it): `svn update --set-depth exclude`. */
+  async function doExclude(wc: string, path: string): Promise<boolean> {
+    const id = `files-depth:${wc}`;
+    const name = nameOf(path);
+    pod.task({ id, wcPath: wc, title: `正在排除 ${name}`, sub: "svn update --set-depth exclude" });
+    try {
+      await runWithAuth((c) => svnSetDepth(wc, path, "exclude", c));
+      pod.clear(id);
+      await afterOp(wc, [path]);
+      pod.result({
+        wcPath: wc,
+        title: `已从工作副本中排除 ${name}`,
+        sub: "本地删掉了，服务器上不变",
+        buttons: [{ label: "取回", kind: "secondary", run: () => openDialog({ kind: "fetch", path }) }],
+        ttl: 6000,
+      });
+      return true;
+    } catch (e) {
+      pod.clear(id);
+      const err = toCommandError(e);
+      if (err.kind === "cancelled") return false;
+      if (err.kind === "has_local_changes") {
+        const n = err.items?.length ?? 0;
+        pod.result({ wcPath: wc, tone: "warn", title: `没能排除 ${name}：里面有 ${n || ""} 处本地改动`, sub: "先提交或还原这些改动，再排除", persistent: true });
+      } else pod.result({ wcPath: wc, tone: "err", title: `没能排除 ${name}`, sub: err.message, persistent: true });
+      return false;
+    }
+  }
+  /** Get an excluded (or shallow) directory back at a depth: `svn update --set-depth infinity|files|immediates`. */
+  async function doFetch(wc: string, path: string, depth: "infinity" | "files" | "immediates"): Promise<boolean> {
+    const id = `files-depth:${wc}`;
+    const name = nameOf(path);
+    pod.task({ id, wcPath: wc, title: `正在取回 ${name}`, sub: `svn update --set-depth ${depth}` });
+    try {
+      await runWithAuth((c) => svnSetDepth(wc, path, depth, c));
+      pod.clear(id);
+      await afterOp(wc, [path]);
+      pod.result({ wcPath: wc, title: `已取回 ${name}`, ttl: 4000 });
+      return true;
+    } catch (e) {
+      pod.clear(id);
+      const err = toCommandError(e);
+      if (err.kind === "cancelled") return false;
+      pod.result({ wcPath: wc, tone: "err", title: `没能取回 ${name}`, sub: err.message, persistent: true });
+      return false;
+    }
+  }
+  /** `svn copy` inside the working copy: nothing is on the server until the commit. A taken name gets " 2". */
+  async function copyInWc(wc: string, from: string, to: string): Promise<boolean> {
+    try {
+      const r = await svnCopyInWc(wc, from, to);
+      const finalName = nameOf(r.to);
+      offerFileUndo(wc, r.snapshot_id, {
+        title: `已复制为 ${finalName}`,
+        sub: `带着历史（svn copy）${r.renamed ? "，名字重了，加了序号" : ""}`,
+        undone: "已撤销复制，复制出来的文件已删除",
+        paths: [from, r.to],
+      });
+      await afterOp(wc, [from, r.to]);
+      const s = of(wc);
+      s.selected = [r.to];
+      s.focus = r.to;
+      s.anchor = r.to;
+      flashRows(wc, [r.to]);
+      return true;
+    } catch (e) {
+      const err = toCommandError(e);
+      pod.result({ wcPath: wc, tone: "err", title: err.kind === "target_exists" ? "没能复制：这个名字已经有了" : `没能复制 ${nameOf(from)}`, sub: err.message, persistent: true });
+      return false;
+    }
+  }
+
   // ---- rename / move / delete ----
   function startRename(wc: string, path: string) {
     const s = of(wc);
@@ -890,6 +968,9 @@ export const useFilesStore = defineStore("files", () => {
     cancelRename,
     commitRename,
     moveInto,
+    doExclude,
+    doFetch,
+    copyInWc,
     deleteImpact,
     deleteItems,
     fixRename,

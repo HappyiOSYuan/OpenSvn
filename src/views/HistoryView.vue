@@ -32,6 +32,7 @@ import { refOf } from "../utils/branch";
 import { DAYS_RANGE, DEFAULT_DAYS, useHistoryStore } from "../stores/history";
 import { useWcStore } from "../stores/wc";
 import { usePatchStore } from "../stores/patch";
+import { useRepoStore } from "../stores/repo";
 import { useWorkspaceStore } from "../stores/workspace";
 import { fullDateTime, relativeDateTime, shortDateTime } from "../utils/format";
 import { middleEllipsis, splitPath } from "../utils/wc";
@@ -41,6 +42,7 @@ const PAGE = 50;
 const route = useRoute();
 const router = useRouter();
 const ws = useWorkspaceStore();
+const repo = useRepoStore();
 const pt = usePatchStore();
 const wc = useWcStore();
 const hs = useHistoryStore();
@@ -634,6 +636,7 @@ function rowMenu(e: MouseEvent, rev: number) {
   if (!fileMode.value) items.push(revertMenuItem(rev));
   items.push({ label: "和工作副本比较", icon: GitCompareArrows, disabled: notLocal(rev), sepBefore: items.length > 0, run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) });
   items.push(updateMenuItem(rev));
+  items.push(exportRevItem(rev));
   openContextMenu(e, items);
 }
 function updateMenuItem(rev: number): ContextMenuItem {
@@ -677,10 +680,30 @@ function savePatchItem(rev: number): ContextMenuItem {
       }),
   };
 }
+/** 「导出这个版本…」：那个版本时的全部文件（或当前看的那个文件），写到本地的一个文件夹，不是工作副本。 */
+function exportRevItem(rev: number): ContextMenuItem {
+  const base = (viewing.value?.url ?? ws.current?.url ?? "").replace(/\/+$/, "");
+  const file = fileMode.value && !!target.value;
+  return {
+    label: "导出这个版本…",
+    icon: FileDown,
+    sub: file ? `r${rev} 时的这个文件，不是工作副本` : `r${rev} 时的全部文件，不是工作副本`,
+    disabled: !base,
+    run: () =>
+      repo.openDialog({
+        kind: "export",
+        url: file ? `${base}/${target.value.split("/").map(encodeURIComponent).join("/")}` : base,
+        file: file && targetKind.value !== "dir",
+        name: file ? splitPath(target.value).name : (ws.current?.name ?? "export"),
+        rev,
+        fromHistory: `r${rev}`,
+      }),
+  };
+}
 function detailMore(e: MouseEvent) {
   const rev = current.value?.revision;
   if (rev == null) return;
-  const items: ContextMenuItem[] = [updateMenuItem(rev), savePatchItem(rev), { label: "和工作副本比较", icon: GitCompareArrows, disabled: notLocal(rev), run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) }];
+  const items: ContextMenuItem[] = [updateMenuItem(rev), savePatchItem(rev), exportRevItem(rev), { label: "和工作副本比较", icon: GitCompareArrows, disabled: notLocal(rev), run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) }];
   if (targetKind.value === "dir" && target.value) {
     items.splice(1, 0, { label: `把 ${splitPath(target.value).name} 恢复成 r${rev} 的样子…`, icon: FileClock, disabled: notLocal(rev), sepBefore: true, run: () => void rs.open(target.value, rev, whoOf(rev)) });
   }

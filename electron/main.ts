@@ -189,9 +189,32 @@ const METHODS = new Set([
   "svn_import",
   "svn_export",
   "svn_copy_in_wc",
+  "wc_format_check",
+  "svn_upgrade",
+  "client_cert_list",
+  "client_cert_set",
+  "client_cert_remove",
+  "client_cert_inspect",
+  "client_cert_unlock",
+  "client_cert_reminders",
+  "ssh_test",
+  "ssh_trust_host",
+  "ssh_info",
+  "history_cache_status",
+  "history_cache_list",
+  "history_cache_build",
+  "history_cache_update",
+  "history_cache_rebuild",
+  "history_cache_clear",
+  "history_search",
+  "bugtraq_rules",
+  "bugtraq_manual_set",
+  "bugtraq_manual_remove",
+  "bugtraq_match",
+  "bugtraq_validate",
 ]);
 
-const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup"]);
+const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch"]);
 
 app.setName("OpenSvn");
 
@@ -301,6 +324,21 @@ function registerIpc(): void {
 
   ipcMain.handle("shell:reveal", (_event, target: unknown): void => {
     if (typeof target === "string" && path.isAbsolute(target)) shell.showItemInFolder(target);
+  });
+
+  // A few well-known folders (default places of a checkout or an export) and the folder "open with the default app" files go to.
+  ipcMain.handle("app:path", (_event, name: unknown): string => {
+    if (name === "home" || name === "desktop" || name === "documents" || name === "downloads") return app.getPath(name);
+    if (name === "open") return path.join(app.getPath("temp"), "opensvn-open");
+    return "";
+  });
+
+  // Hands one file that OpenSvn exported to the temp folder to the system (the default application). Nothing else is opened.
+  ipcMain.handle("shell:open-path", async (_event, target: unknown): Promise<string> => {
+    if (typeof target !== "string" || !path.isAbsolute(target)) return "路径无效";
+    const root = path.join(app.getPath("temp"), "opensvn-open") + path.sep;
+    if (!path.resolve(target).startsWith(root)) return "只能打开 OpenSvn 导出到临时目录的文件";
+    return shell.openPath(target);
   });
 
   // Writes the text to the one file the user picks in the save dialog; nothing else is ever written.

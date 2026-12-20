@@ -1,4 +1,4 @@
-import { ArchiveRestore, ArrowDownToLine, EyeOff, FileClock, FileDiff, Undo2 as UndoIc, FileX, GitBranch, GitMerge, Merge, MoveRight, Tag, Trash2, Undo2 } from "lucide-vue-next";
+import { ArchiveRestore, CopyPlus, ArrowDownToLine, EyeOff, FileClock, FileDiff, Undo2 as UndoIc, FileX, GitBranch, GitMerge, Merge, MoveRight, Tag, Trash2, Undo2 } from "lucide-vue-next";
 import type { Component } from "vue";
 import type { SnapshotFile, SnapshotKind, SnapshotSummary } from "../../api/types";
 import { formatSize } from "../../utils/format";
@@ -22,6 +22,7 @@ export const KIND_ICON: Record<SnapshotKind, Component> = {
   hunk: Undo2,
   patch: FileDiff,
   extmerge: GitMerge,
+  copy: CopyPlus,
 };
 
 /** 预览条和状态舱里的「xx前」：还原前、删除前、覆盖前、移除前、更新前、恢复前。 */
@@ -52,6 +53,8 @@ export function verbOf(s: Pick<SnapshotSummary, "kind">): string {
       return "还原一处改动";
     case "patch":
       return "应用补丁";
+    case "copy":
+      return "复制";
     case "extmerge":
       return "用外部工具解决冲突";
     case "revert_commit":
