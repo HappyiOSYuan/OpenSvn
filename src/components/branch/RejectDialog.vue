@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LogLink from "../ui/LogLink.vue";
 import { Copy, Lock, ShieldX } from "lucide-vue-next";
 import { computed } from "vue";
 import { useMergeStore } from "../../stores/merge";
@@ -48,7 +49,7 @@ const note = computed(() => mg.adminNote(path.value));
           <div v-if="rec && revert"><dt>提交内容</dt><dd>撤销 {{ rec.revs.map((x) => `r${x}`).join("、") }}</dd></div>
           <div v-else-if="rec"><dt>合并内容</dt><dd>{{ rec.sourceName }} 的 {{ rec.count }} 个版本</dd></div>
         </dl>
-        <div class="rej-l">{{ authz ? "svn 原始报错" : "钩子输出" }}</div>
+        <div class="rej-l rej-lk">{{ authz ? "svn 原始报错" : "钩子输出" }}<LogLink /></div>
         <pre class="rej-raw"><template v-if="authz">{{ rj.message }}</template><template v-else><span v-for="(l, i) in hookParts.prefix" :key="i" class="dim">{{ l }}{{ "\n" }}</span>{{ hookParts.body }}</template></pre>
         <div class="note ok" style="margin: 0"><span><b>{{ revert ? "撤销结果还在工作副本里，没有丢。" : rec ? "合并结果还在工作副本里，没有丢。" : "你的改动还在工作副本里，没有丢。" }}</b>{{ revert ? (authz ? "可以把下面这段发给管理员，请他来处理；也可以退回到撤销之前。" : "等冻结结束再提交，或者按钩子的说明处理；也可以退回到撤销之前。") : rec ? "可以把下面这段发给管理员，请他来合并；也可以撤销这次合并。" : "可以把下面这段发给管理员，请他看一下。" }}</span></div>
         <template v-if="!(revert && !authz)">

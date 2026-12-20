@@ -38,6 +38,7 @@ import Skeleton from "../components/ui/Skeleton.vue";
 import { useNarrow } from "../composables/useNarrow";
 import { useRepoStore, type Row } from "../stores/repo";
 import { usePodStore } from "../stores/pod";
+import { useExtrasStore, type QlItem } from "../stores/extras";
 import { fmtSize, fmtWhen, nameOf, parentOf } from "../utils/files";
 import { ancestorsFrom, fileIcon, isBranchLayer } from "../utils/repo";
 import "../styles/repo.css";
@@ -163,6 +164,7 @@ function rowItems(r: Extract<Row, { t: "item" }>): FMenuItem[] {
       items.push({ label: "导入到这里…", icon: FolderInput, ...dis, run: () => void importTo(p) });
     } else {
       items.push({ label: "预览", run: () => repo.setWide("pv") });
+      items.push({ label: "快速查看", kb: "空格", run: () => quickLook(p) });
       items.push({ label: "用默认应用打开", run: () => void repo.openWithApp(p) });
       items.push({ label: "导出…", icon: FileDown, run: () => exportAt(p, true) });
       items.push({ label: "逐行追溯", run: () => repo.setWide("blame") });
@@ -276,6 +278,19 @@ function dropDrop(e: DragEvent) {
   if (local) repo.dlg = { kind: "import", dest: repo.dir, local };
 }
 
+// ---- quick look (space) ----
+const extras = useExtrasStore();
+function quickLook(at?: string) {
+  const items: QlItem[] = [];
+  let index = 0;
+  for (const r of repo.itemRows) {
+    if (r.e.kind === "dir") continue;
+    if (r.path === (at ?? repo.sel)) index = items.length;
+    items.push({ id: r.path, name: r.e.name, remote: { url: repo.urlFor(r.path), rev: repo.past ? repo.rev : null }, source: repo.past && repo.rev != null ? `仓库 r${repo.rev}` : "仓库最新版本" });
+  }
+  void extras.quickLookOpen(items, index);
+}
+
 // ---- keys ----
 function onKey(e: KeyboardEvent) {
   if (repo.edit) return;
@@ -288,7 +303,10 @@ function onKey(e: KeyboardEvent) {
     repo.select(r.path, { range: ev?.range });
     nextTick(() => scrollToPath(r.path));
   };
-  if (e.key === "ArrowDown") (e.preventDefault(), go(idx + 1, { range: e.shiftKey }));
+  if (e.key === " " && repo.sel && !mod && items[idx]?.e.kind !== "dir") {
+    e.preventDefault();
+    if (!extras.ql.open) quickLook();
+  } else if (e.key === "ArrowDown") (e.preventDefault(), go(idx + 1, { range: e.shiftKey }));
   else if (e.key === "ArrowUp" && !mod) (e.preventDefault(), go(idx < 0 ? 0 : idx - 1, { range: e.shiftKey }));
   else if (e.key === "ArrowUp" && mod) (e.preventDefault(), void repo.up());
   else if (e.key === "ArrowRight" && repo.sel) {
@@ -543,6 +561,7 @@ void Upload;
                   'drag-src': drag?.moved && drag.paths.includes(r.path),
                   'drop-t': drag?.moved && drag.over === r.path,
                   'past-only': r.gone,
+                  'ql-on': extras.ql.mark === r.path,
                 },
               ]"
               :style="{ top: `${i * ROW}px`, '--i': repo.fresh[r.path] ?? 0 }"

@@ -655,6 +655,8 @@ pub struct IncomingCount {
     pub count: u64,
     /// Files an update would change (directories, e.g. property-only changes, not counted).
     pub files: u64,
+    /// Files changed on the server and locally (from the same `status -u` run).
+    pub both_changed: u64,
 }
 
 pub async fn head_revision(path: &str, net: &NetSession) -> Result<u64, SvnError> {
@@ -668,16 +670,16 @@ async fn incoming_entries(
     path: &str,
     target: Option<&str>,
     net: &NetSession,
-) -> Result<(u64, u64, Vec<SvnLogEntry>, u64), SvnError> {
+) -> Result<(u64, u64, Vec<SvnLogEntry>, u64, u64), SvnError> {
     let base = info(path).await?;
     let head = head_revision(path, net).await?;
     if head <= base.revision {
-        return Ok((base.revision, head, Vec::new(), 0));
+        return Ok((base.revision, head, Vec::new(), 0, 0));
     }
     let args = net.build(&["status", "-u", "-v", "--xml"], &[]);
     let updates = parse_status_updates_xml(&net.run(&args, Some(path)).await?)?;
     if updates.out_of_date.is_empty() {
-        return Ok((base.revision, head, Vec::new(), 0));
+        return Ok((base.revision, head, Vec::new(), 0, 0));
     }
     let low = updates.min_revision.unwrap_or(base.revision).min(base.revision);
     let range = format!("HEAD:{}", low + 1);
@@ -732,12 +734,12 @@ async fn incoming_entries(
             })
         })
         .collect();
-    Ok((base.revision, head, kept, files))
+    Ok((base.revision, head, kept, files, updates.both_changed))
 }
 
 pub async fn incoming_count(path: &str, net: &NetSession) -> Result<IncomingCount, SvnError> {
-    let (base, head, entries, files) = incoming_entries(path, None, net).await?;
-    Ok(IncomingCount { base, head, count: entries.len() as u64, files })
+    let (base, head, entries, files, both_changed) = incoming_entries(path, None, net).await?;
+    Ok(IncomingCount { base, head, count: entries.len() as u64, files, both_changed })
 }
 
 // ---- history ---------------------------------------------------------------

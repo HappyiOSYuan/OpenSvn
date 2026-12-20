@@ -4,6 +4,8 @@ import { useRoute, useRouter } from "vue-router";
 import DialogHost from "./components/dialogs/DialogHost.vue";
 import SideBar from "./components/layout/SideBar.vue";
 import StatusPod from "./components/layout/StatusPod.vue";
+import UpfHost from "./components/preflight/UpfHost.vue";
+import QuickLookPanel from "./components/quicklook/QuickLookPanel.vue";
 import { usePodStore } from "./stores/pod";
 import { useSettingsStore } from "./stores/settings";
 import { useTmStore } from "./stores/timemachine";
@@ -69,6 +71,7 @@ const DRIFT: Record<string, [number, number][]> = {
   commit: [[760, 60], [-40, -30], [-120, 40]],
   history: [[180, 330], [0, -60], [160, -80]],
   conflict: [[420, 120], [-280, 0], [60, 40]],
+  log: [[520, 260], [-220, -40], [40, -100]],
   settings: [[260, -40], [-200, -120], [0, 0]],
   repo: [[140, 210], [-60, -40], [100, 60]],
   server: [[300, -60], [-120, -40], [80, 40]],
@@ -94,5 +97,7 @@ const blob = (i: number) => {
       <StatusPod v-if="!bare" />
     </div>
     <DialogHost />
+    <QuickLookPanel />
+    <UpfHost />
   </div>
 </template>

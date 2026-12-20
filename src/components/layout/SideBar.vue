@@ -12,9 +12,12 @@ import {
   Merge,
   Pin,
   Plus,
+  ScrollText,
   Server,
   Settings,
   Tag,
+  Terminal,
+  Copy,
   TriangleAlert,
   Upload,
 } from "lucide-vue-next";
@@ -27,7 +30,12 @@ import ServerSide from "../server/ServerSide.vue";
 import RepoSide from "../repo/RepoSide.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import { openWorkspaceDialog } from "../../actions";
+import { openContextMenu } from "../../composables/useContextMenu";
+import { revealInFolder } from "../../api/bridge";
+import { fileManagerName } from "../../utils/conflict";
 import { useAccessStore } from "../../stores/access";
+import { useCmdlogStore } from "../../stores/cmdlog";
+import { useExtrasStore } from "../../stores/extras";
 import { useBranchStore } from "../../stores/branch";
 import { useUptoStore } from "../../stores/upto";
 import "../../styles/aftercommit.css";
@@ -57,6 +65,19 @@ const br = useBranchStore();
 const access = useAccessStore();
 const upto = useUptoStore();
 const mg = useMergeStore();
+const cmdlog = useCmdlogStore();
+const extras = useExtrasStore();
+
+/** Right-click on a working copy card: terminal, folder, path, and its command log. */
+function wcMenu(e: MouseEvent, w: { path: string; name: string }) {
+  openContextMenu(e, [
+    { label: w.name, head: true, run: () => undefined },
+    { label: "在终端中打开", icon: Terminal, run: () => void extras.openInTerminal(w.path, w.path) },
+    { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(w.path) },
+    { label: "复制路径", icon: Copy, run: () => void navigator.clipboard.writeText(w.path) },
+    { label: "命令记录", sub: "只看这个工作副本", icon: ScrollText, sepBefore: true, run: () => (cmdlog.openFor({ wc: w.path }), void router.push("/log")) },
+  ]);
+}
 
 const hasWc = computed(() => ws.list.length > 0);
 
@@ -186,7 +207,7 @@ const envTitle = computed(() => {
 
     <div class="wcs">
       <div v-if="!hasWc && !checkingOut" class="side-empty">暂无工作副本</div>
-      <div v-for="w in ws.list" :key="w.path" :class="['wc', { cur: w.path === ws.currentPath && route.name !== 'repo', lit: br.lit === w.path, 'ah-old': !!access.issueOf(w.path) }]" :style="hueStyle(w.path)">
+      <div v-for="w in ws.list" :key="w.path" @contextmenu.prevent="wcMenu($event, w)" :class="['wc', { cur: w.path === ws.currentPath && route.name !== 'repo' && route.name !== 'log', lit: br.lit === w.path, 'ah-old': !!access.issueOf(w.path) }]" :style="hueStyle(w.path)">
         <button type="button" class="wc-row" :title="`${w.name}  ${w.branch ?? ''}`" :aria-current="w.path === ws.currentPath" @click="selectWc(w.path)">
           <span :class="['wc-tile', { busy: taskText(w.path) !== undefined }]"><component :is="tileIcon(w.branch)" class="ic" /></span>
           <span class="wc-t">
@@ -261,7 +282,9 @@ const envTitle = computed(() => {
       <button type="button" :class="['nv', { on: route.name === 'settings' }]" title="设置" @click="router.push('/settings')">
         <Settings class="ic" /><span>设置</span>
       </button>
-      <div class="env" :title="envTitle"><i :class="['dot', { bad: !envOk }]" /><span>{{ envText }}</span></div>
+      <button type="button" :class="['env', 'env-b', { on: route.name === 'log' }]" :title="`命令记录：OpenSvn 运行过的 svn 命令（${envTitle}）`" @click="cmdlog.openFor()">
+        <i :class="['dot', { bad: !envOk }]" /><span>{{ envText }}</span><span class="env-r"><ScrollText class="ic" /><span>命令记录</span></span>
+      </button>
     </div>
   </aside>
   <ConfirmDialog

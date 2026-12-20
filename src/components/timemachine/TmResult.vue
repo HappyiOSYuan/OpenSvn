@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LogLink from "../ui/LogLink.vue";
 import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-vue-next";
 import { computed } from "vue";
 import { useTmStore } from "../../stores/timemachine";
@@ -35,7 +36,7 @@ const retryLabel = computed(() => (r.value.kind === "partial" ? `重试 ${r.valu
         <span :class="['act', { bad: !f.ok }]">{{ f.text }}</span>
       </div>
       <div v-if="r.raw.length" class="tm-raw">
-        <div class="tm-raw-l">{{ r.rawLabel }}</div>
+        <div class="tm-raw-l rej-lk">{{ r.rawLabel }}<LogLink /></div>
         <pre class="state-code selectable">{{ r.raw.join("\n") }}</pre>
       </div>
       <div v-if="r.busyHint" class="tm-notes"><SnapNote kind="plain" icon="info">文件可能正被其他程序打开。关掉它后重试。</SnapNote></div>

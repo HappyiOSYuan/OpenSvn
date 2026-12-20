@@ -171,6 +171,13 @@ pub struct Settings {
     /// None is the platform's default.
     #[serde(default)]
     pub terminal_app: Option<String>,
+    /// Look for files the server would conflict with before an update and let the user choose per file.
+    #[serde(default = "default_true")]
+    pub update_preflight: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_cmdlog_days() -> u32 {
@@ -210,6 +217,7 @@ impl Default for Settings {
             bugtraq_manual: Default::default(),
             cmdlog_retention_days: default_cmdlog_days(),
             terminal_app: None,
+            update_preflight: true,
         }
     }
 }
@@ -310,6 +318,12 @@ pub fn apply_settings_patch(
             serde_json::Value::String(a) if a.is_empty() => None,
             _ => return Err("terminal_app 只能是 terminal、iterm、windows_terminal、powershell、cmd 或 null".into()),
         };
+    }
+    if let Some(on) = map.get("update_preflight") {
+        match on.as_bool() {
+            Some(b) => next.update_preflight = b,
+            None => return Err("update_preflight 必须是布尔值".into()),
+        }
     }
     if let Some(path) = map.get("svn_path") {
         next.svn_path = match path {

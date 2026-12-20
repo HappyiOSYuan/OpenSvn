@@ -5,6 +5,7 @@ pub mod diff;
 pub mod diffplus;
 pub mod error;
 pub mod executor;
+pub mod keptlocal;
 pub mod locate;
 pub mod net;
 pub mod operations;
@@ -12,6 +13,7 @@ pub mod parser;
 pub mod patch;
 pub mod pins;
 pub mod precommit;
+pub mod preflight;
 pub mod relocate;
 pub mod rev_ops;
 pub mod store;
@@ -19,6 +21,8 @@ pub mod store;
 mod branch_tests;
 #[cfg(test)]
 mod diffplus_tests;
+#[cfg(test)]
+mod preflight_tests;
 #[cfg(test)]
 mod rev_tests;
 #[cfg(test)]

@@ -880,7 +880,7 @@ fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 /// Copy `src` under its own name into a scratch directory and hand the copy to
 /// `trash`. Returns false when there was nothing on disk to keep.
-fn trash_copy(src: &Path, trash: &impl Fn(&Path) -> Result<(), String>) -> Result<bool, SvnError> {
+pub(crate) fn trash_copy(src: &Path, trash: &impl Fn(&Path) -> Result<(), String>) -> Result<bool, SvnError> {
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     trash_copy_as(src, &name, trash)
 }
@@ -947,6 +947,27 @@ pub async fn resolve_tree_with(
     run_resolve(path, "working", &[file.to_string()]).await?;
     execute_svn(&["revert", "-R", "--", target.as_str()], Some(path)).await?;
     Ok(TreeResolveResult { trashed })
+}
+
+/// After an update the user chose "keep mine" for `file`: a text or property conflict is
+/// resolved with `mine-full`, a tree conflict is kept as the working copy has it. Returns
+/// `Ok(None)` when the file has no conflict, `Ok(Some(true))` when the local version was kept
+/// and `Ok(Some(false))` when svn does not support that choice for this conflict (it stays).
+pub(crate) async fn keep_local(path: &str, file: &str) -> Result<Option<bool>, SvnError> {
+    check_targets(&[file.to_string()])?;
+    let info = conflict_info(path, file).await?;
+    if info.tree.is_some() {
+        resolve_tree_with(path, file, "keep", |_| Ok(())).await?;
+        return Ok(Some(true));
+    }
+    if !info.text && !info.property {
+        return Ok(None);
+    }
+    match run_resolve(path, "mine-full", &[file.to_string()]).await {
+        Ok(()) => Ok(Some(true)),
+        Err(SvnError::Refused(_)) => Ok(Some(false)),
+        Err(e) => Err(e),
+    }
 }
 
 pub async fn resolve_tree(path: &str, file: &str, choice: &str) -> Result<TreeResolveResult, SvnError> {

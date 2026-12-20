@@ -8,6 +8,7 @@ import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { categoryOf } from "../../utils/wc";
 import Btn from "../ui/Btn.vue";
+import { olderConflicts } from "../../utils/upf";
 import { badgeOf, fileNameOf, hm, kindPrefix, KIND_ICON, sizeText } from "./tmUtil";
 
 /** 一条快照：未展开是三行的行，展开后浮成卡（文件行 + 底栏）。 */
@@ -17,7 +18,11 @@ const mg = useMergeStore();
 const wc = useWcStore();
 const ws = useWorkspaceStore();
 
-const conflictN = computed(() => (wc.snap(ws.currentPath)?.items ?? []).filter((x) => categoryOf(x) === "conflict").length);
+const conflictN = computed(() => {
+  const all = (wc.snap(ws.currentPath)?.items ?? []).filter((x) => categoryOf(x) === "conflict").map((x) => x.path);
+  // 撤销更新：这次更新自己留下的冲突不挡，只挡更早的
+  return props.s.kind === "update" ? olderConflicts(all, props.s.paths ?? [], props.s.update?.conflicts ?? []).length : all.length;
+});
 const names = computed(() => {
   const s = props.s;
   if (s.kind === "switch" && s.switch) return `${s.switch.from_url.split("/").slice(-2).join("/")} r${s.switch.from_rev} 切走前的本地改动`;
@@ -82,7 +87,7 @@ function fileKey(e: KeyboardEvent, f: SnapshotFile) {
               <span class="muted">{{ sizeText(f.size) }}</span>
             </span>
           </div>
-          <div v-if="s.undoable && conflictN" class="snap-warn"><TriangleAlert class="ic" />有 {{ conflictN }} 个冲突还没解决，解决后才能{{ undoWord }}。</div>
+          <div v-if="s.undoable && conflictN" class="snap-warn"><TriangleAlert class="ic" />有 {{ conflictN }} 个{{ s.kind === "update" ? "更早的" : "" }}冲突还没解决，解决后才能{{ undoWord }}。</div>
           <div class="snap-f">
             <Btn variant="ghost" size="xs" @click="tm.askDelete(s)"><Trash2 />删除</Btn>
             <span class="tm-sp" />

@@ -7,6 +7,9 @@ import { useTmStore } from "../../stores/timemachine";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { categoryOf } from "../../utils/wc";
+import { olderConflicts, CHOICE_LABEL } from "../../utils/upf";
+import { useUpfStore } from "../../stores/upf";
+import { trashName } from "../../utils/conflict";
 import { refOf } from "../../utils/branch";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
@@ -17,6 +20,7 @@ import { badgeOf, fileNameOf, hm } from "./tmUtil";
 /** 撤销更新确认（tm handoff 2.8）：说清楚会做哪两件事，初始焦点在「返回」，Enter 不会直接撤销。 */
 const tm = useTmStore();
 const wc = useWcStore();
+const upf = useUpfStore();
 const ws = useWorkspaceStore();
 const br = useBranchStore();
 const root = ref<HTMLElement | null>(null);
@@ -48,7 +52,13 @@ const host = computed(() => {
     return "服务器";
   }
 });
-const conflicts = computed(() => (wc.snap(ws.currentPath)?.items ?? []).filter((s) => categoryOf(s) === "conflict").length);
+const conflictPaths = computed(() => (wc.snap(ws.currentPath)?.items ?? []).filter((s) => categoryOf(s) === "conflict").map((s) => s.path));
+/** 撤销切换：任何冲突都挡着。撤销更新：这次更新自己留下的冲突不挡（本地内容在快照里），只挡更早的。 */
+const conflicts = computed(() => (isSwitch.value ? conflictPaths.value.length : olderConflicts(conflictPaths.value, files.value.map((f) => f.path), snap.value.update?.conflicts ?? []).length));
+/** 这次更新留下的、还没解决的冲突：撤销会丢掉已经做的冲突处理。 */
+const ownOpen = computed(() => (isSwitch.value ? 0 : conflictPaths.value.length - conflicts.value));
+const run = computed(() => (ws.currentPath ? upf.runOfSnap(ws.currentPath, snap.value.id) : null));
+const choiceRows = computed(() => (run.value ? run.value.pf.files.filter((f) => run.value!.choices[f.path] !== "later").map((f) => ({ f, c: run.value!.choices[f.path] })) : []));
 const range = computed(() => (to.value - from.value <= 1 ? `r${to.value}` : `r${from.value + 1} 至 r${to.value}`));
 
 onMounted(async () => {
@@ -118,7 +128,9 @@ onMounted(async () => {
       </div>
       <div class="tm-notes">
         <SnapNote icon="info">需要连接服务器{{ host ? ` ${host}` : "" }}。更新之后你在其他文件里的改动会保留。</SnapNote>
-        <SnapNote v-if="conflicts" kind="warn">有 {{ conflicts }} 个冲突还没解决，解决后才能撤销更新。</SnapNote>
+        <SnapNote v-if="ownOpen" kind="warn">这次更新留下了 {{ ownOpen }} 个冲突，还没解决的和已经做的冲突处理都会丢掉，这些文件回到更新前你的内容。</SnapNote>
+        <SnapNote v-if="choiceRows.length" kind="plain">更新时你选过：{{ choiceRows.map((r) => `${r.f.path.split("/").pop()} ${CHOICE_LABEL[r.c]}`).join("，") }}。撤销后这些文件都回到更新前你的内容{{ choiceRows.some((r) => r.c === "server") ? `，包括移到${trashName()}的那几个` : "" }}。</SnapNote>
+        <SnapNote v-if="conflicts" kind="warn">有 {{ conflicts }} 个更早的冲突还没解决，解决后才能撤销更新。</SnapNote>
       </div>
     </div>
     <div class="tm-f">

@@ -286,15 +286,56 @@ pub async fn undo_update(
     if newest_update_id(env, wc).as_deref() != Some(id) {
         return Err(SvnError::Refused("只能撤销最近一次更新".into()));
     }
+    // Conflicts this update left are part of what is undone (their local content is in the snapshot);
+    // a conflict from before the update is not, and blocks the undo.
     let entries = ops::status(wc).await?;
-    let conflicts = entries.iter().filter(|e| e.status_code == "conflicted" || e.conflict_kind.is_some()).count();
-    if conflicts > 0 {
-        return Err(SvnError::HasConflicts(format!("工作副本里有 {conflicts} 个冲突还没解决，解决后才能撤销更新")));
+    let (ours, older): (Vec<String>, Vec<String>) = entries
+        .iter()
+        .filter(|e| e.status_code == "conflicted" || e.conflict_kind.is_some())
+        .map(|e| norm(&e.path))
+        .partition(|p| manifest.files.iter().any(|f| f.path == *p) || update.conflicts.contains(p));
+    if !older.is_empty() {
+        return Err(SvnError::HasConflicts(format!(
+            "工作副本里有 {} 个更早的冲突还没解决，解决后才能撤销更新",
+            older.len()
+        )));
     }
     // What was changed after the update is saved first; the snapshot's local changes win below.
-    let later: Vec<String> =
+    let mut later: Vec<String> =
         manifest.files.iter().filter(|e| changed_later(env, wc, e)).map(|e| e.path.clone()).collect();
+    // A conflicted item the snapshot has no copy of (a file the server added over the user's own) is kept too.
+    later.extend(ours.iter().filter(|p| !manifest.files.iter().any(|f| f.path == **p)).cloned());
     let new_snapshot_id = save_current(env, wc, &later).await?;
+    // The conflicted items go back to a plain state (markers, .mine and .rN files go with it); the
+    // snapshot writes the pre-update content back below.
+    // Files of the user's own that the server added a file over: put back as they were once the update is undone.
+    // The same goes for a file of the user's own that "keep mine" left as a replacement of the server's.
+    let replaced_own: Vec<String> = entries
+        .iter()
+        .filter(|e| e.status_code == "replaced")
+        .map(|e| norm(&e.path))
+        .filter(|p| !manifest.files.iter().any(|f| f.path == *p))
+        .collect();
+    let own_files: Vec<(String, Vec<u8>)> = ours
+        .iter()
+        .chain(replaced_own.iter())
+        .filter(|p| !manifest.files.iter().any(|f| f.path == **p))
+        .filter_map(|p| std::fs::read(std::path::Path::new(wc).join(p)).ok().map(|b| (p.clone(), b)))
+        .collect();
+    // A file whose own edits the update left in place (chosen "keep mine") would clash with the reverse
+    // update; the snapshot holds its content, so it goes back to the pristine copy first.
+    let mut reset: Vec<String> = ours.clone();
+    reset.extend(replaced_own.iter().cloned());
+    for e in &entries {
+        let p = norm(&e.path);
+        let kept = manifest.files.iter().any(|f| f.path == p && f.node == "file" && f.stored);
+        if kept && !matches!(e.status_code.as_str(), "unversioned" | "ignored" | "external") && !reset.contains(&p) {
+            reset.push(p);
+        }
+    }
+    if !reset.is_empty() {
+        ops::revert(wc, &reset).await?;
+    }
 
     let rev = update.from_rev.to_string();
     let targets: Vec<&str> = update.targets.iter().map(String::as_str).collect();
@@ -309,6 +350,15 @@ pub async fn undo_update(
         .map(|c| (norm(c), "撤销更新时这个文件出现冲突，没有写回".to_string()))
         .collect();
     let results = apply(wc, &dir, manifest.files.clone(), &refuse, cancel).await;
+    for (p, bytes) in &own_files {
+        let full = std::path::Path::new(wc).join(p);
+        if !full.exists() {
+            let _ = std::fs::write(&full, bytes);
+            if replaced_own.contains(p) {
+                let _ = ops::add(wc, std::slice::from_ref(p)).await;
+            }
+        }
+    }
     let cancelled = results.iter().any(|r| r.status == "cancelled");
     if !cancelled {
         manifest.undone = true;

@@ -9,6 +9,10 @@ export interface ContextMenuItem {
   disabled?: boolean;
   /** A divider before this item. */
   sepBefore?: boolean;
+  /** A check mark at the right edge: the choice in force. */
+  checked?: boolean;
+  /** A small heading row instead of an item (not clickable). */
+  head?: boolean;
   run: () => void;
 }
 

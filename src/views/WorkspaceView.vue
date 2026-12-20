@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import {
   ArchiveRestore,
+  Eye,
+  GitCompareArrows,
+  ScrollText,
+  Terminal,
   ChevronDown,
   CircleCheck,
   Copy,
@@ -73,6 +77,10 @@ import { useFilesStore } from "../stores/files";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
+import { useCmdlogStore } from "../stores/cmdlog";
+import { useExtrasStore, type QlItem } from "../stores/extras";
+import { isImageName } from "../utils/extras";
+import { useTimelineStore } from "../stores/timeline";
 import { formatSize } from "../utils/format";
 import { conflictTag, fileManagerName, plat, segEllipsis, trashName } from "../utils/conflict";
 import { revealInFolder } from "../api/bridge";
@@ -88,6 +96,9 @@ const ws = useWorkspaceStore();
 const wc = useWcStore();
 const settings = useSettingsStore();
 const view = useWsViewStore();
+const extras = useExtrasStore();
+const tls = useTimelineStore();
+const cmdlog = useCmdlogStore();
 const pod = usePodStore();
 const cf = useConflictStore();
 const tm = useTmStore();
@@ -234,6 +245,9 @@ function rowView(item: Item) {
   else if (item.cat === "added" && item.s.history) tag = { text: "新增（带历史）", cls: "pri" };
   else if (item.cat === "missing") tag = { text: "磁盘上没有", cls: "neu" };
   else if (item.cat === "modified" && item.s.status_code === "normal" && item.s.prop_status !== "none") tag = { text: "属性", cls: "neu" };
+  if (!tag && !isDir && isImageName(item.s.path) && item.cat !== "missing" && item.cat !== "conflict") {
+    tag = extras.imgChanged[`${path.value}\u0000${item.s.path}`] ? { text: "尺寸、格式变了", cls: "mod" } : { text: "图片", cls: "neu" };
+  }
   return { isDir, name: isDir ? item.s.path : item.name, dir: dirText, tag };
 }
 const BADGE = { conflict: "C", prop: "C", modified: "M", added: "A", untracked: "U", missing: "X", deleted: "D" } as const;
@@ -305,7 +319,8 @@ function onKey(e: KeyboardEvent) {
     scrollToPath(next);
   } else if (e.key === " " && view.focus) {
     e.preventDefault();
-    toggleCheck(view.focus);
+    if (extras.ql.open) return;
+    quickLook();
   } else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) {
     e.preventDefault();
     actOn(selectedItems.value.length ? selectedItems.value : focusItem.value ? [focusItem.value] : []);
@@ -609,6 +624,29 @@ function absPath(rel: string): string {
 }
 const revealItem = (rel: string): MenuItem => ({ label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(absPath(rel)) });
 
+/** 快速查看（空格）：列表里的文件依次排开，↑ ↓ 换文件。 */
+function qlList(): { items: QlItem[]; index: number } {
+  const byPath = new Map(allItems.value.map((i) => [i.s.path, i]));
+  const items: QlItem[] = [];
+  for (const p of fileOrder.value) {
+    const it = byPath.get(p);
+    if (!it || it.s.kind === "dir") continue;
+    items.push({ id: p, name: it.name, local: absPath(p), source: it.cat === "untracked" || it.cat === "added" ? "工作副本，还没入库" : "工作副本" });
+  }
+  const at = items.findIndex((x) => x.id === view.focus);
+  return { items, index: Math.max(0, at) };
+}
+function quickLook(item?: Item) {
+  const { items, index } = qlList();
+  if (item) {
+    const i = items.findIndex((x) => x.id === item.s.path);
+    if (i >= 0) return void extras.quickLookOpen(items, i);
+  }
+  void extras.quickLookOpen(items, index);
+}
+const quickLookItem = (item: Item): MenuItem => ({ label: "快速查看", sub: "空格", icon: Eye, disabled: item.s.kind === "dir", run: () => quickLook(item) });
+const terminalItem = (rel: string): MenuItem => ({ label: "在终端中打开所在目录", icon: Terminal, run: () => void extras.openInTerminal(absPath(rel), path.value) });
+
 const SEP: MenuItem = { label: "", sep: true };
 /** 「贮藏…」：文件右键菜单里第一个分隔之后的一组（分组改到提交页管理）。 */
 function groupMenuItems(items: Item[]): MenuItem[] {
@@ -634,6 +672,8 @@ function menuFor(item: Item): MenuItem[] {
       out.push({ label: `加入 ${unt.length} 个文件`, icon: Plus, run: () => askAdd(unt.map((i) => i.s.path)) });
       out.push({ label: `删除 ${unt.length} 个（移到${trashName()}）`, icon: Trash2, danger: true, run: () => askDelete(unt.map((i) => i.s.path)) });
     }
+    const tracked = sel.filter((i) => i.cat !== "untracked" && i.cat !== "added");
+    if (tracked.length >= 2) out.push(SEP, { label: "在时间线里比较", sub: `${tracked.length} 个文件的历史放在一起看`, icon: GitCompareArrows, run: () => tls.compare(path.value, tracked.map((i) => i.s.path)) });
     return [...out, SEP, ...groupMenuItems(sel)];
   }
   const p = item.s.path;
@@ -650,7 +690,9 @@ function menuFor(item: Item): MenuItem[] {
       SEP,
       ...grp,
       SEP,
+      quickLookItem(item),
       revealItem(p),
+      terminalItem(p),
     ];
   }
   if (item.cat === "conflict") {
@@ -661,7 +703,9 @@ function menuFor(item: Item): MenuItem[] {
       ...grp,
       SEP,
       { label: "查看此文件的历史", icon: History, run: () => goHistory(p) },
+      quickLookItem(item),
       revealItem(p),
+      terminalItem(p),
     ];
   }
   return [
@@ -674,7 +718,10 @@ function menuFor(item: Item): MenuItem[] {
     SEP,
     { label: "查看此文件的历史", icon: History, disabled: item.cat === "added", run: () => goHistory(p) },
     { label: "逐行追溯", icon: FileSearch, disabled: item.cat === "added", run: () => goHistory(p, true) },
+    SEP,
+    quickLookItem(item),
     revealItem(p),
+    terminalItem(p),
   ];
 }
 function openRowMenu(item: Item, x: number, y: number) {
@@ -731,6 +778,8 @@ function openMore(e: MouseEvent) {
       SEP,
       { label: "清理（cleanup）", sub: "解除中断留下的锁", icon: RotateCcw, run: askCleanup },
       { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(path.value) },
+      { label: "在终端中打开", icon: Terminal, run: () => void extras.openInTerminal(path.value, path.value) },
+      { label: "命令记录", sub: "这个工作副本运行过的 svn 命令", icon: ScrollText, run: () => (cmdlog.openFor({ wc: path.value }), void router.push("/log")) },
       { label: "服务器地址变了…", sub: "服务器换了域名、协议或端口", icon: Server, run: () => rl.open() },
       { label: "复制工作副本路径", icon: Copy, run: () => void copyText(path.value) },
     ],
@@ -740,6 +789,7 @@ function openMore(e: MouseEvent) {
 function rowExtra(p: string): string[] {
   const out: string[] = [];
   if (view.leaving.has(p)) out.push("gone");
+  if (extras.ql.mark === p) out.push("ql-on");
   const m = tm.marks[p];
   if (m) out.push(m.fading ? "back-fade" : "back");
   return out;

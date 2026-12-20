@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompareArrows, Hash, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X, Database } from "lucide-vue-next";
+import { ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompare, GitCompareArrows, Hash, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X, Database } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -27,12 +27,16 @@ import ProgressBar from "../components/ui/ProgressBar.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
 import { openContextMenu, openContextMenuAt, type ContextMenuItem } from "../composables/useContextMenu";
 import CompareView from "../components/rev/CompareView.vue";
+import TimelineView from "../components/timeline/TimelineView.vue";
+import { useTimelineStore } from "../stores/timeline";
+import "../styles/extras.css";
 import { copyText } from "../utils/clipboard";
 import { useCompareStore } from "../stores/compare";
 import { useRestoreStore } from "../stores/restore";
 import { useRevertStore } from "../stores/revert";
 import { UNREACH_RE, useRelocateStore } from "../stores/relocate";
 import { useUptoStore } from "../stores/upto";
+import { useUpfStore } from "../stores/upf";
 import { useNarrow } from "../composables/useNarrow";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
@@ -54,6 +58,22 @@ const repo = useRepoStore();
 const pt = usePatchStore();
 const wc = useWcStore();
 const hs = useHistoryStore();
+const tls = useTimelineStore();
+/** 列表 / 时间线：时间线读的是整段历史，所以「最近 30 天」换成「全部时间」，回到列表再换回来。 */
+const inTimeline = computed(() => tls.on && !fmtIssue.value && !viewing.value && !target.value);
+function setView(v: "list" | "timeline") {
+  if (v === "timeline") {
+    hs.enterTimeline();
+    tls.on = true;
+  } else {
+    tls.on = false;
+    hs.leaveTimeline();
+  }
+}
+function timelineToList(rev: number) {
+  setView("list");
+  void jumpTo(rev);
+}
 const br = useBranchStore();
 const mg = useMergeStore();
 const rv = useRevertStore();
@@ -61,6 +81,7 @@ const rl = useRelocateStore();
 const cmp = useCompareStore();
 const rs = useRestoreStore();
 const upto = useUptoStore();
+const upf = useUpfStore();
 const narrow = useNarrow();
 
 const path = computed(() => ws.currentPath ?? "");
@@ -834,9 +855,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onPageKey));
 onBeforeUnmount(() => cmp.close());
 
 async function update() {
-  const res = await wc.runUpdate(path.value);
-  if (res) void router.replace("/workspace");
+  const before = wc.updateResult;
+  await upto.updateLatest();
+  if (wc.updateResult && wc.updateResult !== before) void router.replace("/workspace");
 }
+// 「你也改过 N 个」：有新提交时静默读一次更新预告
+watch(() => [path.value, incCount.value] as const, ([p, n]) => { if (p && n) void upf.loadOverlap(p); }, { immediate: true });
+const bothTotal = computed(() => upf.overlapTotal(path.value) || upf.bothOf(path.value));
 const modeOptions = [
   { value: "diff" as const, label: "修订详情" },
   { value: "blame" as const, label: "逐行追溯" },
@@ -848,6 +873,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
   <CompareView v-if="cmp.st.open" />
   <div v-if="!cmp.st.open" class="h2-bar">
     <h1>历史</h1>
+    <Seg v-if="!fmtIssue && !viewing && !target" class="h2-vsw" :model-value="tls.on ? 'timeline' : 'list'" :options="[{ value: 'list', label: '列表' }, { value: 'timeline', label: '时间线' }]" aria-label="历史的显示方式" @update:model-value="setView($event as 'list' | 'timeline')" />
     <span v-if="subText" class="h2-sub" :title="ws.current?.url ?? undefined">{{ subText }}</span>
     <span class="h2-sp" />
     <label v-if="!fmtIssue" :class="['h2-field', 'ah-field', { filled: searchText }]">
@@ -863,7 +889,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
       </button>
       <Transition name="pop"><HistoryCachePop v-if="cacheOpen" :path="path" /></Transition>
     </span>
-    <FilterMenu v-if="!fmtIssue" :icon="target ? FileIcon : Folder" :label="pathLabel" mono :active="!!target" :items="pathItems" :selected="pathSelected" align="left" :width="300" title="查看哪个路径的历史" @pick="onPathPick" />
+    <FilterMenu v-if="!fmtIssue && !inTimeline" :icon="target ? FileIcon : Folder" :label="pathLabel" mono :active="!!target" :items="pathItems" :selected="pathSelected" align="left" :width="300" title="查看哪个路径的历史" @pick="onPathPick" />
     <FilterMenu v-if="!fmtIssue" :icon="User" :label="authorLabel" :active="!!hs.author" :items="authorItems" :selected="hs.author" :width="200" @pick="hs.author = String($event)" />
     <FilterMenu v-if="!fmtIssue" :icon="Calendar" :label="dayLabel" :active="hs.days !== DEFAULT_DAYS" :items="timeItems" :selected="hs.days" :width="220" :panel-value="DAYS_RANGE" @pick="onTimePick">
       <template #panel="{ close, back }">
@@ -883,6 +909,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
 
   <div v-if="!cmp.st.open" class="h2-canvas">
     <WcFormatCard v-if="fmtIssue" :path="path" :narrow="narrow" />
+    <TimelineView v-else-if="inTimeline" :path="path" @compare="(a, b, o) => openCompare(a, b, o)" @to-list="timelineToList" />
     <div v-else-if="!search.active && error && entries.length === 0" class="paper h2-paper-fill">
       <ErrorState title="读取历史失败" :detail="error.message">
         <Btn variant="primary" @click="loadFirst"><RefreshCw class="ic sm inv" />重试</Btn>
@@ -981,6 +1008,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             <template v-if="incShown.length && !viewing">
               <div :class="['h2-inc-h', { 'pin-h': upto.pinnedCur }]">
                 <span v-if="upto.pinnedCur"><Pin class="ic" />停在 r{{ upto.pinnedCur }} 之后的提交</span><span v-else><ArrowDownToLine class="ic" />服务器上的新提交</span><span class="ct">{{ incShown.length }}</span>
+                <button v-if="bothTotal && !upto.pinnedCur" type="button" class="btn xs upf-ih" title="服务器上的新版本改了你也改过的文件，点一下先看看" @click="upto.updateLatest({ manual: true })"><GitCompare class="ic" />你也改过 {{ bothTotal }} 个</button>
                 <Btn v-if="upto.pinnedCur" variant="primary" size="xs" :loading="updating" @click="upto.backToLatest()">回到最新</Btn>
                 <Btn v-else variant="primary" size="xs" :loading="updating" @click="update">更新到 r{{ incHead }}</Btn>
               </div>
@@ -988,7 +1016,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                 <span class="rv"><span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>r{{ e.revision }}</span>
                 <div style="min-width: 0">
                   <div class="m"><IssueText :text="e.message" :path="path" /></div>
-                  <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span><span class="tag pri sm">{{ upto.pinnedCur ? "不在工作副本里" : "还没更新到本地" }}</span></div>
+                  <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span><span v-if="upf.overlapRev(path, e.revision) && !upto.pinnedCur" class="tag warn sm upf-tg">你也改过 {{ upf.overlapRev(path, e.revision) }} 个</span><span v-else class="tag pri sm">{{ upto.pinnedCur ? "不在工作副本里" : "还没更新到本地" }}</span></div>
                 </div>
               </div>
               <div class="h2-sepl" />
@@ -1055,6 +1083,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                 <button v-for="f in files" :key="f.path" type="button" :class="['h2-tr', { sel: f.path === hs.file }]" :title="f.path" @click="hs.file = f.path" @contextmenu="onFileMenu($event, f.path, f.action)">
                   <span :class="['badge', badgeOf(f.action)]" :aria-label="ACTION_NAME[badgeOf(f.action)]">{{ badgeOf(f.action) }}</span>
                   <span class="p">&lrm;{{ f.path }}&lrm;</span>
+                  <span v-if="currentIsIncoming && upf.overlapFile(path, f.path)" class="tag warn sm upf-tg">你本地也改了</span>
                   <FileStat v-if="f.path === hs.file && diffStat" :stat="{ added: diffStat.added, removed: diffStat.removed }" />
                   <span v-if="!viewing && fileOfRepo(f.path)" class="btn ghost hf-act" role="button" tabindex="0" title="更多" aria-label="这个文件的更多操作" aria-haspopup="menu" @click.stop="onFileAct($event, f)" @keydown.enter.stop.prevent="onFileAct($event as unknown as MouseEvent, f)"><Ellipsis class="ic" /></span>
                 </button>

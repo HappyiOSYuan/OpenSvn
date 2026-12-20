@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LogLink from "../ui/LogLink.vue";
 import { Copy, Lock, Pencil, ShieldX } from "lucide-vue-next";
 import { computed } from "vue";
 import { useNarrow } from "../../composables/useNarrow";
@@ -40,7 +41,7 @@ const sub = computed(() => (authz.value ? `${props.user ? `你的账号 ${props.
         <div><dt>要做的事</dt><dd>{{ what }}</dd></div>
         <div><dt>提交说明</dt><dd>{{ msg }}</dd></div>
       </dl>
-      <div class="rej-l">{{ authz ? "svn 原始报错" : "钩子输出" }}</div>
+      <div class="rej-l rej-lk">{{ authz ? "svn 原始报错" : "钩子输出" }}<LogLink /></div>
       <pre class="rej-raw">{{ authz ? message : hook || message }}</pre>
       <div class="note ok" style="margin: 0"><span><b>服务器上什么都没有改。</b>{{ authz ? "可以把下面这段发给管理员，请他开权限或者帮你操作。" : "按钩子的要求改一下提交说明，再提交一次。" }}</span></div>
       <template v-if="authz">

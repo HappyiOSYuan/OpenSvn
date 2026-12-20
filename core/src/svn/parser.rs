@@ -197,6 +197,8 @@ pub struct StatusUpdates {
     /// modified / added / deleted / replaced.
     pub out_of_date: Vec<(String, u64)>,
     pub min_revision: Option<u64>,
+    /// Files changed on the server that have local changes too (same rules as the update preflight).
+    pub both_changed: u64,
 }
 
 pub fn parse_status_updates_xml(xml: &str) -> Result<StatusUpdates, SvnError> {
@@ -205,11 +207,14 @@ pub fn parse_status_updates_xml(xml: &str) -> Result<StatusUpdates, SvnError> {
     let mut buf = Vec::new();
     let mut path = String::new();
     let mut revision: u64 = 0;
+    let (mut wc_item, mut wc_props) = (String::new(), String::new());
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => match e.name().as_ref() {
                 b"entry" => {
                     revision = 0;
+                    wc_item.clear();
+                    wc_props.clear();
                     for attr in e.attributes().flatten() {
                         if attr.key.as_ref() == b"path" {
                             path = attr
@@ -225,6 +230,11 @@ pub fn parse_status_updates_xml(xml: &str) -> Result<StatusUpdates, SvnError> {
                 }
                 b"wc-status" => {
                     for attr in e.attributes().flatten() {
+                        match attr.key.as_ref() {
+                            b"item" => wc_item = String::from_utf8_lossy(&attr.value).to_string(),
+                            b"props" => wc_props = String::from_utf8_lossy(&attr.value).to_string(),
+                            _ => {}
+                        }
                         if attr.key.as_ref() == b"revision" {
                             if let Ok(r) = String::from_utf8_lossy(&attr.value).parse::<u64>() {
                                 revision = r;
@@ -250,6 +260,17 @@ pub fn parse_status_updates_xml(xml: &str) -> Result<StatusUpdates, SvnError> {
                         || props == "modified";
                     if changed {
                         out.out_of_date.push((path.clone(), revision));
+                        let entry = super::preflight::UEntry {
+                            path: path.clone(),
+                            wc_item: wc_item.clone(),
+                            wc_props: wc_props.clone(),
+                            wc_revision: revision,
+                            repos_item: item.clone(),
+                            repos_props: props.clone(),
+                        };
+                        if super::preflight::classify(&entry, false).is_some() {
+                            out.both_changed += 1;
+                        }
                     }
                 }
                 _ => {}
