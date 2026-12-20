@@ -39,9 +39,15 @@ html[data-platform="windows"] .side .drag { height: 12px; }
 .wc-tile { position: relative; width: 26px; height: 26px; border-radius: 8px; flex: none; display: grid; place-items: center; color: var(--on-tile);
   background: oklch(var(--accent-l) calc(var(--accent-c) * var(--wsc, 1)) var(--wh, 258)); box-shadow: inset 0 1px 0 oklch(1 0 0 / .35), 0 1px 2px var(--shadow-c); }
 .wc-tile .ic { width: 15px; height: 15px; color: var(--on-tile); }
-/* 后台任务：色块外圈转一圈光（1000ms 匀速） */
-.wc-tile.busy::after { content: ""; position: absolute; inset: -3px; border-radius: 10px; border: 2px solid transparent; border-top-color: oklch(var(--accent-l) calc(var(--accent-c) * var(--wsc, 1)) var(--wh, 258)); border-right-color: oklch(var(--accent-l) calc(var(--accent-c) * var(--wsc, 1)) var(--wh, 258) / .4); animation: spin 1000ms linear infinite; }
-html.rm .wc-tile.busy::after { animation: none; border-color: oklch(var(--accent-l) calc(var(--accent-c) * var(--wsc, 1)) var(--wh, 258) / .55); }
+/* 后台任务：沿色块圆角外框绕行的一段弧（1200ms 匀速），底下留一圈淡轨 */
+.wc-tile .busy-ring { position: absolute; inset: -3px; width: 32px; height: 32px; overflow: visible; pointer-events: none; fill: none; stroke: oklch(var(--accent-l) calc(var(--accent-c) * var(--wsc, 1)) var(--wh, 258)); stroke-width: 2px; stroke-linecap: round; }
+.wc-tile:not(.busy) .busy-ring { display: none; }
+.wc-tile .busy-ring .trk { opacity: .15; }
+.wc-tile .busy-ring .arc { stroke-dasharray: 28 72; animation: busyRing 1200ms linear infinite; }
+.wc.bm .wc-tile .busy-ring rect { rx: 11px; }
+@keyframes busyRing { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -100; } }
+html.rm .wc-tile .busy-ring .arc { animation: none; stroke-dasharray: none; opacity: .55; }
+html.rm .wc-tile .busy-ring .trk { display: none; }
 .wc-row { overflow: visible; }
 .wc-t { min-width: 0; flex: 1; }
 .wc-n { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

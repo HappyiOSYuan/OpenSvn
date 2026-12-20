@@ -3,7 +3,7 @@
 
 /* ---------- 侧栏：需要升级的工作副本 ---------- */
 .wc.ah-old .wc-tile::after { content: ""; position: absolute; right: -2px; top: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--c-mod); box-shadow: 0 0 0 2px var(--paper); }
-.wc.ah-old .wc-tile.busy::after { display: none; }
+.wc.ah-old .wc-tile .busy-ring { display: none; }
 .wc-b.ah-wst { font-family: var(--ui); color: var(--text-warning); font-weight: 550; }
 
 /* ---------- 工作副本格式卡 ---------- */
