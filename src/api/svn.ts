@@ -84,6 +84,21 @@ import type {
   WorkspaceEntry,
 } from "./types";
 
+import type {
+  ChangeGroup,
+  DiffOptions,
+  ExtMergeResult,
+  ExtToolOpened,
+  ExtToolsReport,
+  HunkReverted,
+  PatchApplied,
+  PatchCreated,
+  PatchPreview,
+  PatchSource,
+  PatchUndone,
+  RejectsCleaned,
+} from "./types";
+
 export type * from "./types";
 
 /** The backend rejects with the serialized CommandError; plain strings are wrapped. */
@@ -124,8 +139,8 @@ export const wcWatch = (path: string) => call<void>("wc_watch", { path });
 export const wcUnwatch = (path: string) => call<void>("wc_unwatch", { path });
 export const svnInfo = (path: string) => call<SvnInfo>("svn_info", { path });
 /** `baseUrl` (with a revision): `file` is relative to that branch / tag URL and the change is read from the server. */
-export const svnDiff = (path: string, file: string, revision?: number | null, force = false, baseUrl?: string | null, credentials?: Credentials) =>
-  call<DiffFile>("svn_diff", { path, file, revision: revision ?? null, force, baseUrl: baseUrl ?? null, credentials: credentials ?? null });
+export const svnDiff = (path: string, file: string, revision?: number | null, force = false, baseUrl?: string | null, credentials?: Credentials, options?: DiffOptions) =>
+  call<DiffFile>("svn_diff", { path, file, revision: revision ?? null, force, baseUrl: baseUrl ?? null, credentials: credentials ?? null, options: options ?? null });
 export const svnDiffStats = (path: string) => call<DiffStat[]>("svn_diff_stats", { path });
 /**
  * Saves a snapshot of what would be lost first (`snapshot_id`); rejects with kind "snapshot_failed"
@@ -356,8 +371,8 @@ export const svnRestoreUndo = (path: string, snapshotId: string) => call<Restore
 export const svnCompare = (path: string, revA: number, revB: CompareSide, target?: string | null, credentials?: Credentials) =>
   call<CompareResult>("svn_compare", { path, target: target ?? null, revA, revB, credentials: credentials ?? null });
 /** The diff of one file between A and B ("WORKING" allowed). A conflicted file rejects with "has_conflicts" when B is the working copy. */
-export const svnCompareFile = (path: string, target: string, revA: number, revB: CompareSide, credentials?: Credentials) =>
-  call<DiffFile>("svn_compare_file", { path, target, revA, revB, credentials: credentials ?? null });
+export const svnCompareFile = (path: string, target: string, revA: number, revB: CompareSide, credentials?: Credentials, options?: DiffOptions) =>
+  call<DiffFile>("svn_compare_file", { path, target, revA, revB, credentials: credentials ?? null, options: options ?? null });
 /** Is the new address the same repository (UUID), and which other registered working copies of the old server could change with it. */
 export const svnRelocateCheck = (path: string, newUrl: string, credentials?: Credentials) =>
   call<RelocateCheck>("svn_relocate_check", { path, newUrl, credentials: credentials ?? null });
@@ -424,3 +439,55 @@ export const onWcStatusDelta = (cb: (d: WcStatusDelta) => void): Promise<Unliste
   listen<WcStatusDelta>("wc-status-delta", cb);
 export const onSvnProgress = (cb: (p: SvnProgress) => void): Promise<UnlistenFn> =>
   listen<SvnProgress>("svn-progress", cb);
+
+// ---- diff options, revert one change, patches, external tools ----
+/**
+ * Revert one place of a modified text file (`place` from `DiffFile.changes`, `fingerprint` from the same diff).
+ * Saves the whole file first (kind "hunk": `snapshotRestore(path, snapshot_id)` brings it back). Rejects with
+ * "stale_diff" when the file changed after the diff was read (read it again), "patch_failed" when svn cannot take it out.
+ * Needs the diff read WITHOUT options (the places of an ignore-whitespace diff are not the file's).
+ */
+export const svnRevertHunk = (path: string, target: string, place: ChangeGroup, fingerprint: string) =>
+  call<HunkReverted>("svn_revert_hunk", { path, target, hunk: { ...place, fingerprint } });
+/** Patch text for local changes, a commit or a comparison, plus the files that cannot go in and suspected secrets. Save the text with `dialog:save-text`. */
+export const svnPatchCreate = (path: string, source: PatchSource, git = true, credentials?: Credentials) =>
+  call<PatchCreated>("svn_patch_create", { path, source, git, credentials: credentials ?? null });
+/** `svn patch --dry-run`: per-file results (offsets, rejected hunks, local changes). `strip` absent: tries 0, 1, 2 and uses the first that matches every file. Nothing changes. */
+export const svnPatchPreview = (path: string, patchFile: string, strip?: number | null, reverse = false) =>
+  call<PatchPreview>("svn_patch_preview", { path, patchFile, strip: strip ?? null, reverse });
+/** Applies the patch after saving the files it changes (kind "patch"). Hunks that do not fit go to `<file>.svnpatch.rej`. Rejects with "patch_failed" when nothing can be applied. */
+export const svnPatchApply = (path: string, patchFile: string, strip?: number | null, reverse = false) =>
+  call<PatchApplied>("svn_patch_apply", { path, patchFile, strip: strip ?? null, reverse });
+/** Undo an applied patch: files come back, what the patch created and its .rej files are deleted. */
+export const svnPatchUndo = (path: string, snapshotId: string) => call<PatchUndone>("svn_patch_undo", { path, snapshotId });
+/** Move the `.svnpatch.rej` files to the trash (any other name is refused). */
+export const svnPatchCleanRejects = (path: string, files: string[]) => call<RejectsCleaned>("svn_patch_clean_rejects", { path, files });
+/** Installed external compare / merge tools (only file existence is looked at). */
+export const extToolsDetect = () => call<ExtToolsReport>("ext_tools_detect");
+/** Check a custom command; rejects with "invalid_value" (message ready to show). */
+export const extToolValidate = (command: string, kind: "diff" | "merge") => call<void>("ext_tool_validate", { command, kind });
+/**
+ * Open a file's difference in the chosen tool (or `tool`: an id or "custom"), without waiting. Working copy: BASE against the file itself;
+ * `rev`: that commit; `revA` / `revB`: a comparison. Rejects with "tool_not_found" when no tool is chosen or it is gone.
+ */
+export const extToolDiff = (
+  path: string,
+  target: string,
+  opts: { rev?: number | null; revA?: number | null; revB?: CompareSide | null; tool?: string | null; credentials?: Credentials } = {},
+) =>
+  call<ExtToolOpened>("ext_tool_diff", {
+    path,
+    target,
+    rev: opts.rev ?? null,
+    revA: opts.revA ?? null,
+    revB: opts.revB ?? null,
+    tool: opts.tool ?? null,
+    credentials: opts.credentials ?? null,
+  });
+/** Three-way merge of a text conflict in an external tool; resolves when the tool is closed. The conflict is NOT marked resolved: call `svnResolveWorking`. */
+export const extToolMerge = (path: string, target: string, tool?: string | null) =>
+  call<ExtMergeResult>("ext_tool_merge", { path, target, tool: tool ?? null });
+/** "Try it" for a custom command: opens it on sample files. */
+export const extToolTry = (command: string, kind: "diff" | "merge") => call<ExtToolOpened>("ext_tool_try", { command, kind });
+/** Mark conflicts resolved with the working file as it is (`svn resolve --accept working`, no snapshot). */
+export const svnResolveWorking = (path: string, files: string[]) => call<ResolveResult>("svn_resolve_working", { path, files });

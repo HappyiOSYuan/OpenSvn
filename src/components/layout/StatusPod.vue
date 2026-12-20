@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {
   ArrowDownToLine,
+  ChevronUp,
+  Pin,
   CircleAlert,
   CircleCheck,
   History,
@@ -13,10 +15,12 @@ import {
   X,
 } from "lucide-vue-next";
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from "vue";
+import "../../styles/aftercommit.css";
 import { useRoute, useRouter } from "vue-router";
 import { useBranchStore } from "../../stores/branch";
 import { usePodStore, type PodButton, type PodEntry } from "../../stores/pod";
 import { useTmStore } from "../../stores/timemachine";
+import { useUptoStore } from "../../stores/upto";
 import { useCommitStore } from "../../stores/commit";
 import { useServerStore } from "../../stores/server";
 import CopyBtn from "../server/CopyBtn.vue";
@@ -40,6 +44,7 @@ const wc = useWcStore();
 const ui = useUiStore();
 const cs = useCommitStore();
 const tm = useTmStore();
+const upto = useUptoStore();
 const route = useRoute();
 const router = useRouter();
 const sv = useServerStore();
@@ -69,7 +74,7 @@ watch(
   () => wc.updating,
   (u, prev) => {
     if (u) {
-      const head = wc.snap(u.path)?.incoming?.head;
+      const head = u.target ?? wc.snap(u.path)?.incoming?.head;
       pod.task({
         id: `update:${u.path}`,
         wcPath: u.path,
@@ -87,6 +92,18 @@ watch(
     if (!r || r.closed) return;
     const n = r.result.conflicts.length;
     const snapId = r.result.snapshot_id;
+    if (r.kind === "upto" && !n) {
+      void upto.refreshPinned(r.path);
+      if (tm.offerUpdateUndo(r.path, r.result, "工作副本停在这个版本")) return;
+      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 10000, title: `已更新到 r${r.result.revision}`, sub: "工作副本停在这个版本" });
+      return;
+    }
+    if (r.kind === "latest") {
+      void upto.refreshPinned(r.path);
+      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: n ? "warn" : "ok", persistent: n > 0, ttl: 4000, title: n ? `已回到最新，r${r.result.revision}，${n} 个文件有冲突` : `已回到最新，r${r.result.revision}`, sub: n ? undefined : "没有冲突", buttons: n ? [{ label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") }] : [] });
+      return;
+    }
+    void upto.refreshPinned(r.path);
     // 更新前有本地改动存了快照：状态舱进入撤销形态（撤销更新 + 查看快照）；有冲突时先解决冲突才能撤销
     if (!n && tm.offerUpdateUndo(r.path, r.result)) return;
     pod.result({
@@ -98,7 +115,7 @@ watch(
       sub: n ? (snapId ? "更新前的本地改动已存快照" : undefined) : `${r.result.changed} 个文件`,
       buttons: n
         ? [
-            ...(snapId ? [{ label: "查看快照", kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
+            ...(snapId ? [{ label: "在时光机里看", kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
             { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") },
           ]
         : [],
@@ -233,8 +250,41 @@ function doUndo() {
 
 // ---- 空闲动作 ----
 function goUpdate() {
-  if (ws.currentPath) void wc.runUpdate(ws.currentPath);
+  void upto.updateLatest();
 }
+// 更新旁边的 ▾：更新到最新 / 更新到指定版本…（向上弹出）
+const pinnedRev = computed(() => upto.pinnedCur);
+const headRev = computed(() => (ws.currentPath ? wc.snap(ws.currentPath)?.incoming?.head ?? null : null));
+const upMenu = ref<{ x: number; y: number } | null>(null);
+function toggleUpMenu(e: MouseEvent) {
+  if (upMenu.value) {
+    upMenu.value = null;
+    return;
+  }
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  upMenu.value = { x: Math.max(8, Math.min(r.right - 270, window.innerWidth - 278)), y: window.innerHeight - r.top + 8 };
+  document.addEventListener("mousedown", closeUpMenu, true);
+  document.addEventListener("keydown", onUpMenuKey, true);
+}
+function closeUpMenu(e?: Event) {
+  if (e && (e.target as HTMLElement).closest?.(".pod-up-menu, .sb-c")) return;
+  upMenu.value = null;
+  document.removeEventListener("mousedown", closeUpMenu, true);
+  document.removeEventListener("keydown", onUpMenuKey, true);
+}
+function onUpMenuKey(e: KeyboardEvent) {
+  if (e.key === "Escape") {
+    e.stopPropagation();
+    closeUpMenu();
+  }
+}
+onBeforeUnmount(() => closeUpMenu());
+function pickUp(kind: "latest" | "rev") {
+  closeUpMenu();
+  if (kind === "latest") void upto.updateLatest();
+  else void upto.openDialog();
+}
+const pinTip = computed(() => `工作副本停在 r${pinnedRev.value}，服务器上之后的${upto.behind ? ` ${upto.behind} 个` : ""}提交不会自动拿下来`);
 const go = (p: string) => void router.push(p);
 
 // ---- 尺寸：舱体宽高跟着当前内容走（弹簧过渡），内容交接时新旧 crossfade ----
@@ -301,7 +351,7 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
                   </svg>
                 </span>{{ entry.undo.label ?? "撤销" }}
               </button>
-              <button v-if="entry.undo.onView" type="button" class="btn lk" @click="entry.undo.onView?.()">{{ entry.undo.viewLabel ?? "查看快照" }}</button>
+              <button v-if="entry.undo.onView" type="button" class="btn lk" @click="entry.undo.onView?.()">{{ entry.undo.viewLabel ?? "在时光机里看" }}</button>
               <button type="button" class="btn ic" aria-label="关闭" @click="pod.clear(entry.id)"><X /></button>
             </template>
             <template v-else>
@@ -335,7 +385,8 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
           <div v-else-if="quietForm" :key="key" class="pod-in q">
             <span class="wcdot" />
             <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
-            <span v-if="incoming" class="qn" :title="incomingText"><ArrowDownToLine class="ic" />{{ incomingBadge }}</span>
+            <span v-if="pinnedRev" class="qn pin" :title="pinTip"><Pin class="ic" /></span>
+            <span v-else-if="incoming" class="qn" :title="incomingText"><ArrowDownToLine class="ic" />{{ incomingBadge }}</span>
           </div>
 
           <!-- 空闲：服务端 -->
@@ -363,15 +414,32 @@ const inset = computed(() => (pod.drawerOpen && page.value === "workspace" ? "in
             <span class="wcdot" />
             <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
             <span class="sep" />
-            <button v-if="incoming" type="button" class="btn lk" @click="go('/history')">{{ incomingText }}</button>
+            <span v-if="pinnedRev" class="pin-chip" :title="pinTip"><Pin class="ic" />停在 r{{ pinnedRev }}</span>
+            <button v-else-if="incoming" type="button" class="btn lk" @click="go('/history')">{{ incomingText }}</button>
             <span v-else class="ps" style="padding-right: 6px">已是最新</span>
-            <button type="button" class="btn pg" :disabled="wc.isBusy" @click="goUpdate"><ArrowDownToLine class="ic" />更新</button>
+            <button v-if="pinnedRev" type="button" class="btn pg" :disabled="wc.isBusy" @click="upto.backToLatest()"><ArrowDownToLine class="ic" />回到最新</button>
+            <span v-else class="splitb">
+              <button type="button" class="btn pg" :disabled="wc.isBusy" @click="goUpdate"><ArrowDownToLine class="ic" />更新</button>
+              <button type="button" class="btn pg sb-c" :disabled="wc.isBusy" aria-label="更多更新方式" aria-haspopup="menu" :aria-expanded="!!upMenu" title="更多更新方式" @click.stop="toggleUpMenu"><ChevronUp class="ic" /></button>
+            </span>
             <button type="button" class="btn pp" :disabled="!commitN" @click="go('/commit')"><Upload class="ic" />提交{{ commitN ? ` ${commitN}` : "" }}</button>
           </div>
         </Transition>
       </div>
     </div>
   </Transition>
+  <Teleport to="body">
+    <Transition name="pop">
+      <div v-if="upMenu" class="menu-pop pod-up-menu" role="menu" aria-label="更多更新方式" :style="{ left: upMenu.x + 'px', bottom: upMenu.y + 'px' }">
+        <button type="button" class="side-menu-item" role="menuitem" @click="pickUp('latest')">
+          <ArrowDownToLine class="ic" /><span class="m-t">更新到最新<span class="m-s">{{ headRev && incoming ? `r${rev} → r${headRev}` : `已是最新，r${rev ?? ""}` }}</span></span>
+        </button>
+        <button type="button" class="side-menu-item" role="menuitem" @click="pickUp('rev')">
+          <Pin class="ic" /><span class="m-t">更新到指定版本…<span class="m-s">回到以前的某个版本，本地改动会保留</span></span>
+        </button>
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <style>

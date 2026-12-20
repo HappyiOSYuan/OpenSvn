@@ -1,4 +1,5 @@
 import { serverScenarios } from "./serverScenarios";
+import { acScenarios } from "./acScenarios";
 /** Demo-mode scenarios: one per design board. Tests screenshot every entry via ?scenario=<name>[&theme=dark]. */
 export interface ScenarioInfo {
   name: string;
@@ -202,7 +203,7 @@ export const scenarios: ScenarioInfo[] = [
   { name: "tm-cf-bin", board: "二进制冲突确认：快照说明" },
   { name: "tm-cf-done", board: "冲突全部解决：快照文案" },
   { name: "tm-settings", board: "设置：本地快照" },
-  { name: "tm-settings-clear", board: "设置：清理全部快照确认" },
+  { name: "tm-settings-clear", board: "设置：清空时光机确认" },
   // ---- 改动分组与贮藏 ----
   { name: "cl-status", board: "改动分组与贮藏：按状态显示（新增视图切换）" },
   { name: "cl-status-dark", board: "改动分组与贮藏：按状态显示（新增视图切换）（深色）", theme: "dark" },
@@ -340,6 +341,6 @@ export const scenarios: ScenarioInfo[] = [
   { name: "mg-loading", board: "合并面板：读取可合并版本（骨架，对照 mg-panel）" },
   { name: "mg-preview-loading", board: "合并：预览读取中（骨架，对照 mg-preview）" },
 ];
-scenarios.push(...serverScenarios);
+scenarios.push(...serverScenarios, ...acScenarios);
 
 export const scenarioNames = scenarios.map((s) => s.name);

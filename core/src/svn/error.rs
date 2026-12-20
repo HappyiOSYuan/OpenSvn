@@ -81,6 +81,12 @@ pub enum ErrorKind {
     TargetExists,
     /// Files: a property value that svn or OpenSvn does not accept for that property.
     InvalidValue,
+    /// Diff tools: the file changed after the diff was shown, so the change asked for no longer matches.
+    StaleDiff,
+    /// Patches: `svn patch` could not apply what was asked (a hunk that does not fit, no patch content).
+    PatchFailed,
+    /// External tools: the tool is not installed, or its program is gone.
+    ToolNotFound,
     Other,
 }
 
@@ -182,6 +188,21 @@ pub struct CertInfo {
 }
 
 impl CommandError {
+    /// The file changed after its diff was shown (`stale_diff`).
+    pub fn stale_diff(message: impl Into<String>) -> Self {
+        CommandError::plain(ErrorKind::StaleDiff, None, message.into())
+    }
+
+    /// `svn patch` could not apply the patch or the one change (`patch_failed`).
+    pub fn patch_failed(message: impl Into<String>) -> Self {
+        CommandError::plain(ErrorKind::PatchFailed, None, message.into())
+    }
+
+    /// An external tool that is not installed or whose program is gone (`tool_not_found`).
+    pub fn tool_not_found(message: impl Into<String>) -> Self {
+        CommandError::plain(ErrorKind::ToolNotFound, None, message.into())
+    }
+
     /// An error of a given kind with a ready-made message (server management).
     pub fn with_kind(kind: ErrorKind, message: impl Into<String>) -> Self {
         CommandError::plain(kind, None, message.into())
@@ -552,12 +573,30 @@ mod tests {
             (ErrorKind::InvalidValue, "invalid_value"),
             (ErrorKind::NotInWorkingCopy, "not_in_working_copy"),
             (ErrorKind::UuidMismatch, "uuid_mismatch"),
+            (ErrorKind::StaleDiff, "stale_diff"),
+            (ErrorKind::PatchFailed, "patch_failed"),
+            (ErrorKind::ToolNotFound, "tool_not_found"),
         ] {
             assert_eq!(serde_json::to_value(CommandError::with_kind(kind, "m")).unwrap()["kind"], name);
         }
         // A structured error passes through the svn error type unchanged.
         let again = CommandError::from(SvnError::Structured(Box::new(locked.clone())));
         assert_eq!(again, locked);
+    }
+
+    #[test]
+    fn diff_plus_errors_carry_their_kind_through_the_svn_error_type() {
+        for (error, kind) in [
+            (CommandError::stale_diff("改过了"), "stale_diff"),
+            (CommandError::patch_failed("打不上"), "patch_failed"),
+            (CommandError::tool_not_found("没装"), "tool_not_found"),
+        ] {
+            let again = CommandError::from(SvnError::Structured(Box::new(error.clone())));
+            assert_eq!(again, error);
+            let json = serde_json::to_value(&again).unwrap();
+            assert_eq!(json["kind"], kind);
+            assert!(json["code"].is_null());
+        }
     }
 
     #[test]

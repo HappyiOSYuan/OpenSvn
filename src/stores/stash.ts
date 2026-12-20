@@ -339,6 +339,7 @@ export const useStashStore = defineStore("stash", () => {
     pod.undo({
       wcPath: p,
       title: `已贮藏 ${r.stashed} 个文件「${r.name}」`,
+      sub: "挪开了，在顶栏「贮藏」里拿回来",
       label: "撤销",
       viewLabel: "查看贮藏",
       onUndo: () => void undoSave(r.id, done, r.name),
@@ -481,7 +482,7 @@ export const useStashStore = defineStore("stash", () => {
       ttl: 5000,
       title: `已取回 ${done.length} 个文件「${name}」`,
       sub,
-      buttons: [snapId ? { label: "查看快照", kind: "link", run: () => void tm.openDrawer({ snapId }) } : { label: "查看贮藏", kind: "link", run: () => void openTab("stash") }],
+      buttons: [snapId ? { label: "在时光机里看", kind: "link", run: () => void tm.openDrawer({ snapId }) } : { label: "查看贮藏", kind: "link", run: () => void openTab("stash") }],
     });
   }
 

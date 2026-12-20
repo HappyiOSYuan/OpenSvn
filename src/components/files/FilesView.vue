@@ -772,6 +772,7 @@ function menuFor(r: ItemRow): FMenuItem[] {
   out.push({ label: "移动到…", icon: FolderInput, disabled: !draggable(i), why: "这一项不能移动", run: () => actions.move([i.path]) });
   out.push({ label: "删除…", icon: Trash2, danger: true, kb: kb("⌘⌫", "Delete"), run: () => actions.del([i.path]) });
   out.push(SEP, { label: "查看历史", icon: History, run: () => actions.history(i.path) });
+  if (i.status !== "unversioned" && i.status !== "added") out.push({ label: "恢复到某个版本…", sub: "在历史里挑一个版本，把它恢复回来", icon: History, run: () => actions.history(i.path) });
   if (!dir) out.push({ label: "逐行追溯", icon: FileSearch, disabled: i.status === "added" && !i.copied, run: () => actions.history(i.path, true) });
   out.push({ label: "编辑属性…", icon: SlidersHorizontal, run: () => { openInspector(i, "detail"); files.setPref(wc.value, "tabPref", "props"); } });
   const lk = lockGroup(i);

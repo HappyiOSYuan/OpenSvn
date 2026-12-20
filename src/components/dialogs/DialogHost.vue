@@ -4,6 +4,7 @@ import CertDialog from "./CertDialog.vue";
 import CheckoutDialog from "./CheckoutDialog.vue";
 import ContextMenu from "../ui/ContextMenu.vue";
 import BranchHost from "../branch/BranchHost.vue";
+import RevHost from "../rev/RevHost.vue";
 import ServerDialogs from "../server/ServerDialogs.vue";
 </script>
 
@@ -13,5 +14,6 @@ import ServerDialogs from "../server/ServerDialogs.vue";
   <CertDialog />
   <ContextMenu />
   <BranchHost />
+  <RevHost />
   <ServerDialogs />
 </template>

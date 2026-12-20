@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { X } from "lucide-vue-next";
+import { ArchiveRestore, Package, X } from "lucide-vue-next";
 import { computed } from "vue";
 import { useStashStore } from "../../stores/stash";
 import { useTmStore } from "../../stores/timemachine";
@@ -24,4 +24,5 @@ function pick(t: "tm" | "stash") {
     <span class="tm-sp" />
     <Btn variant="ghost" size="sm" icon title="关闭" @click="tm.close()"><X /></Btn>
   </div>
+  <div class="dr-sub"><component :is="tm.tab === 'stash' ? Package : ArchiveRestore" class="ic" /><span>{{ tm.tab === "stash" ? "把一部分改动挪开，以后再拿回来" : "OpenSvn 自动存的，退回到操作之前" }}</span></div>
 </template>

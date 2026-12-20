@@ -60,3 +60,4 @@ html.rm .st-sub-enter-from, html.rm .st-sub-leave-to { grid-template-rows: 1fr; 
 .sa-act { display: flex; gap: 6px; flex-shrink: 0; }
 .sa-empty { padding: 22px 12px; text-align: center; font-size: 13px; color: var(--ink-3); }
 html.rm .sa-item { transition: none; }
+.set-hs { margin-left: 10px; font-size: 12px; font-weight: 500; color: var(--ink-3); }

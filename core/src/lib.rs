@@ -1,5 +1,7 @@
 pub mod changelist;
 pub mod commands;
+pub mod diffplus_cmds;
+pub mod ext_tools;
 pub mod files;
 pub mod rpc;
 pub mod server;

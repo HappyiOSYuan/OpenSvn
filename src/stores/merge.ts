@@ -20,6 +20,8 @@ const reduced = () => document.documentElement.classList.contains("rm");
 
 /** A merge that is in the working copy and not committed yet. */
 export interface MergeRecord {
+  /** "revert": the result of 撤销这次提交 (the same bar, undo and rejection dialogs, other words). Missing = a merge. */
+  kind?: "merge" | "revert";
   path: string;
   sourceUrl: string;
   sourceName: string;
@@ -455,12 +457,14 @@ export const useMergeStore = defineStore("merge", () => {
   }
 
   // ---- undo ----
-  const undo = reactive({ open: false, busy: false, snapId: "" as string | null, baseName: "", baseRev: null as number | null });
+  const undo = reactive({ open: false, busy: false, snapId: "" as string | null, baseName: "", baseRev: null as number | null, revert: false, revText: "" });
   function askUndo(snapId: string | null | undefined, fallback?: { baseName: string; baseRev: number | null }) {
     const rec = recordOf(path.value);
     undo.snapId = snapId ?? rec?.snapshotId ?? null;
     undo.baseName = fallback?.baseName ?? rec?.baseName ?? br.cur.full;
     undo.baseRev = fallback?.baseRev ?? rec?.baseRev ?? br.curRev;
+    undo.revert = rec?.kind === "revert";
+    undo.revText = rec ? revText(rec.revs) : "";
     undo.busy = false;
     undo.open = true;
   }
@@ -487,6 +491,7 @@ export const useMergeStore = defineStore("merge", () => {
         dropRecord(p);
         clearRejection(p);
         pod.clear("commit-rejected");
+        pod.clear(`revert-done:${p}`);
       }
       await wc.refresh(p);
       view.stamp++;
@@ -497,9 +502,9 @@ export const useMergeStore = defineStore("merge", () => {
         tone: bad ? "warn" : "ok",
         persistent: bad > 0,
         ttl: 5000,
-        title: bad ? `撤销合并没有完全完成，${bad} 个文件没有处理` : "已撤销合并",
+        title: bad ? `${undo.revert ? "退回操作前" : "撤销合并"}没有完全完成，${bad} 个文件没有处理` : undo.revert ? "已退回到撤销之前" : "已撤销合并",
         sub: bad ? r.failed[0] : `工作副本回到 r${undo.baseRev ?? br.curRev ?? ""}，没有本地改动`,
-        buttons: snapId ? [{ label: "查看快照", kind: "link", run: () => void tm.openDrawer({ snapId }) }] : [],
+        buttons: snapId ? [{ label: "在时光机里看", kind: "link", run: () => void tm.openDrawer({ snapId }) }] : [],
       });
     } catch (e) {
       undo.busy = false;
@@ -509,7 +514,7 @@ export const useMergeStore = defineStore("merge", () => {
         wcPath: p,
         tone: "err",
         persistent: true,
-        title: "撤销合并失败",
+        title: undo.revert ? "退回操作前失败" : "撤销合并失败",
         sub: err.message.split("\n")[0],
         buttons: [{ label: "查看原因", kind: "link", run: () => br.showFail("撤销合并失败", err.message, () => askUndo(id)) }],
       });
@@ -562,7 +567,7 @@ export const useMergeStore = defineStore("merge", () => {
     const reason = rj.kind === "authz" ? `没有 ${rj.target} 的写权限（authz）` : "服务器的 pre-commit 钩子拒绝了提交";
     const lines: string[] = [];
     if (rec) {
-      lines.push(`请帮忙把 ${rec.sourceName} 合并到 ${rec.baseName}。`);
+      lines.push(rec.kind === "revert" ? `请帮忙在 ${rec.baseName} 上撤销 ${revText(rec.revs)}。` : `请帮忙把 ${rec.sourceName} 合并到 ${rec.baseName}。`);
       if (rec.repoRoot) lines.push(`仓库：${rec.repoRoot}`);
       lines.push(`版本：${revText(rec.revs)}（${rec.count} 个）`);
       lines.push(`命令：${rec.command}`);
@@ -575,6 +580,14 @@ export const useMergeStore = defineStore("merge", () => {
     lines.push(`被拒原因：${reason}`);
     if (rj.user) lines.push(`提交人：${rj.user}`);
     return lines.join("\n");
+  }
+  /** 撤销结果被钩子拒绝：复制钩子的原始输出。 */
+  async function copyHook() {
+    const p = path.value;
+    const rj = rejectionOf(p);
+    await copyText(rj ? rj.hook || rj.message : "");
+    pod.result({ wcPath: p, tone: "ok", ttl: 4000, title: "已复制钩子输出", sub: "可以直接粘贴给发布负责人" });
+    rejDlg.open = false;
   }
   async function copyAdminNote() {
     const p = path.value;
@@ -638,6 +651,7 @@ export const useMergeStore = defineStore("merge", () => {
     clearRejection,
     adminNote,
     copyAdminNote,
+    copyHook,
     commitDone,
   };
 });
