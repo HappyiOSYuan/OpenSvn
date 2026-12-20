@@ -179,6 +179,9 @@ pub struct ListEntry {
     pub rev: u64,
     pub author: String,
     pub date: String,
+    /// The repository lock on the item (`svn list` reports it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lock: Option<crate::files::LockData>,
 }
 
 /// Parse `svn list --xml`; `base` is the URL that was listed.
@@ -188,6 +191,7 @@ pub fn parse_list_xml(xml: &str, base: &str) -> Result<Vec<ListEntry>, SvnError>
     let mut out: Vec<ListEntry> = Vec::new();
     let mut current: Option<ListEntry> = None;
     let mut field = String::new();
+    let mut lock: Option<crate::files::LockData> = None;
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
@@ -208,7 +212,13 @@ pub fn parse_list_xml(xml: &str, base: &str) -> Result<Vec<ListEntry>, SvnError>
                             rev: 0,
                             author: String::new(),
                             date: String::new(),
+                            lock: None,
                         });
+                    }
+                    "lock" => {
+                        if current.is_some() {
+                            lock = Some(crate::files::LockData::default());
+                        }
                     }
                     "commit" => {
                         if let Some(entry) = current.as_mut() {
@@ -219,18 +229,25 @@ pub fn parse_list_xml(xml: &str, base: &str) -> Result<Vec<ListEntry>, SvnError>
                             }
                         }
                     }
-                    "name" | "size" | "author" | "date" => field = tag,
+                    "name" | "size" | "author" | "date" | "owner" | "comment" | "created" | "expires" | "token" => {
+                        field = tag
+                    }
                     _ => {}
                 }
             }
             Ok(Event::Text(ref e)) => {
                 if let Some(entry) = current.as_mut() {
                     let text = e.unescape().unwrap_or_default().to_string();
-                    match field.as_str() {
-                        "name" => entry.name.push_str(&text),
-                        "size" => entry.size = text.trim().parse().ok(),
-                        "author" => entry.author.push_str(&text),
-                        "date" => entry.date.push_str(&text),
+                    match (field.as_str(), lock.as_mut()) {
+                        ("name", _) => entry.name.push_str(&text),
+                        ("size", _) => entry.size = text.trim().parse().ok(),
+                        ("author", _) => entry.author.push_str(&text),
+                        ("date", _) => entry.date.push_str(&text),
+                        ("owner", Some(l)) => l.owner.push_str(&text),
+                        ("comment", Some(l)) => l.comment.get_or_insert_with(String::new).push_str(&text),
+                        ("created", Some(l)) => l.created.get_or_insert_with(String::new).push_str(&text),
+                        ("expires", Some(l)) => l.expires.get_or_insert_with(String::new).push_str(&text),
+                        ("token", Some(l)) => l.token.push_str(&text),
                         _ => {}
                     }
                 }
@@ -238,6 +255,12 @@ pub fn parse_list_xml(xml: &str, base: &str) -> Result<Vec<ListEntry>, SvnError>
             Ok(Event::End(ref e)) => {
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 field.clear();
+                if tag == "lock" {
+                    if let (Some(entry), Some(mut l)) = (current.as_mut(), lock.take()) {
+                        l.comment = l.comment.filter(|c| !c.is_empty());
+                        entry.lock = Some(l);
+                    }
+                }
                 if tag == "entry" {
                     if let Some(mut entry) = current.take() {
                         entry.url = join_url(base, &entry.name);
@@ -256,7 +279,20 @@ pub fn parse_list_xml(xml: &str, base: &str) -> Result<Vec<ListEntry>, SvnError>
 
 /// One level of a repository URL.
 pub async fn list(url: &str, net: &NetSession) -> Result<Vec<ListEntry>, SvnError> {
-    let target = peg_safe(url);
+    list_at(url, None, net).await
+}
+
+/// `url` as an svn target at `revision` (peg revision), or at HEAD without one.
+pub fn target_at(url: &str, revision: Option<u64>) -> String {
+    match revision {
+        Some(rev) => format!("{}@{rev}", url.trim_end_matches('/')),
+        None => peg_safe(url),
+    }
+}
+
+/// One level of a repository URL as it was at `revision`.
+pub async fn list_at(url: &str, revision: Option<u64>, net: &NetSession) -> Result<Vec<ListEntry>, SvnError> {
+    let target = target_at(url, revision);
     let args = net.build(&["list", "--xml"], &[target.as_str()]);
     let xml = net.run(&args, None).await?;
     parse_list_xml(&xml, url)

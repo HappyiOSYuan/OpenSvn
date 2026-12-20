@@ -54,6 +54,10 @@ pub struct DirItem {
     /// Directories: how many items below it have changes (from the last full status); None when
     /// no status is known yet.
     pub child_changes: Option<u32>,
+    /// Directories: the checkout depth (`empty`, `files`, `immediates`, `infinity`) or `exclude`
+    /// for a directory taken out of the working copy (status `excluded`, not on disk). None when
+    /// svn did not say.
+    pub depth: Option<String>,
 }
 
 #[derive(Default)]
@@ -284,6 +288,7 @@ fn to_item(
         size: disk.as_ref().and_then(|d| d.size),
         readonly: disk.as_ref().is_some_and(|d| d.readonly),
         child_changes: if is_dir { counts.map(|c| c.get(&raw.path).copied().unwrap_or(0)) } else { None },
+        depth: None,
         path: raw.path,
     }
 }
@@ -363,6 +368,8 @@ pub async fn list_dir(
         items.push(to_item(raw, disk, &names, &external_names, counts));
     }
 
+    add_depths(wc, &dir, &mut items).await;
+
     // Missing and deleted items are not on disk: ask svn what kind they were.
     if !gone.is_empty() {
         let mut kinds: HashMap<String, String> = HashMap::new();
@@ -384,6 +391,29 @@ pub async fn list_dir(
         }
     }
     Ok(items)
+}
+
+/// The checkout depth of the directories in `items`, and the items svn has excluded from the
+/// working copy (`svn status` does not list them; `svn info` does, with depth `exclude`), added as
+/// items with status `excluded`. Best effort: a failing `svn info` leaves the list as it is.
+async fn add_depths(wc: &str, dir: &str, items: &mut Vec<DirItem>) {
+    let Ok(entries) = crate::repo::depth::immediate_depths(wc, dir).await else { return };
+    for entry in entries {
+        let path = if entry.path == "." { dir.to_string() } else { entry.path.clone() };
+        if let Some(item) = items.iter_mut().find(|i| i.path == path) {
+            if item.kind == "dir" && !entry.depth.is_empty() {
+                item.depth = Some(entry.depth);
+            }
+            continue;
+        }
+        if entry.depth == "exclude" && path != dir {
+            let raw = Raw { path: path.clone(), item: "excluded".into(), props: "none".into(), ..Raw::default() };
+            let mut item = to_item(raw, None, &HashMap::new(), &[], None);
+            item.kind = if entry.kind == "dir" { "dir".into() } else { "file".into() };
+            item.depth = Some("exclude".into());
+            items.push(item);
+        }
+    }
 }
 
 // ---- one item ------------------------------------------------------------------

@@ -3,6 +3,8 @@ pub mod commands;
 pub mod diffplus_cmds;
 pub mod ext_tools;
 pub mod files;
+pub mod repo;
+pub mod repo_cmds;
 pub mod rpc;
 pub mod server;
 pub mod snapshot;
