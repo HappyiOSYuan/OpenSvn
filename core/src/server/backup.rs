@@ -56,20 +56,23 @@ pub struct BackupEntry {
     pub error: Option<String>,
 }
 
+/// Repositories being backed up or restored, by node id and full path (two nodes or two roots may
+/// both have a repository with the same name).
 static BUSY: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 struct BusyGuard(String);
 
 impl BusyGuard {
-    fn take(repo: &str) -> NodeResult<BusyGuard> {
+    fn take(env: &Env, repo: &str, path: &std::path::Path) -> NodeResult<BusyGuard> {
+        let key = format!("{}\u{1}{}", env.node.id(), path.to_string_lossy());
         let mut set = BUSY.lock().map_err(|_| CommandError::other("备份状态锁已损坏"))?;
-        if !set.get_or_insert_with(HashSet::new).insert(repo.to_string()) {
+        if !set.get_or_insert_with(HashSet::new).insert(key.clone()) {
             return Err(CommandError::with_kind(
                 ErrorKind::ServerBusy,
                 format!("仓库 {repo} 正在备份或恢复，请等它完成"),
             ));
         }
-        Ok(BusyGuard(repo.to_string()))
+        Ok(BusyGuard(key))
     }
 }
 
@@ -125,7 +128,7 @@ fn fresh_id(env: &Env, repo: &str) -> String {
 /// returns the error too.
 pub fn create(env: &Env, repo: &str, how: &str, progress: ProgressFn) -> NodeResult<BackupEntry> {
     let source = require_repo(env, repo)?;
-    let _busy = BusyGuard::take(repo)?;
+    let _busy = BusyGuard::take(env, repo, &source)?;
     let dir = repo_backup_dir(env, repo);
     env.node.mkdir_all(&dir)?;
     let id = fresh_id(env, repo);
@@ -306,7 +309,7 @@ pub fn restore(
     if !backup.ok {
         return Err(CommandError::other("这份备份没有完成，不能用来恢复"));
     }
-    let _busy = BusyGuard::take(repo)?;
+    let _busy = BusyGuard::take(env, repo, &current)?;
     let remote = !env.node.is_local();
     if remote && super::remote::svnserve_serves(env, &current) {
         return Err(super::remote::busy_error());
@@ -443,4 +446,27 @@ pub fn run_due(
     }
     let _ = super::config::mark_schedule_run(config_dir, &env.cfg.id, &date_local(now_secs));
     results
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::*;
+    use crate::server::env::test_support::{env_in, free_port};
+
+    #[test]
+    fn busy_lock_is_per_node_and_path() {
+        let d1 = tempfile::tempdir().unwrap();
+        let d2 = tempfile::tempdir().unwrap();
+        let e1 = env_in(d1.path(), free_port());
+        let e2 = env_in(d2.path(), free_port());
+        let p1 = e1.repo_path("same");
+        let p2 = e2.repo_path("same");
+        let g1 = BusyGuard::take(&e1, "same", &p1).unwrap();
+        let g2 = BusyGuard::take(&e2, "same", &p2).expect("same name elsewhere is not busy");
+        let err = BusyGuard::take(&e1, "same", &p1).err().expect("second take is busy");
+        assert_eq!(err.kind, ErrorKind::ServerBusy);
+        drop(g1);
+        let g3 = BusyGuard::take(&e1, "same", &p1).expect("free again after release");
+        drop((g2, g3));
+    }
 }
