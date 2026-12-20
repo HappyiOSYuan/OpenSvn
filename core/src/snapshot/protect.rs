@@ -15,7 +15,7 @@ use crate::svn::operations::{self as ops, check_targets, UpdateResult};
 /// Snapshot `planned`, run `op`, then keep or drop the snapshot. Nothing planned means
 /// nothing to lose: `op` just runs, unless `always` (update keeps one for the undo).
 #[allow(clippy::too_many_arguments)]
-async fn run_protected<T>(
+pub(crate) async fn run_protected<T>(
     env: &Env,
     wc: &str,
     kind: &str,

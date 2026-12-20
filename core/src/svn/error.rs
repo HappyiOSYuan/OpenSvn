@@ -65,6 +65,18 @@ pub enum ErrorKind {
     RemotePermission,
     /// Remote node: svnserve is managed on the server itself, not by OpenSvn.
     RemoteManaged,
+    /// Files: the file is locked in the repository by someone else (`owner`, `comment`).
+    LockedByOther,
+    /// Files: the lock token is no longer valid (the lock was broken, stolen or never existed).
+    LockLost,
+    /// Files: the delete would throw away local changes or untracked files (`items`); ask, then repeat with force.
+    NeedsForce,
+    /// Files: the name is covered by a wildcard line of svn:ignore (`patterns`), not an exact line.
+    PatternMatch,
+    /// Files: the move or rename target already exists.
+    TargetExists,
+    /// Files: a property value that svn or OpenSvn does not accept for that property.
+    InvalidValue,
     Other,
 }
 
@@ -92,6 +104,35 @@ pub struct RemoteExtra {
     pub path: Option<String>,
 }
 
+/// One item of a `needs_force` error: a path and what would be lost there.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ForceItem {
+    pub path: String,
+    /// `modified`, `added`, `conflicted`, `unversioned`, `ignored` or `props`.
+    pub status: String,
+}
+
+/// What the file operations (locks, ignore, delete) put on top of kind and message;
+/// flattened into the error object.
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+pub struct FileExtra {
+    /// `locked_by_other`: who holds the lock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// `locked_by_other`: the lock comment, when the server told.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    /// The path (relative to the working copy) the error is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// `needs_force`: what a forced delete would lose.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ForceItem>,
+    /// `pattern_match`: the svn:ignore lines that match the name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<String>,
+}
+
 /// What every command returns on failure: `{ kind, code, message }`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CommandError {
@@ -113,6 +154,9 @@ pub struct CommandError {
     /// Remote nodes: fingerprints, the command to fix it by hand, the path.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub remote: Option<Box<RemoteExtra>>,
+    /// File operations: lock owner, items a forced delete would lose, matching ignore patterns.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub file: Option<Box<FileExtra>>,
 }
 
 /// Server certificate details for an untrusted-certificate error. Fields svn did
@@ -149,7 +193,16 @@ impl CommandError {
             hook_output: None,
             snapshot_id: None,
             remote: None,
+            file: None,
         }
+    }
+
+    /// Add file-operation details (lock owner, items to confirm, patterns).
+    pub fn with_file(mut self, change: impl FnOnce(&mut FileExtra)) -> Self {
+        let mut extra = self.file.take().map(|b| *b).unwrap_or_default();
+        change(&mut extra);
+        self.file = Some(Box::new(extra));
+        self
     }
 
     /// Add remote details (fingerprints, fix command, path).
@@ -161,7 +214,17 @@ impl CommandError {
     }
 
     fn plain(kind: ErrorKind, code: Option<String>, message: String) -> Self {
-        CommandError { kind, code, message, realm: None, cert: None, hook_output: None, snapshot_id: None, remote: None }
+        CommandError {
+            kind,
+            code,
+            message,
+            realm: None,
+            cert: None,
+            hook_output: None,
+            snapshot_id: None,
+            remote: None,
+            file: None,
+        }
     }
 
     /// The same error, carrying the snapshot an interrupted switch / merge left behind.
@@ -199,6 +262,8 @@ pub fn kind_for_code(code: &str) -> ErrorKind {
         "E155015" => ErrorKind::Conflict,
         "E220004" => ErrorKind::AuthzDenied,
         "E165001" => ErrorKind::HookRejected,
+        "E160035" | "W160035" => ErrorKind::LockedByOther,
+        "E160037" | "E160038" | "E160040" | "W160038" | "W160040" => ErrorKind::LockLost,
         _ => ErrorKind::Other,
     }
 }
@@ -264,6 +329,27 @@ pub fn parse_stderr(text: &str) -> (Option<String>, String) {
     (None, trimmed.to_string())
 }
 
+/// The code of a `svn: warning: W######: ...` line (svn lock / unlock report their per-file
+/// failures as warnings).
+fn warning_code_in_line(line: &str) -> Option<String> {
+    let rest = line.trim_start().strip_prefix("svn: warning: ")?.strip_prefix('W')?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    (digits.len() == 6).then(|| format!("W{digits}"))
+}
+
+/// All `E######` and `W######` codes in the text, in order.
+pub fn all_codes_and_warnings(text: &str) -> Vec<String> {
+    text.lines().filter_map(|l| code_in_line(l).or_else(|| warning_code_in_line(l))).collect()
+}
+
+/// The user name in svn's `... is already locked by user 'NAME' in filesystem ...`.
+pub fn lock_owner_of(text: &str) -> Option<String> {
+    let at = text.find("locked by user '")? + "locked by user '".len();
+    let rest = &text[at..];
+    let end = rest.find("' in filesystem").or_else(|| rest.find('\''))?;
+    Some(rest[..end].to_string())
+}
+
 fn code_in_line(line: &str) -> Option<String> {
     let rest = line.trim_start().strip_prefix("svn: ")?;
     let rest = rest.strip_prefix('E')?;
@@ -315,6 +401,7 @@ impl From<SvnError> for CommandError {
             SvnError::DestNotEmpty(message) => {
                 CommandError::plain(ErrorKind::DestNotEmpty, None, message)
             }
+            SvnError::Structured(error) => *error,
             other => CommandError::other(other.to_string()),
         }
     }
@@ -411,6 +498,56 @@ mod tests {
         let json = serde_json::to_value(&error).unwrap();
         assert_eq!(json["realm"], "<https://h:443> Repo");
         assert_eq!(json["cert"]["host"], "h");
+    }
+
+    #[test]
+    fn lock_errors_have_their_own_kinds() {
+        let other = "svn: warning: W160035: Path '/a.xlsx' is already locked by user 'bob' in filesystem '5ee4dc89'\nsvn: E200009: One or more locks could not be obtained\n";
+        assert_eq!(all_codes_and_warnings(other), ["W160035", "E200009"]);
+        assert_eq!(kind_for_code("W160035"), ErrorKind::LockedByOther);
+        assert_eq!(kind_for_code("E160035"), ErrorKind::LockedByOther);
+        assert_eq!(lock_owner_of(other).as_deref(), Some("bob"));
+        assert_eq!(lock_owner_of("nothing about locks"), None);
+        for code in ["W160040", "E160040", "E160037", "E160038"] {
+            assert_eq!(kind_for_code(code), ErrorKind::LockLost, "{code}");
+        }
+        // A commit refused by a lock reports the E code.
+        let commit = "svn: E160037: Cannot verify lock on path '/a.xlsx'; no matching lock-token available\n";
+        assert_eq!(CommandError::from(SvnError::CommandFailed(commit.into())).kind, ErrorKind::LockLost);
+    }
+
+    #[test]
+    fn file_operation_errors_serialize_their_details() {
+        let locked = CommandError::with_kind(ErrorKind::LockedByOther, "locked").with_file(|f| {
+            f.owner = Some("bob".into());
+            f.comment = Some("editing".into());
+            f.target = Some("a.xlsx".into());
+        });
+        let json = serde_json::to_value(&locked).unwrap();
+        assert_eq!(json["kind"], "locked_by_other");
+        assert_eq!((json["owner"].as_str(), json["comment"].as_str(), json["target"].as_str()), (Some("bob"), Some("editing"), Some("a.xlsx")));
+        assert!(json.get("items").is_none() && json.get("patterns").is_none());
+
+        let force = CommandError::with_kind(ErrorKind::NeedsForce, "x")
+            .with_file(|f| f.items = vec![ForceItem { path: "a.txt".into(), status: "modified".into() }]);
+        let json = serde_json::to_value(&force).unwrap();
+        assert_eq!(json["kind"], "needs_force");
+        assert_eq!(json["items"][0]["path"], "a.txt");
+        assert_eq!(json["items"][0]["status"], "modified");
+        assert!(json.get("owner").is_none());
+
+        let pattern = CommandError::with_kind(ErrorKind::PatternMatch, "x").with_file(|f| f.patterns = vec!["*.log".into()]);
+        assert_eq!(serde_json::to_value(&pattern).unwrap()["patterns"][0], "*.log");
+        for (kind, name) in [
+            (ErrorKind::LockLost, "lock_lost"),
+            (ErrorKind::TargetExists, "target_exists"),
+            (ErrorKind::InvalidValue, "invalid_value"),
+        ] {
+            assert_eq!(serde_json::to_value(CommandError::with_kind(kind, "m")).unwrap()["kind"], name);
+        }
+        // A structured error passes through the svn error type unchanged.
+        let again = CommandError::from(SvnError::Structured(Box::new(locked.clone())));
+        assert_eq!(again, locked);
     }
 
     #[test]

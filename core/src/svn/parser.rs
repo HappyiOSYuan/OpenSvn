@@ -23,6 +23,18 @@ fn conflict_kinds(text: bool, property: bool, tree: bool) -> Vec<&'static str> {
     kinds
 }
 
+/// svn on Windows prints backslashes; inventories use forward slashes.
+pub(crate) fn slashes(path: &str) -> String {
+    #[cfg(windows)]
+    {
+        path.replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string()
+    }
+}
+
 pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
     let mut statuses = Vec::new();
     let mut reader = Reader::from_str(xml);
@@ -38,6 +50,8 @@ pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
     let mut changelist: Option<String> = None;
     let mut text_conflicted = false;
     let mut tree_conflicted = false;
+    let mut moved_from: Option<String> = None;
+    let mut moved_to: Option<String> = None;
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -95,6 +109,12 @@ pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
                             b"tree-conflicted" => {
                                 tree_conflicted = attr.value.as_ref() == b"true";
                             }
+                            b"moved-from" => {
+                                moved_from = attr.unescape_value().ok().map(|v| slashes(&v));
+                            }
+                            b"moved-to" => {
+                                moved_to = attr.unescape_value().ok().map(|v| slashes(&v));
+                            }
                             _ => {}
                         }
                     }
@@ -126,6 +146,8 @@ pub fn parse_status_xml(xml: &str) -> Result<Vec<SvnStatus>, SvnError> {
                         conflict_kinds: kinds.iter().map(|k| k.to_string()).collect(),
                         size: None,
                         kind: None,
+                        moved_from: moved_from.take(),
+                        moved_to: moved_to.take(),
                     });
                     in_entry = false;
                     text_conflicted = false;

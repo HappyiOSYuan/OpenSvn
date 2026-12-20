@@ -1,5 +1,6 @@
 pub mod changelist;
 pub mod commands;
+pub mod files;
 pub mod rpc;
 pub mod server;
 pub mod snapshot;

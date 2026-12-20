@@ -7,7 +7,7 @@ use serde::Serialize;
 use similar::{ChangeTag, TextDiff};
 
 use super::capture::{file_state, proplist};
-use super::{list_manifests, load, Env, FileEntry, Manifest, MergeInfo, SwitchInfo, UpdateInfo, ABSENT};
+use super::{list_manifests, load, Env, FileEntry, FileOpInfo, Manifest, MergeInfo, SwitchInfo, UpdateInfo, ABSENT};
 use crate::svn::diff::{DiffFile, DiffLine, Hunk, PropChange};
 use crate::svn::executor::{execute_svn, SvnError};
 use crate::svn::operations::{self as ops, normalize_diff_target, DIFF_SIZE_LIMIT};
@@ -15,7 +15,8 @@ use crate::svn::operations::{self as ops, normalize_diff_target, DIFF_SIZE_LIMIT
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SnapshotSummary {
     pub id: String,
-    /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update` or `restore`.
+    /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update`, `move`, `delete`,
+    /// `ignore`, `prop` or `restore`.
     pub kind: String,
     pub title: String,
     /// Unix time in milliseconds.
@@ -34,6 +35,7 @@ pub struct SnapshotSummary {
     pub update: Option<UpdateInfo>,
     pub switch: Option<SwitchInfo>,
     pub merge: Option<MergeInfo>,
+    pub file_op: Option<FileOpInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -75,6 +77,10 @@ pub struct SnapshotDetail {
 /// Does the file on disk differ from what the operation left behind?
 pub fn changed_later(env: &Env, wc: &str, entry: &FileEntry) -> bool {
     if entry.node != "file" || !entry.stored {
+        return false;
+    }
+    // A properties-only snapshot (kinds `prop`, `ignore`) keeps no content to overwrite.
+    if entry.index.is_none() && entry.props.is_some() && entry.status_before == "normal" {
         return false;
     }
     if entry.sha_after.is_none() && entry.size_after.is_none() {
@@ -130,6 +136,7 @@ fn summarize(env: &Env, wc: &str, manifest: &Manifest, newest_update: Option<&st
             && match manifest.kind.as_str() {
                 "update" => newest_update == Some(manifest.id.as_str()),
                 "switch" | "merge" => newest_of(&manifest.kind),
+                "move" | "delete" => manifest.file_op.is_some(),
                 _ => false,
             },
         undone: manifest.undone,
@@ -137,6 +144,7 @@ fn summarize(env: &Env, wc: &str, manifest: &Manifest, newest_update: Option<&st
         update: manifest.update.clone(),
         switch: manifest.switch.clone(),
         merge: manifest.merge.clone(),
+        file_op: manifest.file_op.clone(),
     }
 }
 

@@ -59,6 +59,18 @@ export type ErrorKind =
   | "remote_permission"
   /** Remote node: svnserve is managed on the server itself (start, stop, autostart, firewall are refused). */
   | "remote_managed"
+  /** Files: the item is locked in the repository by someone else; see `owner`, `comment`, `target`. */
+  | "locked_by_other"
+  /** Files: the lock token is not valid any more (broken, stolen, or never existed). */
+  | "lock_lost"
+  /** Files: deleting would throw away local changes or untracked files; `items` lists them. Ask, then repeat with `force`. */
+  | "needs_force"
+  /** Files: the name is only covered by a wildcard line of svn:ignore; `patterns` has the lines. */
+  | "pattern_match"
+  /** Files: the move or rename target already exists; `target` is it. */
+  | "target_exists"
+  /** Files: a property value svn or OpenSvn does not accept. */
+  | "invalid_value"
   | "other";
 
 /** A host key as OpenSSH shows it: `algo` is `ED25519`, `RSA`, `ECDSA`; `sha256` is base64 without padding (no `SHA256:` prefix). */
@@ -99,6 +111,22 @@ export interface CommandError {
   fix_note?: string | null;
   /** remote_permission: the remote file or directory. */
   path?: string | null;
+  /** locked_by_other: who holds the lock. */
+  owner?: string | null;
+  /** locked_by_other: the lock comment, when the server told. */
+  comment?: string | null;
+  /** File operations: the path (relative to the working copy) the error is about. */
+  target?: string | null;
+  /** needs_force: what a forced delete would lose. */
+  items?: ForceItem[];
+  /** pattern_match: the svn:ignore lines that match the name. */
+  patterns?: string[];
+}
+
+export interface ForceItem {
+  path: string;
+  /** `modified`, `added`, `replaced`, `conflicted`, `unversioned` or `props`. */
+  status: string;
 }
 
 export interface Credentials {
@@ -147,6 +175,10 @@ export interface SvnStatus {
   size?: number;
   /** Read from the file system; absent when the path does not exist. */
   kind?: "file" | "dir";
+  /** An added item svn knows as the target of a move: where it came from (relative to the working copy). */
+  moved_from?: string | null;
+  /** A deleted item svn knows as the source of a move: where it went. */
+  moved_to?: string | null;
 }
 
 export type ConflictStatusKind = "text" | "property" | "tree";
@@ -456,6 +488,14 @@ export type SnapshotKind =
   | "update"
   | "switch"
   | "merge"
+  /** A rename or move (undo with svnFileOpUndo). */
+  | "move"
+  /** A delete from the file list (undo with svnFileOpUndo). */
+  | "delete"
+  /** A change of svn:ignore. */
+  | "ignore"
+  /** A property set or delete. */
+  | "prop"
   | "restore";
 
 export interface SnapshotSwitchInfo {
@@ -512,6 +552,25 @@ export interface SnapshotSummary {
   switch?: SnapshotSwitchInfo | null;
   /** merge snapshots only. */
   merge?: SnapshotMergeInfo | null;
+  /** move / delete snapshots only: what was done, so it can be undone. */
+  file_op?: FileOpInfo | null;
+}
+
+export interface MoveRecord {
+  from: string;
+  to: string;
+  /** svn knew the item (svn move); false for an untracked item moved on disk. */
+  tracked: boolean;
+  /** Repaired a rename done in the file manager. */
+  fix: boolean;
+}
+
+export interface FileOpInfo {
+  op: "move" | "delete";
+  moves: MoveRecord[];
+  targets: string[];
+  created_dirs: string[];
+  added_dirs: string[];
 }
 
 /** What a restore does to a file. */
@@ -1254,4 +1313,146 @@ export interface ScheduledBackupResult {
   ok: boolean;
   id: string | null;
   error: string | null;
+}
+
+
+// ---- all files ----
+export interface LockData {
+  owner: string;
+  comment?: string | null;
+  /** ISO time the lock was taken. */
+  created?: string | null;
+  /** ISO time the lock expires; most locks do not. */
+  expires?: string | null;
+}
+
+/** One direct child of a directory (`wc_list_dir`). Not sorted. */
+export interface DirItem {
+  name: string;
+  /** Relative to the working copy root, `/` separated. */
+  path: string;
+  kind: "file" | "dir" | "symlink";
+  /** svn's item status: normal, modified, added, deleted, replaced, missing, unversioned, ignored, conflicted, external, incomplete, obstructed, merged. */
+  status: string;
+  prop_status: "none" | "normal" | "modified" | "conflicted" | string;
+  revision: number | null;
+  commit_revision: number | null;
+  commit_author: string | null;
+  commit_date: string | null;
+  /** This working copy holds the item's lock token. */
+  locked: boolean;
+  /** The lock this working copy holds; the server's lock comes from `svnLockInfo`. */
+  lock: LockData | null;
+  switched: boolean;
+  /** An external definition's checkout, or an item below one. */
+  external: boolean;
+  needs_lock: boolean;
+  has_props: boolean;
+  /** Names of the item's properties. */
+  props: string[];
+  moved_from: string | null;
+  moved_to: string | null;
+  /** Added with history (a copy or the target of a move). */
+  copied: boolean;
+  /** Modification time on disk, ms since the epoch; null when it is not on disk. */
+  mtime: number | null;
+  size: number | null;
+  readonly: boolean;
+  /** Directories: how many items below it have changes (from the last full status); null when unknown. */
+  child_changes: number | null;
+}
+
+export interface PropEntry {
+  name: string;
+  value: string;
+}
+
+export interface ItemDetail {
+  path: string;
+  name: string;
+  kind: "file" | "dir" | "symlink" | null;
+  versioned: boolean;
+  exists_on_disk: boolean;
+  size: number | null;
+  mtime: number | null;
+  url: string | null;
+  relative_url: string | null;
+  repository_root: string | null;
+  revision: number | null;
+  last_changed_revision: number | null;
+  last_changed_author: string | null;
+  last_changed_date: string | null;
+  /** The message of the last commit that changed the item. */
+  last_message: string | null;
+  schedule: string | null;
+  lock: LockData | null;
+  props: PropEntry[];
+}
+
+export interface LockFailure {
+  path: string;
+  error: CommandError;
+}
+
+/** svnLock / svnUnlock: `done` worked, `failed` did not (when none worked the call rejects with the first error). */
+export interface LockOutcome {
+  done: string[];
+  failed: LockFailure[];
+}
+
+/** none: not locked; mine: this working copy holds it; other: locked by someone else (O); broken: our token is dead (B); stolen: another lock replaced ours (T). */
+export type LockState = "none" | "mine" | "other" | "broken" | "stolen";
+
+export interface LockInfo {
+  path: string;
+  state: LockState;
+  local: LockData | null;
+  server: LockData | null;
+}
+
+/** file: the file's name; pattern: `*.ext`; dir: a directory's name. */
+export type IgnoreMode = "file" | "pattern" | "dir";
+
+export interface IgnoreChange {
+  /** The directory the property is on (`.` for the root). */
+  dir: string;
+  before: string;
+  after: string;
+  added: string[];
+  removed: string[];
+}
+
+export interface IgnoreResult {
+  changes: IgnoreChange[];
+  snapshot_id: string | null;
+}
+
+export interface MoveResult {
+  snapshot_id: string | null;
+  moved: MoveRecord[];
+}
+
+export interface DeleteFilesResult {
+  snapshot_id: string | null;
+  deleted: string[];
+}
+
+export interface FileOpUndoFailure {
+  path: string;
+  message: string;
+}
+
+export interface FileOpUndoResult {
+  restored: number;
+  failed: FileOpUndoFailure[];
+}
+
+export interface RenameCandidate {
+  missing: string;
+  untracked: string;
+  confidence: "same_content" | "similar_name";
+}
+
+export interface PropResult {
+  snapshot_id: string | null;
 }

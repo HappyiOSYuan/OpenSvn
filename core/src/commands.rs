@@ -10,6 +10,11 @@ use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
+use crate::files::ignore::{self, IgnoreChange, IgnoreResult};
+use crate::files::list::{self as dirlist, DirItem, ItemDetail};
+use crate::files::locks::{self, LockInfo, LockOutcome};
+use crate::files::moves::{self, FileOpUndo, MoveResult, RenameCandidate};
+use crate::files::props::{self, PropResult};
 use crate::changelist::{self, AddResult, ChangelistInfo, DeleteResult, RemoveResult, RenameResult};
 use crate::rpc::Ctx;
 use crate::status_cache;
@@ -1212,4 +1217,155 @@ pub async fn svn_merge(
 pub async fn merge_undo(ctx: &Ctx, path: String, snapshot_id: String) -> Result<MergeUndoResult, CommandError> {
     validate_wc_path(&path)?;
     Ok(branch_ops::merge_undo(&snapshot_env(ctx), &path, &snapshot_id).await?)
+}
+
+
+// ---- all files: listing, locks, ignore, rename / move / delete, properties ---------------
+
+/// The direct children of a directory of the working copy (`dir` relative to the root, `""` for
+/// the root), with svn's status and what is on disk. Not sorted. `child_changes` of a directory
+/// comes from the live status table or the cached full status; null when neither exists.
+pub async fn wc_list_dir(ctx: &Ctx, path: String, dir: String, show_ignored: bool) -> Result<Vec<DirItem>, CommandError> {
+    validate_wc_path(&path)?;
+    let rel = crate::files::clean_rel(&dir)?;
+    let counts = ctx.watch.child_counts(&path, &rel).or_else(|| {
+        status_cache::load(&ctx.config_dir, &path).map(|cached| dirlist::counts_from_status(&cached.items, &rel))
+    });
+    Ok(dirlist::list_dir(&path, &rel, show_ignored, counts.as_ref()).await?)
+}
+
+/// Info, all properties and the last commit message of one item.
+pub async fn wc_item_detail(path: String, target: String) -> Result<ItemDetail, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(dirlist::item_detail(&path, &target).await?)
+}
+
+/// Lock files in the repository. A lock somebody else holds fails with `locked_by_other`
+/// (`owner`, `comment`) unless `force` steals it.
+pub async fn svn_lock(
+    ctx: &Ctx,
+    path: String,
+    targets: Vec<String>,
+    comment: String,
+    force: bool,
+    credentials: Option<Credentials>,
+) -> Result<LockOutcome, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(locks::lock(&path, &targets, &comment, force, &call.session).await).await
+}
+
+/// Release locks. `force` breaks a lock of someone else and drops a token the server forgot.
+pub async fn svn_unlock(
+    ctx: &Ctx,
+    path: String,
+    targets: Vec<String>,
+    force: bool,
+    credentials: Option<Credentials>,
+) -> Result<LockOutcome, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(locks::unlock(&path, &targets, force, &call.session).await).await
+}
+
+/// Who holds the lock on one item (server and this working copy), and its state.
+pub async fn svn_lock_info(
+    ctx: &Ctx,
+    path: String,
+    target: String,
+    credentials: Option<Credentials>,
+) -> Result<LockInfo, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(locks::lock_info(&path, &target, &call.session).await).await
+}
+
+/// `mode`: `file`, `pattern` or `dir`. Adds to the parent's svn:ignore; stores a snapshot (kind `ignore`).
+pub async fn svn_ignore(ctx: &Ctx, path: String, targets: Vec<String>, mode: String) -> Result<IgnoreResult, CommandError> {
+    validate_wc_path(&path)?;
+    let mode = ignore::Mode::parse(&mode)?;
+    Ok(ignore::ignore(&snapshot_env(ctx), &path, &targets, mode).await?)
+}
+
+/// Remove the exact line of `target` from its parent's svn:ignore; `pattern_match` when only a
+/// wildcard line covers it.
+pub async fn svn_unignore(ctx: &Ctx, path: String, target: String) -> Result<IgnoreResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(ignore::unignore(&snapshot_env(ctx), &path, &target).await?)
+}
+
+/// The svn:ignore of each parent directory before and after, nothing written.
+pub async fn svn_ignore_preview(path: String, targets: Vec<String>, mode: String) -> Result<Vec<IgnoreChange>, CommandError> {
+    validate_wc_path(&path)?;
+    let mode = ignore::Mode::parse(&mode)?;
+    Ok(ignore::preview(&path, &targets, mode).await?)
+}
+
+/// Rename or move one item (`to` is the new path relative to the working copy).
+pub async fn svn_move(ctx: &Ctx, path: String, from: String, to: String) -> Result<MoveResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(moves::move_one(&snapshot_env(ctx), &path, &from, &to).await?)
+}
+
+/// Move items into a directory.
+pub async fn svn_move_many(
+    ctx: &Ctx,
+    path: String,
+    sources: Vec<String>,
+    dest_dir: String,
+) -> Result<MoveResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(moves::move_many(&snapshot_env(ctx), &path, &sources, &dest_dir).await?)
+}
+
+/// Delete items. Local changes or untracked files in the way fail with `needs_force` (the list is
+/// in `items`); repeat with `force` after the user agreed. `keep_local` leaves the files on disk.
+pub async fn svn_delete(
+    ctx: &Ctx,
+    path: String,
+    targets: Vec<String>,
+    keep_local: bool,
+    force: bool,
+) -> Result<moves::DeleteResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(moves::delete(&snapshot_env(ctx), &path, &targets, keep_local, force).await?)
+}
+
+/// Undo a `move` or `delete` snapshot.
+pub async fn svn_file_op_undo(ctx: &Ctx, path: String, snapshot_id: String) -> Result<FileOpUndo, CommandError> {
+    validate_wc_path(&path)?;
+    let env = snapshot_env(ctx);
+    let (_, manifest) = snapshot::load(&env.config_dir, &path, &snapshot_id)?;
+    Ok(match manifest.kind.as_str() {
+        "delete" => moves::undo_delete(&env, &path, &snapshot_id).await?,
+        _ => moves::undo_move(&env, &path, &snapshot_id).await?,
+    })
+}
+
+/// Missing / untracked pairs that look like one file renamed in the file manager.
+pub async fn svn_rename_candidates(path: String) -> Result<Vec<RenameCandidate>, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(moves::rename_candidates(&path).await?)
+}
+
+/// Tell svn that `untracked` is `missing` renamed (its new content is kept).
+pub async fn svn_fix_rename(ctx: &Ctx, path: String, missing: String, untracked: String) -> Result<MoveResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(moves::fix_rename(&snapshot_env(ctx), &path, &missing, &untracked).await?)
+}
+
+pub async fn svn_prop_set(
+    ctx: &Ctx,
+    path: String,
+    target: String,
+    name: String,
+    value: String,
+) -> Result<PropResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(props::set(&snapshot_env(ctx), &path, &target, &name, &value).await?)
+}
+
+pub async fn svn_prop_delete(ctx: &Ctx, path: String, target: String, name: String) -> Result<PropResult, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(props::delete(&snapshot_env(ctx), &path, &target, &name).await?)
 }

@@ -278,6 +278,8 @@ fn item(path: &str, code: &str) -> SvnStatus {
         conflict_kinds: vec![],
         size: None,
         kind: Some("file".into()),
+        moved_from: None,
+        moved_to: None,
     }
 }
 
