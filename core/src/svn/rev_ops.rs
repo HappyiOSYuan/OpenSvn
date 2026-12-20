@@ -678,7 +678,7 @@ pub fn parse_summarize_xml(xml: &str) -> Result<Vec<(String, String, String, Str
     Ok(out)
 }
 
-fn compare_base(info: &SvnInfo, target: &str) -> (String, String) {
+pub(crate) fn compare_base(info: &SvnInfo, target: &str) -> (String, String) {
     let t = norm(target);
     let rel = if t.is_empty() { ".".to_string() } else { t };
     let url = url_of(info, &repo_path_of(&wc_repo_path(info), &rel));
@@ -760,6 +760,19 @@ pub async fn compare(
 
 /// The difference of one file between revision `a` and `b` (or the working copy).
 pub async fn compare_file(wc: &str, target: &str, rev_a: u64, rev_b: Side, net: &NetSession) -> Result<DiffFile, SvnError> {
+    compare_file_ext(wc, target, rev_a, rev_b, net, None).await
+}
+
+/// `compare_file` with `-x <ext>` (the whitespace / line-end options).
+pub async fn compare_file_ext(
+    wc: &str,
+    target: &str,
+    rev_a: u64,
+    rev_b: Side,
+    net: &NetSession,
+    ext: Option<&str>,
+) -> Result<DiffFile, SvnError> {
+    let x: Vec<&str> = ext.map(|e| vec!["-x", e]).unwrap_or_default();
     ops::check_targets(&[target.to_string()])?;
     let info = ops::info(wc).await?;
     let (rel, url) = compare_base(&info, target);
@@ -767,10 +780,9 @@ pub async fn compare_file(wc: &str, target: &str, rev_a: u64, rev_b: Side, net: 
         Side::Revision(b) => {
             let old = format!("{url}@{rev_a}");
             let new = format!("{url}@{b}");
-            let args = net.build(
-                &["diff", "--internal-diff", "--force", "--old", old.as_str(), "--new", new.as_str()],
-                &[],
-            );
+            let mut front = vec!["diff", "--internal-diff", "--force", "--old", old.as_str(), "--new", new.as_str()];
+            front.extend(&x);
+            let args = net.build(&front, &[]);
             net.run(&args, Some(wc)).await?
         }
         Side::Working => {
@@ -780,7 +792,9 @@ pub async fn compare_file(wc: &str, target: &str, rev_a: u64, rev_b: Side, net: 
             }
             let a = rev_a.to_string();
             let path = normalize_diff_target(&rel);
-            let args = net.build(&["diff", "--internal-diff", "--force", "-r", a.as_str()], &[path.as_str()]);
+            let mut front = vec!["diff", "--internal-diff", "--force", "-r", a.as_str()];
+            front.extend(&x);
+            let args = net.build(&front, &[path.as_str()]);
             net.run(&args, Some(wc)).await?
         }
     };

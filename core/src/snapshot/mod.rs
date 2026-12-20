@@ -20,6 +20,8 @@ use crate::svn::executor::SvnError;
 
 pub mod branch_ops;
 pub mod capture;
+pub mod hunk;
+pub mod patch_ops;
 pub mod protect;
 pub mod rev_ops;
 pub mod query;
@@ -169,11 +171,28 @@ pub struct FileOpInfo {
     pub added_dirs: Vec<String>,
 }
 
+/// What an applied patch did, so that it can be undone (kind `patch`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PatchInfo {
+    /// The patch file's name.
+    pub patch_name: String,
+    pub strip: u32,
+    pub reverse: bool,
+    /// Every path the patch touched (files and directories), relative to the working copy.
+    pub touched: Vec<String>,
+    /// Files the patch created (undo deletes them).
+    pub added: Vec<String>,
+    /// Directories the patch created (undo deletes them, deepest first).
+    pub added_dirs: Vec<String>,
+    /// The `.svnpatch.rej` files the patch left (undo deletes them).
+    pub rejects: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Manifest {
     pub id: String,
     /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update`, `switch`, `merge`,
-    /// `revert_commit`, `restore_rev`, `move`, `delete`, `ignore`, `prop`, `restore` or `stash` (kept until deleted, outside the retention and space limits).
+    /// `revert_commit`, `restore_rev`, `move`, `delete`, `ignore`, `prop`, `restore`, `hunk` (one change reverted), `patch`, `extmerge` (a conflict opened in an external tool) or `stash` (kept until deleted, outside the retention and space limits).
     pub kind: String,
     pub title: String,
     /// Unix time in milliseconds.
@@ -203,6 +222,9 @@ pub struct Manifest {
     /// Move and delete snapshots only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_op: Option<FileOpInfo>,
+    /// Patch snapshots only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<PatchInfo>,
 }
 
 /// Stashes are kept until the user deletes them: no retention, no space limit.

@@ -82,8 +82,8 @@ function toSettings() {
       </div>
       <div v-else-if="!tm.list.length" class="tm-empty">
         <div class="tm-icbox"><Archive /></div>
-        <h4>这个工作副本还没有快照</h4>
-        <p>还原、删除未跟踪文件、处理冲突和更新之前，OpenSvn 会自动把会被改掉的本地内容存一份，出错时可以从这里恢复。</p>
+        <h4>时光机里还没有东西</h4>
+        <p>还原、删除、处理冲突、更新、撤销提交之前，OpenSvn 会自动存一份会被改掉的内容。出了错，在这里退回到操作之前。</p>
       </div>
       <div v-else-if="!tm.shown.length" class="tm-empty q"><p>没有包含「{{ tm.query.trim() }}」的快照</p></div>
       <TransitionGroup v-else name="snap" tag="div">
@@ -99,7 +99,7 @@ function toSettings() {
         <span>已用 <Skeleton v-if="loadingFirst" :w="44" :h="10" class="tm-sk-use" /><b v-else>{{ sizeText(tm.used) }}</b> / {{ quotaText }}</span>
         <span class="tm-keep">保留 {{ tm.retentionDays }} 天</span>
         <span class="tm-sp" />
-        <Btn variant="ghost" size="xs" icon title="快照设置" @click="toSettings"><Settings /></Btn>
+        <Btn variant="ghost" size="xs" icon title="时光机设置" @click="toSettings"><Settings /></Btn>
       </div>
       <div class="tm-use" role="progressbar" :aria-valuenow="Math.round(tm.usedRatio * 100)" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: Math.max(tm.used ? 1 : 0, tm.usedRatio * 100) + '%' }" /></div>
     </div>

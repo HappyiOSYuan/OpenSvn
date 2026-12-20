@@ -10,6 +10,7 @@ import {
   GitMerge,
   History,
   Merge,
+  Pin,
   Plus,
   Server,
   Settings,
@@ -26,6 +27,8 @@ import ServerSide from "../server/ServerSide.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import { openWorkspaceDialog } from "../../actions";
 import { useBranchStore } from "../../stores/branch";
+import { useUptoStore } from "../../stores/upto";
+import "../../styles/aftercommit.css";
 import { useConflictStore } from "../../stores/conflict";
 import { useMergeStore } from "../../stores/merge";
 import { usePodStore } from "../../stores/pod";
@@ -49,6 +52,7 @@ const pod = usePodStore();
 const svn = useSvnStore();
 const settings = useSettingsStore();
 const br = useBranchStore();
+const upto = useUptoStore();
 const mg = useMergeStore();
 
 const hasWc = computed(() => ws.list.length > 0);
@@ -201,6 +205,7 @@ const envTitle = computed(() => {
                 <span class="bn"><Transition name="brroll"><span :key="w.branch">{{ w.branch }}</span></Transition></span>
                 <ChevronDown />
               </span>
+              <span v-if="upto.pinned[w.path]" class="wc-pin" :title="`工作副本停在 r${upto.pinned[w.path]}`"><Pin class="ic" />r{{ upto.pinned[w.path] }}</span>
             </div>
             <div v-else class="wc-b">{{ w.branch ?? "" }}</div>
           </span>

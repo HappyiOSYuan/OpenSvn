@@ -104,7 +104,7 @@ async function loadAccounts() {
 }
 onMounted(loadAccounts);
 
-// ---- 本地快照 ----
+// ---- 时光机、贮藏 ----
 const snapEl = ref<HTMLElement | null>(null);
 const clearing = ref(false);
 const clearBusy = ref(false);
@@ -124,11 +124,11 @@ const usedText = computed(() => sizeText(tm.usage?.total_bytes ?? 0));
 const stashText = computed(() => sizeText(tm.usage?.stash_bytes ?? 0));
 const stashSub = computed(() => {
   const u = tm.usage;
-  return u && u.stash_count > 0 ? `${u.stash_count} 条贮藏，不会自动清理，也不受上面的保留时长和空间上限限制，在抽屉里删除后才会释放空间` : "贮藏不会自动清理，也不受上面的保留时长和空间上限限制";
+  return u && u.stash_count > 0 ? `只存在这台电脑上，不会上传到服务器；${u.workspaces.length} 个工作副本共 ${u.stash_count} 条` : "只存在这台电脑上，不会上传到服务器";
 });
 const usageSub = computed(() => {
   const u = tm.usage;
-  return u && u.total_count > 0 ? `快照只存在这台电脑上，${u.workspaces.length} 个工作副本共 ${u.total_count} 条` : "快照只存在这台电脑上";
+  return u && u.total_count > 0 ? `只存在这台电脑上，${u.workspaces.length} 个工作副本共 ${u.total_count} 条` : "只存在这台电脑上";
 });
 async function loadSnapshots() {
   await tm.loadSettings();
@@ -243,19 +243,19 @@ async function redetect() {
       </section>
 
       <section id="st-snap" ref="snapEl" class="st-sec">
-        <h2 class="st-h">本地快照</h2>
+        <h2 class="st-h">时光机<span class="set-hs">OpenSvn 自动存的，退回到操作之前</span></h2>
         <div class="st-card">
           <div class="st-row">
             <div>
               <div class="st-l">保留时长</div>
-              <div class="st-sub">超过时长的快照会自动删除</div>
+              <div class="st-sub">超过时长的会自动删除</div>
             </div>
             <Seg :model-value="keepModel" :options="keepOptions" @update:model-value="tm.setRetention(Number($event) as 7 | 14 | 30)" />
           </div>
           <div class="st-row">
             <div>
               <div class="st-l">每个工作副本的空间上限</div>
-              <div class="st-sub">超出时从最早的快照开始删除，最近 1 条始终保留</div>
+              <div class="st-sub">超出时从最早的开始删除，最近 1 条始终保留</div>
             </div>
             <Seg :model-value="quotaModel" :options="quotaOptions" @update:model-value="tm.setQuota(Number($event) as 200 | 500 | 1024)" />
           </div>
@@ -264,18 +264,31 @@ async function redetect() {
               <div class="st-l">当前已用</div>
               <div class="st-sub">{{ usageSub }}</div>
             </div>
-            <div class="st-v mono">快照 {{ usedText }}<template v-if="tm.usage?.stash_count">，贮藏 {{ stashText }}</template></div>
+            <div class="st-v mono">{{ usedText }}</div>
+          </div>
+          <div class="st-row foot">
+            <span class="st-sub st-snap-note">单个文件超过 50 MB 时不存</span>
+            <Btn variant="red-soft" size="sm" :disabled="!tm.usage?.total_count" @click="clearing = true"><Trash2 class="ic sm" />清空时光机</Btn>
+          </div>
+        </div>
+      </section>
+
+      <section id="st-stash" class="st-sec">
+        <h2 class="st-h">贮藏<span class="set-hs">把一部分改动挪开，以后再拿回来</span></h2>
+        <div class="st-card">
+          <div class="st-row">
+            <div>
+              <div class="st-l">保留</div>
+              <div class="st-sub">贮藏不会自动删除，拿回来时选「取回并删除」或者手动删除才会释放空间</div>
+            </div>
+            <div class="st-v">一直保留</div>
           </div>
           <div class="st-row">
             <div>
-              <div class="st-l">贮藏</div>
+              <div class="st-l">当前已用</div>
               <div class="st-sub">{{ stashSub }}</div>
             </div>
             <div class="st-v mono">{{ stashText }}</div>
-          </div>
-          <div class="st-row foot">
-            <span class="st-sub st-snap-note">单个文件超过 50 MB 时不存快照</span>
-            <Btn variant="red-soft" size="sm" :disabled="!tm.usage?.total_count" @click="clearing = true"><Trash2 class="ic sm" />清理全部快照</Btn>
           </div>
         </div>
       </section>
@@ -327,10 +340,10 @@ async function redetect() {
 
   <ConfirmDialog
     :open="clearing"
-    title="清理全部快照？"
+    title="清空时光机？"
     :desc="`将删除 ${tm.usage?.workspaces.length ?? 0} 个工作副本的全部 ${tm.usage?.total_count ?? 0} 条快照（${usedText}）。清理后，这些快照里的文件无法再从时光机恢复。工作副本里的文件不受影响。`"
     :icon="Trash2"
-    confirm-label="清理全部快照"
+    confirm-label="清空时光机"
     :busy="clearBusy"
     @confirm="confirmClear"
     @close="clearing = false"

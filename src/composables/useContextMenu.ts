@@ -4,6 +4,11 @@ import type { Component } from "vue";
 export interface ContextMenuItem {
   label: string;
   icon?: Component;
+  /** A second, quieter line under the label. */
+  sub?: string;
+  disabled?: boolean;
+  /** A divider before this item. */
+  sepBefore?: boolean;
   run: () => void;
 }
 
@@ -27,4 +32,14 @@ export function openContextMenu(e: MouseEvent, items: ContextMenuItem[]) {
 
 export function closeContextMenu() {
   contextMenu.open = false;
+}
+
+/** Open the menu under a button (right edge aligned), for a "…" or "更多" button. */
+export function openContextMenuAt(el: HTMLElement, items: ContextMenuItem[]) {
+  if (!items.length) return;
+  const r = el.getBoundingClientRect();
+  contextMenu.items = items;
+  contextMenu.x = Math.max(8, r.right - 248);
+  contextMenu.y = r.bottom + 6;
+  contextMenu.open = true;
 }

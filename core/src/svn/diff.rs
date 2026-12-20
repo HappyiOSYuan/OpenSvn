@@ -46,6 +46,25 @@ pub struct DiffFile {
     /// Binary files in a revision's diff only: the size before that revision.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_size: Option<u64>,
+    /// Asked for with diff options: how many changed lines the options hide (added + removed lines
+    /// of the plain diff minus those of the shown one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden_lines: Option<u32>,
+    /// Asked for with diff options: the plain diff has changes, the shown one has none (only whitespace
+    /// or line ends differ).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whitespace_only: bool,
+    /// Almost all changed lines are only line-ending changes (at most a tenth stay with
+    /// `--ignore-eol-style`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub eol_mostly: bool,
+    /// The continuous changes (a "place") of the shown diff, in file order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<super::diffplus::ChangeGroup>,
+    /// Working-copy diffs of a text file: what the file looked like when the diff was read; give it
+    /// back to `svn_revert_hunk`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }
 
 impl DiffFile {
@@ -60,6 +79,11 @@ impl DiffFile {
             props: Vec::new(),
             size: None,
             base_size: None,
+            hidden_lines: None,
+            whitespace_only: false,
+            eol_mostly: false,
+            changes: Vec::new(),
+            fingerprint: None,
         }
     }
 }

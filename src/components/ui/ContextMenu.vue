@@ -57,9 +57,13 @@ function run(i: number) {
 <template>
   <Transition name="pop">
     <div v-if="contextMenu.open" ref="root" class="menu-pop ctx-menu" role="menu" :style="style" @contextmenu.prevent>
-      <button v-for="(it, i) in contextMenu.items" :key="it.label" type="button" class="side-menu-item" role="menuitem" @click="run(i)">
-        <component :is="it.icon" v-if="it.icon" class="ic sm" />{{ it.label }}
-      </button>
+      <template v-for="(it, i) in contextMenu.items" :key="it.label">
+        <div v-if="it.sepBefore" class="m-sep" />
+        <button type="button" class="side-menu-item" role="menuitem" :disabled="it.disabled" :aria-disabled="it.disabled" @click="!it.disabled && run(i)">
+          <component :is="it.icon" v-if="it.icon" class="ic sm" />
+          <span v-if="it.sub" class="m-t">{{ it.label }}<span class="m-s">{{ it.sub }}</span></span><template v-else>{{ it.label }}</template>
+        </button>
+      </template>
     </div>
   </Transition>
 </template>

@@ -138,9 +138,10 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
                 revision: Option<u64>,
                 force: bool,
                 base_url: Option<String>,
-                credentials: Option<crate::svn::net::Credentials>
+                credentials: Option<crate::svn::net::Credentials>,
+                options: Option<crate::svn::diffplus::DiffOptions>
             });
-            encode(commands::svn_diff(ctx, a.path, a.file, a.revision, a.force, a.base_url, a.credentials).await)
+            encode(commands::svn_diff(ctx, a.path, a.file, a.revision, a.force, a.base_url, a.credentials, a.options).await)
         }
         "svn_diff_stats" => {
             let a = args!(p, { path: String });
@@ -511,9 +512,68 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
                 target: String,
                 rev_a: u64,
                 rev_b: crate::svn::rev_ops::Side,
+                credentials: Option<crate::svn::net::Credentials>,
+                options: Option<crate::svn::diffplus::DiffOptions>
+            });
+            encode(commands::svn_compare_file(ctx, a.path, a.target, a.rev_a, a.rev_b, a.credentials, a.options).await)
+        }
+        "svn_revert_hunk" => {
+            let a = args!(p, { path: String, target: String, hunk: crate::diffplus_cmds::HunkRef });
+            encode(crate::diffplus_cmds::svn_revert_hunk(ctx, a.path, a.target, a.hunk).await)
+        }
+        "svn_patch_create" => {
+            let a = args!(p, {
+                path: String,
+                source: crate::svn::patch::PatchSource,
+                git: bool,
                 credentials: Option<crate::svn::net::Credentials>
             });
-            encode(commands::svn_compare_file(ctx, a.path, a.target, a.rev_a, a.rev_b, a.credentials).await)
+            encode(crate::diffplus_cmds::svn_patch_create(ctx, a.path, a.source, a.git, a.credentials).await)
+        }
+        "svn_patch_preview" => {
+            let a = args!(p, { path: String, patch_file: String, strip: Option<u32>, reverse: Option<bool> });
+            encode(crate::diffplus_cmds::svn_patch_preview(a.path, a.patch_file, a.strip, a.reverse.unwrap_or(false)).await)
+        }
+        "svn_patch_apply" => {
+            let a = args!(p, { path: String, patch_file: String, strip: Option<u32>, reverse: Option<bool> });
+            encode(crate::diffplus_cmds::svn_patch_apply(ctx, a.path, a.patch_file, a.strip, a.reverse.unwrap_or(false)).await)
+        }
+        "svn_patch_undo" => {
+            let a = args!(p, { path: String, snapshot_id: String });
+            encode(crate::diffplus_cmds::svn_patch_undo(ctx, a.path, a.snapshot_id).await)
+        }
+        "svn_patch_clean_rejects" => {
+            let a = args!(p, { path: String, files: Vec<String> });
+            encode(crate::diffplus_cmds::svn_patch_clean_rejects(a.path, a.files).await)
+        }
+        "ext_tools_detect" => encode(crate::diffplus_cmds::ext_tools_detect().await),
+        "ext_tool_validate" => {
+            let a = args!(p, { command: String, kind: String });
+            encode(crate::diffplus_cmds::ext_tool_validate(a.command, a.kind))
+        }
+        "ext_tool_diff" => {
+            let a = args!(p, {
+                path: String,
+                target: String,
+                rev: Option<u64>,
+                rev_a: Option<u64>,
+                rev_b: Option<crate::svn::rev_ops::Side>,
+                tool: Option<String>,
+                credentials: Option<crate::svn::net::Credentials>
+            });
+            encode(crate::diffplus_cmds::ext_tool_diff(ctx, a.path, a.target, a.rev, a.rev_a, a.rev_b, a.tool, a.credentials).await)
+        }
+        "ext_tool_merge" => {
+            let a = args!(p, { path: String, target: String, tool: Option<String> });
+            encode(crate::diffplus_cmds::ext_tool_merge(ctx, a.path, a.target, a.tool).await)
+        }
+        "ext_tool_try" => {
+            let a = args!(p, { command: String, kind: String });
+            encode(crate::diffplus_cmds::ext_tool_try(a.command, a.kind).await)
+        }
+        "svn_resolve_working" => {
+            let a = args!(p, { path: String, files: Vec<String> });
+            encode(crate::diffplus_cmds::svn_resolve_working(ctx, a.path, a.files).await)
         }
         "svn_relocate_check" => {
             let a = args!(p, { path: String, new_url: String, credentials: Option<crate::svn::net::Credentials> });
@@ -643,7 +703,7 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
 }
 
 /// Methods that change the working copy; the working copy is their `path` parameter.
-const WRITE_METHODS: [&str; 38] = [
+const WRITE_METHODS: [&str; 42] = [
     "svn_revert",
     "svn_add",
     "svn_cleanup",
@@ -682,6 +742,10 @@ const WRITE_METHODS: [&str; 38] = [
     "svn_fix_rename",
     "svn_prop_set",
     "svn_prop_delete",
+    "svn_revert_hunk",
+    "svn_patch_apply",
+    "svn_patch_undo",
+    "svn_resolve_working",
 ];
 
 fn write_target(method: &str, params: &Value) -> Option<String> {
@@ -718,6 +782,7 @@ pub async fn run() -> i32 {
     tokio::task::spawn_blocking(move || crate::snapshot::cleanup_all(&cleanup_dir));
 
     crate::server::spawn_scheduler(ctx.clone());
+    tokio::task::spawn_blocking(crate::ext_tools::sweep_old_temp);
 
     tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
@@ -762,6 +827,7 @@ pub async fn run() -> i32 {
 
     ctx.watch.stop_all();
     crate::server::shutdown();
+    crate::ext_tools::cleanup_temp();
     // The parent is gone: stop running svn operations (their children are killed on drop).
     for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge", "revert_commits", "restore_rev"] {
         cancel_op(op);

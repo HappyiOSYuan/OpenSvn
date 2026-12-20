@@ -23,6 +23,7 @@ use crate::svn::auth_cache::{self, SavedAccount};
 use crate::svn::conflict::{self, ConflictDetail, ResolveChoice, ResolveResult, TreeResolveResult};
 use crate::svn::branches::{self, ListEntry, MergeFile, MergePrecheck, RepoBranches, RepoLayout};
 use crate::svn::diff::{DiffFile, DiffStat};
+use crate::svn::diffplus::{self, DiffOptions};
 use crate::svn::error::CommandError;
 use crate::svn::executor::{cancel_op, configure_svn_executable, register_cancel};
 use crate::svn::locate::{self, SvnDetection};
@@ -47,7 +48,7 @@ use crate::svn::{operations, SvnError};
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
-fn config_dir_opt(ctx: &Ctx) -> Option<PathBuf> {
+pub(crate) fn config_dir_opt(ctx: &Ctx) -> Option<PathBuf> {
     Some(ctx.config_dir.clone())
 }
 
@@ -267,7 +268,7 @@ pub async fn svn_install_brew(ctx: &Ctx) -> Result<Option<i32>, CommandError> {
     Ok(code)
 }
 
-fn validate_wc_path(path: &str) -> Result<(), CommandError> {
+pub(crate) fn validate_wc_path(path: &str) -> Result<(), CommandError> {
     if path.trim().is_empty() {
         return Err("工作副本路径不能为空".into());
     }
@@ -345,7 +346,10 @@ pub async fn svn_info(ctx: &Ctx, path: String) -> Result<SvnInfo, CommandError> 
 }
 
 /// With `base_url` (another branch or tag of the repository) and a revision, `file` is relative
-/// to that URL and the change is read from the server.
+/// to that URL and the change is read from the server. `options` (ignore whitespace / line ends)
+/// adds the hidden line count and the other view facts to the result; a working-copy diff also
+/// carries the `fingerprint` and the `changes` that `svn_revert_hunk` asks for.
+#[allow(clippy::too_many_arguments)]
 pub async fn svn_diff(
     ctx: &Ctx,
     path: String,
@@ -354,15 +358,25 @@ pub async fn svn_diff(
     force: bool,
     base_url: Option<String>,
     credentials: Option<Credentials>,
+    options: Option<DiffOptions>,
 ) -> Result<DiffFile, CommandError> {
     validate_wc_path(&path)?;
+    let options = options.unwrap_or_default();
+    let fingerprint = if revision.is_none() { diffplus::fingerprint_of(&std::path::Path::new(&path).join(&file)) } else { None };
+    let (p, f) = (&path, &file);
     let (result, call) = if let (Some(base), Some(rev)) = (base_url.as_deref(), revision) {
         let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
-        (call.finish(operations::diff_at_url(&path, base, &file, rev, &call.session).await).await?, Some(call))
+        let session = &call.session;
+        let run = |ext: Option<String>| async move { operations::diff_at_url_ext(p, base, f, rev, session, ext.as_deref()).await };
+        (call.finish(diffplus::with_options(options, run).await).await?, Some(call))
     } else {
-        (operations::diff(&path, &file, revision, force).await?, None)
+        let run = |ext: Option<String>| async move { operations::diff_ext(p, f, revision, force, ext.as_deref()).await };
+        (diffplus::with_options(options, run).await?, None)
     };
     let mut result = result;
+    if !result.binary && result.too_large.is_none() {
+        result.fingerprint = fingerprint;
+    }
     // A binary file in a revision's diff: say how big it was before and after.
     if let (true, Some(rev)) = (result.binary, revision) {
         let call = match call {
@@ -392,7 +406,7 @@ pub async fn svn_precommit_check(
     Ok(operations::precommit_check(&path, &files, Some(&cancel)).await?)
 }
 
-fn snapshot_env(ctx: &Ctx) -> SnapshotEnv {
+pub(crate) fn snapshot_env(ctx: &Ctx) -> SnapshotEnv {
     SnapshotEnv::new(ctx.config_dir.clone())
 }
 
@@ -1488,10 +1502,13 @@ pub async fn svn_compare_file(
     rev_a: u64,
     rev_b: Side,
     credentials: Option<Credentials>,
+    options: Option<DiffOptions>,
 ) -> Result<DiffFile, CommandError> {
     validate_wc_path(&path)?;
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
-    call.finish(rev_ops::compare_file(&path, &target, rev_a, rev_b, &call.session).await).await
+    let (p, t, session) = (&path, &target, &call.session);
+    let run = |ext: Option<String>| async move { rev_ops::compare_file_ext(p, t, rev_a, rev_b, session, ext.as_deref()).await };
+    call.finish(diffplus::with_options(options.unwrap_or_default(), run).await).await
 }
 
 /// Is `new_url` the same repository (UUID), where would the working copy be, and which other

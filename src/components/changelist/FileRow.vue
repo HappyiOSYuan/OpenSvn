@@ -14,6 +14,8 @@ defineProps<{
   focus?: boolean;
   multi?: boolean;
   title?: string;
+  /** 文件所在的分组（只读小标记，分组在提交页管理）。 */
+  group?: string | null;
   /** 额外的类：gone、back、back-fade、lifted、flash、flash-out */
   extra?: string[];
 }>();
@@ -34,6 +36,7 @@ defineEmits<{ click: [e: MouseEvent]; contextmenu: [e: MouseEvent]; check: [] }>
     <span :class="['badge', badge.cls]" :aria-label="badge.label" title="点徽标多选" @click.stop="$emit('check')">{{ badge.ch }}</span>
     <Folder v-if="v.isDir" class="ic fo" />
     <span :class="['nm trunc', { mono: v.isDir }]">{{ v.name }}</span>
+    <span v-if="group" class="ws-grp-tag" :title="`分组「${group}」，在提交页管理分组`">{{ group }}</span>
     <span class="dir trunc">{{ "\u200E" + v.dir + "\u200E" }}</span>
     <span class="meta">
       <span v-if="v.tag" :class="['tag', v.tag.cls]"><Check v-if="v.tag.check" class="ic" />{{ v.tag.text }}</span>

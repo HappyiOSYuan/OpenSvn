@@ -75,6 +75,12 @@ export type ErrorKind =
   | "not_in_working_copy"
   /** Relocate: the new address is another repository (different UUID). */
   | "uuid_mismatch"
+  /** Diff tools: the file changed after the diff was shown; read the diff again. */
+  | "stale_diff"
+  /** Patches: `svn patch` could not apply the patch (or the one change) asked for. */
+  | "patch_failed"
+  /** External tools: the tool is not chosen, not installed, or its program is gone. */
+  | "tool_not_found"
   | "other";
 
 /** A host key as OpenSSH shows it: `algo` is `ED25519`, `RSA`, `ECDSA`; `sha256` is base64 without padding (no `SHA256:` prefix). */
@@ -506,7 +512,17 @@ export type SnapshotKind =
   | "ignore"
   /** A property set or delete. */
   | "prop"
-  | "restore";
+  | "restore"
+  /** Reverted commits as local changes (undo with mergeUndo). */
+  | "revert_commit"
+  /** A file or directory restored to an older revision (undo with svnRestoreUndo). */
+  | "restore_rev"
+  /** One change of a file reverted (restore with snapshotRestore). */
+  | "hunk"
+  /** An applied patch (undo with svnPatchUndo). */
+  | "patch"
+  /** A conflict file before an external merge tool changed it (restore with snapshotRestore). */
+  | "extmerge";
 
 export interface SnapshotSwitchInfo {
   from_url: string;
@@ -880,9 +896,6 @@ export interface MergeResult {
 }
 
 // ---- after commit: revert commits, restore to a revision, compare, relocate ----
-
-/** Snapshot kinds the after-commit operations store (`SnapshotSummary.kind` carries them; not in `SnapshotKind` yet). */
-export type AfterCommitSnapshotKind = "revert_commit" | "restore_rev";
 
 export interface RevInfo {
   revision: number;
@@ -1618,4 +1631,263 @@ export interface RenameCandidate {
 
 export interface PropResult {
   snapshot_id: string | null;
+}
+
+// ---- diff options, revert one change, patches, external tools (2.2.0) ----
+
+/** The diff view's two switches; stored in the settings as `diff_options` and sent with `svnDiff` / `svnCompareFile`. */
+export interface DiffOptions {
+  /** `-x -w`. */
+  ignore_space: boolean;
+  /** `-x --ignore-eol-style`. */
+  ignore_eol: boolean;
+}
+
+/** One "place" of a diff: a run of changed lines with no unchanged line between. Old / new line numbers are 1-based; for a pure insertion `old_count` is 0 and `old_start` is the old line it goes before (likewise `new_*` for a pure deletion). */
+export interface ChangeGroup {
+  old_start: number;
+  old_count: number;
+  new_start: number;
+  new_count: number;
+}
+
+/** Extra fields of a diff (all optional; absent means false / none). */
+export interface DiffFile {
+  /** With options on: changed lines (added + removed) the options hide. */
+  hidden_lines?: number;
+  /** With options on: the plain diff has changes and the shown one has none. */
+  whitespace_only?: boolean;
+  /** Nearly all changed lines are only line ends (at most a tenth stay with ignore-eol). */
+  eol_mostly?: boolean;
+  /** The places of the shown diff, in file order. */
+  changes?: ChangeGroup[];
+  /** Working-copy diffs of text files: pass back to `svnRevertHunk`. */
+  fingerprint?: string;
+}
+
+/** The ids of the external tools: Kaleidoscope, FileMerge, VS Code, BBEdit, Beyond Compare, P4Merge, WinMerge, TortoiseMerge. */
+export type ExtToolId =
+  | "kaleidoscope"
+  | "filemerge"
+  | "vscode"
+  | "bbedit"
+  | "beyond_compare"
+  | "p4merge"
+  | "winmerge"
+  | "tortoisemerge";
+
+/** `diff_tool`: "none", a tool id or "custom". `merge_tool`: "same" (the compare tool), "none", a tool id or "custom". */
+export interface ExtToolsSettings {
+  diff_tool: string;
+  merge_tool: string;
+  /** Used when `diff_tool` is "custom"; variables $LEFT $RIGHT $LEFT_TITLE $RIGHT_TITLE. */
+  custom_diff: string;
+  /** Used when the conflict tool is "custom" (may be empty); also $BASE $MINE $THEIRS $MERGED. */
+  custom_merge: string;
+}
+
+export interface AppSettings {
+  /** Always present from the backend (optional only so that older mocks still type-check). */
+  diff_options?: DiffOptions;
+  ext_tools?: ExtToolsSettings;
+}
+
+export interface ExtTool {
+  id: ExtToolId;
+  name: string;
+  found: boolean;
+  /** The program that was found. */
+  path: string | null;
+  can_diff: boolean;
+  can_merge: boolean;
+  /** The command with its variables, for showing. */
+  diff_command: string;
+  merge_command: string | null;
+  /** "随 Xcode 安装" for FileMerge. */
+  note: string | null;
+}
+
+export interface ExtToolsReport {
+  platform: "macos" | "windows" | "linux";
+  /** Every tool supported on this platform, found or not. */
+  tools: ExtTool[];
+}
+
+export interface ExtToolOpened {
+  tool: string;
+  program: string;
+  left: string | null;
+  right: string | null;
+}
+
+export interface ExtMergeResult {
+  tool: string;
+  exit_code: number | null;
+  /** `<<<<<<<` lines left in the result file, and their 1-based line numbers. */
+  remaining: number;
+  marker_lines: number[];
+  /** The result file differs from before the tool ran. */
+  file_changed: boolean;
+  /** The conflict file as it was before (time machine kind `extmerge`). */
+  snapshot_id: string | null;
+}
+
+export interface HunkRef extends ChangeGroup {
+  fingerprint: string;
+}
+
+export interface HunkReverted {
+  /** The whole file before the change was reverted (kind `hunk`); restore it with `snapshotRestore`. */
+  snapshot_id: string | null;
+  /** The file now; pass it with the next place of the same file. */
+  fingerprint: string | null;
+}
+
+/** What to write: local changes (`targets`, all when absent), a commit (`revision`, `targets` narrows it) or a comparison. */
+export interface PatchSource {
+  targets?: string[];
+  revision?: number;
+  compare?: { rev_a: number; rev_b: CompareSide; target?: string | null };
+}
+
+export interface PatchSkip {
+  path: string;
+  reason: "conflict" | "binary" | "unversioned" | "missing" | "unchanged";
+  /** Ready to show. */
+  message: string;
+}
+
+export interface PatchFileStat {
+  path: string;
+  status: "modified" | "added" | "deleted";
+  added: number;
+  removed: number;
+  /** Properties change too. */
+  props: boolean;
+}
+
+export interface PrecommitSecret {
+  kind: "secret";
+  file: string;
+  line: number | null;
+  excerpt: string | null;
+  rule: string | null;
+}
+
+export interface PatchCreated {
+  /** The patch text; save it with `dialog:save-text`. */
+  text: string;
+  files: PatchFileStat[];
+  skipped: PatchSkip[];
+  /** Added lines that look like secrets; the patch is plain text. */
+  secrets: PrecommitSecret[];
+  added: number;
+  removed: number;
+  git: boolean;
+  command: string;
+}
+
+export interface PatchHunkNote {
+  header: string;
+  offset?: number;
+  fuzz?: number;
+}
+
+export interface PatchRejectedHunk {
+  header: string;
+  old_start: number;
+  /** The hunk as the patch wrote it (at most 60 lines). */
+  lines: string[];
+}
+
+export interface PatchFilePreview {
+  /** Relative to the working copy, after stripping. */
+  path: string;
+  /** As the patch wrote it. */
+  patch_path: string;
+  /** What the patch does (reversed when `reverse`). */
+  kind: "modify" | "add" | "delete";
+  /** `update`, `add`, `delete`, `conflict` (a hunk does not fit), `merged` (already in), `missing`, `other`. */
+  action: "update" | "add" | "delete" | "conflict" | "merged" | "missing" | "other";
+  hunks: number;
+  rejected: number;
+  already_applied: number;
+  offsets: PatchHunkNote[];
+  fuzzy: PatchHunkNote[];
+  rejected_hunks: PatchRejectedHunk[];
+  added_lines: number;
+  removed_lines: number;
+  /** The file has local changes the patch would go on top of. */
+  local_changes: boolean;
+  missing: boolean;
+}
+
+export interface StripCandidate {
+  strip: number;
+  found: number;
+  missing: number;
+}
+
+export interface PatchPreview {
+  /** False when the file has no patch content at all. */
+  is_patch: boolean;
+  reverse: boolean;
+  /** The level used. */
+  strip: number;
+  /** The level was picked by looking at the paths. */
+  auto_strip: boolean;
+  /** How many files line up at strip 0, 1 and 2. */
+  strips: StripCandidate[];
+  files: PatchFilePreview[];
+  /** Files svn can change (found, not every hunk rejected). */
+  applicable: number;
+  missing: number;
+  rejected_hunks: number;
+  local_change_files: number;
+  added_dirs: string[];
+  notes: string[];
+  raw: string;
+  command: string;
+}
+
+export interface PatchApplied {
+  /** Undo with `svnPatchUndo`. */
+  snapshot_id: string | null;
+  files: PatchFilePreview[];
+  changed: number;
+  rejected_hunks: number;
+  /** Reject files the patch left (`<file>.svnpatch.rej`), relative to the working copy. svn ignores `*.rej`, so status does not list them. */
+  rejects: string[];
+  raw: string;
+  strip: number;
+}
+
+export interface PatchUndone {
+  reverted: string[];
+  removed: string[];
+  failed: string[];
+  files: RestoreFileResult[];
+  new_snapshot_id: string | null;
+}
+
+export interface RejectsCleaned {
+  removed: string[];
+  failed: string[];
+}
+
+/** What an applied patch did (patch snapshots only). */
+export interface SnapshotPatchInfo {
+  patch_name: string;
+  strip: number;
+  reverse: boolean;
+  touched: string[];
+  /** Files and directories the patch created; the undo deletes them. */
+  added: string[];
+  added_dirs: string[];
+  rejects: string[];
+}
+
+export interface SnapshotSummary {
+  /** patch snapshots only. */
+  patch?: SnapshotPatchInfo | null;
 }

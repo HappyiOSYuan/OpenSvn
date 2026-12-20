@@ -456,7 +456,7 @@ export const useTmStore = defineStore("timemachine", () => {
         tone: "ok",
         title: `已恢复 ${when} 的 ${done.length} 个文件`,
         sub: r.new_snapshot_id ? "覆盖前的内容已另存快照" : undefined,
-        buttons: [{ label: "查看快照", kind: "link", run: () => void openDrawer({ snapId: r.new_snapshot_id ?? d.id }) }],
+        buttons: [{ label: "在时光机里看", kind: "link", run: () => void openDrawer({ snapId: r.new_snapshot_id ?? d.id }) }],
         ttl: 6000,
       });
       return;
@@ -598,7 +598,7 @@ export const useTmStore = defineStore("timemachine", () => {
           wcPath: p,
           tone: "ok",
           title: `已回到 r${r.revision}，恢复了 ${r.restored} 个文件的本地改动`,
-          buttons: [{ label: "查看快照", kind: "link", run: () => void openDrawer({ snapId: id }) }],
+          buttons: [{ label: "在时光机里看", kind: "link", run: () => void openDrawer({ snapId: id }) }],
           ttl: 6000,
         });
         return;
@@ -676,7 +676,7 @@ export const useTmStore = defineStore("timemachine", () => {
       list.value = [];
       collapse();
       await refreshUsage();
-      pod.result({ wcPath: null, tone: "ok", title: "已清理全部快照" });
+      pod.result({ wcPath: null, tone: "ok", title: "已清空时光机" });
       return true;
     } catch (e) {
       pod.result({ wcPath: null, tone: "err", title: "清理快照失败", sub: toCommandError(e).message });
@@ -698,14 +698,14 @@ export const useTmStore = defineStore("timemachine", () => {
     return true;
   }
   /** 更新完成且更新前有本地改动：「撤销更新」进抽屉确认（要联网，必须让用户看清）。有冲突时不给撤销。 */
-  function offerUpdateUndo(p: string, r: UpdateResult): boolean {
+  function offerUpdateUndo(p: string, r: UpdateResult, sub = "更新前的本地改动已存快照"): boolean {
     const id = r.snapshot_id;
     if (!id || r.conflicts.length) return false;
     pod.undo({
       id: `update-result:${p}`,
       wcPath: p,
       title: `已更新到 r${r.revision}`,
-      sub: "更新前的本地改动已存快照",
+      sub,
       label: "撤销更新",
       onUndo: () => void openDrawer({ snapId: id, step: "undo" }),
       onView: () => void openDrawer({ snapId: id }),

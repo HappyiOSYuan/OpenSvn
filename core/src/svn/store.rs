@@ -5,7 +5,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::diffplus::DiffOptions;
 use super::executor::SvnError;
+use crate::ext_tools::ExtToolsSettings;
 use super::operations;
 
 pub const MESSAGE_HISTORY_FILE: &str = "message_history.json";
@@ -150,6 +152,12 @@ pub struct Settings {
     /// Watch working copies for file changes and re-check only the changed files.
     #[serde(default = "default_auto_refresh")]
     pub auto_refresh: bool,
+    /// The diff view's switches (ignore whitespace / line ends), shared by every view.
+    #[serde(default)]
+    pub diff_options: DiffOptions,
+    /// The external compare / merge tool choice.
+    #[serde(default)]
+    pub ext_tools: ExtToolsSettings,
 }
 
 fn default_auto_refresh() -> bool {
@@ -179,6 +187,8 @@ impl Default for Settings {
             snapshot_retention_days: default_retention_days(),
             snapshot_quota_mb: default_quota_mb(),
             auto_refresh: default_auto_refresh(),
+            diff_options: DiffOptions::default(),
+            ext_tools: ExtToolsSettings::default(),
         }
     }
 }
@@ -249,6 +259,19 @@ pub fn apply_settings_patch(
             Some(b) => next.auto_refresh = b,
             None => return Err("auto_refresh 必须是布尔值".into()),
         }
+    }
+    if let Some(options) = map.get("diff_options") {
+        let Some(fields) = options.as_object() else { return Err("diff_options 必须是对象".into()) };
+        for (key, slot) in [("ignore_space", &mut next.diff_options.ignore_space), ("ignore_eol", &mut next.diff_options.ignore_eol)] {
+            match fields.get(key) {
+                None => {}
+                Some(serde_json::Value::Bool(b)) => *slot = *b,
+                Some(_) => return Err(format!("diff_options.{key} 必须是布尔值")),
+            }
+        }
+    }
+    if let Some(tools) = map.get("ext_tools") {
+        next.ext_tools = crate::ext_tools::apply_patch(&next.ext_tools, tools)?;
     }
     if let Some(path) = map.get("svn_path") {
         next.svn_path = match path {
@@ -477,7 +500,7 @@ mod tests {
         let defaults = load_settings(dir.path());
         assert_eq!(
             defaults,
-            Settings { theme: "system".into(), svn_path: None, snapshot_retention_days: 14, snapshot_quota_mb: 500, auto_refresh: true }
+            Settings { theme: "system".into(), svn_path: None, snapshot_retention_days: 14, snapshot_quota_mb: 500, auto_refresh: true, ..Settings::default() }
         );
         let off = apply_settings_patch(&defaults, &serde_json::json!({ "auto_refresh": false })).unwrap();
         assert!(!off.auto_refresh);

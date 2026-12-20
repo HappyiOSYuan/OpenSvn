@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, FilePlus, FileWarning, Folder, History, KeyRound, Layers, Merge, RefreshCw, ShieldX, Upload, X } from "lucide-vue-next";
+import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, Ellipsis, FilePlus, FileWarning, Folder, GripVertical, History, Info, KeyRound, Layers, LayersPlus, Merge, Pin, RefreshCw, ShieldX, Undo2, Upload, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -13,6 +13,13 @@ import DiffPanel from "../components/diff/DiffPanel.vue";
 import DiffSkeleton from "../components/diff/DiffSkeleton.vue";
 import type { DiffLocate } from "../components/diff/rows";
 import Btn from "../components/ui/Btn.vue";
+import Seg from "../components/ui/Seg.vue";
+import DragLayer from "../components/changelist/DragLayer.vue";
+import { useClDrag } from "../components/changelist/useClDrag";
+import { openContextMenuAt } from "../composables/useContextMenu";
+import { useUptoStore } from "../stores/upto";
+import { UNREACH_RE, useRelocateStore } from "../stores/relocate";
+import { useRestoreStore } from "../stores/restore";
 import EmptyState from "../components/ui/EmptyState.vue";
 import ErrorState from "../components/ui/ErrorState.vue";
 import FileStat from "../components/ui/FileStat.vue";
@@ -31,6 +38,7 @@ import { useNarrow } from "../composables/useNarrow";
 import { badgeKind, categoryOf, isCommitable, splitPath, type Cat } from "../utils/wc";
 import "../styles/commit.css";
 import "../styles/changelist.css";
+import "../styles/aftercommit.css";
 
 const router = useRouter();
 const ws = useWorkspaceStore();
@@ -43,6 +51,9 @@ const cf = useConflictStore();
 const wsView = useWsViewStore();
 const toast = useToastStore();
 const pod = usePodStore();
+const upto = useUptoStore();
+const rl = useRelocateStore();
+const rs = useRestoreStore();
 
 const path = computed(() => ws.currentPath ?? "");
 const snap = computed(() => wc.snap(path.value));
@@ -242,6 +253,88 @@ watch(
   },
   { immediate: true },
 );
+// ---- 按分组（svn changelist）：分组搬到提交页，工作区不再管理 ----
+const viewOptions = computed(() => [
+  { value: "status" as const, label: "按目录" },
+  { value: "group" as const, label: `按分组${cl.names.length ? ` ${cl.names.length}` : ""}` },
+]);
+const inGroups = computed(() => cl.view === "group");
+const scrollEl = ref<HTMLElement | null>(null);
+const groupBoxes = computed(() =>
+  cl.names.map((name) => {
+    const list = allItems.value.filter((i) => i.s.changelist === name);
+    return { name, items: list, commitable: list.filter((i) => isCommitable(i.cat)), blocked: list.filter((i) => !isCommitable(i.cat)) };
+  }),
+);
+const ungrouped = computed(() => allItems.value.filter((i) => !i.s.changelist && isCommitable(i.cat)));
+const blockedShown = computed(() => (inGroups.value ? blocked.value.filter((b) => !b.s.changelist) : blocked.value));
+const stateOf = (list: { s: SvnStatus }[]): "on" | "half" | "off" => {
+  const n = list.filter((i) => isChecked(i.s.path)).length;
+  return n === 0 ? "off" : n === list.length ? "on" : "half";
+};
+function setView(v: "status" | "group") {
+  if (cl.view === v || locked.value) return;
+  cl.cancelEdit();
+  cl.view = v;
+}
+function groupMenu(e: MouseEvent, name: string) {
+  openContextMenuAt(e.currentTarget as HTMLElement, [
+    { label: "改名", run: () => cl.startRename(name) },
+    { label: "解散分组", sub: "文件回到不在分组里，改动不受影响", run: () => void cl.deleteGroup(name) },
+  ]);
+}
+const { drag, onDown } = useClDrag({
+  enabled: () => inGroups.value && !locked.value && !cl.edit,
+  scroller: () => scrollEl.value,
+  idsFor: (p) => [p],
+  onStart: () => undefined,
+  onDrop: (target, ids) => void dropped(target, ids),
+});
+const dragBad = computed(() => !!drag.value && drag.value.ids.every((id) => !!cl.whyNot(id)));
+function boxDrop(name: string | null) {
+  const d = drag.value;
+  if (!d) return { over: false, deny: false };
+  return { over: d.over === (name === null ? "un" : `g:${name}`), deny: dragBad.value };
+}
+async function dropped(target: string, ids: string[]) {
+  const ok = ids.filter((id) => !cl.whyNot(id));
+  if (target === "new") {
+    cl.startNew(ok, ids.length - ok.length);
+    return;
+  }
+  const name = target === "un" ? null : target.slice(2);
+  await cl.moveTo(name, name === null ? ids.filter((id) => cl.groupOf(id)) : ids);
+}
+function onEditKey(e: KeyboardEvent) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    void cl.commitEdit();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cl.cancelEdit();
+  }
+}
+const vFocusOnMount = { mounted: (el: HTMLElement) => { (el as HTMLInputElement).focus(); (el as HTMLInputElement).select(); } };
+
+// ---- 撤销 / 恢复的结果条、自动填好的说明 ----
+const revRec = computed(() => (mrec.value?.kind === "revert" ? mrec.value : null));
+const restoredHere = computed(() => rs.notesOf(path.value).filter((n) => allItems.value.some((i) => i.s.path === n.file)));
+const hl = ref(false);
+let hlTimer = 0;
+watch(
+  () => revRec.value?.at,
+  (at, old) => {
+    if (!at || at === old) return;
+    hl.value = true;
+    window.clearTimeout(hlTimer);
+    hlTimer = window.setTimeout(() => (hl.value = false), 1300);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => window.clearTimeout(hlTimer));
+const autoFilled = computed(() => !!revRec.value && message.value === revRec.value.message);
+
 const canSubmit = computed(() => checked.value.length > 0 && message.value.trim().length > 0 && !locked.value && phase.value !== "loading");
 
 /** "修改 4，新增 2" for the files that will be committed. */
@@ -289,12 +382,13 @@ async function submit() {
     const res = await runWithAuth((c) => svnCommit(path.value, [...files], message.value.replace(/\s+$/, ""), c, g));
     const left = res.changelist_remaining ?? 0;
     const merged = mg.commitDone(path.value);
+    rs.clearNotes(path.value);
     pod.clear("commit-rejected");
     pod.result({
       id: "commit-done",
       tone: "ok",
       title: `已提交 r${res.revision}`,
-      sub: merged ? `合并了 ${merged.sourceName} 的 ${merged.count} 个版本` : g ? (left ? `${files.length} 个文件，分组「${g}」还剩 ${left} 个文件` : `${files.length} 个文件，分组「${g}」已清空`) : `${files.length} 个文件`,
+      sub: merged ? (merged.kind === "revert" ? `撤销了 ${merged.revs.map((r) => `r${r}`).join("、")}` : `合并了 ${merged.sourceName} 的 ${merged.count} 个版本`) : g ? (left ? `${files.length} 个文件，分组「${g}」还剩 ${left} 个文件` : `${files.length} 个文件，分组「${g}」已清空`) : `${files.length} 个文件`,
       buttons: [{ label: "查看历史", kind: "link", run: () => void router.push("/history") }],
     });
     cs.resetCheck();
@@ -746,12 +840,12 @@ onBeforeUnmount(() => {
   <header class="cm-bar">
     <h1>提交</h1>
     <span class="cm-scope-w">
-      <Btn :class="['cm-scope', { grp }]" variant="glass" :on="!!grp" :disabled="locked" :title="narrow ? '提交范围' : undefined" aria-haspopup="menu" :aria-expanded="scopeMenu" @click="scopeMenu = !scopeMenu">
+      <Btn :class="['cm-scope', { grp }]" variant="glass" :on="!!grp" :disabled="locked" :title="'一次只提交一部分'" aria-haspopup="menu" :aria-expanded="scopeMenu" @click="scopeMenu = !scopeMenu">
         <Layers class="ic sm" /><span class="gn">{{ grp ?? "全部改动" }}</span><ChevronDown class="ic sm" />
       </Btn>
       <Transition name="pop">
         <div v-if="scopeMenu" class="menu-pop" role="menu" aria-label="提交范围">
-          <div class="m-h">提交哪些改动</div>
+          <div class="m-h">一次只提交一部分</div>
           <button type="button" class="side-menu-item" role="menuitemradio" :aria-checked="!grp" @click="pickScope(null)">
             <Layers class="ic" /><span class="m-t">全部改动<span class="m-s">{{ allCommitable }} 个可提交</span></span><Check v-if="!grp" class="ic menu-check" />
           </button>
@@ -812,8 +906,12 @@ onBeforeUnmount(() => {
               <Check v-if="allState === 'on'" class="ic inv xs" />
             </button>
             要提交的文件<span class="ct">{{ checked.length }} / {{ commitable.length }}</span>
+            <Seg class="cg-seg" :options="viewOptions" :model-value="cl.view" aria-label="文件列表方式" @update:model-value="setView" />
           </template>
         </div>
+        <div v-if="revRec && !firstLoad" class="ac-strip" role="status"><Undo2 class="ic" /><span><b>撤销 {{ revRec.revs.map((r) => `r${r}`).join("、") }} 的结果</b></span><button type="button" class="link-btn" @click="mg.askUndo(revRec.snapshotId)">退回操作前</button></div>
+        <div v-for="n in restoredHere" :key="n.file" class="ac-strip" role="status"><Info class="ic" /><span><b>{{ n.file.split("/").pop() }}</b> 恢复成了 r{{ n.rev }} 的样子</span></div>
+        <div v-if="upto.pinnedCur && !firstLoad" class="note warn pin-n" role="status"><Pin class="ic" /><span>工作副本停在 r{{ upto.pinnedCur }}。改过的文件如果在服务器上更新过，提交会被拒绝；先回到最新再提交更稳妥。<button type="button" class="link-btn" @click="upto.backToLatest()">回到最新</button></span></div>
         <div v-if="grp && !firstLoad" class="scope-strip"><Layers class="ic" /><span>只提交分组「<b>{{ grp }}</b>」里的文件。提交成功后，svn 会自动把它们移出这个分组。</span></div>
         <div v-if="firstLoad" class="cm-scroll" aria-busy="true">
           <template v-for="g in 2" :key="g">
@@ -821,8 +919,50 @@ onBeforeUnmount(() => {
             <div v-for="w in (g === 1 ? [150, 118, 166] : [132, 158])" :key="w" class="cm-tr file" style="--d: 1"><Skeleton class="sk-cb" :w="15" :h="15" /><Skeleton shape="sq" /><Skeleton :w="w" /></div>
           </template>
         </div>
-        <div v-else class="cm-scroll">
-          <template v-for="r in rows" :key="r.kind + ':' + r.key">
+        <div v-else ref="scrollEl" class="cm-scroll">
+          <template v-if="inGroups">
+            <div class="cg-hint"><Info class="ic" /><span>一次只提交一部分：勾一个分组就只提交这组。把文件拖到别的分组里重新归类。</span></div>
+            <div v-if="cl.edit?.gid === 'new'" class="cg-g">
+              <div class="cg-edit"><Layers class="ic gi" /><input v-focus-on-mount v-model="cl.edit.value" placeholder="分组名称" aria-label="分组名称" maxlength="40" @input="cl.edit && (cl.edit.err = null)" @keydown="onEditKey" /><Btn variant="ghost" size="xs" icon title="确定（Enter）" @click="cl.commitEdit()"><Check /></Btn><Btn variant="ghost" size="xs" icon title="取消（Esc）" @click="cl.cancelEdit()"><X /></Btn></div>
+              <div v-if="cl.edit.err" class="cg-err" role="alert">{{ cl.edit.err }}</div>
+            </div>
+            <div v-for="g in groupBoxes" :key="g.name" :class="['cg-g', { over: boxDrop(g.name).over && !boxDrop(g.name).deny, deny: boxDrop(g.name).over && boxDrop(g.name).deny }]" role="group" :aria-label="`分组 ${g.name}，${g.items.length} 个文件`" :data-drop="`g:${g.name}`">
+              <div v-if="cl.edit?.gid === g.name" class="cg-edit"><Layers class="ic gi" /><input v-focus-on-mount v-model="cl.edit.value" aria-label="分组名称" maxlength="40" @input="cl.edit && (cl.edit.err = null)" @keydown="onEditKey" /><Btn variant="ghost" size="xs" icon title="确定（Enter）" @click="cl.commitEdit()"><Check /></Btn><Btn variant="ghost" size="xs" icon title="取消（Esc）" @click="cl.cancelEdit()"><X /></Btn></div>
+              <div v-else class="cg-h">
+                <button v-if="g.commitable.length" type="button" :class="['cb', { on: stateOf(g.commitable) === 'on', half: stateOf(g.commitable) === 'half' }]" role="checkbox" :aria-checked="stateOf(g.commitable) === 'half' ? 'mixed' : stateOf(g.commitable) === 'on'" :aria-label="`选中分组 ${g.name} 里的文件`" @click="setChecked(g.commitable.map((i) => i.s.path), stateOf(g.commitable) !== 'on')"><Check v-if="stateOf(g.commitable) === 'on'" class="ic inv xs" /></button>
+                <Layers class="ic gi" /><span class="gn">{{ g.name }}</span><span class="ct" :data-ct="g.name">{{ g.items.length }}</span><span class="sp" />
+                <button v-if="g.commitable.length" type="button" class="link-btn" @click="pickScope(g.name)">只提交这组</button>
+                <Btn variant="ghost" size="xs" icon title="分组操作" aria-haspopup="menu" @click="groupMenu($event, g.name)"><Ellipsis /></Btn>
+              </div>
+              <div v-if="cl.edit?.gid === g.name && cl.edit.err" class="cg-err" role="alert">{{ cl.edit.err }}</div>
+              <div v-for="i in g.commitable" :key="i.s.path" :class="['cm-tr file cg-f', { sel: cs.focus === i.s.path }]" :style="{ '--d': 0 }" :title="i.s.path" @click="cs.focus = i.s.path" @pointerdown="onDown($event, i.s.path)">
+                <span class="gr"><GripVertical class="ic" /></span>
+                <button type="button" :class="['cb', { on: isChecked(i.s.path) }]" role="checkbox" :aria-checked="isChecked(i.s.path)" @click.stop="setChecked([i.s.path], !isChecked(i.s.path))"><Check v-if="isChecked(i.s.path)" class="ic inv xs" /></button>
+                <span :class="['badge', BADGE[bk(i.s)]]" :aria-label="BADGE_LABEL[bk(i.s)]">{{ BADGE_CH[bk(i.s)] }}</span>
+                <span class="nm trunc">{{ i.name }}</span><span class="dir-l trunc">{{ i.dir }}</span>
+              </div>
+              <div v-for="b in g.blocked" :key="b.s.path" class="cm-tr blocked cfrow cg-f" :title="b.s.path">
+                <span :class="['badge', BADGE[bk(b.s)]]" :aria-label="BADGE_LABEL[bk(b.s)]">{{ BADGE_CH[bk(b.s)] }}</span>
+                <span class="nm trunc">{{ b.name }}</span><span class="why">{{ b.cat === "conflict" ? conflictReason(b.s) : reasonOf(b.cat)[1] }}</span>
+                <button v-if="b.cat === 'conflict' && !locked" type="button" class="link-btn" @click.stop="goResolve(b.s.path)">去解决</button>
+              </div>
+              <div v-if="!g.items.length" class="cg-err" style="color: var(--ink-3)">把文件拖到这里</div>
+            </div>
+            <div :class="['cg-g', { over: boxDrop(null).over && !boxDrop(null).deny }]" role="group" aria-label="不在分组里" data-drop="un">
+              <div class="cg-h">
+                <button v-if="ungrouped.length" type="button" :class="['cb', { on: stateOf(ungrouped) === 'on', half: stateOf(ungrouped) === 'half' }]" role="checkbox" :aria-checked="stateOf(ungrouped) === 'half' ? 'mixed' : stateOf(ungrouped) === 'on'" aria-label="选中不在分组里的文件" @click="setChecked(ungrouped.map((i) => i.s.path), stateOf(ungrouped) !== 'on')"><Check v-if="stateOf(ungrouped) === 'on'" class="ic inv xs" /></button>
+                <span class="gn">不在分组里</span><span class="ct">{{ ungrouped.length }}</span>
+              </div>
+              <div v-for="i in ungrouped" :key="i.s.path" :class="['cm-tr file cg-f', { sel: cs.focus === i.s.path }]" :style="{ '--d': 0 }" :title="i.s.path" @click="cs.focus = i.s.path" @pointerdown="onDown($event, i.s.path)">
+                <span class="gr"><GripVertical class="ic" /></span>
+                <button type="button" :class="['cb', { on: isChecked(i.s.path) }]" role="checkbox" :aria-checked="isChecked(i.s.path)" @click.stop="setChecked([i.s.path], !isChecked(i.s.path))"><Check v-if="isChecked(i.s.path)" class="ic inv xs" /></button>
+                <span :class="['badge', BADGE[bk(i.s)]]" :aria-label="BADGE_LABEL[bk(i.s)]">{{ BADGE_CH[bk(i.s)] }}</span>
+                <span class="nm trunc">{{ i.name }}</span><span class="dir-l trunc">{{ i.dir }}</span>
+              </div>
+            </div>
+            <div class="cg-new"><Btn variant="out" size="xs" :disabled="locked || !!cl.edit" data-drop="new" @click="cl.startNew()"><LayersPlus class="ic sm" />新建分组</Btn></div>
+          </template>
+          <template v-else v-for="r in rows" :key="r.kind + ':' + r.key">
             <div v-if="r.kind === 'dir'" :class="['cm-tr dir', { leaving: isLeaving(r.paths) }]" :style="{ '--d': r.depth, ...leaveStyle(r.paths) }" :title="r.key" @click="r.self && (cs.focus = r.self.s.path)">
               <button type="button" :class="['chev', { shut: shut.has(r.key) }]" :aria-label="shut.has(r.key) ? '展开' : '折叠'" @click.stop="toggleShut(r.key)"><ChevronDown class="ic" /></button>
               <button type="button" :class="['cb', { on: dirState(r) === 'on', half: dirState(r) === 'half' }]" role="checkbox" :aria-checked="dirState(r) === 'half' ? 'mixed' : dirState(r) === 'on'" @click.stop="setChecked(r.paths, dirState(r) !== 'on')">
@@ -841,10 +981,10 @@ onBeforeUnmount(() => {
               <span v-else-if="isPropOnly(r.item.s)" class="tag neu">属性</span>
             </div>
           </template>
-          <template v-if="blocked.length">
+          <template v-if="blockedShown.length">
             <div class="cm-sepl" />
-            <div class="cm-sech sub"><span>不能提交</span><span class="ct">{{ conflictCount ? `${blocked.length}（其中 ${conflictCount} 个有冲突）` : blocked.length }}</span></div>
-            <div v-for="b in blocked" :key="b.s.path" :class="['cm-tr blocked', { cfrow: b.cat === 'conflict', leaving: isLeaving([b.s.path]) }]" :style="leaveStyle([b.s.path])" :title="b.s.path">
+            <div class="cm-sech sub"><span>不能提交</span><span class="ct">{{ conflictCount ? `${blockedShown.length}（其中 ${conflictCount} 个有冲突）` : blockedShown.length }}</span></div>
+            <div v-for="b in blockedShown" :key="b.s.path" :class="['cm-tr blocked', { cfrow: b.cat === 'conflict', leaving: isLeaving([b.s.path]) }]" :style="leaveStyle([b.s.path])" :title="b.s.path">
               <span :class="['badge', BADGE[bk(b.s)]]" :aria-label="BADGE_LABEL[bk(b.s)]">{{ BADGE_CH[bk(b.s)] }}</span>
               <span class="nm trunc">{{ b.name }}</span>
               <span class="why" :title="b.cat === 'conflict' ? '有冲突，解决后才能提交' : reasonOf(b.cat)[0]">{{ b.cat === "conflict" ? conflictReason(b.s) : reasonOf(b.cat)[1] }}</span>
@@ -884,7 +1024,8 @@ onBeforeUnmount(() => {
         <div class="cm-msg-body">
           <div class="cm-mh">
             <b>提交说明</b><span class="grow" />
-            <span v-if="msgHint === '已保留草稿'" class="tag neu">已保留草稿</span>
+            <span v-if="msgHint === '已保留草稿' || (rej && revRec)" class="tag neu">已保留草稿</span>
+            <span v-else-if="autoFilled" class="tag pri">已自动填写</span>
             <span v-else-if="msgHint" class="hint">{{ msgHint }}</span>
           </div>
           <div v-if="cs.error" class="cm-note" role="alert">
@@ -892,6 +1033,7 @@ onBeforeUnmount(() => {
             <span class="t">
               <b>{{ cs.error.kind === "out_of_date" ? "提交失败，文件版本过旧，请先更新再提交" : "提交失败" }}</b>
               <span class="raw">{{ cs.error.message }}</span>
+              <button v-if="UNREACH_RE.test(cs.error.message)" type="button" class="link-btn" @click="rl.open()">服务器地址变了…</button>
             </span>
             <button type="button" class="x" aria-label="关闭" @click="cs.error = null"><X class="ic" /></button>
           </div>
@@ -899,7 +1041,7 @@ onBeforeUnmount(() => {
             <ShieldX class="ic" />
             <span class="t">
               <b>服务器拒绝了这次提交</b>
-              <span>{{ rej.kind === "authz" ? "没有这个目录的写权限。" : "pre-commit 钩子没有放行。" }}说明和合并结果都还在。</span>
+              <span>{{ rej.kind === "authz" ? "没有这个目录的写权限。" : "提交检查（pre-commit 钩子）不允许现在提交到 " + (branch || "这里") + "。" }}{{ revRec ? "撤销结果还在工作副本里。" : "说明和合并结果都还在。" }}</span>
               <button type="button" class="link-btn" @click="mg.rejDlg.open = true">查看原因</button>
             </span>
           </div>
@@ -910,7 +1052,7 @@ onBeforeUnmount(() => {
           <textarea
             ref="area"
             v-model="message"
-            class="cm-ta selectable"
+            :class="['cm-ta selectable', { 'ac-hl': hl }]"
             placeholder="这次改了什么，为什么改"
             spellcheck="false"
             :disabled="locked"
@@ -937,6 +1079,7 @@ onBeforeUnmount(() => {
     </template>
   </div>
 
+  <DragLayer v-if="drag" :drag="drag" />
   <PrecommitReview
     :open="cs.stage === 'review'"
     :findings="remaining"
