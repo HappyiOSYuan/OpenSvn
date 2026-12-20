@@ -88,6 +88,7 @@ import type {
   SvnInfo,
   SvnLogEntry,
   SvnProgress,
+  TransferEvent,
   SvnStatus,
   SwitchResult,
   SwitchUndoResult,
@@ -454,6 +455,9 @@ export const onWcStatusDelta = (cb: (d: WcStatusDelta) => void): Promise<Unliste
   listen<WcStatusDelta>("wc-status-delta", cb);
 export const onSvnProgress = (cb: (p: SvnProgress) => void): Promise<UnlistenFn> =>
   listen<SvnProgress>("svn-progress", cb);
+/** Exact transfer events of commit / update / checkout: a plan first (which files, how many bytes), then progress. */
+export const onTransfer = (cb: (e: TransferEvent) => void): Promise<UnlistenFn> =>
+  listen<TransferEvent>("svn-transfer", cb);
 
 // ---- diff options, revert one change, patches, external tools ----
 /**

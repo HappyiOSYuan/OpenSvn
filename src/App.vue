@@ -4,6 +4,8 @@ import { useRoute, useRouter } from "vue-router";
 import DialogHost from "./components/dialogs/DialogHost.vue";
 import SideBar from "./components/layout/SideBar.vue";
 import StatusPod from "./components/layout/StatusPod.vue";
+import TransferPanel from "./components/transfer/TransferPanel.vue";
+import { useTransferStore } from "./stores/transfer";
 import UpfHost from "./components/preflight/UpfHost.vue";
 import QuickLookPanel from "./components/quicklook/QuickLookPanel.vue";
 import { usePodStore } from "./stores/pod";
@@ -19,6 +21,9 @@ const ws = useWorkspaceStore();
 const settings = useSettingsStore();
 const pod = usePodStore();
 const repoStore = useRepoStore();
+const transfer = useTransferStore();
+onMounted(() => void transfer.listen());
+onBeforeUnmount(() => transfer.stopListening());
 
 const bare = computed(() => route.meta.bare === true);
 /** Pages that are not redesigned yet sit inside one paper panel; redesigned routes set meta.legacy = false and draw their own panels. */
@@ -95,6 +100,7 @@ const blob = (i: number) => {
         <router-view />
       </main>
       <StatusPod v-if="!bare" />
+      <TransferPanel v-if="!bare" />
     </div>
     <DialogHost />
     <QuickLookPanel />

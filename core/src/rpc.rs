@@ -11,6 +11,7 @@
 //   {"id": 7, "ok": <result>}                  success (`null` for unit results)
 //   {"id": 7, "err": <CommandError>}           failure: `{kind, code, message, realm?, cert?}`
 //   {"event": "svn-progress", "payload": {…}}  event; also `svn-install-log`, `svn-install-finished`,
+//                                              `svn-transfer` (exact commit / update progress, see svn/transfer.rs),
 //                                              `wc-status-delta` (see watch.rs; after `wc_watch`)
 // An unknown method fails with `{kind: "other", message: "unknown method …"}`.
 //

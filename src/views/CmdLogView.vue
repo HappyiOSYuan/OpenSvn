@@ -16,6 +16,7 @@ import { openContextMenuAt } from "../composables/useContextMenu";
 import { useCmdlogStore } from "../stores/cmdlog";
 import { usePodStore } from "../stores/pod";
 import { useSettingsStore } from "../stores/settings";
+import { useTransferStore } from "../stores/transfer";
 import { useWorkspaceStore } from "../stores/workspace";
 import { metaKeyName } from "../utils/extras";
 import "../styles/history.css";
@@ -34,6 +35,9 @@ const stats = ref<CmdLogStats | null>(null);
 const loading = ref(true);
 const err = ref("");
 const detail = ref<CmdLogEntry | null>(null);
+const tfs = useTransferStore();
+/** Transfer lists live in memory only: after a restart there is nothing to open. */
+const xfSession = computed(() => (detail.value ? tfs.forLog(detail.value.subcommand, detail.value.wc, detail.value.started_ms) : null));
 const detailBusy = ref(false);
 const tab = ref<"out" | "err" | "">("");
 const swap = ref(0);
@@ -426,6 +430,7 @@ const empty = computed(() => !loading.value && !err.value && items.value.length 
             <div class="fk">{{ RESULT_TEXT[detail.result] }}　{{ detail.result === "running" ? `已运行 ${durText(Date.now() - detail.started_ms)}` : `用了 ${durText(detail.duration_ms)}` }}{{ isSlow(detail) ? "（比较慢）" : "" }}</div>
           </div>
           <Btn v-if="detail.result === 'running'" size="sm" variant="out" @click="stop"><X class="ic sm" />停止</Btn>
+          <Btn v-if="xfSession" size="sm" variant="out" @click="tfs.openPanel(xfSession.id); router.push('/workspace')">传输清单</Btn>
           <Btn size="sm" variant="out" @click="copyText(cmdPlain(), '命令')"><Copy class="ic sm" />复制命令</Btn>
           <Btn size="sm" variant="ghost" icon title="更多" aria-label="更多" @click="moreMenu"><Ellipsis class="ic" /></Btn>
         </div>

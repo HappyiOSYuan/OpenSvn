@@ -1277,6 +1277,20 @@ pub async fn commit_with(
     message: &str,
     changelist: Option<&str>,
     net: &NetSession,
+    on_progress: impl FnMut(CommitProgress),
+) -> Result<CommitResult, SvnError> {
+    commit_cancellable(path, files, message, changelist, net, None, on_progress).await
+}
+
+/// [`commit_with`] that `cancel` can stop. A commit stopped before svn says "Committing
+/// transaction" leaves the repository as it was (commits are atomic).
+pub async fn commit_cancellable(
+    path: &str,
+    files: &[String],
+    message: &str,
+    changelist: Option<&str>,
+    net: &NetSession,
+    cancel: Option<&CancelHandle>,
     mut on_progress: impl FnMut(CommitProgress),
 ) -> Result<CommitResult, SvnError> {
     check_targets(files)?;
@@ -1316,7 +1330,7 @@ pub async fn commit_with(
     let root = Path::new(path).to_path_buf();
     let mut tracker = CommitTracker::new(files.len(), |p: &str| root.join(p).is_file());
     let output = net
-        .stream_output(&args, Some(path), None, |text, complete| {
+        .stream_output(&args, Some(path), cancel, |text, complete| {
             if let Some(progress) = tracker.feed(text, complete) {
                 on_progress(progress);
             }

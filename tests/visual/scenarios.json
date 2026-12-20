@@ -265,6 +265,18 @@
     960,
     600
    ]
+  },
+  {
+   "name": "xf-c-up"
+  },
+  {
+   "name": "xf-c-inline"
+  },
+  {
+   "name": "xf-u-done"
+  },
+  {
+   "name": "xf-c-big"
   }
  ]
 }
