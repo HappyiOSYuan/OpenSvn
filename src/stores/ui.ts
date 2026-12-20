@@ -16,6 +16,13 @@ export const useUiStore = defineStore("ui", () => {
     error: "",
     filesDone: 0,
     currentFile: "",
+    /** From the repository browser: the address is fixed, the title says what is checked out and there is a depth. */
+    fromRepo: false,
+    fixedUrl: false,
+    title: "",
+    nameHint: "",
+    depth: "infinity" as "infinity" | "files" | "immediates" | "empty",
+    headRev: null as number | null,
   });
 
   function openCheckout() {
@@ -24,6 +31,12 @@ export const useUiStore = defineStore("ui", () => {
     checkout.error = "";
     checkout.filesDone = 0;
     checkout.currentFile = "";
+    checkout.fromRepo = false;
+    checkout.fixedUrl = false;
+    checkout.title = "";
+    checkout.nameHint = "";
+    checkout.depth = "infinity";
+    checkout.headRev = null;
   }
 
   // ---- login dialog ----

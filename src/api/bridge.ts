@@ -41,3 +41,17 @@ export async function revealInFolder(target: string): Promise<void> {
 export function saveTextFile(opts: { text: string; defaultName?: string; title?: string }): Promise<string | null> {
   return bridge().saveTextFile(opts);
 }
+
+/** A well-known folder (`open` is the temp folder files are exported to before they are opened). "" when unknown. */
+export async function appPath(name: "home" | "desktop" | "documents" | "downloads" | "open"): Promise<string> {
+  try {
+    return (await bridge().appPath(name)) || "";
+  } catch {
+    return "";
+  }
+}
+
+/** Open an exported file with the system's default application; resolves to an error text ("" = opened). */
+export async function openPath(target: string): Promise<string> {
+  return bridge().openPath(target);
+}

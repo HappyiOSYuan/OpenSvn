@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { CircleAlert, Download, FolderDown, FolderOpen } from "lucide-vue-next";
-import { openDialog as pickFolder } from "../../api/bridge";
+import { appPath, openDialog as pickFolder } from "../../api/bridge";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../../api/runWithAuth";
-import { onSvnProgress, svnCheckout, toCommandError } from "../../api/svn";
+import { onSvnProgress, svnCheckoutAt, toCommandError } from "../../api/svn";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
 import Seg from "../ui/Seg.vue";
@@ -13,6 +13,7 @@ import { checkoutRepoName } from "../../utils/wc";
 import "../../styles/setup.css";
 import { useToastStore } from "../../stores/toast";
 import { useUiStore } from "../../stores/ui";
+import { useRepoStore } from "../../stores/repo";
 import { useWorkspaceStore } from "../../stores/workspace";
 
 const ui = useUiStore();
@@ -20,6 +21,7 @@ const ws = useWorkspaceStore();
 const toast = useToastStore();
 const router = useRouter();
 const pod = usePodStore();
+const repo = useRepoStore();
 const c = ui.checkout;
 /** 检出失败：换成「检出失败」对话框（关闭 / 重试），表单里的内容保留。 */
 const failed = ref(false);
@@ -36,9 +38,15 @@ const running = computed(() => c.phase !== "form");
 const showForm = computed(() => c.open && !running.value && !failed.value);
 const showFailed = computed(() => c.open && !running.value && failed.value);
 const destName = computed(() => c.dest.replace(/[/\\]+$/, "").split(/[/\\]/).pop() ?? "");
-const REV_OPTIONS = [
-  { value: "head" as const, label: "最新" },
-  { value: "rev" as const, label: "指定版本号" },
+const REV_OPTIONS = computed(() => [
+  { value: "head" as const, label: c.fromRepo && c.headRev ? `最新 r${c.headRev}` : "最新" },
+  { value: "rev" as const, label: c.fromRepo ? "指定版本" : "指定版本号" },
+]);
+const DEPTHS = [
+  { v: "infinity" as const, l: "全部", s: "目录和里面所有的内容" },
+  { v: "files" as const, l: "只有这一层的文件", s: "不取子目录" },
+  { v: "immediates" as const, l: "只有直接子目录", s: "这一层的文件和子目录，子目录先是空的" },
+  { v: "empty" as const, l: "空", s: "只建一个空的工作副本，之后按需取回" },
 ];
 const FAIL_NET = /E170013|E731001|E670002|E670003|Unable to connect|No such host|timed out/i;
 const failDesc = computed(() => (FAIL_NET.test(c.error) ? "没有连上服务器，本地目录里没有留下文件。" : "检出没有完成，下面是 svn 的输出。"));
@@ -68,6 +76,18 @@ async function choose() {
   c.dest = n ? joinPath(picked, n) : picked;
 }
 
+// From the repository browser the folder goes to <home>/work/<name> unless a place was picked.
+watch(
+  () => c.open,
+  async (o) => {
+    if (!o || !c.fromRepo || c.dest) return;
+    const home = await appPath("home");
+    if (!home || c.dest) return;
+    baseDir.value = joinPath(home, "work");
+    c.dest = joinPath(baseDir.value, c.nameHint || suggestedName(c.url));
+  },
+);
+
 let off: (() => void) | null = null;
 
 async function submit() {
@@ -87,10 +107,11 @@ async function submit() {
   const dest = c.dest.trim();
   const rev = c.revMode === "rev" ? Number(c.rev.trim()) : null;
   try {
-    await runWithAuth((cred) => svnCheckout(url, dest, rev, cred));
+    await runWithAuth((cred) => svnCheckoutAt(url, dest, { revision: rev, depth: c.fromRepo ? c.depth : undefined, credentials: cred }));
     c.open = false;
     await ws.load();
     ws.select(dest);
+    void repo.loadBookmarks();
     c.phase = "form";
     toast.success("检出完成");
     await router.push("/workspace");
@@ -137,12 +158,12 @@ onBeforeUnmount(() => off?.());
 </script>
 
 <template>
-  <Dialog :open="showForm" title="检出仓库" :width="520" :icon="FolderDown" @close="close">
+  <Dialog :open="showForm" :title="c.fromRepo ? c.title : '检出仓库'" :width="c.fromRepo ? 540 : 520" :icon="FolderDown" @close="close">
     <p class="dlg-desc" style="margin-bottom: 4px">从服务器取一份工作副本到这台电脑。</p>
     <div class="dg-form">
       <div class="field">
         <label class="label" for="co-url">仓库地址</label>
-        <input id="co-url" v-model="c.url" class="input mono" type="text" placeholder="svn://、https://、file:// ……" spellcheck="false" autocapitalize="off" data-autofocus @keydown.enter.prevent="submit" />
+        <input id="co-url" v-model="c.url" :readonly="c.fixedUrl" :class="['input', 'mono', { ro: c.fixedUrl }]" type="text" placeholder="svn://、https://、file:// ……" spellcheck="false" autocapitalize="off" data-autofocus @keydown.enter.prevent="submit" />
       </div>
       <div class="field">
         <label class="label" for="co-dest">本地目录</label>
@@ -167,6 +188,15 @@ onBeforeUnmount(() => off?.());
             @keydown.enter.prevent="submit"
           />
         </div>
+      </div>
+      <div v-if="c.fromRepo" class="field">
+        <div class="label">深度</div>
+        <div class="dep" role="radiogroup" aria-label="检出深度">
+          <div v-for="d in DEPTHS" :key="d.v" :class="['o', { on: c.depth === d.v }]" role="radio" :aria-checked="c.depth === d.v" tabindex="0" @click="c.depth = d.v" @keydown.enter.prevent="c.depth = d.v" @keydown.space.prevent="c.depth = d.v">
+            <span class="rd" /><span class="l">{{ d.l }}</span><span class="f">{{ d.v === "infinity" ? "" : `--depth ${d.v}` }}</span><span class="s">{{ d.s }}</span>
+          </div>
+        </div>
+        <div v-if="c.depth !== 'infinity'" class="dg-hint">之后在工作区「全部文件」里右键目录，可以「取回」没取的目录，也可以把不需要的目录从工作副本中排除。</div>
       </div>
       <div v-if="c.error" class="field-err">{{ c.error }}</div>
     </div>

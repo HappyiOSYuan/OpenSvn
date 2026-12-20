@@ -24,6 +24,7 @@ import { incomingTitle } from "../../utils/wc";
 import { useRoute, useRouter } from "vue-router";
 import Btn from "../ui/Btn.vue";
 import ServerSide from "../server/ServerSide.vue";
+import RepoSide from "../repo/RepoSide.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import { openWorkspaceDialog } from "../../actions";
 import { useBranchStore } from "../../stores/branch";
@@ -182,7 +183,7 @@ const envTitle = computed(() => {
 
     <div class="wcs">
       <div v-if="!hasWc && !checkingOut" class="side-empty">暂无工作副本</div>
-      <div v-for="w in ws.list" :key="w.path" :class="['wc', { cur: w.path === ws.currentPath, lit: br.lit === w.path }]" :style="hueStyle(w.path)">
+      <div v-for="w in ws.list" :key="w.path" :class="['wc', { cur: w.path === ws.currentPath && route.name !== 'repo', lit: br.lit === w.path }]" :style="hueStyle(w.path)">
         <button type="button" class="wc-row" :title="`${w.name}  ${w.branch ?? ''}`" :aria-current="w.path === ws.currentPath" @click="selectWc(w.path)">
           <span :class="['wc-tile', { busy: taskText(w.path) !== undefined }]"><component :is="tileIcon(w.branch)" class="ic" /></span>
           <span class="wc-t">
@@ -248,6 +249,7 @@ const envTitle = computed(() => {
           </span>
         </div>
       </div>
+      <RepoSide />
     </div>
     </div>
 

@@ -696,18 +696,21 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
             let a = args!(p, { path: String });
             encode(commands::workspace_remove(ctx, a.path))
         }
-        other => match crate::repo_cmds::dispatch(ctx, other, p.clone()).await {
+        other => match crate::access::cmds::dispatch(ctx, other, p.clone()).await {
             Some(result) => result,
-            None => match crate::server::api::dispatch(ctx, other, p).await {
+            None => match crate::repo_cmds::dispatch(ctx, other, p.clone()).await {
                 Some(result) => result,
-                None => Err(CommandError::other(format!("unknown method {other}"))),
+                None => match crate::server::api::dispatch(ctx, other, p).await {
+                    Some(result) => result,
+                    None => Err(CommandError::other(format!("unknown method {other}"))),
+                },
             },
         },
     }
 }
 
 /// Methods that change the working copy; the working copy is their `path` parameter.
-const WRITE_METHODS: [&str; 44] = [
+const WRITE_METHODS: [&str; 45] = [
     "svn_revert",
     "svn_add",
     "svn_cleanup",
@@ -752,6 +755,7 @@ const WRITE_METHODS: [&str; 44] = [
     "svn_resolve_working",
     "svn_set_depth",
     "svn_copy_in_wc",
+    "svn_upgrade",
 ];
 
 fn write_target(method: &str, params: &Value) -> Option<String> {
@@ -835,7 +839,7 @@ pub async fn run() -> i32 {
     crate::server::shutdown();
     crate::ext_tools::cleanup_temp();
     // The parent is gone: stop running svn operations (their children are killed on drop).
-    for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge", "revert_commits", "restore_rev", "set_depth", "import", "export"] {
+    for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge", "revert_commits", "restore_rev", "set_depth", "import", "export", "history_cache", "history_search"] {
         cancel_op(op);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
