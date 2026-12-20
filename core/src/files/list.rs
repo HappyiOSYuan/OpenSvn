@@ -309,6 +309,9 @@ fn list_untracked(wc: &Path, dir: &str, status: &str) -> Vec<DirItem> {
     out
 }
 
+/// Directories with more entries than this skip the depth / excluded lookup.
+const DEPTH_LOOKUP_LIMIT: usize = 5000;
+
 /// The direct children of `dir` (relative to the working copy root, `""` for the root): svn's
 /// status for the versioned and untracked ones, plus what is on disk. Ignored items only with
 /// `show_ignored`. The result is not sorted. `counts` are the per-directory change counts (see
@@ -327,7 +330,8 @@ pub async fn list_dir(
         args.push("--no-ignore");
     }
     args.extend(["--", target.as_str()]);
-    let xml = execute_svn(&args, Some(wc)).await?;
+    let status_xml = execute_svn(&args, Some(wc)).await;
+    let xml = status_xml?;
     let raws = parse_list_status(&xml)?;
 
     // A directory svn does not track only reports itself: list the disk.
@@ -368,7 +372,12 @@ pub async fn list_dir(
         items.push(to_item(raw, disk, &names, &external_names, counts));
     }
 
-    add_depths(wc, &dir, &mut items).await;
+    // Depths and excluded items are not shown in huge directories: the extra `svn info` over
+    // every entry would make listing them several times slower.
+    if items.len() <= DEPTH_LOOKUP_LIMIT {
+        let entries = crate::repo::depth::immediate_depths(wc, &dir).await.unwrap_or_default();
+        add_depths(&dir, &mut items, entries);
+    }
 
     // Missing and deleted items are not on disk: ask svn what kind they were.
     if !gone.is_empty() {
@@ -395,12 +404,14 @@ pub async fn list_dir(
 
 /// The checkout depth of the directories in `items`, and the items svn has excluded from the
 /// working copy (`svn status` does not list them; `svn info` does, with depth `exclude`), added as
-/// items with status `excluded`. Best effort: a failing `svn info` leaves the list as it is.
-async fn add_depths(wc: &str, dir: &str, items: &mut Vec<DirItem>) {
-    let Ok(entries) = crate::repo::depth::immediate_depths(wc, dir).await else { return };
+/// items with status `excluded`. `entries` come from `svn info`; when it failed the list stays as is.
+fn add_depths(dir: &str, items: &mut Vec<DirItem>, entries: Vec<crate::repo::depth::DepthEntry>) {
+    let index: HashMap<String, usize> = items.iter().enumerate().map(|(i, it)| (it.path.clone(), i)).collect();
+    let mut extra = Vec::new();
     for entry in entries {
         let path = if entry.path == "." { dir.to_string() } else { entry.path.clone() };
-        if let Some(item) = items.iter_mut().find(|i| i.path == path) {
+        if let Some(&i) = index.get(&path) {
+            let item = &mut items[i];
             if item.kind == "dir" && !entry.depth.is_empty() {
                 item.depth = Some(entry.depth);
             }
@@ -411,9 +422,10 @@ async fn add_depths(wc: &str, dir: &str, items: &mut Vec<DirItem>) {
             let mut item = to_item(raw, None, &HashMap::new(), &[], None);
             item.kind = if entry.kind == "dir" { "dir".into() } else { "file".into() };
             item.depth = Some("exclude".into());
-            items.push(item);
+            extra.push(item);
         }
     }
+    items.extend(extra);
 }
 
 // ---- one item ------------------------------------------------------------------

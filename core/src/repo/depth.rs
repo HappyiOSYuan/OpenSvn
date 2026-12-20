@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::files::{attr_of, clean_item, clean_rel, walk, Ev};
+use crate::files::{clean_item, clean_rel};
 use crate::svn::error::{CommandError, ErrorKind, ForceItem};
 use crate::svn::executor::{execute_svn, CancelHandle, SvnError};
 use crate::svn::net::NetSession;
@@ -108,21 +108,51 @@ pub struct DepthEntry {
     pub depth: String,
 }
 
+/// The value of attribute `key` in the start tag `head` (the text between `<entry` and `>`).
+fn tag_attr(head: &str, key: &str) -> Option<String> {
+    let needle = format!("{key}=\"");
+    let mut from = 0;
+    while let Some(at) = head[from..].find(&needle) {
+        let start = from + at;
+        if head[..start].ends_with(|c: char| c.is_whitespace()) {
+            let rest = &head[start + needle.len()..];
+            let value = &rest[..rest.find('"')?];
+            return Some(quick_xml::escape::unescape(value).map(|v| v.into_owned()).unwrap_or_else(|_| value.to_string()));
+        }
+        from = start + needle.len();
+    }
+    None
+}
+
+/// A plain text scan instead of a full XML walk: a directory of tens of thousands of entries
+/// would otherwise spend most of the listing time here.
 pub fn parse_info_depths(xml: &str) -> Result<Vec<DepthEntry>, SvnError> {
     let mut out: Vec<DepthEntry> = Vec::new();
-    walk(xml, |ev| match ev {
-        Ev::Start { name: "entry", attrs, .. } => out.push(DepthEntry {
-            path: slashes(attr_of(attrs, "path").unwrap_or("")),
-            kind: attr_of(attrs, "kind").unwrap_or("").to_string(),
-            depth: String::new(),
-        }),
-        Ev::Text { stack, text } if stack.last().map(String::as_str) == Some("depth") => {
-            if let Some(last) = out.last_mut() {
-                last.depth.push_str(text);
-            }
+    let mut chunks = xml.split("<entry");
+    chunks.next();
+    for chunk in chunks {
+        // `<entry` must be followed by whitespace (not `<entry-foo`).
+        if !chunk.starts_with(|c: char| c.is_whitespace()) {
+            continue;
         }
-        _ => {}
-    })?;
+        let Some(head_end) = chunk.find('>') else {
+            return Err(SvnError::ParseError("info: unterminated entry".into()));
+        };
+        let head = &chunk[..head_end];
+        let body = &chunk[head_end..];
+        let depth = body
+            .find("<depth>")
+            .and_then(|i| {
+                let rest = &body[i + 7..];
+                rest.find("</depth>").map(|j| quick_xml::escape::unescape(&rest[..j]).map(|v| v.into_owned()).unwrap_or_default())
+            })
+            .unwrap_or_default();
+        out.push(DepthEntry {
+            path: slashes(&tag_attr(head, "path").unwrap_or_default()),
+            kind: tag_attr(head, "kind").unwrap_or_default(),
+            depth,
+        });
+    }
     Ok(out)
 }
 
@@ -130,5 +160,8 @@ pub fn parse_info_depths(xml: &str) -> Result<Vec<DepthEntry>, SvnError> {
 pub async fn immediate_depths(wc: &str, dir: &str) -> Result<Vec<DepthEntry>, SvnError> {
     let t = normalize_diff_target(dir);
     let xml = execute_svn(&["info", "--xml", "--depth", "immediates", "--", t.as_str()], Some(wc)).await?;
-    parse_info_depths(&xml)
+    // Parsing a big directory's answer takes a while: keep it off the async threads.
+    tokio::task::spawn_blocking(move || parse_info_depths(&xml))
+        .await
+        .unwrap_or_else(|_| Ok(Vec::new()))
 }
