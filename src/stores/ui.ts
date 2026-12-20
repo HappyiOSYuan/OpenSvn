@@ -35,15 +35,19 @@ export const useUiStore = defineStore("ui", () => {
     password: "",
     remember: true,
     error: "",
+    /** Set when svn had a saved password for this realm and the server still asked for a login. */
+    savedUser: "",
   });
   let authResolve: ((c: Credentials | null) => void) | null = null;
 
-  function requestAuth(opts: { server: string; realm: string; username?: string; error?: string }): Promise<Credentials | null> {
+  function requestAuth(opts: { server: string; realm: string; username?: string; error?: string; savedUser?: string }): Promise<Credentials | null> {
     auth.server = opts.server;
     auth.realm = opts.realm;
     auth.username = opts.username ?? auth.username;
     auth.password = "";
     auth.error = opts.error ?? "";
+    auth.savedUser = opts.savedUser ?? "";
+    if (auth.savedUser && !opts.username) auth.username = auth.savedUser;
     auth.open = true;
     return new Promise((resolve) => {
       authResolve = resolve;

@@ -189,7 +189,7 @@ const SAVED_ACCOUNTS: SavedAccount[] = [
 ];
 
 const state = {
-  accounts: (baseName === "settings-accounts-empty" || baseName === "settings" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
+  accounts: (baseName === "settings-accounts-empty" || baseName === "settings" || scenarioName === "login" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
   detection: detectionFor(scenarioName),
   status: initialStatus(baseName),
   revision: baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 4824 : 4821,
@@ -214,7 +214,7 @@ const state = {
   stashTaken: {} as Record<string, SvnStatus[]>,
   /** Statuses taken out of the list by a revert / delete, put back when the snapshot is restored. */
   removed: {} as Record<string, SvnStatus[]>,
-  authOk: scenarioName !== "login",
+  authOk: scenarioName !== "login" && scenarioName !== "login-saved",
   certTrusted: scenarioName !== "cert",
   cancelRequested: false,
 };
@@ -678,7 +678,7 @@ function handler(cmd: string, payload: unknown): unknown {
     case "svn_revision_files":
     case "svn_incoming_count": {
       const cred = a.credentials as { password?: string } | null;
-      if (scenarioName === "login" && !state.authOk) {
+      if ((scenarioName === "login" || scenarioName === "login-saved") && !state.authOk) {
         if (!cred || cred.password !== "demo-password") throw err("auth_required", "需要认证", { realm: REALM });
         state.authOk = true;
       }
@@ -1993,6 +1993,13 @@ export async function runScenario(router: Router) {
     return;
   }
   await runPageScenario(router);
+  if (baseName.startsWith("settings-account")) {
+    await waitFor(() => Array.from(document.querySelectorAll("button")).some((b) => b.textContent?.includes("管理…")));
+    document.querySelector(".st-count")?.scrollIntoView({ block: "center" });
+  }
+  if (baseName === "settings-accounts-manage" || baseName === "settings-account-remove-confirm") {
+    await clickText("管理…");
+  }
   if (baseName === "settings-account-remove-confirm") {
     await waitFor(() => document.querySelector(".acc-clear"));
     (document.querySelector(".acc-clear") as HTMLElement | null)?.click();
@@ -2064,13 +2071,14 @@ export async function runScenario(router: Router) {
       ui.checkout.currentFile = "src/modules/gateway/router/ChannelDispatchController.java";
       break;
     case "login":
+    case "login-saved":
     case "cert": {
       const path = fx.workspaces[0].path;
       void runWithAuth((c) => svnUpdate(path, c)).catch(() => undefined);
       for (let i = 0; i < 100 && !ui.auth.open && !ui.cert.open; i++) await sleep(20);
       await sleep(30);
-      if (scenarioName === "login") {
-        ui.auth.username = "linzhiyuan";
+      if (scenarioName === "login" || scenarioName === "login-saved") {
+        if (scenarioName === "login") ui.auth.username = "linzhiyuan";
         ui.auth.password = "••••••••••••";
         document.getElementById("auth-pass")?.focus();
       }

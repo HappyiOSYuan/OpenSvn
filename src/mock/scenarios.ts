@@ -69,7 +69,9 @@ export const scenarios: ScenarioInfo[] = [
   { name: "settings-accounts-small", board: "设置页：已保存的账号（最小窗口）", size: [960, 600] },
   { name: "settings-accounts-dark", board: "设置页：已保存的账号（深色）", theme: "dark" },
   { name: "settings-accounts-empty", board: "设置页：没有保存的账号" },
-  { name: "settings-account-remove-confirm", board: "设置页：清除账号确认对话框" },
+  { name: "settings-account-remove-confirm", board: "设置页：管理登录信息，清除确认态" },
+  { name: "settings-accounts-manage", board: "设置页：管理登录信息对话框" },
+  { name: "login-saved", board: "登录对话框：已保存的密码被服务器拒绝" },
   // ---- 第 3 批：按路径看历史 / 已保存的账号 ----
   { name: "ws-context-menu", board: "工作区：文件右键菜单（设计稿无对应画板）" },
   { name: "history-binary", board: "历史：二进制文件的提交（hist-binary）" },
