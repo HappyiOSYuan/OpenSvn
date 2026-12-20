@@ -25,6 +25,7 @@ import { useAccessStore } from "./access";
 import { usePodStore } from "./pod";
 import { useSettingsStore } from "./settings";
 import { useToastStore } from "./toast";
+import { useTransferStore } from "./transfer";
 import { summarize, useWorkspaceStore } from "./workspace";
 
 export interface WcSnapshot {
@@ -259,6 +260,10 @@ export const useWcStore = defineStore("wc", () => {
   async function runUpdate(path: string, skipSnapshot = false, opts: { revision?: number | null; kind?: "upto" | "latest" | "choices"; choices?: Record<string, PreflightChoice> } = {}): Promise<UpdateResult | null> {
     if (updating.value) return null;
     updating.value = { path, filesDone: 0, target: opts.revision ?? undefined };
+    const tf = useTransferStore();
+    const wsd = useWorkspaceStore();
+    const meta = wsd.list.find((w) => w.path === path);
+    const xid = tf.begin({ op: "update", wcPath: path, wcName: meta?.name ?? "工作副本", branch: (meta?.branch ?? "").split("/").pop() ?? "", podId: `update:${path}`, fromRev: snap(path)?.revision ?? null, toRev: opts.revision ?? null });
     updateResult.value = null;
     updateFail.value = null;
     usePodStore().clear(`update-fail:${path}`);
@@ -279,11 +284,15 @@ export const useWcStore = defineStore("wc", () => {
         raw = await runWithAuth((c) => svnUpdateWithChoices(path, rev, choices, c, skipSnapshot), action);
         result = { revision: raw.revision, changed: raw.changed, conflicts: raw.still_conflicted, snapshot_id: raw.snapshot_id ?? null, pinned_revision: raw.pinned_revision ?? null };
       } else result = await runWithAuth((c) => svnUpdate(path, c, skipSnapshot, opts.revision), action);
+      tf.finish(xid, { revision: result.revision, conflicts: result.conflicts, snapshotId: result.snapshot_id ?? null });
       updateResult.value = { path, result, closed: false, kind: opts.kind, choices: raw };
       await refresh(path);
       return result;
     } catch (e) {
       const err = toCommandError(e);
+      // A stopped update keeps what came in; every other failure is told by the result below.
+      if (err.kind === "cancelled") tf.stopped(xid);
+      else tf.fail(xid, err.message.split("\n")[0], true);
       if (err.kind === "snapshot_failed") {
         // 更新没有执行：快照没存好。给「不存快照，仍要更新」的出口。
         const id = `update-fail:${path}`;

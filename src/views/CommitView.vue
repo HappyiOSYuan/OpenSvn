@@ -3,7 +3,7 @@ import { ArrowDownToLine, Bug, Check, ChevronDown, CircleAlert, CircleCheck, Ell
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
-import { onSvnProgress, svnAdd, svnCancel, svnCommit, svnMessageHistory, svnPrecommitCheck, toCommandError } from "../api/svn";
+import { svnAdd, svnCancel, svnCommit, svnMessageHistory, svnPrecommitCheck, toCommandError } from "../api/svn";
 import type { DiffFile, MessageEntry, SvnStatus } from "../api/types";
 import { relativeDateTime } from "../utils/format";
 import PrecommitConfirm from "../components/commit/PrecommitConfirm.vue";
@@ -38,6 +38,9 @@ import { usePodStore } from "../stores/pod";
 import { useToastStore } from "../stores/toast";
 import { useSettingsStore } from "../stores/settings";
 import { useWcStore } from "../stores/wc";
+import { useTransferStore } from "../stores/transfer";
+import TransferList from "../components/transfer/TransferList.vue";
+import TransferCard from "../components/transfer/TransferCard.vue";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useNarrow } from "../composables/useNarrow";
 import { badgeKind, categoryOf, isCommitable, splitPath, type Cat } from "../utils/wc";
@@ -56,6 +59,7 @@ const cf = useConflictStore();
 const wsView = useWsViewStore();
 const toast = useToastStore();
 const pod = usePodStore();
+const tf = useTransferStore();
 const upto = useUptoStore();
 const rl = useRelocateStore();
 const rs = useRestoreStore();
@@ -404,23 +408,28 @@ async function submit() {
   cs.submitting = true;
   cs.progress = null;
   cs.error = null;
-  let off: (() => void) | null = null;
+  const wcMeta = ws.current;
+  const xid = tf.begin({
+    op: "commit",
+    wcPath: path.value,
+    wcName: wcMeta?.name ?? "",
+    branch: branch.value.split("/").pop() ?? "",
+    subtitle: message.value.trim().split("\n")[0] ?? "",
+    podId: POD_TASK,
+    retry: () => void submit(),
+  });
+  xfFilter.value = "all";
+  xfFollow.value = true;
   const taskId = pod.task({
     id: POD_TASK,
     title: `正在提交 ${files.length} 个文件`,
     sub: branch.value ? `正在向 ${branch.value} 传输变更数据` : "正在连接服务器",
-    progress: null,
     sideText: "正在提交…",
   });
   try {
-    off = await onSvnProgress((p) => {
-      if (p.op === "commit" && cs.submitting) {
-        cs.progress = p;
-        pod.progress(taskId, commitPct.value, commitStep.value);
-      }
-    });
     const g = grp.value;
     const res = await runWithAuth((c) => svnCommit(path.value, [...files], message.value.replace(/\s+$/, ""), c, g));
+    tf.finish(xid, { revision: res.revision });
     const left = res.changelist_remaining ?? 0;
     const merged = mg.commitDone(path.value);
     rs.clearNotes(path.value);
@@ -430,7 +439,7 @@ async function submit() {
       tone: "ok",
       title: `已提交 r${res.revision}`,
       sub: merged ? (merged.kind === "revert" ? `撤销了 ${merged.revs.map((r) => `r${r}`).join("、")}` : `合并了 ${merged.sourceName} 的 ${merged.count} 个版本`) : g ? (left ? `${files.length} 个文件，分组「${g}」还剩 ${left} 个文件` : `${files.length} 个文件，分组「${g}」已清空`) : `${files.length} 个文件`,
-      buttons: [{ label: "查看历史", kind: "link", run: () => void router.push("/history") }],
+      buttons: [{ label: "查看历史", kind: "link", run: () => void router.push("/history") }, { label: "详情", kind: "link", run: () => tf.openPanel(xid) }],
     });
     cs.resetCheck();
     cs.setDraft(path.value, "");
@@ -441,6 +450,9 @@ async function submit() {
     if (g && !left) cs.setScope(path.value, null);
   } catch (e) {
     const err = toCommandError(e);
+    // Stopped by the user: nothing was written. Rejections, login problems and the errors the page shows in its own banner are told elsewhere; the rest gets the pod's failure form.
+    if (err.kind === "cancelled") tf.stopped(xid);
+    else tf.fail(xid, err.message.split("\n")[0], ["authz_denied", "hook_rejected", "auth_required", "cert_untrusted", "out_of_date", "locked", "conflict", "not_working_copy"].includes(err.kind));
     if (err.kind === "authz_denied" || err.kind === "hook_rejected") {
       await mg.reject(path.value, err);
       pod.result({
@@ -453,7 +465,6 @@ async function submit() {
       });
     } else if (err.kind !== "auth_required" && err.kind !== "cert_untrusted" && err.kind !== "cancelled") cs.error = err;
   } finally {
-    off?.();
     cs.submitting = false;
     cs.progress = null;
     pod.clear(taskId);
@@ -639,22 +650,31 @@ watch(
   },
 );
 
-// ---- commit progress (from svn's own output) ----
-// Preparing is quick, uploading file content is the long part, finalizing waits on the server.
-const commitPct = computed<number | null>(() => {
-  const p = cs.progress;
-  if (!p || p.phase === "finalize") return null;
-  const total = Math.max(1, p.files_total ?? 1);
-  const ratio = Math.min(1, (p.files_done ?? 0) / total);
-  return p.phase === "prepare" ? Math.round(ratio * 10) : Math.round(10 + ratio * 88);
+// ---- transfer in place: the list and the card come from the transfer store ----
+const xs = computed(() => {
+  void tf.tick;
+  const x = tf.latestOf(path.value);
+  return x && x.op === "commit" && !x.dismissed ? x : null;
 });
-const commitStep = computed(() => {
-  const p = cs.progress;
-  if (!p) return "正在连接服务器";
-  if (p.phase === "finalize") return "文件已上传，正在服务器上完成提交";
-  const count = `${p.files_done ?? 0} / ${p.files_total ?? 0}`;
-  return p.phase === "transmit" ? `正在上传文件内容 ${count}` : `正在整理文件 ${count}`;
-});
+const xfFilter = ref<"all" | "rest" | "bad">("all");
+const xfFollow = ref(true);
+const xfCounts = computed(() => (xs.value ? tf.counts(xs.value) : { all: 0, done: 0, conf: 0, fail: 0, rest: 0, bad: 0 }));
+/** "写下一条": the finished transfer goes away, the message area is free again. */
+function againCommit() {
+  const cancelled = xs.value?.phase === "cancelled";
+  if (xs.value) tf.dismiss(xs.value.id);
+  if (cancelled) void requestSubmit();
+  else void nextTick(() => area.value?.focus());
+}
+function nextCommit() {
+  if (xs.value) tf.dismiss(xs.value.id);
+  void nextTick(() => area.value?.focus());
+}
+const XF_SEG = [
+  { value: "all", label: "全部" },
+  { value: "rest", label: "剩余" },
+  { value: "bad", label: "有问题" },
+];
 
 async function updateThenCommit() {
   const res = await wc.runUpdate(path.value);
@@ -936,7 +956,7 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- 没有可提交的文件 -->
-    <section v-else-if="!firstLoad && commitable.length === 0" class="paper cm-full">
+    <section v-else-if="!firstLoad && commitable.length === 0 && !xs" class="paper cm-full">
       <EmptyState :title="onlyConflicts ? `分组「${grp}」里没有可提交的文件` : '没有可提交的文件'" :desc="onlyConflicts ? '这组剩下的冲突文件要先解决。' : emptyDesc" :tone="blocked.length ? undefined : 'ok'">
         <template #icon><Upload v-if="blocked.length" /><CircleCheck v-else /></template>
         <template v-if="snap?.revision != null" #meta><span class="tag neu mono">当前版本 r{{ snap.revision }}</span></template>
@@ -947,7 +967,19 @@ onBeforeUnmount(() => {
 
     <template v-else>
       <!-- 左：要提交的文件 -->
-      <section :class="['paper', 'cm-tree', { 'cm-lock': locked }]">
+      <section :class="['paper', 'cm-tree', { 'cm-lock': locked && !xs }]">
+        <!-- 提交中和提交后：左侧列表就是传输清单 -->
+        <template v-if="xs">
+          <div class="cm-sech xf-sech">
+            <span>{{ xs.phase === "done" ? "已提交" : "正在提交" }}</span><span class="ct">{{ xfCounts.done }} / {{ xfCounts.all }}</span>
+            <span class="grow" />
+            <Seg class="cg-seg" :options="XF_SEG" :model-value="xfFilter" aria-label="清单筛选" @update:model-value="xfFilter = $event as 'all' | 'rest' | 'bad'; xfFollow = true" />
+          </div>
+          <div class="xf-cm-list">
+            <TransferList :session="xs" :filter="xfFilter" :follow="xfFollow" @update:follow="xfFollow = $event" />
+          </div>
+        </template>
+        <template v-else>
         <div class="cm-sech">
           <template v-if="firstLoad"><Skeleton class="sk-cb" :w="15" :h="15" /><Skeleton :w="96" /></template>
           <template v-else>
@@ -1043,6 +1075,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
         </div>
+        </template>
       </section>
 
       <!-- 中：差异 -->
@@ -1137,10 +1170,13 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="cm-foot">
+          <TransferCard v-if="xs" :session="xs" @next="nextCommit" @again="againCommit" />
+          <template v-else>
           <div class="cm-sum">{{ firstLoad ? "正在读取改动…" : checked.length ? scope : "还没有选择文件，勾选左侧要提交的文件" }}</div>
           <Btn class="cm-submit" variant="primary" :loading="cs.submitting || checking" :disabled="!canSubmit" dim @click="requestSubmit">
             <Upload v-if="!cs.submitting && !checking" class="ic" />{{ cs.submitting ? "正在提交…" : checking ? "正在检查…" : firstLoad ? "提交" : `提交 ${checked.length} 个文件` }}
           </Btn>
+          </template>
         </div>
       </section>
     </template>

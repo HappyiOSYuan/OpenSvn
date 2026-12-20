@@ -17,6 +17,7 @@ pub mod preflight;
 pub mod relocate;
 pub mod rev_ops;
 pub mod store;
+pub mod transfer;
 #[cfg(test)]
 mod branch_tests;
 #[cfg(test)]
@@ -27,6 +28,8 @@ mod preflight_tests;
 mod rev_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transfer_tests;
 pub mod types;
 
 pub use executor::SvnError;

@@ -42,6 +42,7 @@ import { exMock, exPlatform, exReset, exSetSettings, exSettings, exStatus, isEx 
 import { runExScenario } from "./exScenarios";
 import * as upf from "./upfData";
 import { runUpfScenario } from "./upfScenarios";
+import { runXfScenario } from "./xfScenarios";
 import { runRbScenario } from "./rbScenarios";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
@@ -837,11 +838,23 @@ function handler(cmd: string, payload: unknown): unknown {
             // Same events the real backend sends: listing, then uploading content (stops at 2 / 4).
             void (async () => {
               const files = a.files as string[];
+              // Also the exact-transfer events (`svn-transfer`): a plan, then progress with the file on the wire.
+              const sizes = files.map((_, i) => 4_000 + ((i * 7919) % 90_000));
+              const bytesTotal = sizes.reduce((x, y) => x + y, 0);
+              await emit("svn-transfer", {
+                op: "commit", kind: "plan", bytes_total: bytesTotal,
+                files: files.map((path, i) => ({ path, action: "modify", size: sizes[i], dir: false })),
+              });
               for (let i = 0; i < files.length; i++) {
                 await emit("svn-progress", { op: "commit", line: files[i], files_done: i + 1, phase: "prepare", files_total: files.length });
+                await emit("svn-transfer", { op: "commit", kind: "progress", phase: "prepare", index: i, path: files[i], files_done: i + 1, files_total: files.length, bytes_done: 0, bytes_total: bytesTotal });
               }
               for (let i = 1; i <= 2; i++) {
                 await emit("svn-progress", { op: "commit", line: "", files_done: i, phase: "transmit", files_total: files.length });
+                await emit("svn-transfer", {
+                  op: "commit", kind: "progress", phase: "transmit", index: i < files.length ? i : null, path: files[i] ?? "",
+                  files_done: i, files_total: files.length, bytes_done: sizes.slice(0, i).reduce((x, y) => x + y, 0), bytes_total: bytesTotal,
+                });
               }
             })();
             return never();
@@ -1390,6 +1403,7 @@ async function runPageScenario(router: Router) {
   if (await runDpScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runExScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runUpfScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
+  if (await runXfScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runAhScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   if (await runRbScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   const path = fx.workspaces[0].path;
