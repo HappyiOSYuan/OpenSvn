@@ -559,6 +559,103 @@ async fn rename_a_file_then_undo_it() {
     assert!(!crate::snapshot::query::list(&fx.env, &wc).iter().find(|s| s.id == id).unwrap().undoable);
 }
 
+fn temp_leftovers(wc: &str) -> Vec<String> {
+    fn walk(dir: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == ".svn" {
+                continue;
+            }
+            if name.starts_with(".opensvn-") {
+                out.push(entry.path().display().to_string());
+            }
+            if entry.path().is_dir() {
+                walk(&entry.path(), out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(Path::new(wc), &mut out);
+    out
+}
+
+#[test]
+fn opensvn_temporary_names_are_recognised_exactly() {
+    use crate::svn::parser::{has_temp_component, is_temp_name};
+    assert!(is_temp_name(".opensvn-undo-123-4"));
+    assert!(is_temp_name(".opensvn-rename-1-0"));
+    assert!(has_temp_component("src/.opensvn-fix-9-9/a.txt"));
+    assert!(!is_temp_name(".opensvn-notes"));
+    assert!(!is_temp_name(".opensvn-undo-x-4"));
+    assert!(!is_temp_name(".opensvn"));
+    assert!(!has_temp_component("src/opensvn-undo-1-2.txt"));
+}
+
+#[tokio::test]
+async fn temporary_names_are_not_listed_and_fifty_undo_rounds_leave_none() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.seeded("a", &[("src/old.txt", "content\n")]);
+    for _ in 0..50 {
+        let result = moves::move_one(&fx.env, &wc, "src/old.txt", "src/new.txt").await.unwrap();
+        let undo = moves::undo_move(&fx.env, &wc, result.snapshot_id.as_deref().unwrap()).await.unwrap();
+        assert_eq!((undo.restored, undo.failed.len()), (1, 0));
+        assert_eq!(temp_leftovers(&wc), Vec::<String>::new());
+    }
+    assert_eq!(read(&wc, "src/old.txt"), "content\n");
+    // A leftover with the exact temporary shape is hidden from the list and from status.
+    write(&wc, "src/.opensvn-undo-42-7", "stale\n");
+    write(&wc, "src/.opensvn-notes", "mine\n");
+    let counts = Default::default();
+    let names: Vec<String> = list::list_dir(&wc, "src", false, Some(&counts)).await.unwrap().into_iter().map(|i| i.name).collect();
+    assert!(!names.contains(&".opensvn-undo-42-7".to_string()), "{names:?}");
+    assert!(names.contains(&".opensvn-notes".to_string()), "a user's file with a similar name stays: {names:?}");
+    let status = ops::status(&wc).await.unwrap();
+    assert!(!status.iter().any(|s| s.path.contains(".opensvn-undo-42-7")));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_undo_puts_the_item_back_and_leaves_no_temporary_file() {
+    use std::os::unix::fs::PermissionsExt;
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.seeded("a", &[("d/sub/f.txt", "inside\n"), ("d/top.txt", "top\n")]);
+    let moved = moves::move_one(&fx.env, &wc, "d", "e").await.unwrap();
+    let locked = Path::new(&wc).join("e/sub");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let undo = moves::undo_move(&fx.env, &wc, moved.snapshot_id.as_deref().unwrap()).await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let undo = undo.unwrap();
+    assert_eq!(undo.failed.len(), 1, "{undo:?}");
+    assert_eq!(temp_leftovers(&wc), Vec::<String>::new(), "{undo:?}");
+    assert_eq!(read(&wc, "e/sub/f.txt"), "inside\n");
+    assert_eq!(read(&wc, "e/top.txt"), "top\n");
+}
+
+#[tokio::test]
+async fn the_working_copy_revision_is_the_highest_item_revision() {
+    if !tools_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let wc = fx.seeded("a", &[("a.txt", "a\n"), ("b.txt", "b\n")]);
+    write(&wc, "a.txt", "a2\n");
+    svn(&["commit", "-m", "second"], Path::new(&wc));
+    // The directory stays at the old revision, the committed file is newer.
+    let own = ops::info(&wc).await.unwrap().revision;
+    let newest = ops::working_revision(&wc).await.unwrap();
+    assert!(newest > own, "{newest} vs {own}");
+    let listed = list::list_dir(&wc, "", false, Some(&Default::default())).await.unwrap();
+    assert_eq!(item(&listed, "a.txt").commit_revision, Some(newest));
+    assert!(item(&listed, "b.txt").commit_revision.unwrap() < newest, "the column shows the last changed revision per file");
+    assert_eq!(ops::max_wc_revision("<wc-status item=\"normal\" revision=\"3\"><wc-status revision=\"12\">"), 12);
+}
+
 #[tokio::test]
 async fn moving_a_changed_file_and_undoing_leaves_the_changes_at_the_old_path() {
     if !tools_available() {

@@ -324,7 +324,11 @@ pub fn wc_unwatch(ctx: &Ctx, path: String) -> Result<(), CommandError> {
 
 pub async fn svn_info(path: String) -> Result<SvnInfo, CommandError> {
     validate_wc_path(&path)?;
-    Ok(operations::info(&path).await?)
+    let mut info = operations::info(&path).await?;
+    if let Ok(newest) = operations::working_revision(&path).await {
+        info.revision = info.revision.max(newest);
+    }
+    Ok(info)
 }
 
 /// With `base_url` (another branch or tag of the repository) and a revision, `file` is relative

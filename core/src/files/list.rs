@@ -129,6 +129,7 @@ fn parse_list_status(xml: &str) -> Result<Vec<Raw>, SvnError> {
             _ => {}
         },
     })?;
+    out.retain(|r| !crate::svn::parser::has_temp_component(&r.path));
     Ok(out)
 }
 
@@ -294,7 +295,7 @@ fn list_untracked(wc: &Path, dir: &str, status: &str) -> Vec<DirItem> {
     let mut out = Vec::new();
     for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == ".svn" {
+        if name == ".svn" || crate::svn::parser::is_temp_name(&name) {
             continue;
         }
         let raw = Raw { path: join_rel(dir, &name), item: status.to_string(), props: "none".into(), ..Raw::default() };
