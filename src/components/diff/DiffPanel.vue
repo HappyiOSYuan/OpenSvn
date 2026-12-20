@@ -6,6 +6,9 @@ import { svnCompareFile, svnDiff, toCommandError } from "../../api/svn";
 import type { CommandError, CompareSide, DiffFile } from "../../api/types";
 import { useDpStore } from "../../stores/diffplus";
 import { useSettingsStore } from "../../stores/settings";
+import { isImageName, isSvgName } from "../../utils/extras";
+import ImageCompare from "../image/ImageCompare.vue";
+import type { ImageSource } from "../../api/types";
 import { formatSize } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import DiffSkeleton from "./DiffSkeleton.vue";
@@ -63,12 +66,32 @@ const cache = new Map<string, DiffFile>();
 let token = 0;
 let lastStamp = props.stamp;
 
+/** A picture: the image comparison takes the place of the text diff (an SVG can switch back to its source). */
+const svgSrc = ref(false);
+const imgShow = computed(() => isImageName(props.file) && !props.conflict && !props.missing);
+const imgText = computed(() => imgShow.value && isSvgName(props.file) && svgSrc.value);
+const imgSides = computed<{ left: ImageSource; right: ImageSource; ll: string; rl: string }>(() => {
+  const url = (rev: number | null) => (props.baseUrl ? { url: `${props.baseUrl.replace(/\/+$/, "")}/${props.file}`, rev } : null);
+  if (props.compare) {
+    const { a, b } = props.compare;
+    return { left: a, right: b, ll: `r${a}`, rl: b === "WORKING" ? "工作副本" : `r${b}` };
+  }
+  if (props.revision != null) {
+    const r = props.revision;
+    return { left: url(r - 1) ?? r - 1, right: url(r) ?? r, ll: `r${r - 1}`, rl: `r${r}` };
+  }
+  return { left: "BASE", right: "WORKING", ll: props.baseRev != null ? `r${props.baseRev}` : "基础版本", rl: props.untracked ? "工作副本（新增）" : "工作副本" };
+});
+const imgAbs = computed(() => (props.path ? `${props.path.replace(/[/\\]+$/, "")}/${props.file}` : ""));
+watch(svgSrc, () => void load());
+watch(() => props.file, () => (svgSrc.value = false));
+
 async function load(force = false) {
   const o = optsOn.value ? { ...opts.value } : undefined;
   const key = `${props.path}\0${props.file}\0${props.revision ?? ""}\0${props.baseUrl ?? ""}\0${props.compare ? `${props.compare.a}:${props.compare.b}` : ""}\0${force ? 1 : 0}\0${o ? `${+o.ignore_space}${+o.ignore_eol}` : ""}`;
   const seq = ++token;
   error.value = null;
-  if (props.untracked || props.missing || props.conflict) {
+  if (props.untracked || props.missing || props.conflict || (imgShow.value && !imgText.value)) {
     diff.value = null;
     loading.value = false;
     emit("loaded", null);
@@ -176,7 +199,27 @@ watch(
 
 <template>
   <div class="dpanel">
-    <div v-if="conflict" class="dp-card red">
+    <ImageCompare
+      v-if="imgShow"
+      :key="`${file}|${revision ?? ''}|${compare ? `${compare.a}:${compare.b}` : ''}`"
+      v-model:src="svgSrc"
+      :path="path"
+      :target="file"
+      :name="file.slice(file.lastIndexOf('/') + 1)"
+      :left="imgSides.left"
+      :right="imgSides.right"
+      :left-label="imgSides.ll"
+      :right-label="imgSides.rl"
+      :svg="isSvgName(file)"
+      :open-abs="revision == null && !compare ? imgAbs : ''"
+    >
+      <template #source>
+        <DiffSkeleton v-if="loading && !diff" :mode="mode" :compact="compact" :rows="compact ? 8 : 18" />
+        <div v-else-if="diff && diff.hunks.length" class="dp-wrap"><DiffView :diff="diff" :mode="mode" :compact="compact" :base-label="baseLabel" :invisible="settings.showInvisible" :ignored="ignored" :leaving="leaving" /></div>
+        <div v-else class="dp-ph"><p>{{ error ? error.message : "文本没有差异" }}</p></div>
+      </template>
+    </ImageCompare>
+    <div v-else-if="conflict" class="dp-card red">
       <div class="dp-ic"><GitMerge class="ic" /></div>
       <div class="dp-t">
         <h4>{{ conflict.title }}</h4>

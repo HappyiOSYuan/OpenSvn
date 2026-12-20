@@ -3,6 +3,7 @@ import SetupView from "../views/SetupView.vue";
 import WelcomeView from "../views/WelcomeView.vue";
 import WorkspaceView from "../views/WorkspaceView.vue";
 import CommitView from "../views/CommitView.vue";
+import CmdLogView from "../views/CmdLogView.vue";
 import HistoryView from "../views/HistoryView.vue";
 import ConflictView from "../views/ConflictView.vue";
 import SettingsView from "../views/SettingsView.vue";
@@ -20,6 +21,7 @@ const router = createRouter({
     { path: "/workspace", name: "workspace", component: WorkspaceView, meta: { legacy: false } },
     { path: "/commit", name: "commit", component: CommitView, meta: { legacy: false } },
     { path: "/history", name: "history", component: HistoryView, meta: { legacy: false } },
+    { path: "/log", name: "log", component: CmdLogView, meta: { legacy: false } },
     { path: "/conflict", name: "conflict", component: ConflictView, meta: { legacy: false } },
     { path: "/settings", name: "settings", component: SettingsView, meta: { legacy: false } },
     { path: "/repo", name: "repo", component: RepoView, meta: { legacy: false } },

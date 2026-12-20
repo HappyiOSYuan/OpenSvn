@@ -103,6 +103,9 @@ pub struct UpdateInfo {
     pub targets: Vec<String>,
     /// How many files had local changes before the update.
     pub local_changed: u32,
+    /// Items this update left in conflict (so an undo knows they are its own, not older ones).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
 }
 
 /// Where a switch came from and went to (kind `switch`).

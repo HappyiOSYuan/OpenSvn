@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { settingsGet, settingsSet } from "../api/svn";
-import type { DiffOptions, ExtToolsSettings, ThemeMode } from "../api/types";
+import type { DiffOptions, ExtToolsSettings, TerminalId, ThemeMode } from "../api/types";
 import { applyTheme } from "../theme";
 
 const THEME_KEY = "opensvn.theme";
@@ -40,8 +40,14 @@ export const useSettingsStore = defineStore("settings", () => {
   /** 显示不可见字符：只影响显示，不进后端设置。 */
   const showInvisible = ref(localStorage.getItem(INVISIBLE_KEY) === "1");
   const extTools = ref<ExtToolsSettings>({ ...NO_TOOLS });
+  /** The terminal "在终端中打开" uses; null is the platform default. */
+  const terminalApp = ref<TerminalId | null>(null);
+  /** How long the command log keeps records without a note. */
+  const cmdlogDays = ref<7 | 30 | 90>(30);
   /** Watch working copies and re-check only the files that changed (settings page, 通用). */
   const autoRefresh = ref(true);
+  /** Look for files both sides changed before "更新" and show the preview (settings page, 更新). */
+  const updatePreflight = ref(true);
   /** Hue per working copy path; kept in localStorage so a working copy keeps its color. */
   const hues = ref<Record<string, WcHue>>(loadHues());
 
@@ -88,8 +94,11 @@ export const useSettingsStore = defineStore("settings", () => {
       theme.value = s.theme;
       localStorage.setItem(THEME_KEY, s.theme);
       autoRefresh.value = s.auto_refresh !== false;
+      updatePreflight.value = s.update_preflight !== false;
       if (s.diff_options) diffOptions.value = { ignore_space: !!s.diff_options.ignore_space, ignore_eol: !!s.diff_options.ignore_eol };
       if (s.ext_tools) extTools.value = { ...NO_TOOLS, ...s.ext_tools };
+      terminalApp.value = s.terminal_app ?? null;
+      if (s.cmdlog_retention_days) cmdlogDays.value = s.cmdlog_retention_days;
     } catch {
       /* backend without settings_get yet: keep cached / default */
     }
@@ -116,6 +125,15 @@ export const useSettingsStore = defineStore("settings", () => {
     }
   }
 
+  async function setUpdatePreflight(on: boolean) {
+    updatePreflight.value = on;
+    try {
+      await settingsSet({ update_preflight: on });
+    } catch {
+      /* keep local choice */
+    }
+  }
+
   async function setDiffOptions(o: Partial<DiffOptions>) {
     diffOptions.value = { ...diffOptions.value, ...o };
     try {
@@ -136,6 +154,14 @@ export const useSettingsStore = defineStore("settings", () => {
       /* keep local choice */
     }
   }
+  async function setCmdlogDays(d: 7 | 30 | 90) {
+    cmdlogDays.value = d;
+    try {
+      await settingsSet({ cmdlog_retention_days: d });
+    } catch {
+      /* keep local choice */
+    }
+  }
   /** Any switch of the diff view is on (the options button shows a dot). */
   const diffAltered = () => diffOptions.value.ignore_space || diffOptions.value.ignore_eol || showInvisible.value;
 
@@ -144,5 +170,5 @@ export const useSettingsStore = defineStore("settings", () => {
     await setTheme(dark ? "light" : "dark");
   }
 
-  return { theme, autoRefresh, setAutoRefresh, diffOptions, showInvisible, extTools, setDiffOptions, setShowInvisible, setExtTools, diffAltered, load, setTheme, toggleTheme, hues, ensureHues, ensureHueFor, hueOf };
+  return { theme, autoRefresh, setAutoRefresh, updatePreflight, setUpdatePreflight, diffOptions, showInvisible, extTools, terminalApp, cmdlogDays, setCmdlogDays, setDiffOptions, setShowInvisible, setExtTools, diffAltered, load, setTheme, toggleTheme, hues, ensureHues, ensureHueFor, hueOf };
 });

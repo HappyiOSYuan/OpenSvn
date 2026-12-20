@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LogLink from "../ui/LogLink.vue";
 import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, CircleArrowUp, Download, FolderUp, Info, LoaderCircle, RefreshCw, Settings, X } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -119,7 +120,7 @@ const rawText = computed(() => failed.value?.message || issue.value?.raw || "");
           <Btn variant="primary" @click="upgrade"><RefreshCw class="ic sm inv" />再升级一次</Btn>
           <Btn variant="out" @click="ui.openCheckout()"><Download class="ic sm" />重新检出一份</Btn>
         </div>
-        <div class="ah-rawbox"><div class="raw-l">svn 原始报错</div><pre class="dg-raw selectable">{{ rawText }}</pre></div>
+        <div class="ah-rawbox"><div class="raw-l">svn 原始报错<LogLink /></div><pre class="dg-raw selectable">{{ rawText }}</pre></div>
       </template>
 
       <!-- 比本机 svn 新 -->

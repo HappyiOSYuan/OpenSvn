@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Check } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { closeContextMenu, contextMenu } from "../../composables/useContextMenu";
 
@@ -59,9 +60,11 @@ function run(i: number) {
     <div v-if="contextMenu.open" ref="root" class="menu-pop ctx-menu" role="menu" :style="style" @contextmenu.prevent>
       <template v-for="(it, i) in contextMenu.items" :key="it.label">
         <div v-if="it.sepBefore" class="m-sep" />
-        <button type="button" class="side-menu-item" role="menuitem" :disabled="it.disabled" :aria-disabled="it.disabled" @click="!it.disabled && run(i)">
+        <div v-if="it.head" class="m-h">{{ it.label }}</div>
+        <button v-else type="button" class="side-menu-item" :role="it.checked !== undefined ? 'menuitemradio' : 'menuitem'" :aria-checked="it.checked" :disabled="it.disabled" :aria-disabled="it.disabled" @click="!it.disabled && run(i)">
           <component :is="it.icon" v-if="it.icon" class="ic sm" />
           <span v-if="it.sub" class="m-t">{{ it.label }}<span class="m-s">{{ it.sub }}</span></span><template v-else>{{ it.label }}</template>
+          <span v-if="it.checked !== undefined" class="menu-check"><Check v-if="it.checked" class="ic sm" /></span>
         </button>
       </template>
     </div>

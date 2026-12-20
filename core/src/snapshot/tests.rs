@@ -349,7 +349,7 @@ async fn undo_update_goes_back_to_the_old_revision_with_local_changes() {
 }
 
 #[tokio::test]
-async fn undo_update_is_refused_with_open_conflicts_and_only_for_the_newest_update() {
+async fn undo_update_is_only_for_the_newest_update() {
     if !tools_available() {
         return;
     }
@@ -362,10 +362,6 @@ async fn undo_update_is_refused_with_open_conflicts_and_only_for_the_newest_upda
     let (result, id) = protect::update(&fx.env, &b, None, &none(), None, |_| {}, false).await.unwrap();
     assert_eq!(result.conflicts.len(), 1);
     let id = id.unwrap();
-    match restore::undo_update(&fx.env, &b, &id, &none(), None, |_| {}).await {
-        Err(SvnError::HasConflicts(message)) => assert!(message.contains("冲突")),
-        other => panic!("expected HasConflicts, got {other:?}"),
-    }
     assert_eq!(ops::info(&b).await.unwrap().revision, 2);
     let error = crate::svn::error::CommandError::from(SvnError::HasConflicts("x".into()));
     assert_eq!(serde_json::to_value(&error).unwrap()["kind"], "has_conflicts");

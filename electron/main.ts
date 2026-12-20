@@ -212,6 +212,23 @@ const METHODS = new Set([
   "bugtraq_manual_remove",
   "bugtraq_match",
   "bugtraq_validate",
+  "update_preflight",
+  "update_preflight_diff",
+  "svn_update_with_choices",
+  "kept_local_list",
+  "image_versions",
+  "timeline",
+  "cmdlog_list",
+  "cmdlog_get",
+  "cmdlog_note",
+  "cmdlog_export",
+  "cmdlog_clear",
+  "cmdlog_stats",
+  "terminal_list",
+  "open_terminal",
+  "quick_look",
+  "quick_look_export",
+  "preview_file",
 ]);
 
 const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch"]);

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ArrowLeft, Copy, CopyPlus, Download, Ellipsis, FileDown, FileQuestion, Folder, FolderDown, Info, Lock, Maximize2, TriangleAlert } from "lucide-vue-next";
+import { ArrowLeft, Copy, GitCompareArrows, CopyPlus, Download, Ellipsis, FileDown, FileQuestion, Folder, FolderDown, Info, Lock, Maximize2, TriangleAlert } from "lucide-vue-next";
 import { computed, watch } from "vue";
 import BlameView from "../diff/BlameView.vue";
+import ImageCompare from "../image/ImageCompare.vue";
 import DiffCode from "../diff/DiffCode.vue";
 import { langOf, segments } from "../diff/syntax";
 import Btn from "../ui/Btn.vue";
@@ -42,6 +43,20 @@ const textLines = computed(() => {
 });
 const totalLines = computed(() => (d.value.cat?.text ?? "").split("\n").length);
 const imgSrc = computed(() => (d.value.cat?.kind === "image" && d.value.cat.base64 ? `data:${d.value.cat.mime ?? "image/png"};base64,${d.value.cat.base64}` : ""));
+
+/** The picture's previous version: the next entry of the file's history after the one being looked at. */
+const prevRev = computed(() => {
+  const log = d.value.log;
+  if (!log || !p.value || isDir.value || d.value.cat?.kind !== "image") return null;
+  const cur = e.value?.rev ?? log[0]?.revision;
+  const i = log.findIndex((l) => l.revision <= cur);
+  return i >= 0 ? (log[i + 1]?.revision ?? null) : null;
+});
+const curRev = computed(() => {
+  const log = d.value.log;
+  const cur = e.value?.rev ?? log?.[0]?.revision;
+  return cur ?? null;
+});
 
 // Load what the open tab needs when the target or the tab changes.
 watch(
@@ -119,7 +134,7 @@ void Download;
           <div class="fn" :title="name">{{ name }}</div>
           <div class="fk">{{ e ? kindWord(e) : "目录" }}{{ sizeText ? `，${sizeText}` : "" }}{{ !e && p === "" ? "，仓库根目录" : "" }}</div>
         </div>
-        <Seg v-if="repo.wide && !isDir" :model-value="repo.wide" :options="[{ value: 'pv', label: '内容' }, { value: 'blame', label: '逐行追溯' }]" @update:model-value="repo.setWide($event as 'pv' | 'blame')" />
+        <Seg v-if="repo.wide && repo.wide !== 'img' && !isDir" :model-value="repo.wide" :options="[{ value: 'pv', label: '内容' }, { value: 'blame', label: '逐行追溯' }]" @update:model-value="repo.setWide($event as 'pv' | 'blame')" />
         <Btn v-if="e" variant="ghost" size="sm" icon title="更多" aria-label="更多" @click="openMenu"><Ellipsis /></Btn>
       </div>
       <div class="ins-url">
@@ -155,8 +170,18 @@ void Download;
 
       <!-- 主体 -->
       <div :key="`${p}:${tab}:${repo.wide}`" class="ins-b swap">
+        <!-- 和上一版比较（图片） -->
+        <ImageCompare
+          v-if="repo.wide === 'img' && prevRev != null && curRev != null"
+          :left="{ url: urlText, rev: prevRev }"
+          :right="{ url: urlText, rev: curRev }"
+          :left-label="`r${prevRev}`"
+          :right-label="`r${curRev}`"
+          :name="name"
+          :svg="false"
+        />
         <!-- 逐行追溯 -->
-        <template v-if="repo.wide === 'blame'">
+        <template v-else-if="repo.wide === 'blame'">
           <div v-if="d.blamePhase === 'loading'" class="ins-sk"><Skeleton v-for="w in [260, 330, 210, 300, 240, 280, 190]" :key="w" :w="w" /></div>
           <div v-else-if="d.blamePhase === 'error'" class="pv-bin"><div class="ic-box"><TriangleAlert /></div><h4>没能逐行追溯</h4><p>{{ d.blameErr }}</p></div>
           <BlameView v-else-if="d.blame" class="h2-blame" :lines="d.blame" @jump="useRev" />
@@ -172,6 +197,7 @@ void Download;
           <div v-else-if="d.cat?.kind === 'image'" class="pv-img">
             <div class="frame"><img v-if="imgSrc" :src="imgSrc" :alt="name" /><span v-else style="color: var(--ink-3); font-size: 12px">图片较大（{{ bytesText(d.cat.size) }}），导出后查看</span></div>
             <div class="cap">{{ bytesText(d.cat.size) }}{{ d.cat.mime ? `，${d.cat.mime.replace("image/", "").toUpperCase()}` : "" }}</div>
+            <Btn v-if="prevRev != null" variant="out" size="sm" class="ix-prev" @click="repo.setWide('img')"><GitCompareArrows class="ic sm" />和上一版比较<span class="mono muted">r{{ prevRev }}</span></Btn>
           </div>
           <div v-else class="pv-bin">
             <div class="ic-box"><FileQuestion /></div>

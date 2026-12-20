@@ -1700,3 +1700,95 @@ pub async fn svn_prop_delete(ctx: &Ctx, path: String, target: String, name: Stri
     validate_wc_path(&path)?;
     Ok(props::delete(&snapshot_env(ctx), &path, &target, &name).await?)
 }
+
+// ---- update preflight ---------------------------------------------------------
+
+/// Files with local changes that the server changed as well, with the server commits behind them
+/// and what each can be given.
+pub async fn update_preflight(
+    ctx: &Ctx,
+    path: String,
+    credentials: Option<Credentials>,
+) -> Result<crate::svn::preflight::Preflight, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(crate::svn::preflight::preflight(&path, &call.session).await).await
+}
+
+/// `side` is `local` (the user's change) or `server` (the server's change up to `revision`, the newest when None).
+pub async fn update_preflight_diff(
+    ctx: &Ctx,
+    path: String,
+    target: String,
+    side: String,
+    revision: Option<u64>,
+    credentials: Option<Credentials>,
+) -> Result<DiffFile, CommandError> {
+    validate_wc_path(&path)?;
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    call.finish(crate::svn::preflight::preflight_diff(&path, &target, &side, revision, &call.session).await).await
+}
+
+/// `svn_update` with a choice per file (`local` / `server` / `later`); every file goes to
+/// `revision`. Streams `svn-progress` events (op "update"); `svn_cancel("update")` stops it.
+pub async fn svn_update_with_choices(
+    ctx: &Ctx,
+    path: String,
+    revision: u64,
+    choices: std::collections::BTreeMap<String, String>,
+    credentials: Option<Credentials>,
+    skip_snapshot: bool,
+) -> Result<WithSnapshot<ChoicesOutcome>, CommandError> {
+    validate_wc_path(&path)?;
+    if revision == 0 {
+        return Err(CommandError::from(SvnError::InvalidArguments("版本号必须大于 0".into())));
+    }
+    let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
+    let cancel = register_cancel("update");
+    let mut files_done = 0u32;
+    let result = snapshot::protect::update_with_choices(
+        &snapshot_env(ctx),
+        &path,
+        revision,
+        &choices,
+        &call.session,
+        Some(&cancel),
+        |line| {
+            if operations::is_status_line(line) {
+                files_done += 1;
+            }
+            let _ = ctx.emit(
+                "svn-progress",
+                SvnProgress { op: "update", line: line.to_string(), files_done, phase: None, files_total: None },
+            );
+        },
+        skip_snapshot,
+    )
+    .await;
+    let (result, snapshot_id) = call.finish(result).await?;
+    let newest = operations::head_revision(&path, &call.session).await.unwrap_or(u64::MAX);
+    let pinned_revision = if revision < newest && pins::set(&ctx.config_dir, &path, result.revision).is_ok() {
+        Some(result.revision)
+    } else {
+        pins::clear(&ctx.config_dir, &path);
+        None
+    };
+    // Remembered so the commit page can remind; failing to write the note must not fail the update.
+    let _ = crate::svn::keptlocal::add(&ctx.config_dir, &path, &result.kept_local);
+    Ok(WithSnapshot { value: ChoicesOutcome { result, pinned_revision }, snapshot_id })
+}
+
+/// What `svn_update_with_choices` returns.
+#[derive(Serialize)]
+pub struct ChoicesOutcome {
+    #[serde(flatten)]
+    pub result: crate::svn::preflight::UpdateChoicesResult,
+    pub pinned_revision: Option<u64>,
+}
+
+/// Files the user kept their own version of in an update with choices and has not committed or
+/// reverted yet (relative paths).
+pub async fn kept_local_list(ctx: &Ctx, path: String) -> Result<Vec<String>, CommandError> {
+    validate_wc_path(&path)?;
+    Ok(crate::svn::keptlocal::list(&ctx.config_dir, &path).await)
+}
