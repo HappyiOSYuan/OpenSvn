@@ -2,7 +2,7 @@
 // error details (auth realm, certificate) the frontend needs. OpenSvn original code.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -37,6 +37,11 @@ fn default_remember() -> bool {
 pub struct NetSession {
     pub args: Vec<String>,
     pub stdin: Option<String>,
+    /// A temporary svn configuration directory (client certificate, passphrase); deleted when the
+    /// last copy of the session is dropped, so it lives exactly as long as the command.
+    pub temp_config: Option<Arc<tempfile::TempDir>>,
+    /// The server (`https://host:port`) whose client certificate this session hands to svn.
+    pub client_cert_server: Option<String>,
 }
 
 impl NetSession {
@@ -210,6 +215,9 @@ pub async fn prepare(
     credentials: Option<&Credentials>,
 ) -> NetSession {
     let mut session = NetSession::from_credentials(credentials);
+    if let (Some(dir), Some(url)) = (config_dir, url) {
+        crate::access::decorate_session(&mut session, dir, url);
+    }
     if let Some(url) = url.filter(|u| is_https(u)) {
         if let Some(host) = url_host(url) {
             if has_any_trust(config_dir, &host) {
@@ -319,10 +327,17 @@ pub async fn probe_cert(url: &str) -> Option<CertInfo> {
 /// server certificate when that is what went wrong. `url` is the repository the
 /// command talked to (used for the realm fallback and the certificate lookup).
 pub async fn to_command_error(error: SvnError, url: Option<&str>) -> CommandError {
+    to_command_error_in(error, url, None).await
+}
+
+/// [`to_command_error`] that also knows the session the command ran with: a refusal of the
+/// client certificate it handed to svn is told from a server that asks for one.
+pub async fn to_command_error_in(error: SvnError, url: Option<&str>, session: Option<&NetSession>) -> CommandError {
     let mut result = CommandError::from(error);
+    crate::access::refine_error(&mut result, url, session).await;
     match result.kind {
         ErrorKind::AuthRequired => {
-            result.realm = parse_realm(&result.message).or_else(|| url.and_then(url_host));
+            result.realm = parse_realm(&result.message).or_else(|| url.and_then(url_host)).map(Box::new);
         }
         ErrorKind::CertUntrusted => {
             let mut cert = CertInfo { failures: parse_cert_failures(&result.message), ..CertInfo::default() };
@@ -377,7 +392,7 @@ impl NetCall {
     pub async fn finish<T>(&self, result: Result<T, SvnError>) -> Result<T, CommandError> {
         match result {
             Ok(value) => Ok(value),
-            Err(error) => Err(to_command_error(error, self.url.as_deref()).await),
+            Err(error) => Err(to_command_error_in(error, self.url.as_deref(), Some(&self.session)).await),
         }
     }
 }
@@ -455,10 +470,10 @@ Certificate information:
         let text = "svn: E170013: Unable to connect\nsvn: E215004: No more credentials or we tried too many times.\n";
         let error = to_command_error(SvnError::CommandFailed(text.into()), Some("https://svn.example.com/repo")).await;
         assert_eq!(error.kind, ErrorKind::AuthRequired);
-        assert_eq!(error.realm.as_deref(), Some("svn.example.com"));
+        assert_eq!(error.realm.as_deref().map(String::as_str), Some("svn.example.com"));
         let with_realm = format!("{text}Authentication realm: <https://svn.example.com:443> Repo\n");
         let error = to_command_error(SvnError::CommandFailed(with_realm), None).await;
-        assert_eq!(error.realm.as_deref(), Some("<https://svn.example.com:443> Repo"));
+        assert_eq!(error.realm.as_deref().map(String::as_str), Some("<https://svn.example.com:443> Repo"));
     }
 
     #[tokio::test]

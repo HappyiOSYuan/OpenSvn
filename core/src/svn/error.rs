@@ -89,6 +89,22 @@ pub enum ErrorKind {
     ToolNotFound,
     /// Checkout depth: the directory has local changes (`items`), so it cannot be excluded.
     HasLocalChanges,
+    /// The working copy was made by an older svn (`wc_format`, `expected_format`, `svn_version`): `svn upgrade` first.
+    WcTooOld,
+    /// The working copy was made by a newer svn than the local one (`wc_format`, `svn_version`).
+    WcTooNew,
+    /// The server asks for a client certificate (`server`).
+    ClientCertRequired,
+    /// The server refused the client certificate (`server`, `reject_reason`, `cert_expired`).
+    ClientCertRejected,
+    /// The PKCS#12 file could not be opened with this passphrase.
+    CertBadPassphrase,
+    /// The PKCS#12 file (or .cer / .crt) holds no private key.
+    CertNoKey,
+    /// svn+ssh: there is no private key on this computer (`key_files` is empty).
+    SshNoKey,
+    /// svn+ssh: the private key has a passphrase and ssh-agent does not hold it.
+    SshKeyLocked,
     Other,
 }
 
@@ -145,6 +161,54 @@ pub struct FileExtra {
     pub patterns: Vec<String>,
 }
 
+/// What the access features (working copy format, client certificates, svn+ssh) put on top of kind
+/// and message; flattened into the error object. Every field is omitted when it is not known.
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+pub struct AccessExtra {
+    /// `wc_too_old` / `wc_too_new` and a failed upgrade: the working copy's format number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wc_format: Option<u32>,
+    /// The format the local svn works with (31 for svn 1.8 - 1.14).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_format: Option<u32>,
+    /// The svn versions that use `wc_format`, as text (`1.7`, `1.8 到 1.14`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wc_svn_version: Option<String>,
+    /// The local svn (`1.14.5`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub svn_version: Option<String>,
+    /// A failed upgrade that only the svn that made the working copy can clean up first (E155004).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_old_svn_cleanup: Option<bool>,
+    /// The command to run with that old svn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_svn_command: Option<String>,
+    /// Client certificates: the server (`https://host:port`) the error is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// `client_cert_rejected`: `expired`, `unknown_ca`, `bad_certificate`, `revoked` or `other`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reject_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cert_expired: Option<bool>,
+    /// svn+ssh: the host (and the user) of the address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_user: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_port: Option<u16>,
+    /// svn+ssh: the command that was run (to show and copy).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_command: Option<String>,
+    /// svn+ssh: what ssh printed on standard error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_output: Option<String>,
+    /// svn+ssh: the private keys found on this computer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub key_files: Vec<String>,
+}
+
 /// What every command returns on failure: `{ kind, code, message }`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CommandError {
@@ -153,7 +217,7 @@ pub struct CommandError {
     pub message: String,
     /// Only for `auth_required`: the authentication realm (or the URL host).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub realm: Option<String>,
+    pub realm: Option<Box<String>>,
     /// Only for `cert_untrusted`: what could be read of the server certificate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cert: Option<Box<CertInfo>>,
@@ -169,6 +233,9 @@ pub struct CommandError {
     /// File operations: lock owner, items a forced delete would lose, matching ignore patterns.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub file: Option<Box<FileExtra>>,
+    /// Working copy format, client certificate and svn+ssh details.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Box<AccessExtra>>,
 }
 
 /// Server certificate details for an untrusted-certificate error. Fields svn did
@@ -221,6 +288,7 @@ impl CommandError {
             snapshot_id: None,
             remote: None,
             file: None,
+            access: None,
         }
     }
 
@@ -229,6 +297,14 @@ impl CommandError {
         let mut extra = self.file.take().map(|b| *b).unwrap_or_default();
         change(&mut extra);
         self.file = Some(Box::new(extra));
+        self
+    }
+
+    /// Add working copy format / client certificate / svn+ssh details.
+    pub fn with_access(mut self, change: impl FnOnce(&mut AccessExtra)) -> Self {
+        let mut extra = self.access.take().map(|b| *b).unwrap_or_default();
+        change(&mut extra);
+        self.access = Some(Box::new(extra));
         self
     }
 
@@ -251,6 +327,7 @@ impl CommandError {
             snapshot_id: None,
             remote: None,
             file: None,
+            access: None,
         }
     }
 
@@ -305,6 +382,12 @@ pub fn all_codes(text: &str) -> Vec<String> {
 /// authentication causes win over the first code.
 fn classify(text: &str, first: Option<String>) -> (ErrorKind, Option<String>) {
     let codes = all_codes(text);
+    // The working copy format is decided before anything else: nothing else can work on it.
+    for (wanted, kind) in [("E155036", ErrorKind::WcTooOld), ("E155021", ErrorKind::WcTooNew)] {
+        if codes.iter().any(|c| c == wanted) {
+            return (kind, Some(wanted.to_string()));
+        }
+    }
     // svnserve answers a write by an account without any write access with E170001
     // "Authorization failed" inside a failed commit: that is a refusal, not a login prompt.
     if text.contains("Commit failed") && text.contains("Authorization failed") && codes.iter().any(|c| c == "E170001") {
@@ -394,6 +477,7 @@ impl From<SvnError> for CommandError {
                 if kind == ErrorKind::HookRejected {
                     error.hook_output = Some(Box::new(hook_output_of(&text)));
                 }
+                crate::access::annotate(&mut error, &text);
                 error
             }
             SvnError::SvnNotFound => {
@@ -524,7 +608,7 @@ mod tests {
             assert!(json.get("realm").is_none() && json.get("cert").is_none());
         }
         let mut error = CommandError::from("x");
-        error.realm = Some("<https://h:443> Repo".into());
+        error.realm = Some(Box::new("<https://h:443> Repo".into()));
         error.cert = Some(Box::new(CertInfo { host: "h".into(), ..CertInfo::default() }));
         let json = serde_json::to_value(&error).unwrap();
         assert_eq!(json["realm"], "<https://h:443> Repo");
@@ -600,6 +684,39 @@ mod tests {
             assert_eq!(json["kind"], kind);
             assert!(json["code"].is_null());
         }
+    }
+
+    #[test]
+    fn access_errors_have_their_own_kinds_and_details() {
+        for (kind, name) in [
+            (ErrorKind::WcTooOld, "wc_too_old"),
+            (ErrorKind::WcTooNew, "wc_too_new"),
+            (ErrorKind::ClientCertRequired, "client_cert_required"),
+            (ErrorKind::ClientCertRejected, "client_cert_rejected"),
+            (ErrorKind::CertBadPassphrase, "cert_bad_passphrase"),
+            (ErrorKind::CertNoKey, "cert_no_key"),
+            (ErrorKind::SshNoKey, "ssh_no_key"),
+            (ErrorKind::SshKeyLocked, "ssh_key_locked"),
+        ] {
+            let json = serde_json::to_value(CommandError::with_kind(kind, "m")).unwrap();
+            assert_eq!(json["kind"], name);
+            // Nothing of the details shows when there are none.
+            assert!(json.get("wc_format").is_none() && json.get("server").is_none() && json.get("key_files").is_none());
+        }
+        let detailed = CommandError::with_kind(ErrorKind::ClientCertRejected, "m").with_access(|a| {
+            a.server = Some("https://h:443".into());
+            a.reject_reason = Some("expired".into());
+            a.cert_expired = Some(true);
+        });
+        let json = serde_json::to_value(&detailed).unwrap();
+        assert_eq!((json["server"].as_str(), json["reject_reason"].as_str(), json["cert_expired"].as_bool()), (Some("https://h:443"), Some("expired"), Some(true)));
+        // The details of remote errors and access errors sit side by side in one object.
+        let both = detailed.with_remote(|r| r.path = Some("/x".into()));
+        let json = serde_json::to_value(&both).unwrap();
+        assert_eq!((json["path"].as_str(), json["server"].as_str()), (Some("/x"), Some("https://h:443")));
+        // E155036 / E155021 beat every other code in the text.
+        let both_codes = "svn: E170013: Unable to connect\nsvn: E155036: Please see the 'svn upgrade' command\n";
+        assert_eq!(CommandError::from(SvnError::CommandFailed(both_codes.into())).kind, ErrorKind::WcTooOld);
     }
 
     #[test]

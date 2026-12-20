@@ -15,6 +15,10 @@ interface Window {
     appVersion(): Promise<string>;
     /** Show a file or folder in Finder / Explorer. */
     revealInFolder(target: string): Promise<void>;
+    /** A well-known folder: home, desktop, documents, downloads, or `open` (the temp folder files go to before they are opened). */
+    appPath(name: "home" | "desktop" | "documents" | "downloads" | "open"): Promise<string>;
+    /** Open a file OpenSvn exported to the `open` folder with the system's default application; resolves to an error text ("" = opened). */
+    openPath(target: string): Promise<string>;
     /** Save dialog; writes `text` to the chosen file and resolves to its path, or null when cancelled. */
     saveTextFile(opts: { text: string; defaultName?: string; title?: string }): Promise<string | null>;
     /** The path of a file dropped into the window. */

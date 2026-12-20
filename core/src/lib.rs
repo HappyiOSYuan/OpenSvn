@@ -1,3 +1,4 @@
+pub mod access;
 pub mod changelist;
 pub mod commands;
 pub mod diffplus_cmds;

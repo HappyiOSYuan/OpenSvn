@@ -763,6 +763,8 @@ pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
             | "set_depth"
             | "import"
             | "export"
+            | "history_cache"
+            | "history_search"
     ) {
         return Err(format!("未知的操作：{op}").into());
     }

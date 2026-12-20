@@ -626,3 +626,112 @@ export const svnExport = (urlOrPath: string, dest: string, opts: { rev?: number 
 /** `svn copy` inside a working copy; a taken name gets " 2" (" 3", ...). Undo with `svnFileOpUndo(path, snapshot_id)` (reverts and removes the copy). */
 export const svnCopyInWc = (path: string, from: string, to: string) => call<CopyInWcResult>("svn_copy_in_wc", { path, from, to });
 
+
+// ---- access and history (2.4.0) ----
+import type {
+  BugtraqManualRule,
+  BugtraqMatch,
+  BugtraqRule,
+  BugtraqRules,
+  CertDetails,
+  ClientCertEntry,
+  HistoryCacheProgress,
+  HistoryCacheStatus,
+  HistoryField,
+  HistoryRange,
+  HistorySearchBatch,
+  HistorySearchResult,
+  SshInfo,
+  SshTestResult,
+  SshTrustResult,
+  UpgradeResult,
+  WcFormat,
+} from "./types";
+
+/** The working copy's format, read from disk without running svn (cheap for every workspace). `state` is ok, too_old or too_new. */
+export const wcFormatCheck = (path: string) => call<WcFormat>("wc_format_check", { path });
+/** `svn upgrade`; progress as "svn-progress" with op "upgrade". No cancel, no undo. A failure with `needs_old_svn_cleanup` needs the old svn's cleanup first. */
+export const svnUpgrade = (path: string) => call<UpgradeResult>("svn_upgrade", { path });
+
+/** The saved client certificates. */
+export const clientCertList = () => call<ClientCertEntry[]>("client_cert_list");
+/**
+ * Save the certificate for a server after opening it locally. Rejects with "cert_bad_passphrase", "cert_no_key" or "invalid_value".
+ * `remember` keeps the passphrase in the system keychain; without it the passphrase is kept for this run only (`clientCertUnlock` after a restart).
+ */
+export const clientCertSet = (server: string, file: string, passphrase = "", remember = true) =>
+  call<ClientCertEntry>("client_cert_set", { server, file, passphrase, remember });
+/** Forget the certificate of a server and its passphrase (the file is left alone). */
+export const clientCertRemove = (server: string) => call<void>("client_cert_remove", { server });
+/** Open a .p12 / .pfx locally and describe it; nothing is saved. */
+export const clientCertInspect = (file: string, passphrase = "") => call<CertDetails>("client_cert_inspect", { file, passphrase });
+/** Give the passphrase of a certificate that is not remembered, for this run. */
+export const clientCertUnlock = (server: string, passphrase: string) => call<ClientCertEntry>("client_cert_unlock", { server, passphrase });
+/** Certificates that end within 14 days and were not reminded about today; each is returned once a day. */
+export const clientCertReminders = () => call<ClientCertEntry[]>("client_cert_reminders");
+
+/** Connect once the way svn would (`ssh host svnserve -t`). Rejects with ssh_host_unknown / ssh_host_changed / ssh_no_key / ssh_key_locked / ssh_auth_failed / ssh_unreachable. */
+export const sshTest = (url: string) => call<SshTestResult>("ssh_test", { url });
+/** Write the host key to known_hosts, only when the host is unknown and its key has this fingerprint. A changed host is refused with ssh_host_changed. */
+export const sshTrustHost = (host: string, fingerprint: string, port?: number | null) =>
+  call<SshTrustResult>("ssh_trust_host", { host, fingerprint, port: port ?? null });
+/** The ssh program in use, the keys found on this computer and whether ssh-agent holds any. Change the program with `settingsSet({ ssh_program })`. */
+export const sshInfo = () => call<SshInfo>("ssh_info");
+
+/** The history cache of the working copy's repository. */
+export const historyCacheStatus = (path: string) => call<HistoryCacheStatus>("history_cache_status", { path });
+/** Every cache on this computer. */
+export const historyCacheList = () => call<HistoryCacheStatus[]>("history_cache_list");
+/** First fill, resume and update are the same call: it fetches the missing revisions in batches of 500. Progress as "history-cache-progress"; stop with svnCancel("history_cache") (what is stored stays). */
+export const historyCacheBuild = (path: string, credentials?: Credentials) =>
+  call<HistoryCacheStatus>("history_cache_build", { path, credentials: credentials ?? null });
+export const historyCacheUpdate = (path: string, credentials?: Credentials) =>
+  call<HistoryCacheStatus>("history_cache_update", { path, credentials: credentials ?? null });
+/** Delete the cache and fill it again. */
+export const historyCacheRebuild = (path: string, credentials?: Credentials) =>
+  call<HistoryCacheStatus>("history_cache_rebuild", { path, credentials: credentials ?? null });
+/** Clear the cache of the working copy's repository (`path`) or of a repository UUID; with neither, all of them. Returns how many were removed. */
+export const historyCacheClear = (target: { path?: string; uuid?: string } = {}) =>
+  call<number>("history_cache_clear", { path: target.path ?? null, uuid: target.uuid ?? null });
+/**
+ * Search the history: in the cache when a complete one exists, else on the server (newest first; hits stream as
+ * "history-search-batch" events carrying `searchId`; stop with svnCancel("history_search")).
+ * `scope` "path" (default) limits it to the working copy's folder, "repo" searches the whole repository.
+ */
+export const historySearch = (
+  path: string,
+  query: string,
+  opts: {
+    fields?: HistoryField[];
+    range?: HistoryRange;
+    limit?: number;
+    offset?: number;
+    scope?: "path" | "repo";
+    searchId?: string;
+    credentials?: Credentials;
+  } = {},
+) =>
+  call<HistorySearchResult>("history_search", {
+    path,
+    query,
+    fields: opts.fields ?? [],
+    range: opts.range ?? {},
+    limit: opts.limit ?? 50,
+    offset: opts.offset ?? 0,
+    scope: opts.scope ?? null,
+    searchId: opts.searchId ?? null,
+    credentials: opts.credentials ?? null,
+  });
+export const onHistoryCacheProgress = (cb: (p: HistoryCacheProgress) => void): Promise<UnlistenFn> => listen<HistoryCacheProgress>("history-cache-progress", cb);
+export const onHistorySearchBatch = (cb: (b: HistorySearchBatch) => void): Promise<UnlistenFn> => listen<HistorySearchBatch>("history-search-batch", cb);
+
+/** The issue rule of a working copy: the repository's `bugtraq:*` properties (nearest folder up to the root), else the one typed in here. */
+export const bugtraqRules = (path: string) => call<BugtraqRules>("bugtraq_rules", { path });
+/** Save a rule typed in for this working copy. Rejects with "invalid_value" for a regex that does not compile or an address without %BUGID%. */
+export const bugtraqManualSet = (path: string, rule: BugtraqManualRule) => call<BugtraqRules>("bugtraq_manual_set", { path, rule });
+export const bugtraqManualRemove = (path: string) => call<void>("bugtraq_manual_remove", { path });
+/** The issue numbers in a text; positions are UTF-16 code units. Rejects with "invalid_value" for a regex that does not compile. */
+export const bugtraqMatch = (text: string, rules: BugtraqRule) => call<BugtraqMatch[]>("bugtraq_match", { text, rules });
+/** Check a rule (or a manual one) without saving it; resolves to the rule it stands for. */
+export const bugtraqValidate = (rule: { rules?: BugtraqRule; manual?: BugtraqManualRule }) =>
+  call<BugtraqRule>("bugtraq_validate", { rules: rule.rules ?? null, manual: rule.manual ?? null });

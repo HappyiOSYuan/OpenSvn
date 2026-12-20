@@ -326,6 +326,11 @@ pub fn register_cancel(op: &str) -> CancelHandle {
 }
 
 impl CancelHandle {
+    /// Stop the operation this handle belongs to from inside (the caller has what it wanted).
+    pub fn request_stop(&self) {
+        self.notify.notify_one();
+    }
+
     /// Whether a cancel was requested since the last check (non-blocking; consumes the request).
     pub async fn take_cancelled(&self) -> bool {
         timeout(Duration::from_millis(0), self.notify.notified()).await.is_ok()
@@ -380,7 +385,30 @@ pub async fn configure_svn_executable(executable: Option<&str>) -> Result<String
         .write()
         .map_err(|_| SvnError::CommandFailed("SVN 可执行文件配置锁已损坏".to_string()))?;
     *configured = executable;
-    Ok(version.trim().to_string())
+    let version = version.trim().to_string();
+    if let Ok(mut known) = LOCAL_VERSION.lock() {
+        *known = Some(version.clone());
+    }
+    Ok(version)
+}
+
+static LOCAL_VERSION: Mutex<Option<String>> = Mutex::new(None);
+
+/// The version of the svn in use (`1.14.5`): what `configure_svn_executable` read, or, when none
+/// was configured, one `svn --version --quiet` run that is remembered.
+pub fn local_svn_version() -> Option<String> {
+    if let Some(known) = LOCAL_VERSION.lock().ok().and_then(|k| k.clone()) {
+        return Some(known);
+    }
+    let output = std::process::Command::new(configured_svn_executable()).args(["--version", "--quiet"]).output().ok()?;
+    let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || version.is_empty() {
+        return None;
+    }
+    if let Ok(mut known) = LOCAL_VERSION.lock() {
+        *known = Some(version.clone());
+    }
+    Some(version)
 }
 
 /// Run `--version --quiet` against an arbitrary candidate without touching the
