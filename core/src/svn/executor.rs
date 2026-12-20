@@ -88,11 +88,10 @@ pub async fn execute_svn_bytes(args: &[&str], path: Option<&str>) -> Result<Vec<
     if output.status.success() {
         Ok(output.stdout)
     } else {
-        Err(SvnError::CommandFailed(format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )))
+        Err(wc_format_failure(
+            SvnError::CommandFailed(format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))),
+            path,
+        ))
     }
 }
 
@@ -301,7 +300,7 @@ pub async fn execute_svn_stream_output(
     if status.success() {
         Ok(stdout_text)
     } else {
-        Err(SvnError::CommandFailed(format!("{}\n{}", stdout_text, stderr_text)))
+        Err(wc_format_failure(SvnError::CommandFailed(format!("{}\n{}", stdout_text, stderr_text)), path))
     }
 }
 
@@ -461,7 +460,34 @@ async fn execute_svn_inner(
     args: &[&str],
     path: Option<&str>,
 ) -> Result<String, SvnError> {
-    execute_svn_full(executable, args, path, None).await
+    execute_svn_full(executable, args, path, None).await.map_err(|e| wc_format_failure(e, path))
+}
+
+/// A failed svn command whose working copy has a format this svn cannot work with is reported as
+/// that, whatever error code this svn version used for it (some report a newer working copy
+/// with another code): the format is read from the working copy itself and the text rewritten in
+/// svn's own wording for E155036 / E155021, which the error classification understands.
+pub(crate) fn wc_format_failure(error: SvnError, path: Option<&str>) -> SvnError {
+    let SvnError::CommandFailed(text) = &error else { return error };
+    let Some(path) = path else { return error };
+    if text.contains("E155036") || text.contains("E155021") {
+        return error;
+    }
+    let Ok(check) = crate::access::wcformat::check(path) else { return error };
+    let (code, what) = match check.state {
+        "too_old" => ("E155036", "is too old"),
+        "too_new" => ("E155021", "is too new"),
+        _ => return error,
+    };
+    let version = check.svn_version.clone().unwrap_or_default();
+    let expected = check.expected_format.map(|e| e.to_string()).unwrap_or_default();
+    let root = &check.wc_root;
+    let format = check.format;
+    SvnError::CommandFailed(if code == "E155036" {
+        format!("svn: {code}: The working copy at '{root}'\n{what} (format {format}) to work with client version '{version}' (expects format {expected}). You need to upgrade the working copy first.\n")
+    } else {
+        format!("svn: {code}: This client is too old to work with the working copy at\n'{root}' (format {format}).\nYou need to get a newer Subversion client.\n")
+    })
 }
 
 fn apply_common(cmd: &mut Command, path: Option<&str>) {
