@@ -24,7 +24,9 @@ export function summarize(list: SvnStatus[]): Pick<WcMeta, "changed" | "commitab
     if (s.status === "conflicted" || s.prop_status === "conflicted" || (s.conflict_kinds?.length ?? 0) > 0) conflicts++;
     if (COMMITABLE.has(s.status)) commitable++;
   }
-  return { changed: list.length, commitable, conflicts };
+  // A move is a delete plus an add: one row, so one change.
+  const merged = list.filter((s) => s.moved_to && s.status_code === "deleted").length;
+  return { changed: list.length - merged, commitable, conflicts };
 }
 
 export const useWorkspaceStore = defineStore("workspace", () => {
