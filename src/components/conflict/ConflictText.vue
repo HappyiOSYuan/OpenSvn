@@ -1,19 +1,23 @@
 <script setup lang="ts">
-import { Check, ChevronDown, ChevronUp, CircleAlert, CircleCheck, Pencil, RotateCcw } from "lucide-vue-next";
+import { Check, ChevronDown, ChevronUp, CircleAlert, CircleCheck, Pencil, RotateCcw, SquareArrowOutUpRight } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ResolveAccept } from "../../api/types";
 import { useConflictStore } from "../../stores/conflict";
+import { useDpStore } from "../../stores/diffplus";
 import { usePodStore } from "../../stores/pod";
 import { lineBases, plat, resultLines, segEllipsis, type BlockMode } from "../../utils/conflict";
 import Btn from "../ui/Btn.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import CfFail from "./CfFail.vue";
 import CfLines from "./CfLines.vue";
+import ExtMergeCard from "./ExtMergeCard.vue";
+import MergeToolButton from "./MergeToolButton.vue";
 import ConflictConfirm from "./ConflictConfirm.vue";
 
 const props = defineProps<{ path: string; file: string; name: string; dir: string }>();
 
 const cf = useConflictStore();
+const dp = useDpStore();
 const pod = usePodStore();
 const st = computed(() => cf.get(props.path, props.file)!);
 const detail = computed(() => st.value.detail!);
@@ -29,6 +33,25 @@ const failed = computed(() => st.value.save === "failed");
 const editing = computed(() => st.value.editing);
 const ready = computed(() => cf.allChosen(st.value));
 const hasProp = computed(() => detail.value.kinds.includes("property"));
+
+// ---- 外部工具：三方合并 ----
+const merge = computed(() => dp.merges[dp.mergeKey(props.path, props.file)] ?? null);
+const askExt = ref<string | null | undefined>(undefined);
+function extStart(tool: string | null) {
+  if (chosen.value > 0 && !merge.value) {
+    askExt.value = tool;
+    return;
+  }
+  void dp.startMerge(props.path, props.file, { left: left.value ?? null, right: right.value ?? null }, tool);
+}
+function extConfirmed() {
+  const t = askExt.value ?? null;
+  askExt.value = undefined;
+  void dp.startMerge(props.path, props.file, { left: left.value ?? null, right: right.value ?? null }, t);
+}
+const extNo = computed(() => dp.mergeId !== "none" && !dp.mergeCanDo);
+const extNoName = computed(() => (dp.mergeId === "custom" ? "自定义命令" : (dp.toolById(dp.mergeId)?.name ?? "这个工具")));
+const extMenuLabel = computed(() => (dp.mergeName ? `用 ${dp.mergeName} 解决…` : "用外部工具解决…"));
 
 const theirsWho = computed(() => {
   const r = right.value;
@@ -148,13 +171,14 @@ const menuOpen = ref(false);
 const menuIdx = ref(0);
 const menuEl = ref<HTMLElement | null>(null);
 interface MenuItem {
-  id: "mine-conflict" | "theirs-conflict" | "mine-full" | "theirs-full" | "base";
+  id: "ext" | "mine-conflict" | "theirs-conflict" | "mine-full" | "theirs-full" | "base";
   title: string;
   sub: string;
   danger?: boolean;
   group?: string;
 }
 const menuItems = computed<MenuItem[]>(() => [
+  { id: "ext", title: extMenuLabel.value, sub: extNo.value ? `${extNoName.value} 不支持三方合并` : "三方合并，改完回来标记已解决" },
   { id: "mine-conflict", title: "冲突块全用我的", sub: "块外 svn 已自动合并的改动保留", group: "只动冲突块" },
   { id: "theirs-conflict", title: "冲突块全用服务器的", sub: "块外 svn 已自动合并的改动保留" },
   { id: "mine-full", title: "整个文件用我的", sub: "需确认", danger: true, group: "整个文件替换" },
@@ -202,6 +226,12 @@ const whole = ref<null | "mine-full" | "theirs-full" | "base">(null);
 
 function runMenu(item: MenuItem) {
   closeMenu();
+  if (item.id === "ext") {
+    if (extNo.value) return;
+    if (dp.mergeName) extStart(null);
+    else dp.mergePop = true;
+    return;
+  }
   if (item.id === "mine-full" || item.id === "theirs-full" || item.id === "base") {
     whole.value = item.id;
     return;
@@ -356,6 +386,7 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
         <span>已选 <b>{{ chosen }} / {{ n }}</b></span>
         <div class="cf-prog"><i :style="{ width: `${(chosen / n) * 100}%` }" /></div>
       </div>
+      <MergeToolButton :disabled="saving || !!editing || !!merge" @start="extStart" />
       <Btn class="cf-reset" variant="out" size="sm" title="重置选择" :disabled="saving || !!editing || chosen === 0" @click="cf.resetAll(st)"><RotateCcw class="ic" /><span class="lbl">重置选择</span></Btn>
       <div class="cf-menu-wrap">
         <Btn class="cf-menu-btn" variant="out" size="sm" :on="menuOpen" :disabled="menuDisabled" aria-haspopup="menu" :aria-expanded="menuOpen" @click="toggleMenu">
@@ -364,7 +395,7 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
         <Transition name="pop">
           <div v-if="menuOpen" ref="menuEl" class="menu-pop" role="menu" tabindex="-1" @keydown="onMenuKey">
             <template v-for="(m, i) in menuItems" :key="m.id">
-              <div v-if="i === 2" class="m-sep" />
+              <div v-if="m.id === 'mine-full' || (i === 1 && menuItems[0].id === 'ext')" class="m-sep" />
               <div v-if="m.group" class="m-h">{{ m.group }}</div>
               <button type="button" role="menuitem" :class="['side-menu-item dd-item', { red: m.danger, hl: menuIdx === i }]" @mouseenter="menuIdx = i" @click="runMenu(m)">
                 <span class="m-t"><span class="m-tt">{{ m.title }}</span><span class="m-s">{{ m.sub }}</span></span>
@@ -386,7 +417,8 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
       @close="st.save = 'idle'"
     />
 
-    <div ref="bodyEl" :class="['cf-chunks', { locked: saving }]">
+    <ExtMergeCard v-if="merge" :wc-path="path" :file="file" @again="dp.startMerge(path, file, { left: left ?? null, right: right ?? null })" @leave="dp.leaveMerge(path, file)" />
+    <div v-else ref="bodyEl" :class="['cf-chunks', { locked: saving }]">
       <div v-if="hasProp" class="cf-note"><CircleAlert class="ic" /><span>这个文件同时有属性冲突，保存并标记已解决时会一并标记，并保留你本地的属性值。</span></div>
       <div v-if="!detail.editable" class="state-box compact">
         <div class="state-ic warn"><CircleAlert class="ic" /></div>
@@ -509,6 +541,15 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
       @confirm="confirmWhole(false)"
       @skip="confirmWhole(true)"
       @close="whole = null"
+    />
+    <ConfirmDialog
+      :open="askExt !== undefined"
+      title="先把已选的写进文件吗？"
+      :desc="`已选的 ${chosen} 处还没写进文件，在外部工具里会从冲突原样开始。`"
+      :icon="SquareArrowOutUpRight"
+      confirm-label="仍然用外部工具"
+      @confirm="extConfirmed"
+      @close="askExt = undefined"
     />
     <ConfirmDialog
       :open="overwrite !== null"

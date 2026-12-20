@@ -5,6 +5,7 @@ import CheckoutDialog from "./CheckoutDialog.vue";
 import ContextMenu from "../ui/ContextMenu.vue";
 import BranchHost from "../branch/BranchHost.vue";
 import RevHost from "../rev/RevHost.vue";
+import PatchHost from "../patch/PatchHost.vue";
 import ServerDialogs from "../server/ServerDialogs.vue";
 </script>
 
@@ -15,5 +16,6 @@ import ServerDialogs from "../server/ServerDialogs.vue";
   <ContextMenu />
   <BranchHost />
   <RevHost />
+  <PatchHost />
   <ServerDialogs />
 </template>

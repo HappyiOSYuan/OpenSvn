@@ -6,6 +6,8 @@ import {
   Copy,
   Ellipsis,
   FilePenLine,
+  FileDown,
+  FileInput,
   FileSearch,
   FolderOpen,
   GitBranch,
@@ -32,6 +34,8 @@ import { svnAdd, svnDeleteUnversioned, svnRevert, toCommandError } from "../api/
 import type { DiffFile, SvnStatus } from "../api/types";
 import FileRow from "../components/changelist/FileRow.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
+import PatchRejNote from "../components/patch/PatchRejNote.vue";
+import DiffTools from "../components/diff/DiffTools.vue";
 import DiffSkeleton from "../components/diff/DiffSkeleton.vue";
 import FilesView from "../components/files/FilesView.vue";
 import StashDialog from "../components/stash/StashDialog.vue";
@@ -57,6 +61,7 @@ import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
 import { useConflictStore } from "../stores/conflict";
 import { usePodStore } from "../stores/pod";
+import { usePatchStore } from "../stores/patch";
 import { useStashStore } from "../stores/stash";
 import { useTmStore } from "../stores/timemachine";
 import { useSettingsStore } from "../stores/settings";
@@ -84,6 +89,7 @@ const tm = useTmStore();
 const br = useBranchStore();
 const mg = useMergeStore();
 const rl = useRelocateStore();
+const pt = usePatchStore();
 const unreach = computed(() => UNREACH_RE.test(wc.updateFail?.message ?? ""));
 const st = useStashStore();
 const narrow = useNarrow();
@@ -209,7 +215,9 @@ function rowView(item: Item) {
   const resolved = cf.resolvedTags[`${path.value}\u0000${item.s.path}`];
   let tag: { text: string; cls: string; check?: boolean } | null = null;
   const mark = tm.marks[item.s.path];
+  const rejN = pt.rejectOf(path.value, item.s.path)?.hunks.length;
   if (mark) tag = { text: mark.label, cls: "ok", check: true };
+  else if (rejN) tag = { text: `${rejN} 处没打上`, cls: "mod" };
   else if (item.cat === "conflict") {
     const t = conflictTag(d ?? null, item.s.conflict_kinds ?? (item.s.conflict_kind ? [item.s.conflict_kind] : []), cf.chosenCount(st), st?.save ?? "idle");
     tag = { text: t.text, cls: ({ err: "conf", warn: "mod", ok: "ok", mine: "pri", neutral: "neu" } as const)[t.tone] };
@@ -652,6 +660,7 @@ function menuFor(item: Item): MenuItem[] {
     ...fix,
     showAll,
     { label: "还原", icon: Undo2, run: () => askRevert([p]) },
+    ...(item.cat === "modified" || item.cat === "added" ? [{ label: "保存为补丁…", icon: FileDown, run: () => savePatchOf([p]) } as MenuItem] : []),
     SEP,
     ...grp,
     SEP,
@@ -677,6 +686,17 @@ function onRowMenu(e: MouseEvent, item: Item) {
   }
   openRowMenu(item, e.clientX, e.clientY);
 }
+const wsName = computed(() => ws.current?.name ?? "工作副本");
+function savePatchOf(files: string[]) {
+  const rev = snap.value?.revision;
+  const one = files.length === 1 ? files[0].split("/").pop() : "";
+  void pt.openSave({
+    kind: "wc",
+    source: files.length ? { targets: files } : {},
+    desc: "把这些文件的本地改动写成一个补丁文件，可以发给别人，或者以后用「应用补丁」打回来。工作副本不会有变化。",
+    defaultName: one ? `${one}-本地改动.patch` : `${wsName.value}${rev != null ? `-r${rev}` : ""}-本地改动.patch`,
+  });
+}
 function openMore(e: MouseEvent) {
   const anchor = e.currentTarget as HTMLElement;
   const r = anchor.getBoundingClientRect();
@@ -691,6 +711,9 @@ function openMore(e: MouseEvent) {
       { label: `合并到 ${br.cur.name}…`, icon: Merge, run: () => void mg.openPanel() },
       SEP,
       { label: "贮藏改动…", sub: "先放一放，工作副本回到干净的样子", icon: Package, run: () => st.openDialog() },
+      SEP,
+      { label: "应用补丁…", sub: "先预览再打，也能把文件拖进窗口", icon: FileInput, run: () => void pt.openApply() },
+      { label: "把本地改动保存为补丁…", sub: "svn diff，写成 .patch 文件", icon: FileDown, disabled: allItems.value.filter((i) => i.cat === "modified" || i.cat === "added").length === 0, run: () => savePatchOf([]) },
       SEP,
       { label: "清理（cleanup）", sub: "解除中断留下的锁", icon: RotateCcw, run: askCleanup },
       { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(path.value) },
@@ -870,6 +893,7 @@ async function fixAllPairs() {
           <div v-if="multi" class="ws-ctx">
             <span>已选 {{ view.selected.length }} 个</span><span class="ws-sp" />
             <Btn v-if="selectedItems.some((i) => i.cat === 'modified' || i.cat === 'added')" size="xs" title="贮藏" :disabled="locked" @click="st.openDialog({ scope: 'sel', ids: [...view.selected] })"><Package /><span class="wide">贮藏</span></Btn>
+            <Btn v-if="selectedItems.some((i) => i.cat === 'modified' || i.cat === 'added')" size="xs" title="保存为补丁" :disabled="locked" @click="savePatchOf(selectedItems.filter((i) => i.cat === 'modified' || i.cat === 'added').map((i) => i.s.path))"><FileDown /><span class="wide">补丁</span></Btn>
             <Btn v-if="revertable.length" size="xs" title="还原" :disabled="locked" @click="askRevert(revertable.map((i) => i.s.path))"><Undo2 /><span class="wide">还原</span></Btn>
             <template v-if="untrackedSel.length">
               <Btn size="xs" :disabled="locked" @click="askAdd(untrackedSel.map((i) => i.s.path))"><Plus />加入</Btn>
@@ -955,6 +979,7 @@ async function fixAllPairs() {
               :model-value="mode"
               @update:model-value="view.diffMode = $event"
             />
+            <DiffTools v-if="showSeg" :ext="focusItem.cat === 'modified' ? { wcPath: path, file: focusItem.s.path } : null" />
             <template v-if="focusItem.cat === 'conflict'">
               <Btn variant="ton" size="sm" @click="goConflict(focusItem.s.path)"><GitMerge class="ic sm" />解决冲突</Btn>
             </template>
@@ -968,6 +993,7 @@ async function fixAllPairs() {
           <div v-if="mg.recordOf(path) && (focusItem.s.path === '.' || focusItem.s.path === '')" class="mi-note">
             <Info class="ic" /><span>这是 svn 记录合并历史用的属性（svn:mergeinfo），下次合并时 svn 靠它知道哪些版本已经合并过。它会随这次合并一起提交，一般不用动。</span>
           </div>
+          <PatchRejNote v-if="pt.rejectOf(path, focusItem.s.path)" :wc-path="path" :file="focusItem.s.path" />
           <DiffPanel
             :path="path"
             :file="focusItem.s.path"
@@ -977,6 +1003,8 @@ async function fixAllPairs() {
             :missing="focusItem.cat === 'missing'"
             :conflict="conflictCard"
             :base-label="baseLabel"
+            :hunk="focusItem.cat === 'modified' && focusItem.s.status_code === 'modified'"
+            :base-rev="snap?.revision ?? null"
             @loaded="curDiff = $event"
             @resolve="goConflict(focusItem.s.path)"
           />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompareArrows, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X } from "lucide-vue-next";
+import { ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompareArrows, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -7,6 +7,7 @@ import { openDialog } from "../api/bridge";
 import { mergeEligible, svnBlame, svnIncomingLog, svnInfo, svnLog, svnRevisionFiles, toCommandError } from "../api/svn";
 import type { BlameLine, CommandError, DiffFile, RevisionFile, SvnLogEntry } from "../api/types";
 import BlameView from "../components/diff/BlameView.vue";
+import DiffTools from "../components/diff/DiffTools.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
 import DiffSkeleton from "../components/diff/DiffSkeleton.vue";
 import FilterMenu, { type FilterItem } from "../components/history/FilterMenu.vue";
@@ -30,6 +31,7 @@ import { useMergeStore } from "../stores/merge";
 import { refOf } from "../utils/branch";
 import { DAYS_RANGE, DEFAULT_DAYS, useHistoryStore } from "../stores/history";
 import { useWcStore } from "../stores/wc";
+import { usePatchStore } from "../stores/patch";
 import { useWorkspaceStore } from "../stores/workspace";
 import { fullDateTime, relativeDateTime, shortDateTime } from "../utils/format";
 import { middleEllipsis, splitPath } from "../utils/wc";
@@ -39,6 +41,7 @@ const PAGE = 50;
 const route = useRoute();
 const router = useRouter();
 const ws = useWorkspaceStore();
+const pt = usePatchStore();
 const wc = useWcStore();
 const hs = useHistoryStore();
 const br = useBranchStore();
@@ -657,10 +660,27 @@ function onFileAct(e: MouseEvent, f: { path: string; action: string }) {
   hs.file = f.path;
   openContextMenuAt(e.currentTarget as HTMLElement, fileMenuItems(f));
 }
+function savePatchItem(rev: number): ContextMenuItem {
+  const e = current.value;
+  return {
+    label: "保存为补丁…",
+    icon: FileDown,
+    sub: "这次提交的改动写成 .patch 文件",
+    disabled: !!baseUrl.value,
+    run: () =>
+      void pt.openSave({
+        kind: "rev",
+        source: { revision: rev, ...(fileMode.value ? { targets: [target.value] } : {}) },
+        label: `r${rev}`,
+        desc: `「${(e?.message ?? "").split("\n")[0]}」的改动写成补丁文件。可以打到别的分支上，或者发给别人。`,
+        defaultName: `${ws.current?.name ?? "repo"}-r${rev}.patch`,
+      }),
+  };
+}
 function detailMore(e: MouseEvent) {
   const rev = current.value?.revision;
   if (rev == null) return;
-  const items: ContextMenuItem[] = [updateMenuItem(rev), { label: "和工作副本比较", icon: GitCompareArrows, disabled: notLocal(rev), run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) }];
+  const items: ContextMenuItem[] = [updateMenuItem(rev), savePatchItem(rev), { label: "和工作副本比较", icon: GitCompareArrows, disabled: notLocal(rev), run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) }];
   if (targetKind.value === "dir" && target.value) {
     items.splice(1, 0, { label: `把 ${splitPath(target.value).name} 恢复成 r${rev} 的样子…`, icon: FileClock, disabled: notLocal(rev), sepBefore: true, run: () => void rs.open(target.value, rev, whoOf(rev)) });
   }
@@ -844,6 +864,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                   </template>
                 </span>
                 <Seg :options="modeOptions" :model-value="hs.mode" @update:model-value="hs.mode = $event" />
+                <DiffTools :ext="hs.file && curFile?.action !== 'D' && curDiff && !curDiff.binary ? { wcPath: path, file: hs.file, rev: current.revision } : null" />
               </div>
               <div class="h2-msg selectable">{{ current.message }}</div>
               <div class="h2-who">

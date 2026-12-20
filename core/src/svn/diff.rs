@@ -9,6 +9,9 @@ pub struct DiffLine {
     pub old_no: Option<u32>,
     pub new_no: Option<u32>,
     pub text: String,
+    /// The line ended with CR LF (the CR is not part of `text`). Only serialized when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cr: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -125,6 +128,7 @@ pub fn parse_unified_diff(text: &str) -> Vec<DiffFile> {
     let (mut prop_old_left, mut prop_new_left) = (0u32, 0u32);
 
     for raw in text.split('\n') {
+        let cr = raw.ends_with('\r');
         let line = raw.strip_suffix('\r').unwrap_or(raw);
 
         if prop_old_left > 0 || prop_new_left > 0 {
@@ -199,13 +203,13 @@ pub fn parse_unified_diff(text: &str) -> Vec<DiffFile> {
                     old_left = old_left.saturating_sub(1);
                     file.removed += 1;
                     old_no += 1;
-                    DiffLine { kind, old_no: Some(old_no), new_no: None, text: body.to_string() }
+                    DiffLine { kind, old_no: Some(old_no), new_no: None, text: body.to_string(), cr }
                 }
                 "add" => {
                     new_left = new_left.saturating_sub(1);
                     file.added += 1;
                     new_no += 1;
-                    DiffLine { kind, old_no: None, new_no: Some(new_no), text: body.to_string() }
+                    DiffLine { kind, old_no: None, new_no: Some(new_no), text: body.to_string(), cr }
                 }
                 _ => {
                     old_left = old_left.saturating_sub(1);
@@ -217,6 +221,7 @@ pub fn parse_unified_diff(text: &str) -> Vec<DiffFile> {
                         old_no: Some(old_no),
                         new_no: Some(new_no),
                         text: body.to_string(),
+                        cr,
                     }
                 }
             };
@@ -330,13 +335,24 @@ mod tests {
         assert_eq!(f.hunks.len(), 2);
         let h = &f.hunks[0];
         assert_eq!((h.old_start, h.old_len, h.new_start, h.new_len), (1, 3, 1, 3));
-        assert_eq!(h.lines[1], DiffLine { kind: "del", old_no: Some(2), new_no: None, text: "two".into() });
-        assert_eq!(h.lines[2], DiffLine { kind: "add", old_no: None, new_no: Some(2), text: "TWO".into() });
+        assert_eq!(h.lines[1], DiffLine { kind: "del", old_no: Some(2), new_no: None, text: "two".into(), cr: false });
+        assert_eq!(h.lines[2], DiffLine { kind: "add", old_no: None, new_no: Some(2), text: "TWO".into(), cr: false });
         assert_eq!(h.lines[3].old_no, Some(3));
         let h2 = &f.hunks[1];
         assert_eq!(h2.lines[1].new_no, Some(11));
         assert_eq!(h2.lines[2].old_no, Some(11));
         assert_eq!(h2.lines[2].new_no, Some(12));
+    }
+
+    #[test]
+    fn crlf_lines_keep_the_flag() {
+        let text = "Index: a.txt\r\n=====\r\n--- a.txt\t(revision 1)\r\n+++ a.txt\t(working copy)\r\n@@ -1,2 +1,2 @@\r\n one\r\n-two\r\n+TWO\n";
+        let f = &parse_unified_diff(text)[0];
+        let lines = &f.hunks[0].lines;
+        assert!(lines[0].cr && lines[1].cr && !lines[2].cr);
+        assert_eq!(lines[1].text, "two");
+        let json = serde_json::to_string(&lines[2]).unwrap();
+        assert!(!json.contains("\"cr\""));
     }
 
     #[test]

@@ -522,16 +522,16 @@ pub async fn svn_resolve_tree(
 }
 
 #[derive(Serialize, Clone)]
-struct SvnProgress {
-    op: &'static str,
-    line: String,
-    files_done: u32,
+pub(crate) struct SvnProgress {
+    pub(crate) op: &'static str,
+    pub(crate) line: String,
+    pub(crate) files_done: u32,
     /// Commit only: "prepare" / "transmit" / "finalize".
     #[serde(skip_serializing_if = "Option::is_none")]
-    phase: Option<&'static str>,
+    pub(crate) phase: Option<&'static str>,
     /// Commit only: how many steps the current phase has.
     #[serde(skip_serializing_if = "Option::is_none")]
-    files_total: Option<u32>,
+    pub(crate) files_total: Option<u32>,
 }
 
 /// Streams each output line as an `svn-progress` event
@@ -721,13 +721,14 @@ pub async fn svn_checkout(
     dest: String,
     revision: Option<u64>,
     credentials: Option<Credentials>,
+    depth: Option<String>,
 ) -> Result<CheckoutResult, CommandError> {
     // Fail on a non-empty destination before any network work.
     operations::check_checkout_dest(&dest)?;
     let dir = config_dir_opt(ctx);
     let call = NetCall::for_url(dir.as_deref(), &url, credentials.as_ref()).await;
     let cancel = register_cancel("checkout");
-    let result = operations::checkout(&url, &dest, revision, &call.session, Some(&cancel), |line, files_done| {
+    let result = operations::checkout_with_depth(&url, &dest, revision, depth.as_deref(), &call.session, Some(&cancel), |line, files_done| {
         let _ = ctx.emit(
             "svn-progress",
             SvnProgress { op: "checkout", line: line.to_string(), files_done, phase: None, files_total: None },
@@ -743,7 +744,7 @@ pub async fn svn_checkout(
 }
 
 /// Stops the running `"checkout"`, `"update"`, `"precommit"`, `"restore"`, `"undo_update"`, `"stash"`,
-/// `"switch"`, `"undo_switch"`, `"merge"`, `"revert_commits"` or `"restore_rev"`.
+/// `"switch"`, `"undo_switch"`, `"merge"`, `"revert_commits"`, `"restore_rev"`, `"set_depth"`, `"import"` or `"export"`.
 /// Returns whether one was running.
 pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
     if !matches!(
@@ -759,6 +760,9 @@ pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
             | "merge"
             | "revert_commits"
             | "restore_rev"
+            | "set_depth"
+            | "import"
+            | "export"
     ) {
         return Err(format!("未知的操作：{op}").into());
     }
@@ -1032,12 +1036,17 @@ pub async fn repo_branches(
 }
 
 /// One level of a repository URL (the repository browser).
-pub async fn repo_list(ctx: &Ctx, url: String, credentials: Option<Credentials>) -> Result<Vec<ListEntry>, CommandError> {
+pub async fn repo_list(
+    ctx: &Ctx,
+    url: String,
+    revision: Option<u64>,
+    credentials: Option<Credentials>,
+) -> Result<Vec<ListEntry>, CommandError> {
     if url.trim().is_empty() {
         return Err("地址不能为空".into());
     }
     let call = NetCall::for_url(config_dir_opt(ctx).as_deref(), &url, credentials.as_ref()).await;
-    call.finish(branches::list(&url, &call.session).await).await
+    call.finish(branches::list_at(&url, revision, &call.session).await).await
 }
 
 /// Does `url` exist at `revision` on the server (checked before switching or copying "at a revision")?
@@ -1657,6 +1666,7 @@ pub async fn svn_file_op_undo(ctx: &Ctx, path: String, snapshot_id: String) -> R
     let (_, manifest) = snapshot::load(&env.config_dir, &path, &snapshot_id)?;
     Ok(match manifest.kind.as_str() {
         "delete" => moves::undo_delete(&env, &path, &snapshot_id).await?,
+        "copy" => crate::repo::wccopy::undo_copy(&env, &path, &snapshot_id).await?,
         _ => moves::undo_move(&env, &path, &snapshot_id).await?,
     })
 }

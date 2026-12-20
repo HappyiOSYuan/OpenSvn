@@ -1,5 +1,5 @@
 // Preload: the only bridge between the sandboxed page and the main process.
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 /** Backend events the page may subscribe to. */
 const EVENTS = new Set(["svn-progress", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup"]);
@@ -19,4 +19,6 @@ contextBridge.exposeInMainWorld("opensvn", {
   revealInFolder: (target: string) => ipcRenderer.invoke("shell:reveal", target),
   saveTextFile: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:save-text", opts),
   openDialog: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:open", opts),
+  /** The path of a file dropped into the window (the File object has no path any more). */
+  pathForFile: (file: File): string => webUtils.getPathForFile(file),
 });

@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { CircleAlert, Eye, File as FileIcon, FileQuestionMark, FileWarning, FileX, Folder, GitMerge, RefreshCw } from "lucide-vue-next";
-import { ref, watch } from "vue";
+import { CircleAlert, Eye, File as FileIcon, FileQuestionMark, FileWarning, FileX, Folder, GitMerge, Info, RefreshCw, Space } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
 import { runWithAuth } from "../../api/runWithAuth";
 import { svnCompareFile, svnDiff, toCommandError } from "../../api/svn";
 import type { CommandError, CompareSide, DiffFile } from "../../api/types";
+import { useDpStore } from "../../stores/diffplus";
+import { useSettingsStore } from "../../stores/settings";
 import { formatSize } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import DiffSkeleton from "./DiffSkeleton.vue";
 import DiffView from "./DiffView.vue";
-import type { DiffLocate } from "./rows";
+import { eolSummary, type DiffLocate } from "./rows";
 import "../../styles/diff.css";
+import "../../styles/diffplus.css";
 
 const props = defineProps<{
   /** Working copy path. */
@@ -35,12 +38,24 @@ const props = defineProps<{
   missing?: boolean;
   /** A conflicted file: the diff is not the place to resolve it; show a card with a way into the conflict view. */
   conflict?: { title: string; desc?: string } | null;
+  /** A modified text file of the working copy: each place gets "还原这一处". */
+  hunk?: boolean;
+  /** The revision the working copy diff starts from (BASE), for the button's hint and the time machine note. */
+  baseRev?: number | null;
 }>();
 const emit = defineEmits<{ loaded: [diff: DiffFile | null]; resolve: [] }>();
 
 const ACTION_LABEL = { added: "新增", modified: "修改", deleted: "删除" } as const;
 const ACTION_CLASS = { added: "add", modified: "mod", deleted: "del" } as const;
 
+const settings = useSettingsStore();
+const dp = useDpStore();
+const opts = computed(() => settings.diffOptions);
+const optsOn = computed(() => opts.value.ignore_space || opts.value.ignore_eol);
+/** Lines of the shown diff whose change was only whitespace (new-file line numbers). */
+const ignored = ref<Set<number> | null>(null);
+const reflow = ref(0);
+const leaving = ref(-1);
 const diff = ref<DiffFile | null>(null);
 const error = ref<CommandError | null>(null);
 const loading = ref(false);
@@ -49,7 +64,8 @@ let token = 0;
 let lastStamp = props.stamp;
 
 async function load(force = false) {
-  const key = `${props.path}\0${props.file}\0${props.revision ?? ""}\0${props.baseUrl ?? ""}\0${props.compare ? `${props.compare.a}:${props.compare.b}` : ""}\0${force ? 1 : 0}`;
+  const o = optsOn.value ? { ...opts.value } : undefined;
+  const key = `${props.path}\0${props.file}\0${props.revision ?? ""}\0${props.baseUrl ?? ""}\0${props.compare ? `${props.compare.a}:${props.compare.b}` : ""}\0${force ? 1 : 0}\0${o ? `${+o.ignore_space}${+o.ignore_eol}` : ""}`;
   const seq = ++token;
   error.value = null;
   if (props.untracked || props.missing || props.conflict) {
@@ -68,11 +84,13 @@ async function load(force = false) {
   loading.value = true;
   try {
     const cmp = props.compare;
-    const d = await runWithAuth((c) => (cmp ? svnCompareFile(props.path, props.file, cmp.a, cmp.b, c) : svnDiff(props.path, props.file, props.revision, force, props.baseUrl, c)));
+    const d = await runWithAuth((c) => (cmp ? svnCompareFile(props.path, props.file, cmp.a, cmp.b, c, o) : svnDiff(props.path, props.file, props.revision, force, props.baseUrl, c, o)));
     if (seq !== token) return;
     cache.set(key, d);
     diff.value = d;
+    ignored.value = null;
     emit("loaded", d);
+    if (o && (d.hidden_lines ?? 0) > 0 && !d.whitespace_only) void loadIgnored(d, seq);
   } catch (e) {
     if (seq !== token) return;
     diff.value = null;
@@ -83,11 +101,68 @@ async function load(force = false) {
   }
 }
 
+/** The plain diff next to the shown one: lines that are only context in the shown diff but were changes in it. */
+async function loadIgnored(d: DiffFile, seq: number) {
+  try {
+    const cmp = props.compare;
+    const plain = await runWithAuth((c) => (cmp ? svnCompareFile(props.path, props.file, cmp.a, cmp.b, c) : svnDiff(props.path, props.file, props.revision, false, props.baseUrl, c)));
+    if (seq !== token) return;
+    const adds = new Set<number>();
+    for (const h of plain.hunks) for (const l of h.lines) if (l.kind === "add" && l.new_no != null) adds.add(l.new_no);
+    const out = new Set<number>();
+    for (const h of d.hunks) for (const l of h.lines) if (l.kind === "ctx" && l.new_no != null && adds.has(l.new_no)) out.add(l.new_no);
+    ignored.value = out;
+  } catch {
+    ignored.value = null;
+  }
+}
+
 watch(
   () => [props.path, props.file, props.revision, props.baseUrl, props.untracked, props.missing, !!props.conflict, props.compare?.a, props.compare?.b],
   () => void load(),
   { immediate: true },
 );
+watch(
+  () => [opts.value.ignore_space, opts.value.ignore_eol],
+  () => {
+    reflow.value++;
+    void load();
+  },
+);
+
+// ---- the notes above the code ----
+const stripText = computed(() => {
+  const n = diff.value?.hidden_lines ?? 0;
+  if (!optsOn.value || n <= 0 || diff.value?.whitespace_only) return null;
+  const { ignore_space: sp, ignore_eol: eol } = opts.value;
+  if (sp && eol) return { head: "已忽略空白和换行符差异：", n, tail: "只改了空白或换行符，没有显示。提交时仍会带上。" };
+  if (sp) return { head: "已忽略空白差异：", n, tail: "只改了缩进或行尾空格，没有显示。提交时仍会带上。" };
+  return { head: "已忽略换行符差异：另外 ", n, tail: "只改了换行符，没有显示。提交时仍会带上。" };
+});
+function showAll() {
+  void settings.setDiffOptions({ ignore_space: false, ignore_eol: false });
+}
+const eol = computed(() => (diff.value && !optsOn.value && diff.value.eol_mostly ? eolSummary(diff.value) : null));
+const eolWay = computed(() => (eol.value?.from === "CRLF" ? "CRLF 变成了 LF" : eol.value?.from === "LF" ? "LF 变成了 CRLF" : "换行符变了"));
+
+// ---- 还原这一处 ----
+const revertProp = computed(() => {
+  if (!props.hunk || !diff.value?.fingerprint || !diff.value.changes?.length) return null;
+  return {
+    rev: props.baseRev != null ? `r${props.baseRev}` : "基准版本",
+    why: optsOn.value ? "忽略空白时显示的不是文件真实的样子，不能按处还原。先在「差异选项」里关掉。" : undefined,
+  };
+});
+async function onRevert(g: number) {
+  const d = diff.value;
+  const place = d?.changes?.[g];
+  if (!d || !place || !d.fingerprint || dp.reverting) return;
+  leaving.value = g;
+  const wait = new Promise((r) => window.setTimeout(r, document.documentElement.classList.contains("rm") ? 120 : 240));
+  const ok = dp.revertHunk(props.path, props.file, place, d.fingerprint, { rev: props.baseRev ?? null, last: (d.changes?.length ?? 0) === 1 });
+  await Promise.all([wait, ok]);
+  leaving.value = -1;
+}
 watch(
   () => props.stamp,
   (s) => {
@@ -147,6 +222,12 @@ watch(
       <p>直接渲染大文件差异可能导致短暂卡顿，已暂停自动加载。</p>
       <Btn size="sm" :loading="loading" @click="load(true)"><Eye v-if="!loading" class="ic sm" />仍要显示</Btn>
     </div>
+    <div v-else-if="diff?.whitespace_only && diff.hunks.length === 0 && !diff.props.length" class="dp-ph dpw-only">
+      <Space class="ic i" />
+      <h4>忽略空白后没有差异</h4>
+      <p>这个文件只改了空白：行尾空格和缩进。提交时这些改动仍会带上，不想要就还原这个文件。</p>
+      <Btn size="sm" @click="showAll">显示空白差异</Btn>
+    </div>
     <div v-else-if="diff && diff.hunks.length === 0 && !diff.props.length" class="dp-ph">
       <FileIcon class="ic i" />
       <h4>没有可显示的文本差异</h4>
@@ -169,7 +250,21 @@ watch(
         </div>
         <div v-if="diff.hunks.length === 0" class="pr-f">{{ file === "." ? "只有属性改动，目录里的文件没有变化" : "只有属性改动，文件内容没有变化" }}</div>
       </section>
-      <DiffView v-if="diff.hunks.length" :diff="diff" :mode="mode" :compact="compact" :base-label="baseLabel" :locate="locate" />
+      <div v-if="stripText" class="dp-strip" role="status">
+        <Info class="ic sm" /><span class="dp-st">{{ stripText.head }}<b>{{ stripText.n }} 行</b>{{ stripText.tail }}</span>
+        <button type="button" class="dp-sb" @click="showAll">显示</button>
+      </div>
+      <div v-if="eol" class="dp-eol" role="status">
+        <Info class="ic" />
+        <div>
+          <p class="eh"><template v-if="eol.real > 0"><b>{{ eol.pairs }} 行都只是换行符变了（{{ eolWay }}），内容真正改了的只有 {{ eol.real }} 行。</b></template><template v-else><b>这个文件每一行都只改了换行符（{{ eolWay }}），内容没有变化。</b></template></p>
+          <p class="es">多半是编辑器换了换行设置。想保持 CRLF，在编辑器里改回去，或者给这个文件设 <span class="mono">svn:eol-style</span>。</p>
+        </div>
+        <Btn size="sm" @click="settings.setDiffOptions({ ignore_eol: true })">忽略换行符差异</Btn>
+      </div>
+      <div v-if="diff.hunks.length" :key="reflow" :class="['dp-wrap', { rf: reflow > 0 }]">
+        <DiffView :diff="diff" :mode="mode" :compact="compact" :base-label="baseLabel" :locate="locate" :invisible="settings.showInvisible" :ignored="ignored" :revert="revertProp" :leaving="leaving" @revert="onRevert" />
+      </div>
     </template>
   </div>
 </template>

@@ -96,6 +96,72 @@ pub async fn execute_svn_bytes(args: &[&str], path: Option<&str>) -> Result<Vec<
     }
 }
 
+/// Like `execute_svn_bytes`, but reads at most `max_bytes` of stdout: a bigger file (`svn cat`)
+/// is cut there, svn is stopped and the flag says so. Returns `(bytes, truncated)`.
+pub async fn execute_svn_head(
+    args: &[&str],
+    path: Option<&str>,
+    stdin: Option<&str>,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, bool), SvnError> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let executable = current_svn_executable()?;
+    let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let mut cmd = Command::new(&executable);
+    cmd.args(build_command_args(&args_vec));
+    apply_common(&mut cmd, path);
+    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    let mut child = cmd.spawn().map_err(map_spawn_error)?;
+    if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let data = input.as_bytes().to_vec();
+        tokio::spawn(async move {
+            let _ = pipe.write_all(&data).await;
+            let _ = pipe.shutdown().await;
+        });
+    }
+    let mut stdout = child.stdout.take().ok_or_else(|| SvnError::CommandFailed("无法读取 svn 输出".to_string()))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| SvnError::CommandFailed("无法读取 svn 输出".to_string()))?;
+    let err_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf).await;
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    let run = async {
+        let mut data: Vec<u8> = Vec::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut truncated = false;
+        loop {
+            let n = stdout.read(&mut buf).await.map_err(|e| SvnError::CommandFailed(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            let room = max_bytes.saturating_sub(data.len());
+            if n > room {
+                data.extend_from_slice(&buf[..room]);
+                truncated = true;
+                break;
+            }
+            data.extend_from_slice(&buf[..n]);
+        }
+        if truncated {
+            let _ = child.kill().await;
+            return Ok::<_, SvnError>((data, true, None));
+        }
+        let status = child.wait().await.map_err(|e| SvnError::CommandFailed(e.to_string()))?;
+        Ok((data, false, Some(status)))
+    };
+    let (data, truncated, status) = timeout(SVN_TIMEOUT, run).await.map_err(|_| SvnError::Timeout)??;
+    if truncated {
+        err_task.abort();
+        return Ok((data, true));
+    }
+    let stderr_text = err_task.await.unwrap_or_default();
+    match status {
+        Some(s) if !s.success() => Err(SvnError::CommandFailed(stderr_text)),
+        _ => Ok((data, false)),
+    }
+}
+
 /// Like `execute_svn`, but feeds `stdin` to the child (for `--password-from-stdin`).
 pub async fn execute_svn_with_stdin(
     args: &[&str],

@@ -436,6 +436,7 @@ export const useConflictStore = defineStore("conflict", () => {
     cancelEdit,
     saveBlocks,
     resolveWhole,
+    afterResolved,
     saveProps,
     saveTree,
     saveBinary,

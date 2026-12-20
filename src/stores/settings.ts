@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { settingsGet, settingsSet } from "../api/svn";
-import type { ThemeMode } from "../api/types";
+import type { DiffOptions, ExtToolsSettings, ThemeMode } from "../api/types";
 import { applyTheme } from "../theme";
 
 const THEME_KEY = "opensvn.theme";
@@ -30,8 +30,16 @@ function loadHues(): Record<string, WcHue> {
   }
 }
 
+const INVISIBLE_KEY = "opensvn.showInvisible";
+const NO_TOOLS: ExtToolsSettings = { diff_tool: "none", merge_tool: "same", custom_diff: "", custom_merge: "" };
+
 export const useSettingsStore = defineStore("settings", () => {
   const theme = ref<ThemeMode>("system");
+  /** The diff view's switches (全局，下次打开还在)。 */
+  const diffOptions = ref<DiffOptions>({ ignore_space: false, ignore_eol: false });
+  /** 显示不可见字符：只影响显示，不进后端设置。 */
+  const showInvisible = ref(localStorage.getItem(INVISIBLE_KEY) === "1");
+  const extTools = ref<ExtToolsSettings>({ ...NO_TOOLS });
   /** Watch working copies and re-check only the files that changed (settings page, 通用). */
   const autoRefresh = ref(true);
   /** Hue per working copy path; kept in localStorage so a working copy keeps its color. */
@@ -74,6 +82,8 @@ export const useSettingsStore = defineStore("settings", () => {
       theme.value = s.theme;
       localStorage.setItem(THEME_KEY, s.theme);
       autoRefresh.value = s.auto_refresh !== false;
+      if (s.diff_options) diffOptions.value = { ignore_space: !!s.diff_options.ignore_space, ignore_eol: !!s.diff_options.ignore_eol };
+      if (s.ext_tools) extTools.value = { ...NO_TOOLS, ...s.ext_tools };
     } catch {
       /* backend without settings_get yet: keep cached / default */
     }
@@ -100,10 +110,33 @@ export const useSettingsStore = defineStore("settings", () => {
     }
   }
 
+  async function setDiffOptions(o: Partial<DiffOptions>) {
+    diffOptions.value = { ...diffOptions.value, ...o };
+    try {
+      await settingsSet({ diff_options: { ...diffOptions.value } });
+    } catch {
+      /* keep local choice */
+    }
+  }
+  function setShowInvisible(on: boolean) {
+    showInvisible.value = on;
+    localStorage.setItem(INVISIBLE_KEY, on ? "1" : "0");
+  }
+  async function setExtTools(o: Partial<ExtToolsSettings>) {
+    extTools.value = { ...extTools.value, ...o };
+    try {
+      await settingsSet({ ext_tools: { ...extTools.value } });
+    } catch {
+      /* keep local choice */
+    }
+  }
+  /** Any switch of the diff view is on (the options button shows a dot). */
+  const diffAltered = () => diffOptions.value.ignore_space || diffOptions.value.ignore_eol || showInvisible.value;
+
   async function toggleTheme() {
     const dark = document.documentElement.classList.contains("dark");
     await setTheme(dark ? "light" : "dark");
   }
 
-  return { theme, autoRefresh, setAutoRefresh, load, setTheme, toggleTheme, hues, ensureHues, hueOf };
+  return { theme, autoRefresh, setAutoRefresh, diffOptions, showInvisible, extTools, setDiffOptions, setShowInvisible, setExtTools, diffAltered, load, setTheme, toggleTheme, hues, ensureHues, hueOf };
 });

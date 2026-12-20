@@ -81,6 +81,8 @@ export type ErrorKind =
   | "patch_failed"
   /** External tools: the tool is not chosen, not installed, or its program is gone. */
   | "tool_not_found"
+  /** Checkout depth: the directory has local changes (`items`), so it cannot be excluded from the working copy. */
+  | "has_local_changes"
   | "other";
 
 /** A host key as OpenSSH shows it: `algo` is `ED25519`, `RSA`, `ECDSA`; `sha256` is base64 without padding (no `SHA256:` prefix). */
@@ -308,6 +310,8 @@ export interface DiffLine {
   old_no: number | null;
   new_no: number | null;
   text: string;
+  /** The line ended with CR LF (the CR is not in `text`). Absent means LF. */
+  cr?: boolean;
 }
 export interface Hunk {
   header: string;
@@ -1508,7 +1512,7 @@ export interface DirItem {
   /** Relative to the working copy root, `/` separated. */
   path: string;
   kind: "file" | "dir" | "symlink";
-  /** svn's item status: normal, modified, added, deleted, replaced, missing, unversioned, ignored, conflicted, external, incomplete, obstructed, merged. */
+  /** svn's item status: normal, modified, added, deleted, replaced, missing, unversioned, ignored, conflicted, external, incomplete, obstructed, merged; `excluded` for a directory taken out of the working copy (not on disk). */
   status: string;
   prop_status: "none" | "normal" | "modified" | "conflicted" | string;
   revision: number | null;
@@ -1536,6 +1540,8 @@ export interface DirItem {
   readonly: boolean;
   /** Directories: how many items below it have changes (from the last full status); null when unknown. */
   child_changes: number | null;
+  /** Directories: the checkout depth, or "exclude" for a directory taken out of the working copy (status "excluded"). */
+  depth?: "empty" | "files" | "immediates" | "infinity" | "exclude" | null;
 }
 
 export interface PropEntry {
@@ -1890,4 +1896,134 @@ export interface SnapshotPatchInfo {
 export interface SnapshotSummary {
   /** patch snapshots only. */
   patch?: SnapshotPatchInfo | null;
+}
+
+// ---- repository browser (2.3.0) ----
+/** A repository bookmark: one per repository root, added by hand or taken from the registered working copies. */
+export interface RepoBookmark {
+  /** The repository root; the key every bookmark call takes. */
+  id: string;
+  url: string;
+  /** Where it opens, below the root, decoded (`/trunk`; "" for the root). */
+  start: string;
+  /** The URL of `start`. */
+  start_url: string;
+  name: string;
+  source: "manual" | "workspace";
+  hidden: boolean;
+  uuid: string;
+  /** The registered working copies of this repository. */
+  workspaces: { path: string; name: string }[];
+}
+export interface RepoBookmarkAdded {
+  bookmark: RepoBookmark;
+  /** The repository already had a bookmark; nothing new was made (a hidden one is shown again). */
+  existed: boolean;
+}
+/** One entry of `repoListAt`: a `RepoListEntry` with the repository lock. */
+export interface RepoEntry {
+  name: string;
+  kind: "dir" | "file";
+  url: string;
+  /** Files only. */
+  size: number | null;
+  /** The revision the item last changed in. */
+  rev: number;
+  author: string;
+  date: string;
+  lock?: LockData | null;
+}
+export interface RepoInfo {
+  url: string;
+  root: string;
+  uuid: string;
+  kind: "dir" | "file";
+  /** `^/trunk/...` */
+  relative_url: string;
+  /** The revision looked at (HEAD without one). */
+  revision: number;
+  last_changed_revision: number | null;
+  last_changed_author: string | null;
+  last_changed_date: string | null;
+  size: number | null;
+  lock: LockData | null;
+}
+export interface RepoCat {
+  kind: "text" | "image" | "binary";
+  /** svn:mime-type (an image without one gets the type its extension says). */
+  mime: string | null;
+  size: number | null;
+  bytes_read: number;
+  /** The file is longer than what was read. */
+  truncated: boolean;
+  /** Text files: the part read. */
+  text: string | null;
+  /** Images: the whole file, base64; null when it is longer than `maxBytes`. */
+  base64: string | null;
+}
+export interface RepoProp {
+  name: string;
+  value: string;
+}
+/** The result of a change on the server: the revision it made and the addresses that exist afterwards (empty for a delete). */
+export interface RepoEditResult {
+  revision: number;
+  urls: string[];
+}
+export interface RepoLockResult {
+  url: string;
+  lock: LockData | null;
+}
+export type CheckoutDepth = "empty" | "files" | "immediates" | "infinity";
+export interface DepthResult {
+  /** `exclude` or the depth that was set. */
+  depth: CheckoutDepth | "exclude";
+  revision: number | null;
+}
+export interface ImportTopItem {
+  name: string;
+  kind: "file" | "dir";
+  /** Files that will be imported (a file counts 1). */
+  files: number;
+  bytes: number;
+}
+export interface ImportSkippedRule {
+  rule: string;
+  /** Files skipped by this rule (the files inside a skipped directory count). */
+  count: number;
+  /** A few skipped paths, relative to the folder. */
+  examples: string[];
+}
+export interface ImportPreview {
+  files: number;
+  dirs: number;
+  bytes: number;
+  /** The first level of what will be imported: directories first, then files. */
+  top: ImportTopItem[];
+  skipped: ImportSkippedRule[];
+  skipped_files: number;
+  /** svn's `global-ignores` in force. */
+  rules: string[];
+  /** `config` (the user's svn configuration) or `default`. */
+  rules_source: "config" | "default";
+  no_ignore: boolean;
+}
+export interface ImportResult {
+  revision: number;
+  files: number;
+}
+export interface ExportResult {
+  /** null when a working copy path was exported. */
+  revision: number | null;
+  files: number;
+  dest: string;
+}
+export interface CopyInWcResult {
+  /** The time machine entry that undoes the copy (`svnFileOpUndo`). */
+  snapshot_id: string | null;
+  from: string;
+  /** Where the copy went, relative to the working copy. */
+  to: string;
+  /** The wanted name was taken: " 2" (or the next free number) was added. */
+  renamed: boolean;
 }

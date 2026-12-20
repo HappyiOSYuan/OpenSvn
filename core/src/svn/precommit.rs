@@ -406,6 +406,7 @@ mod tests {
                     old_no: (*kind != "add").then_some(n),
                     new_no: (*kind != "del").then_some(n),
                     text: text.to_string(),
+                    cr: false,
                 }
             })
             .collect();
