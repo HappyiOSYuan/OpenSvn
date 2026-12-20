@@ -1,6 +1,6 @@
 [package]
 name = "opensvn-core"
-version = "2.0.0"
+version = "2.0.1"
 description = "OpenSvn core - svn backend process for the Electron shell"
 edition = "2021"
 license = "AGPL-3.0-only"

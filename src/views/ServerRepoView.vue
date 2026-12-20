@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SvSkeleton from "../components/server/SvSkeleton.vue";
 import { Copy, Database, Ellipsis, FolderOpen, Trash2 } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -93,7 +94,10 @@ function onMore(k: string) {
     </PopMenu>
   </div>
   <NodeDown v-if="sv.isRemote && sv.loaded && sv.nodeConn === 'down'" />
-  <div v-else-if="!sv.repoInfo" class="sv-loading">正在读取仓库…</div>
+  <div v-else-if="!sv.repoInfo && sv.tab === 'info'" class="sv-scroll" aria-label="正在读取仓库"><SvSkeleton kind="repo" /></div>
+  <div v-else-if="!sv.repoInfo && sv.tab === 'acl'" class="sv-tab" style="padding-bottom: 8px" aria-label="正在读取仓库"><RepoAcl /></div>
+  <div v-else-if="!sv.repoInfo && sv.tab === 'hook'" class="sv-tab" style="padding-bottom: 8px" aria-label="正在读取仓库"><RepoHook /></div>
+  <div v-else-if="!sv.repoInfo" class="sv-tab" style="padding-bottom: 8px" aria-label="正在读取仓库"><RepoBackup /></div>
   <div v-else-if="sv.tab === 'info'" class="sv-scroll"><RepoInfo /></div>
   <div v-else-if="sv.tab === 'acl'" class="sv-tab" style="padding-bottom: 8px"><RepoAcl /></div>
   <div v-else-if="sv.tab === 'hook'" class="sv-tab" style="padding-bottom: 8px"><RepoHook /></div>

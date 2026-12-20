@@ -6,7 +6,7 @@ import { formatSize } from "../../utils/format";
 import DiffView from "../diff/DiffView.vue";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
-import Skeleton from "../ui/Skeleton.vue";
+import DiffSkeleton from "../diff/DiffSkeleton.vue";
 import { hm, whenLabel } from "../timemachine/tmUtil";
 import "../../styles/diff.css";
 
@@ -66,7 +66,7 @@ function setMode(m: "then" | "current") {
       <pre class="state-code selectable">{{ st.pv.error }}</pre>
       <Btn size="sm" @click="st.reloadPreview()"><RefreshCw class="ic sm" />重试</Btn>
     </div>
-    <div v-else-if="st.pv.loading && !st.pv.diff" class="dpanel"><div class="dv skeleton"><div v-for="i in 8" :key="i" class="sk-line"><Skeleton shape="line" class="soft sk-ln" /><Skeleton :w="`${[68, 82, 54, 76, 42, 88, 61, 49][i - 1]}%`" /></div></div></div>
+    <div v-else-if="st.pv.loading && !st.pv.diff" class="dpanel"><DiffSkeleton :mode="mode" :rows="18" /></div>
     <div v-else-if="st.pv.diff?.binary" class="dp-ph tm-ph"><h4>二进制文件，无法显示差异</h4><p v-if="entry">贮藏里的大小 {{ formatSize(entry.size) }}</p></div>
     <div v-else-if="st.pv.diff && st.pv.diff.too_large != null" class="dp-ph warn tm-ph">
       <FileWarning class="ic i" />

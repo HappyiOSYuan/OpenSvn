@@ -4,6 +4,8 @@ import { computed, ref, watch } from "vue";
 import { useServerStore } from "../../stores/server";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
+import Skeleton from "../ui/Skeleton.vue";
+import SvSkeleton from "./SvSkeleton.vue";
 import PopMenu, { type PopItem } from "./PopMenu.vue";
 
 const sv = useServerStore();
@@ -51,11 +53,13 @@ const existing = computed(() => sv.hook?.existing_pre_commit ?? sv.hookPv?.exist
     <div class="hk-st">
       <span class="li-ic pri" style="width: 34px; height: 34px; border-radius: 10px"><ShieldHalf /></span>
       <span class="t"><b>只允许管理员合并</b><span>pre-commit 钩子，在服务器上检查每一次提交</span></span>
-      <span v-if="installed && !failed" class="tag ok"><Check class="ic" />已安装</span>
+      <Skeleton v-if="!sv.hook" :w="58" :h="22" class="svs-chip6" />
+      <span v-else-if="installed && !failed" class="tag ok"><Check class="ic" />已安装</span>
       <span v-else-if="failed" class="tag conf"><CircleAlert class="ic" />自检没通过</span>
       <span v-else class="tag neu">未安装</span>
     </div>
-    <div class="hk-scroll" style="flex: 1; overflow: auto; padding: 4px 16px 90px">
+    <div v-if="!sv.hook" class="hk-scroll" style="flex: 1; overflow: auto; padding: 4px 16px 90px"><SvSkeleton kind="hook" /></div>
+    <div v-else class="hk-scroll" style="flex: 1; overflow: auto; padding: 4px 16px 90px">
       <div v-if="sv.hookSelf" class="hk-sec">
         <h4>自检<span class="muted" style="font-weight: 400; font-size: 12px">{{ sv.hookSelf.method === "svnmucc" ? "用 svnmucc 的测试事务" : "只检查文件（没有 svnmucc）" }}</span></h4>
         <div class="chk3">
@@ -123,7 +127,8 @@ const existing = computed(() => sv.hook?.existing_pre_commit ?? sv.hookPv?.exist
 
   <div class="paper" style="flex: 1; min-width: 0">
     <div class="ph"><Seg v-model="pv" :options="tabs" /><span class="sp" /><span class="ro-b"><Eye />只读预览</span></div>
-    <div v-if="pv === 'chain'" class="sv-scroll" style="padding: 0 0 90px">
+    <div v-if="!sv.hook" class="sv-scroll" style="padding: 0 0 90px"><SvSkeleton kind="hook-chain" /></div>
+    <div v-else-if="pv === 'chain'" class="sv-scroll" style="padding: 0 0 90px">
       <div :key="pv" class="chain ch-in">
         <div class="ch-n entry"><span class="li-ic"><Webhook /></span><span class="t"><b>pre-commit{{ ext }}</b><span>svn 每次提交前调用的入口。安装后只负责按顺序调用下面{{ existing ? "两个" : "的检查" }}</span></span><span class="tag neu">改写</span></div>
         <div class="ch-sub">

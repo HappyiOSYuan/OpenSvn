@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SvSkeleton from "../components/server/SvSkeleton.vue";
 import {
   BrickWallFire, Check, CircleAlert, Database, Download, Ellipsis, ExternalLink, Folder, FolderOpen, Monitor, Pencil, Play, Power,
   RefreshCw, Server, Settings2, Square, Terminal, Trash2, X,
@@ -131,7 +132,7 @@ const portNote = "svnserve: E000048: Can't bind server socket: Address already i
     </PopMenu>
   </div>
 
-  <div v-if="!sv.loaded" class="sv-loading">{{ sv.isRemote ? `正在连接${node?.name ?? ""}…` : "正在读取本机服务…" }}</div>
+  <div v-if="!sv.loaded" class="sv-scroll" :aria-label="sv.isRemote ? `正在连接${node?.name ?? ''}` : '正在读取本机服务'"><SvSkeleton kind="overview" /></div>
   <!-- 远程节点 -->
   <NodeDown v-else-if="sv.isRemote && sv.nodeConn === 'down'" />
   <RemoteOverview v-else-if="sv.isRemote" />

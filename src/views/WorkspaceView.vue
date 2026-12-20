@@ -39,6 +39,7 @@ import GroupTray from "../components/changelist/GroupTray.vue";
 import MovePicker from "../components/changelist/MovePicker.vue";
 import { useClDrag } from "../components/changelist/useClDrag";
 import DiffPanel from "../components/diff/DiffPanel.vue";
+import DiffSkeleton from "../components/diff/DiffSkeleton.vue";
 import FilesView from "../components/files/FilesView.vue";
 import StashDialog from "../components/stash/StashDialog.vue";
 import StashPreview from "../components/stash/StashPreview.vue";
@@ -947,7 +948,6 @@ onBeforeUnmount(() => {
 const SK_ROWS = [
   [112, 70], [84, 52], [128, 80], [96, 60], [70, 44],
 ];
-const SK_LINES = [62, 48, 74, 30, 66, 52, 80, 40, 58, 70];
 
 // ---- the two views: changes / all files ----
 const changedN = computed(() => allItems.value.length);
@@ -985,7 +985,7 @@ async function fixAllPairs() {
     <h1>工作区</h1>
     <div v-if="path" ref="vsegEl" :class="['vseg', { ready: vsegReady }]" role="tablist" aria-label="视图">
       <span class="knob" :style="knobStyle" />
-      <button type="button" role="tab" :aria-selected="!allTab" :class="{ on: !allTab }" @click="setTabView('changes')">改动<span :class="['n', { tick: ticking }]"><span :key="changedN">{{ changedN }}</span></span></button>
+      <button type="button" role="tab" :aria-selected="!allTab" :class="{ on: !allTab }" @click="setTabView('changes')">改动<span :class="['n', { tick: ticking }]"><Skeleton v-if="firstLoad" :w="14" :h="9" /><span v-else :key="changedN">{{ changedN }}</span></span></button>
       <button type="button" role="tab" :aria-selected="allTab" :class="{ on: allTab }" @click="setTabView('all')">全部文件</button>
     </div>
     <span v-if="!narrow" class="ws-sub trunc" :title="path">{{ path }}</span>
@@ -1010,25 +1010,29 @@ async function fixAllPairs() {
 
     <FilesView v-else-if="allTab && !firstLoad" />
 
-    <!-- 首次加载：骨架 -->
+    <!-- 首次加载：骨架（行高、列位置和加载完成后的列表一一对应） -->
     <template v-else-if="firstLoad">
-      <section class="paper ws-list">
-        <div class="ws-lh"><div class="ws-chips"><Skeleton v-for="w in [56, 64, 64, 64]" :key="w" :w="w" :h="26" class="sk-r8" /></div></div>
+      <section class="paper ws-list" aria-busy="true">
+        <div class="ws-lh">
+          <div class="lh-top"><Skeleton shape="pill" :w="117" :h="28" /></div>
+          <div class="ws-chips"><Skeleton v-for="w in [53, 51, 53, 51, 58]" :key="w + ''" :w="w" :h="26" shape="pill" class="ws-sk-chip" /></div>
+        </div>
         <div class="ws-scroll">
           <template v-for="g in 2" :key="g">
-            <div class="ws-grp"><Skeleton :w="g === 1 ? 60 : 44" /></div>
+            <div class="ws-grp"><Skeleton class="soft" :w="14" :h="14" /><Skeleton :w="g === 1 ? 44 : 52" /></div>
             <div v-for="(r, ri) in SK_ROWS.slice(0, g === 1 ? 3 : 5)" :key="ri" class="ws-row">
-              <Skeleton shape="sq" /><Skeleton :w="r[0]" /><Skeleton :w="r[1]" class="soft ws-sk-end" />
+              <Skeleton shape="sq" /><Skeleton :w="r[0]" :h="12" /><Skeleton :w="r[1]" class="soft ws-sk-end" />
             </div>
           </template>
         </div>
       </section>
-      <section class="paper ws-diff">
+      <section class="paper ws-diff" aria-busy="true">
         <div class="ws-dh">
           <Skeleton shape="sq" />
-          <div class="ws-dt"><Skeleton :w="220" :h="12" /><Skeleton :w="160" :h="9" class="ws-sk-sub" /></div>
+          <div class="ws-dt"><div class="ws-sk-fn"><Skeleton :w="190" :h="13" /></div><div class="ws-sk-fp"><Skeleton class="soft" :w="260" :h="9" /></div></div>
+          <Skeleton shape="pill" :w="97" :h="28" /><Skeleton shape="pill" :w="64" :h="26" /><Skeleton shape="pill" :w="26" :h="26" />
         </div>
-        <div class="ws-skcode"><Skeleton v-for="(w, i) in SK_LINES" :key="i" :w="`${w}%`" :h="10" /></div>
+        <DiffSkeleton mode="split" :rows="22" />
       </section>
     </template>
 

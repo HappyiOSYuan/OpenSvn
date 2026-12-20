@@ -7,6 +7,7 @@ import { useTmStore } from "../../stores/timemachine";
 import DrawerTabs from "../stash/DrawerTabs.vue";
 import Btn from "../ui/Btn.vue";
 import Skeleton from "../ui/Skeleton.vue";
+import SnapSkeleton from "./SnapSkeleton.vue";
 import SnapRow from "./SnapRow.vue";
 import { dayLabel, sizeText } from "./tmUtil";
 
@@ -29,6 +30,8 @@ const flat = computed<FlatRow[]>(() => {
   }
   return out;
 });
+/** The first read of the snapshot list is still running. */
+const loadingFirst = computed(() => (tm.phase === "loading" || tm.phase === "idle") && !tm.list.length);
 const quotaText = computed(() => (tm.quotaMb >= 1024 ? `${tm.quotaMb / 1024} GB` : `${tm.quotaMb} MB`));
 
 const scroller = ref<HTMLElement | null>(null);
@@ -61,17 +64,17 @@ function toSettings() {
   <div class="tm-step">
     <DrawerTabs />
 
-    <div v-if="tm.list.length" class="tm-search">
+    <div v-if="tm.list.length || loadingFirst" class="tm-search">
       <label :class="['field-in', { filled: tm.query }]">
         <Search class="ic sm" aria-hidden="true" />
-        <input v-model="tm.query" data-autofocus type="text" placeholder="按文件名筛选快照" aria-label="按文件名筛选快照" />
+        <input v-model="tm.query" data-autofocus type="text" placeholder="按文件名筛选快照" aria-label="按文件名筛选快照" :disabled="loadingFirst" />
         <button v-if="tm.query" type="button" class="ws-clr" aria-label="清除筛选" @click="tm.query = ''"><X class="ic xs" /></button>
       </label>
     </div>
 
     <div ref="scroller" class="tm-scroll" @keydown="onListKey">
-      <template v-if="tm.phase === 'loading' && !tm.list.length">
-        <div v-for="i in 3" :key="i" class="snap"><div class="snap-r"><Skeleton shape="sq" /><div class="tm-sk"><Skeleton :w="`${60 + i * 8}%`" /><Skeleton class="soft" :w="`${80 - i * 10}%`" /><Skeleton class="soft" :w="90" /></div></div></div>
+      <template v-if="loadingFirst">
+        <SnapSkeleton :rows="4" />
       </template>
       <div v-else-if="tm.phase === 'error'" class="tm-empty q">
         <p>{{ tm.loadError || "没能读取快照" }}</p>
@@ -93,7 +96,7 @@ function toSettings() {
 
     <div class="tm-foot">
       <div class="tm-use-t">
-        <span>已用 <b>{{ sizeText(tm.used) }}</b> / {{ quotaText }}</span>
+        <span>已用 <Skeleton v-if="loadingFirst" :w="44" :h="10" class="tm-sk-use" /><b v-else>{{ sizeText(tm.used) }}</b> / {{ quotaText }}</span>
         <span class="tm-keep">保留 {{ tm.retentionDays }} 天</span>
         <span class="tm-sp" />
         <Btn variant="ghost" size="xs" icon title="快照设置" @click="toSettings"><Settings /></Btn>

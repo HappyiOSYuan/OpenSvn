@@ -6,7 +6,7 @@
 /* 差异视图（虚拟滚动） */
 .dpanel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .dv { flex: 1; min-height: 0; overflow: auto; position: relative; font: 12px/20px var(--mono); }
-.dv.skeleton { overflow: hidden; padding-top: 4px; }
+.dv.skeleton { overflow: hidden; }
 .dv-heads { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; background: var(--paper); }
 .dv-heads .dcol-h { border-right: 1px solid var(--line); }
 .dv-heads .dcol-h:last-child { border-right: 0; }
