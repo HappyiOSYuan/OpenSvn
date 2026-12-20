@@ -1,4 +1,4 @@
-import { svnTrustCert, toCommandError } from "./svn";
+import { svnAuthList, svnTrustCert, toCommandError } from "./svn";
 import type { Credentials } from "./types";
 import { useUiStore } from "../stores/ui";
 
@@ -24,11 +24,20 @@ export async function runWithAuth<T>(fn: (credentials?: Credentials) => Promise<
       const err = toCommandError(raw);
       if (err.kind === "auth_required") {
         const retrying = credentials !== undefined;
+        let savedUser = "";
+        if (!retrying && err.realm) {
+          try {
+            savedUser = (await svnAuthList()).find((a) => a.realm === err.realm)?.username ?? "";
+          } catch {
+            savedUser = "";
+          }
+        }
         const answered = await ui.requestAuth({
           server: serverFromRealm(err.realm),
           realm: err.realm ?? "",
           username: credentials?.username,
           error: retrying ? "用户名或密码错误" : "",
+          savedUser,
         });
         if (!answered) throw err;
         credentials = answered;

@@ -4,8 +4,9 @@ import { openDialog as open } from "../api/bridge";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import appIcon from "../assets/app-icon.png";
-import { appInfo, svnAuthList, svnAuthRemove, svnDetect, svnSetCustomPath, toCommandError } from "../api/svn";
+import { appInfo, svnAuthList, svnDetect, svnSetCustomPath, toCommandError } from "../api/svn";
 import type { SavedAccount, SvnDetection, ThemeMode } from "../api/types";
+import SavedAccountsDialog from "../components/dialogs/SavedAccountsDialog.vue";
 import Btn from "../components/ui/Btn.vue";
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
@@ -83,8 +84,12 @@ onMounted(refresh);
 const accounts = ref<SavedAccount[]>([]);
 const accountsLoading = ref(true);
 const accountsError = ref("");
-const removing = ref<SavedAccount | null>(null);
-const removeBusy = ref(false);
+const managing = ref(false);
+const isMac = /Mac/i.test(navigator.platform) || /Mac OS/i.test(navigator.userAgent);
+const accountsSub = `svn 记住密码的服务器账号，密码${isMac ? "保存在钥匙串里" : "保存在这台电脑上"}`;
+function onAccountRemoved(a: SavedAccount) {
+  accounts.value = accounts.value.filter((x) => !(x.realm === a.realm && x.username === a.username));
+}
 
 async function loadAccounts() {
   accountsLoading.value = true;
@@ -141,36 +146,6 @@ async function confirmClear() {
   await tm.clearAll();
   clearBusy.value = false;
   clearing.value = false;
-}
-
-function cacheNote(a: SavedAccount): string {
-  switch (a.password_cache) {
-    case "keychain":
-      return "密码保存在系统钥匙串";
-    case "wincrypt":
-      return "密码保存在 Windows 凭据加密";
-    case "simple":
-      return "密码以明文保存在 svn 配置目录";
-    default:
-      return "";
-  }
-}
-
-async function confirmRemove() {
-  const a = removing.value;
-  if (!a) return;
-  removeBusy.value = true;
-  try {
-    await svnAuthRemove(a.realm, a.username);
-    removing.value = null;
-    toast.success("已清除");
-    await loadAccounts();
-  } catch (e) {
-    removing.value = null;
-    toast.error(toCommandError(e).message);
-  } finally {
-    removeBusy.value = false;
-  }
 }
 
 async function change() {
@@ -306,28 +281,26 @@ async function redetect() {
       </section>
 
       <section class="st-sec">
-        <h2 class="st-h">已保存的账号</h2>
+        <h2 class="st-h">服务器登录</h2>
         <div class="st-card">
-          <template v-if="accountsLoading">
-            <div v-for="w in [210, 170]" :key="w" class="st-row">
-              <div class="st-acc-sk"><Skeleton :w="w" /><Skeleton class="soft" :w="96" /></div>
-              <Skeleton class="soft" :w="52" :h="30" />
-            </div>
-          </template>
+          <div v-if="accountsLoading" class="st-row">
+            <div class="st-acc-sk"><Skeleton :w="180" /><Skeleton class="soft" :w="260" /></div>
+            <Skeleton class="soft" :w="88" :h="30" />
+          </div>
           <div v-else-if="accountsError" class="st-row">
             <pre class="st-err selectable">{{ accountsError }}</pre>
             <Btn variant="out" size="sm" @click="loadAccounts"><RefreshCw class="ic sm" />重试</Btn>
           </div>
-          <div v-else-if="accounts.length === 0" class="st-row"><div class="st-sub" style="margin: 0">还没有保存的账号。连接需要登录的服务器时，勾选「记住密码」就会出现在这里。</div></div>
-          <template v-else>
-            <div v-for="a in accounts" :key="a.realm + a.username" class="st-row">
-              <div class="st-acc">
-                <div class="st-v mono trunc selectable" :title="a.realm">{{ a.server }}</div>
-                <div class="st-acc-user"><span class="st-acc-name selectable">{{ a.username }}</span><span v-if="cacheNote(a)" class="st-sub st-acc-note">{{ cacheNote(a) }}</span></div>
-              </div>
-              <Btn class="acc-clear" variant="out" size="sm" @click="removing = a">清除</Btn>
+          <div v-else class="st-row">
+            <div>
+              <div class="st-l">已保存的登录信息</div>
+              <div class="st-sub">{{ accountsSub }}</div>
             </div>
-          </template>
+            <div class="st-row-end">
+              <span class="st-count">{{ accounts.length === 0 ? "没有" : `${accounts.length} 个` }}</span>
+              <Btn variant="out" size="sm" :disabled="accounts.length === 0" @click="managing = true">管理…</Btn>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -359,14 +332,5 @@ async function redetect() {
     @confirm="confirmClear"
     @close="clearing = false"
   />
-  <ConfirmDialog
-    :open="!!removing"
-    title="清除登录信息"
-    :desc="removing ? `清除 ${removing.username} 在 ${removing.server} 的登录信息？下次连接这台服务器时会重新要求登录。` : ''"
-    :icon="Trash2"
-    confirm-label="清除"
-    :busy="removeBusy"
-    @confirm="confirmRemove"
-    @close="removing = null"
-  />
+  <SavedAccountsDialog :open="managing" :accounts="accounts" @close="managing = false" @removed="onAccountRemoved" />
 </template>
