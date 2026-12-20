@@ -26,19 +26,20 @@ const added = computed(() => items.value.filter((i) => i.added).length);
 const desc = computed(() => {
   const base = `${mg.undo.baseName} r${mg.undo.baseRev ?? ""}`.trim();
   const n = items.value.length;
+  if (mg.undo.revert) return `工作副本回到撤销 ${mg.undo.revText} 之前的样子（${base}，没有本地改动）。撤销带来的 ${n} 处改动会被还原。`;
   return `工作副本回到合并前的样子（${base}，没有本地改动）。合并带来的 ${n} 处改动会被还原${added.value ? `，新增的 ${added.value} 个文件会删除` : ""}。`;
 });
 </script>
 
 <template>
-  <ConfirmDialog :open="mg.undo.open" title="撤销这次合并？" :desc="desc" :icon="Undo2" confirm-label="撤销合并" :busy="mg.undo.busy" @confirm="mg.doUndo()" @close="mg.closeUndo()">
+  <ConfirmDialog :open="mg.undo.open" :title="mg.undo.revert ? '退回到撤销之前？' : '撤销这次合并？'" :desc="desc" :icon="Undo2" :confirm-label="mg.undo.revert ? '退回操作前' : '撤销合并'" :busy="mg.undo.busy" @confirm="mg.doUndo()" @close="mg.closeUndo()">
     <div v-for="i in items" :key="i.path" :class="['mfile', i.added && 'del']">
       <Merge v-if="i.tag === '合并信息'" class="ic sm" />
       <span class="mfile-name trunc">{{ i.name }}</span>
       <span v-if="i.tag" :class="['tag', 'sm', i.tag === '删除' ? 'conf' : 'pri']" style="margin-left: auto">{{ i.tag }}</span>
     </div>
     <template #note>
-      <SnapNote kind="info" icon="archive">撤销前会把当前内容存为快照。你在合并之后改过的地方（比如解决冲突时的修改）也能从时光机找回。</SnapNote>
+      <SnapNote kind="info" icon="archive">{{ mg.undo.revert ? "退回前时光机会再存一份当前内容，你在撤销之后改过的地方（比如解决冲突时的修改）也能找回。" : "撤销前会把当前内容先存进时光机。你在合并之后改过的地方（比如解决冲突时的修改）也能从时光机找回。" }}</SnapNote>
     </template>
   </ConfirmDialog>
 </template>

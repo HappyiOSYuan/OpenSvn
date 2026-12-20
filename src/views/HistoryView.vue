@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Calendar, Check, CircleAlert, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, History, Merge, RefreshCw, RotateCcw, Search, User, X } from "lucide-vue-next";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompareArrows, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X } from "lucide-vue-next";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
 import { openDialog } from "../api/bridge";
-import { mergeEligible, svnBlame, svnIncomingLog, svnLog, svnRevisionFiles, toCommandError } from "../api/svn";
+import { mergeEligible, svnBlame, svnIncomingLog, svnInfo, svnLog, svnRevisionFiles, toCommandError } from "../api/svn";
 import type { BlameLine, CommandError, DiffFile, RevisionFile, SvnLogEntry } from "../api/types";
 import BlameView from "../components/diff/BlameView.vue";
 import DiffPanel from "../components/diff/DiffPanel.vue";
@@ -16,7 +16,14 @@ import ErrorState from "../components/ui/ErrorState.vue";
 import FileStat from "../components/ui/FileStat.vue";
 import Seg from "../components/ui/Seg.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
-import { openContextMenu } from "../composables/useContextMenu";
+import { openContextMenu, openContextMenuAt, type ContextMenuItem } from "../composables/useContextMenu";
+import CompareView from "../components/rev/CompareView.vue";
+import { copyText } from "../utils/clipboard";
+import { useCompareStore } from "../stores/compare";
+import { useRestoreStore } from "../stores/restore";
+import { useRevertStore } from "../stores/revert";
+import { UNREACH_RE, useRelocateStore } from "../stores/relocate";
+import { useUptoStore } from "../stores/upto";
 import { useNarrow } from "../composables/useNarrow";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
@@ -24,7 +31,7 @@ import { refOf } from "../utils/branch";
 import { DAYS_RANGE, DEFAULT_DAYS, useHistoryStore } from "../stores/history";
 import { useWcStore } from "../stores/wc";
 import { useWorkspaceStore } from "../stores/workspace";
-import { fullDateTime, shortDateTime } from "../utils/format";
+import { fullDateTime, relativeDateTime, shortDateTime } from "../utils/format";
 import { middleEllipsis, splitPath } from "../utils/wc";
 import "../styles/history.css";
 
@@ -36,6 +43,11 @@ const wc = useWcStore();
 const hs = useHistoryStore();
 const br = useBranchStore();
 const mg = useMergeStore();
+const rv = useRevertStore();
+const rl = useRelocateStore();
+const cmp = useCompareStore();
+const rs = useRestoreStore();
+const upto = useUptoStore();
 const narrow = useNarrow();
 
 const path = computed(() => ws.currentPath ?? "");
@@ -467,9 +479,9 @@ const copiedFrom = computed(() => {
 
 function onFileMenu(e: MouseEvent, file: string, action?: string) {
   if (hs.file !== file && files.value.some((f) => f.path === file)) hs.file = file;
-  // Paths outside the working copy and files deleted in this revision have no history to show here.
-  if (file.startsWith("/") || file === "." || action === "D" || viewing.value) return;
-  openContextMenu(e, [{ label: "查看此文件的历史", icon: History, run: () => setTarget(file) }]);
+  // Paths outside the working copy have nothing to restore or compare here.
+  if (file.startsWith("/") || file === "." || viewing.value) return;
+  openContextMenu(e, fileMenuItems({ path: file, action: action ?? "M" }));
 }
 const badgeOf = (action: string) => (["A", "M", "D", "C"].includes(action) ? action : "M");
 const ACTION_NAME: Record<string, string> = { A: "新增", M: "修改", D: "删除", C: "冲突" };
@@ -521,6 +533,160 @@ const fileCount = (e: SvnLogEntry) => {
   return n || e.changed_paths.length;
 };
 
+// ---- 提交之后：多选、撤销、比较、恢复、更新到这个版本 ----
+/** 工作副本现在的版本。 */
+const wcRev = computed(() => (path.value ? wc.snap(path.value)?.revision ?? ws.current?.revision ?? null : null));
+/** 在选的提交（⌘ / Ctrl + 点击、勾选框、Shift 连选）；按版本号从大到小。 */
+const chosen = ref<number[]>([]);
+let chosenAnchor: number | null = null;
+const allRows = computed(() => [...incShown.value, ...entries.value]);
+const entryOf = (rev: number) => allRows.value.find((e) => e.revision === rev) ?? pinned.value ?? null;
+const notLocal = (rev: number) => incEntries.value.some((e) => e.revision === rev) || (wcRev.value !== null && rev > wcRev.value);
+/** 创建分支 / 标签的提交：只有一条带来源的目录新增。 */
+const isBranchMake = (e: SvnLogEntry) => e.changed_paths.length === 1 && e.changed_paths[0].kind === "dir" && e.changed_paths[0].action === "A" && !!e.changed_paths[0].copyfrom_path;
+function revertWhy(rev: number): string {
+  if (notLocal(rev)) return `还没更新到本地，先更新到 r${incHead.value || rev}`;
+  const e = entryOf(rev);
+  if (e && isBranchMake(e)) return "这是创建分支的提交，不能撤销";
+  return "";
+}
+const canMulti = computed(() => !viewing.value);
+/** 只看一个文件的历史：选择条只有「比较」，没有「撤销」。 */
+const targetKind = ref<"file" | "dir" | "">("");
+watch(
+  () => [path.value, target.value],
+  async () => {
+    targetKind.value = "";
+    if (!path.value || !target.value) return;
+    try {
+      const info = await svnInfo(`${path.value}/${target.value}`);
+      targetKind.value = info.node_kind === "dir" ? "dir" : "file";
+    } catch {
+      targetKind.value = "file";
+    }
+  },
+  { immediate: true },
+);
+const fileMode = computed(() => !!target.value && targetKind.value === "file");
+function toggleChosen(rev: number, range = false) {
+  if (range && chosenAnchor !== null) {
+    const list = allRows.value.map((e) => e.revision);
+    const a = list.indexOf(chosenAnchor);
+    const b = list.indexOf(rev);
+    if (a >= 0 && b >= 0) {
+      const [lo, hi] = a < b ? [a, b] : [b, a];
+      chosen.value = [...new Set([...chosen.value, ...list.slice(lo, hi + 1)])].sort((x, y) => y - x);
+      return;
+    }
+  }
+  chosen.value = chosen.value.includes(rev) ? chosen.value.filter((r) => r !== rev) : [...chosen.value, rev].sort((x, y) => y - x);
+  chosenAnchor = rev;
+  if (chosen.value.includes(rev)) selectRevision(rev);
+}
+function onRowClick(e: MouseEvent, rev: number) {
+  if (canMulti.value && (e.shiftKey || e.metaKey || e.ctrlKey || chosen.value.length)) {
+    e.preventDefault();
+    toggleChosen(rev, e.shiftKey);
+    return;
+  }
+  chosenAnchor = rev;
+  selectRevision(rev);
+}
+const chosenWhy = computed(() => (chosen.value.some(notLocal) ? "选中的提交里有还没更新到本地的，先更新" : chosen.value.some((r) => { const e = entryOf(r); return !!e && isBranchMake(e); }) ? "选中的提交里有创建分支的，不能撤销" : ""));
+function openCompare(a: number, b: number | "WORKING", o: { file?: string } = {}) {
+  const side = (r: number | "WORKING") => {
+    const e = typeof r === "number" ? entryOf(r) : null;
+    return { rev: r, author: e?.author ?? "", date: e?.date ?? "" };
+  };
+  void cmp.open(side(a), side(b), o);
+}
+function compareChosen() {
+  if (chosen.value.length !== 2) return;
+  const [hi, lo] = chosen.value;
+  openCompare(lo, hi, fileMode.value ? { file: target.value } : {});
+  chosen.value = [];
+}
+function revertChosen() {
+  if (!chosen.value.length || chosenWhy.value) return;
+  void rv.open([...chosen.value]);
+}
+const whoOf = (rev: number) => {
+  const e = entryOf(rev);
+  return e ? `${e.author}，${relativeDateTime(e.date)}` : "";
+};
+function revertMenuItem(rev: number): ContextMenuItem {
+  const why = revertWhy(rev);
+  return { label: "撤销这次提交…", icon: Undo2, sub: why || "反着改一遍，结果先留在本地", disabled: !!why, run: () => void rv.open([rev]) };
+}
+function rowMenu(e: MouseEvent, rev: number) {
+  if (!canMulti.value) return;
+  if (chosen.value.length > 1 && chosen.value.includes(rev)) {
+    const items: ContextMenuItem[] = [];
+    if (!fileMode.value) items.push({ label: `撤销这 ${chosen.value.length} 个提交…`, icon: Undo2, sub: chosenWhy.value || "反着改一遍，结果先留在本地", disabled: !!chosenWhy.value, run: revertChosen });
+    if (chosen.value.length === 2) items.push({ label: `比较 r${chosen.value[1]} 和 r${chosen.value[0]}`, icon: GitCompareArrows, run: compareChosen });
+    openContextMenu(e, items);
+    return;
+  }
+  const items: ContextMenuItem[] = [];
+  if (!fileMode.value) items.push(revertMenuItem(rev));
+  items.push({ label: "和工作副本比较", icon: GitCompareArrows, disabled: notLocal(rev), sepBefore: items.length > 0, run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) });
+  items.push(updateMenuItem(rev));
+  openContextMenu(e, items);
+}
+function updateMenuItem(rev: number): ContextMenuItem {
+  const here = wcRev.value === rev;
+  return { label: "把工作副本更新到这个版本…", icon: Pin, sub: here ? `工作副本就在 r${rev}` : undefined, disabled: here, run: () => void upto.openDialog(rev) };
+}
+const fileOfRepo = (p: string) => (p.startsWith("/") || p === "." ? "" : p);
+function fileMenuItems(f: { path: string; action: string }): ContextMenuItem[] {
+  const rev = current.value?.revision ?? 0;
+  const rel = fileOfRepo(f.path);
+  if (!rel || viewing.value) return [];
+  const del = f.action === "D";
+  const items: ContextMenuItem[] = [
+    del
+      ? { label: "恢复这个文件…", icon: FileClock, sub: `用删除前 r${rev - 1} 的内容，作为新增文件加回来`, disabled: notLocal(rev), run: () => void rs.open(rel, rev - 1, whoOf(rev - 1)) }
+      : { label: `把这个文件恢复成 r${rev} 的样子…`, icon: FileClock, sub: "用这个版本的内容覆盖工作副本里的文件", disabled: notLocal(rev), run: () => void rs.open(rel, rev, whoOf(rev)) },
+    { label: "和工作副本比较这个文件", icon: GitCompareArrows, disabled: del || notLocal(rev), run: () => openCompare(rev, "WORKING", { file: rel }) },
+    { label: "查看这个文件的历史", icon: History, disabled: del, run: () => setTarget(rel) },
+    { label: "复制路径", icon: Copy, run: () => void copyText(rel) },
+  ];
+  return items;
+}
+function onFileAct(e: MouseEvent, f: { path: string; action: string }) {
+  hs.file = f.path;
+  openContextMenuAt(e.currentTarget as HTMLElement, fileMenuItems(f));
+}
+function detailMore(e: MouseEvent) {
+  const rev = current.value?.revision;
+  if (rev == null) return;
+  const items: ContextMenuItem[] = [updateMenuItem(rev), { label: "和工作副本比较", icon: GitCompareArrows, disabled: notLocal(rev), run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) }];
+  if (targetKind.value === "dir" && target.value) {
+    items.splice(1, 0, { label: `把 ${splitPath(target.value).name} 恢复成 r${rev} 的样子…`, icon: FileClock, disabled: notLocal(rev), sepBefore: true, run: () => void rs.open(target.value, rev, whoOf(rev)) });
+  }
+  openContextMenuAt(e.currentTarget as HTMLElement, items);
+}
+function restoreFileVersion() {
+  const rev = current.value?.revision;
+  if (rev == null || !target.value) return;
+  void rs.open(target.value, rev, whoOf(rev));
+}
+watch(
+  () => [path.value, target.value, viewing.value?.url],
+  () => {
+    chosen.value = [];
+    chosenAnchor = null;
+  },
+);
+/** Esc：退出比较（比较视图自己处理）→ 退出多选。 */
+function onPageKey(e: KeyboardEvent) {
+  if (e.key !== "Escape" || cmp.st.open || !chosen.value.length || document.querySelector(".dlg-root")) return;
+  chosen.value = [];
+}
+onMounted(() => window.addEventListener("keydown", onPageKey));
+onBeforeUnmount(() => window.removeEventListener("keydown", onPageKey));
+onBeforeUnmount(() => cmp.close());
+
 async function update() {
   const res = await wc.runUpdate(path.value);
   if (res) void router.replace("/workspace");
@@ -533,7 +699,8 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
 </script>
 
 <template>
-  <div class="h2-bar">
+  <CompareView v-if="cmp.st.open" />
+  <div v-if="!cmp.st.open" class="h2-bar">
     <h1>历史</h1>
     <span v-if="subText" class="h2-sub" :title="ws.current?.url ?? undefined">{{ subText }}</span>
     <span class="h2-sp" />
@@ -560,10 +727,11 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
     </FilterMenu>
   </div>
 
-  <div class="h2-canvas">
+  <div v-if="!cmp.st.open" class="h2-canvas">
     <div v-if="error && entries.length === 0" class="paper h2-paper-fill">
       <ErrorState title="读取历史失败" :detail="error.message">
         <Btn variant="primary" @click="loadFirst"><RefreshCw class="ic sm inv" />重试</Btn>
+        <Btn v-if="UNREACH_RE.test(error.message)" @click="rl.open()">服务器地址变了…</Btn>
       </ErrorState>
     </div>
 
@@ -582,7 +750,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
     </div>
 
     <template v-else>
-      <section class="paper h2-log" aria-label="提交记录">
+      <section :class="['paper', 'h2-log', { picking: chosen.length > 0 }]" aria-label="提交记录">
         <div ref="listEl" class="h2-scroll" tabindex="-1" @scroll.passive="onScroll" @keydown="onListKey">
           <div v-if="viewing && viewRef" class="h2-pathb">
             <GitBranch class="ic" />
@@ -593,6 +761,12 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             <span>已选 {{ picked.length }} 个版本</span><span class="grow" />
             <Btn variant="ghost" size="xs" @click="picked = []">取消选择</Btn>
             <Btn variant="primary" size="xs" @click="mergePicked"><Merge class="ic sm inv" />合并到 {{ br.cur.name }}…</Btn>
+          </div>
+          <div v-if="chosen.length && canMulti" class="h2-ctxbar" role="toolbar" aria-label="选中的提交">
+            <span>已选 {{ chosen.length }} 个版本</span><span class="grow" />
+            <Btn variant="ghost" size="xs" icon title="退出多选（Esc）" aria-label="退出多选" @click="chosen = []"><X class="ic" /></Btn>
+            <Btn v-if="chosen.length === 2" variant="out" size="xs" @click="compareChosen"><GitCompareArrows class="ic sm" />比较</Btn>
+            <Btn v-if="!fileMode" variant="primary" size="xs" :disabled="!!chosenWhy" :title="chosenWhy || undefined" @click="revertChosen"><Undo2 class="ic sm inv" /><span class="wide">撤销这些提交…</span></Btn>
           </div>
           <div v-if="target && !viewing" class="h2-pathb">
             <FileIcon class="ic" />
@@ -609,23 +783,25 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
           </template>
           <template v-else>
             <template v-if="incShown.length && !viewing">
-              <div class="h2-inc-h">
-                <span><ArrowDownToLine class="ic" />服务器上的新提交</span><span class="ct">{{ incShown.length }}</span>
-                <Btn variant="primary" size="xs" :loading="updating" @click="update">更新到 r{{ incHead }}</Btn>
+              <div :class="['h2-inc-h', { 'pin-h': upto.pinnedCur }]">
+                <span v-if="upto.pinnedCur"><Pin class="ic" />停在 r{{ upto.pinnedCur }} 之后的提交</span><span v-else><ArrowDownToLine class="ic" />服务器上的新提交</span><span class="ct">{{ incShown.length }}</span>
+                <Btn v-if="upto.pinnedCur" variant="primary" size="xs" :loading="updating" @click="upto.backToLatest()">回到最新</Btn>
+                <Btn v-else variant="primary" size="xs" :loading="updating" @click="update">更新到 r{{ incHead }}</Btn>
               </div>
-              <div v-for="e in incShown" :key="`i${e.revision}`" :data-rev="e.revision" :class="['h2-lg inc', { sel: e.revision === hs.selected }]" tabindex="0" @click="selectRevision(e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
-                <span class="rv">r{{ e.revision }}</span>
+              <div v-for="e in incShown" :key="`i${e.revision}`" :data-rev="e.revision" :class="['h2-lg inc', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision) }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
+                <span class="rv"><span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>r{{ e.revision }}</span>
                 <div style="min-width: 0">
                   <div class="m">{{ e.message }}</div>
-                  <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span><span class="tag pri sm">还没更新到本地</span></div>
+                  <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span><span class="tag pri sm">{{ upto.pinnedCur ? "不在工作副本里" : "还没更新到本地" }}</span></div>
                 </div>
               </div>
               <div class="h2-sepl" />
               <div class="h2-inc-h2">已在本地{{ localBase ? `（r${localBase} 及更早）` : "" }}</div>
             </template>
 
-            <div v-for="e in entries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: picked.includes(e.revision), pickable: canPick }]" tabindex="0" @click="selectRevision(e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
+            <div v-for="e in entries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: picked.includes(e.revision) || chosen.includes(e.revision), pickable: canPick }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
               <span class="rv">
+                <span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>
                 <span v-if="canPick" :class="['cb', { on: picked.includes(e.revision), dis: !eligible.has(e.revision) }]" role="checkbox" :aria-checked="picked.includes(e.revision)" :aria-disabled="!eligible.has(e.revision)" :title="eligible.has(e.revision) ? '' : '已经合并过'" @click.stop="togglePick(e.revision)"><Check v-if="picked.includes(e.revision)" class="ic" /></span>
                 r{{ e.revision }}
               </span>
@@ -657,6 +833,16 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                 <span class="r">r{{ current.revision }}</span>
                 <span v-if="currentIsIncoming" class="tag pri">还没更新到本地</span>
                 <span style="flex: 1" />
+                <span v-if="!viewing" class="h2-det-acts">
+                  <template v-if="fileMode">
+                    <Btn variant="out" size="sm" :disabled="currentIsIncoming" :title="narrow ? '恢复到这个版本' : undefined" @click="restoreFileVersion"><FileClock class="ic sm" /><template v-if="!narrow">恢复到这个版本</template></Btn>
+                    <Btn variant="out" size="sm" icon title="和工作副本比较" aria-label="和工作副本比较" :disabled="currentIsIncoming" @click="openCompare(current.revision, 'WORKING', { file: target })"><GitCompareArrows class="ic" /></Btn>
+                  </template>
+                  <template v-else>
+                    <Btn variant="out" size="sm" :disabled="!!revertWhy(current.revision)" :title="revertWhy(current.revision) || (narrow ? '撤销这次提交' : undefined)" :aria-label="narrow ? '撤销这次提交' : undefined" @click="rv.open([current.revision])"><Undo2 class="ic sm" /><template v-if="!narrow">撤销这次提交</template></Btn>
+                    <Btn variant="out" size="sm" icon title="更多" aria-label="更多" aria-haspopup="menu" @click="detailMore"><Ellipsis class="ic" /></Btn>
+                  </template>
+                </span>
                 <Seg :options="modeOptions" :model-value="hs.mode" @update:model-value="hs.mode = $event" />
               </div>
               <div class="h2-msg selectable">{{ current.message }}</div>
@@ -673,6 +859,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                   <span :class="['badge', badgeOf(f.action)]" :aria-label="ACTION_NAME[badgeOf(f.action)]">{{ badgeOf(f.action) }}</span>
                   <span class="p">&lrm;{{ f.path }}&lrm;</span>
                   <FileStat v-if="f.path === hs.file && diffStat" :stat="{ added: diffStat.added, removed: diffStat.removed }" />
+                  <span v-if="!viewing && fileOfRepo(f.path)" class="btn ghost hf-act" role="button" tabindex="0" title="更多" aria-label="这个文件的更多操作" aria-haspopup="menu" @click.stop="onFileAct($event, f)" @keydown.enter.stop.prevent="onFileAct($event as unknown as MouseEvent, f)"><Ellipsis class="ic" /></span>
                 </button>
               </div>
               <div v-if="hs.file" class="h2-body" @contextmenu="onFileMenu($event, hs.file, curFile?.action)">

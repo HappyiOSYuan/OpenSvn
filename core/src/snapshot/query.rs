@@ -7,7 +7,7 @@ use serde::Serialize;
 use similar::{ChangeTag, TextDiff};
 
 use super::capture::{file_state, proplist};
-use super::{list_manifests, load, Env, FileEntry, FileOpInfo, Manifest, MergeInfo, SwitchInfo, UpdateInfo, ABSENT};
+use super::{list_manifests, load, Env, FileEntry, FileOpInfo, Manifest, MergeInfo, PatchInfo, SwitchInfo, UpdateInfo, ABSENT};
 use crate::svn::diff::{DiffFile, DiffLine, Hunk, PropChange};
 use crate::svn::executor::{execute_svn, SvnError};
 use crate::svn::operations::{self as ops, normalize_diff_target, DIFF_SIZE_LIMIT};
@@ -16,7 +16,7 @@ use crate::svn::operations::{self as ops, normalize_diff_target, DIFF_SIZE_LIMIT
 pub struct SnapshotSummary {
     pub id: String,
     /// `revert`, `delete_unversioned`, `conflict`, `tree_conflict`, `update`, `move`, `delete`,
-    /// `ignore`, `prop`, `restore`, `revert_commit` or `restore_rev`.
+    /// `ignore`, `prop`, `restore`, `revert_commit`, `restore_rev`, `hunk`, `patch` or `extmerge`.
     pub kind: String,
     pub title: String,
     /// Unix time in milliseconds.
@@ -36,6 +36,7 @@ pub struct SnapshotSummary {
     pub switch: Option<SwitchInfo>,
     pub merge: Option<MergeInfo>,
     pub file_op: Option<FileOpInfo>,
+    pub patch: Option<PatchInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -137,6 +138,7 @@ fn summarize(env: &Env, wc: &str, manifest: &Manifest, newest_update: Option<&st
                 "update" => newest_update == Some(manifest.id.as_str()),
                 "switch" | "merge" | "revert_commit" | "restore_rev" => newest_of(&manifest.kind),
                 "move" | "delete" => manifest.file_op.is_some(),
+                "patch" => manifest.patch.is_some(),
                 _ => false,
             },
         undone: manifest.undone,
@@ -145,6 +147,7 @@ fn summarize(env: &Env, wc: &str, manifest: &Manifest, newest_update: Option<&st
         switch: manifest.switch.clone(),
         merge: manifest.merge.clone(),
         file_op: manifest.file_op.clone(),
+        patch: manifest.patch.clone(),
     }
 }
 

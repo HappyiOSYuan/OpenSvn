@@ -83,7 +83,7 @@ const none = computed(() => !st.canStashAny);
       <div v-else-if="!st.list.length" class="tm-empty">
         <div class="tm-icbox"><Package /></div>
         <h4>还没有贮藏</h4>
-        <p>手头的改动要先放一放、又不想提交时，贮藏会把它们存在本机，工作副本回到干净的样子。之后可以随时取回。</p>
+        <p>手头的改动想先放一放、又不想提交时，把它们挪开：工作副本回到干净的样子，改动存在这台电脑上。之后随时拿回来。</p>
       </div>
       <TransitionGroup v-else name="snap" tag="div">
         <template v-for="r in flat" :key="r.key">

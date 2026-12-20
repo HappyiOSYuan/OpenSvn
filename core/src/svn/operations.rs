@@ -292,7 +292,7 @@ pub async fn add(path: &str, files: &[String]) -> Result<(), SvnError> {
 }
 
 /// True when the first 8000 bytes of the file hold a NUL byte.
-fn file_looks_binary(full: &Path) -> bool {
+pub(crate) fn file_looks_binary(full: &Path) -> bool {
     use std::io::Read;
     let Ok(f) = std::fs::File::open(full) else { return false };
     let mut buf = Vec::with_capacity(8000);
@@ -389,6 +389,17 @@ pub async fn diff(
     revision: Option<u64>,
     force: bool,
 ) -> Result<DiffFile, SvnError> {
+    diff_ext(path, file, revision, force, None).await
+}
+
+/// `diff` with `-x <ext>` (the whitespace / line-end options, see `diffplus::DiffOptions`).
+pub async fn diff_ext(
+    path: &str,
+    file: &str,
+    revision: Option<u64>,
+    force: bool,
+    ext: Option<&str>,
+) -> Result<DiffFile, SvnError> {
     check_targets(&[file.to_string()])?;
     if !force {
         if let Ok(meta) = std::fs::metadata(Path::new(path).join(file)) {
@@ -410,6 +421,9 @@ pub async fn diff(
     }
     // --force: svn may mark UTF-8 Chinese text as binary and refuse to diff it.
     let mut args = vec!["diff", "--internal-diff", "--force"];
+    if let Some(ext) = ext {
+        args.extend(["-x", ext]);
+    }
     if let Some(rev) = rev.as_deref() {
         args.extend(["-c", rev]);
     }
@@ -438,6 +452,18 @@ pub async fn diff_at_url(
     revision: u64,
     net: &NetSession,
 ) -> Result<DiffFile, SvnError> {
+    diff_at_url_ext(path, base_url, file, revision, net, None).await
+}
+
+/// `diff_at_url` with `-x <ext>`.
+pub async fn diff_at_url_ext(
+    path: &str,
+    base_url: &str,
+    file: &str,
+    revision: u64,
+    net: &NetSession,
+    ext: Option<&str>,
+) -> Result<DiffFile, SvnError> {
     check_targets(&[file.to_string()])?;
     let target = if file == "." {
         base_url.to_string()
@@ -446,7 +472,11 @@ pub async fn diff_at_url(
     };
     let target = super::branches::peg_safe(&target);
     let rev = revision.to_string();
-    let args = net.build(&["diff", "--internal-diff", "--force", "-c", rev.as_str()], &[target.as_str()]);
+    let mut front = vec!["diff", "--internal-diff", "--force", "-c", rev.as_str()];
+    if let Some(ext) = ext {
+        front.extend(["-x", ext]);
+    }
+    let args = net.build(&front, &[target.as_str()]);
     let output = net.run(&args, Some(path)).await?;
     let mut files = parse_diff_output(&output);
     let mut result = if files.is_empty() { DiffFile::empty(file) } else { files.swap_remove(0) };

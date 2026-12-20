@@ -32,6 +32,7 @@ import * as brd from "./branchData";
 import { serverMock } from "./serverData";
 import { filesMock } from "./filesData";
 import { runServerScenario } from "./serverScenarios";
+import { AC_CLEAN, runAcScenario } from "./acScenarios";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
 
@@ -130,7 +131,8 @@ function manyBlocks(): ConflictDetail {
 
 const BR_CLEAN = ["sw-confirm-clean", "mg-loading", "mg-preview-loading", "mg-panel", "mg-pick", "mg-sync", "mg-preview", "mg-running", "mg-done", "mg-conflict", "mg-undo-confirm", "mg-blocked-mixed", "ci-merge", "ci-rej-authz", "ci-rej-hook", "hp-branch", "hp-pick"];
 function initialStatus(name: string): SvnStatus[] {
-  if (BR_CLEAN.includes(name)) return [];
+  if (BR_CLEAN.includes(name) || AC_CLEAN.includes(name.replace(/-(dark|small)$/, ""))) return [];
+  if (name.startsWith("sv-") && name !== "sv-settings") return cld.clStatus("cl-groups");
   if (cld.isClBoard(name)) return cld.clStatus(name);
   if (isConflictBoard(name)) return cfd.conflictStatus(resolvedFor(name));
   if (isPrecommit(name)) return precommitStatus(name);
@@ -195,8 +197,9 @@ const state = {
   accounts: (baseName === "settings-accounts-empty" || baseName === "settings" || scenarioName === "login" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
   detection: detectionFor(scenarioName),
   status: initialStatus(baseName),
-  revision: baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 4824 : 4821,
-  incoming: baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 0 : 3,
+  pinned: (baseName.startsWith("up-pinned") || baseName === "up-latest" ? 4815 : null) as number | null,
+  revision: baseName.startsWith("up-pinned") || baseName === "up-latest" ? 4815 : baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 4824 : 4821,
+  incoming: baseName.startsWith("up-pinned") || baseName === "up-latest" ? 9 : baseName === "ws-clean" || baseName === "commit-success" || isConflictBoard(baseName) ? 0 : 3,
   /** The first save of "conflict-save-failed" fails, a retry works. */
   saveFailures: baseName === "conflict-save-failed" ? 1 : 0,
   frozen: baseName === "ws-loading",
@@ -438,6 +441,8 @@ const HOLD: Record<string, string[]> = {
   "srv-acl-loading": ["authz_get", "users_list"],
   "srv-hook-loading": ["hook_status"],
   "srv-bak-loading": ["backup_list"],
+  "cmp-loading": ["svn_compare"],
+  "rl-checking": ["svn_relocate_check"],
 };
 
 function handler(cmd: string, payload: unknown): unknown {
@@ -638,7 +643,7 @@ function handler(cmd: string, payload: unknown): unknown {
       return null;
     case "svn_info": {
       const w = state.workspaces.find((x) => x.path === a.path) ?? fx.workspaces[0];
-      return { path: w.path, url: w.url, repository_root: "svn://repo.internal/commerce", revision: w.path === fx.workspaces[0].path ? state.revision : w.revision, node_kind: "dir", schedule: "normal", uuid: "5c1f0a52-7a1e-4e0b-9b52-2d7a1c0e9f01", pinned_revision: null };
+      return { path: w.path, url: w.url, repository_root: "svn://repo.internal/commerce", revision: w.path === fx.workspaces[0].path ? state.revision : w.revision, node_kind: "dir", schedule: "normal", uuid: "5c1f0a52-7a1e-4e0b-9b52-2d7a1c0e9f01", pinned_revision: w.path === fx.workspaces[0].path ? state.pinned : null };
     }
     case "svn_diff":
       return diffFor(String(a.file), a.revision ?? null, a.force === true);
@@ -727,9 +732,11 @@ function handler(cmd: string, payload: unknown): unknown {
             if (baseName === "ws-update-failed" || baseName === "ws-update-detail") {
               throw err("other", "svn: E170013: Unable to connect to a repository at URL 'https://svn.internal.example.com:8443/repos/settlement/trunk'\nsvn: E670008: nodename nor servname provided, or not known");
             }
-            state.revision = 4824;
-            state.incoming = 0;
-            return { snapshot_id: a.skipSnapshot ? null : "s1405", pinned_revision: null, revision: a.revision ?? 4824, changed: 3, conflicts: baseName === "ws-updated-conflict" || baseName === "tm-update-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
+            const rev = a.revision ?? null;
+            state.pinned = rev !== null && rev < 4824 ? rev : null;
+            state.revision = rev ?? 4824;
+            state.incoming = rev !== null && rev < 4824 ? 4824 - rev : 0;
+            return { snapshot_id: a.skipSnapshot ? null : "s1405", pinned_revision: state.pinned, revision: state.revision, changed: 3, conflicts: baseName === "ws-updated-conflict" || baseName === "tm-update-conflict" ? [fx.F_CONFLICT] : baseName.startsWith("conflict-entry") ? cfd.CF_ALL : [] };
           })();
         case "svn_commit": {
           if (baseName === "commit-submitting" || baseName === "commit-submitting-small") {
@@ -745,6 +752,7 @@ function handler(cmd: string, payload: unknown): unknown {
             })();
             return never();
           }
+          if (baseName === "rv-rej") throw err("hook_rejected", "svn: E165001: Commit blocked by pre-commit hook (exit code 1) with output:\n撤销提交需要变更单号：请在提交说明里写上 CHG-xxxx", { hook_output: "撤销提交需要变更单号：请在提交说明里写上 CHG-xxxx" });
           if (baseName === "ci-rej-authz" || baseName === "ci-rej-hook") {
             if (baseName === "ci-rej-authz") throw err("authz_denied", `svn: E220004: Access denied: 'linzhiyuan' has no write access to '/commerce/settlement/trunk'\nsvn: E170013: Commit failed (details follow):\nsvn: E175013: Access to '/commerce/settlement/!svn/txr/4827-1/trunk' forbidden`);
             throw err("hook_rejected", `svn: E165001: Commit blocked by pre-commit hook (exit code 1) with output:\n[pre-commit] 拒绝：trunk 上禁止修改 svn:mergeinfo。\n如需合并，请联系仓库管理员 zhaoming@yunhe-tech.cn`, { hook_output: "[pre-commit] 拒绝：trunk 上禁止修改 svn:mergeinfo。\n如需合并，请联系仓库管理员 zhaoming@yunhe-tech.cn" });
@@ -934,25 +942,42 @@ function handler(cmd: string, payload: unknown): unknown {
     case "svn_revert_commits_preview":
       return sleep(300).then(() => ({
         files: [
+          ...(baseName === "rv-dry-conf" ? [{ path: "src/api/home.ts", status: "C", prop_status: "", conflict: true, prop: false, mergeinfo: false }] : []),
           { path: "src/views/TemplateList.vue", status: "U", prop_status: "", conflict: false, prop: false, mergeinfo: false },
           { path: ".", status: "", prop_status: "U", conflict: false, prop: true, mergeinfo: true },
         ],
         skipped: [],
       }));
     case "svn_revert_commits":
+      if (baseName === "rv-work") return emit("svn-progress", { op: "revert_commits", line: "U    src/views/TemplateList.vue", files_done: 1 }).then(() => never());
       return sleep(500).then(() => {
+        if (baseName === "rv-conflict") state.status = [{ path: "src/api/home.ts", status: "conflicted", status_code: "conflicted", prop_status: "none", locked: false, history: false, switched: false, changelist: null, conflict_files: ["src/api/home.ts.mine", "src/api/home.ts.r4821", "src/api/home.ts.r4820"], conflict_kind: "text", conflict_kinds: ["text"] } as SvnStatus];
+        else state.status = [{ path: "src/views/TemplateList.vue", status: "modified", status_code: "modified", prop_status: "none", locked: false, history: false, switched: false, changelist: null, conflict_files: [] }];
         const revs = [...(a.revisions as number[])].sort((x, y) => y - x);
         return {
           changed: 1,
-          conflicts: [],
+          conflicts: baseName === "rv-conflict" ? ["src/api/home.ts"] : [],
           files: [{ path: "src/views/TemplateList.vue", status: "U", prop_status: "", conflict: false, prop: false, mergeinfo: false }],
           mergeinfo_changed: true,
           snapshot_id: "s1500",
           suggested_message: revs.length === 1 ? `撤销 r${revs[0]}：第 ${revs[0]} 次提交` : `撤销 ${revs.map((r) => `r${r}`).join("、")}\n\n${revs.map((r) => `r${r} 第 ${r} 次提交`).join("\n")}`,
         };
       });
-    case "svn_restore_options":
-      return { kind: "normal", node_kind: "file", target: String(a.target), current_path: null, changed_rev: null, changed_author: null, changed_message: null, exists_now: true, has_local_changes: false, base_revision: state.revision };
+    case "svn_restore_options": {
+      const kind = baseName === "rs-renamed" ? "renamed" : baseName === "rs-deleted" ? "deleted" : "normal";
+      return {
+        kind,
+        node_kind: baseName === "rs-dir" ? "dir" : "file",
+        target: String(a.target),
+        current_path: kind === "renamed" ? "src/views/TemplateIndex.vue" : null,
+        changed_rev: kind === "normal" ? null : 4819,
+        changed_author: kind === "normal" ? null : "沈佳宁",
+        changed_message: kind === "renamed" ? "模板列表改名为 TemplateIndex，统一命名" : kind === "deleted" ? "删除不再使用的模板列表页" : null,
+        exists_now: kind === "normal",
+        has_local_changes: baseName === "rs-dlg-local",
+        base_revision: state.revision,
+      };
+    }
     case "svn_restore_to_revision":
       return sleep(400).then(() => ({ node_kind: "file", action: "overwrite", path: String(a.target), command: `svn export --force ${brd.ROOT_URL}/trunk/${a.target}@${a.revision} ${a.target}`, changed: 0, files: [], conflicts: [], snapshot_id: "s1501" }));
     case "svn_restore_undo":
@@ -962,14 +987,17 @@ function handler(cmd: string, payload: unknown): unknown {
         rev_a: Number(a.revA),
         rev_b: a.revB === "WORKING" ? null : Number(a.revB),
         target: a.target ?? ".",
-        files: [
+        files: baseName === "cmp-empty" ? [] : [
           { path: "src/views/TemplateList.vue", kind: "file", item: "modified", props: "none", local_change: false, conflicted: false },
           { path: "src/api/home.ts", kind: "file", item: "added", props: "none", local_change: false, conflicted: false },
+          { path: "src/views/legacy/OldTemplateEditorWithAVeryLongName.vue", kind: "file", item: "deleted", props: "none", local_change: false, conflicted: false },
         ],
       }));
     case "svn_compare_file":
       return sleep(200).then(() => ({ path: String(a.target), binary: false, too_large: null, added: 1, removed: 1, hunks: [{ old_start: 1, old_len: 1, new_start: 1, new_len: 1, header: "", lines: [{ kind: "del", old_no: 1, new_no: null, text: "旧内容" }, { kind: "add", old_no: null, new_no: 1, text: "新内容" }] }], props: [] }));
     case "svn_relocate_check":
+      if (baseName === "rl-unreach") return sleep(300).then(() => { throw err("other", "svn: E170013: Unable to connect to a repository at URL 'svn://repo.invalid/commerce'\nsvn: E670008: nodename nor servname provided, or not known"); });
+      if (baseName === "rl-mismatch") return sleep(300).then(() => { throw err("uuid_mismatch", "新地址上的仓库和这个工作副本不是同一个"); });
       return sleep(300).then(() => ({
         old_root: "svn://repo.internal/commerce",
         new_root: "svn://repo.example.com/commerce",
@@ -978,11 +1006,16 @@ function handler(cmd: string, payload: unknown): unknown {
         same_repository: true,
         new_wc_url: String(a.newUrl),
         path_matches: true,
-        others: [],
+        others: [
+          { path: fx.workspaces[1].path, name: fx.workspaces[1].name, url: fx.workspaces[1].url, uuid: "5c1f0a52-7a1e-4e0b-9b52-2d7a1c0e9f01", uuid_match: true },
+          { path: fx.workspaces[2].path, name: fx.workspaces[2].name, url: fx.workspaces[2].url, uuid: "5c1f0a52-7a1e-4e0b-9b52-2d7a1c0e9f01", uuid_match: true },
+          { path: fx.workspaces[3].path, name: fx.workspaces[3].name, url: "svn://other.example.com/shared/common-lib/tags/v2.4.0", uuid: "9a0b1c2d-0000-4000-8000-000000000001", uuid_match: false },
+        ],
         can_relocate: true,
         reason: null,
       }));
     case "svn_relocate":
+      if (baseName === "rl-err") return sleep(400).then(() => { throw err("other", "svn: E170013: Unable to connect to a repository at URL 'svn://repo.example.com/commerce'"); });
       return sleep(400).then(() => ({ url: String(a.newUrl), outcomes: [{ path: String(a.path), ok: true, error: null }, ...(a.others as string[]).map((p) => ({ path: p, ok: true, error: null }))] }));
     case "svn_auth_list":
       return [...state.accounts];
@@ -1256,6 +1289,7 @@ async function runBranchScenario(router: Router): Promise<boolean> {
 
 async function runPageScenario(router: Router) {
   if (await runBranchScenario(router)) return;
+  if (await runAcScenario(router, { waitFor, sleep, path: fx.workspaces[0].path, name: baseName })) return;
   const path = fx.workspaces[0].path;
   const wc = useWcStore();
   const view = useWsViewStore();
@@ -1932,7 +1966,7 @@ async function runPageScenario(router: Router) {
       await waitFor(() => document.querySelector("#st-snap"));
       if (baseName === "tm-settings-clear") {
         await sleep(200);
-        await clickText("清理全部快照", "#st-snap");
+        await clickText("清空时光机", "#st-snap");
       }
       break;
     case "conflict-entry":

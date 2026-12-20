@@ -308,7 +308,7 @@ export const useBranchStore = defineStore("branch", () => {
         title: `已${created ? "创建并" : ""}切换到 ${to.full}，${n} 个文件有冲突`,
         sub: `${r.conflicts[0].split("/").pop()}：你的改动和 ${to.name} 的内容落在同一处`,
         buttons: [
-          ...(snapId ? [{ label: "查看快照", kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
+          ...(snapId ? [{ label: "在时光机里看", kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
           { label: "去解决", kind: "primary" as const, run: () => goto("/conflict") },
         ],
       });
@@ -419,7 +419,7 @@ export const useBranchStore = defineStore("branch", () => {
         return;
       }
       const viewId = r.new_snapshot_id ?? snapId;
-      const view = [{ label: "查看快照", kind: "link" as const, run: () => void tm.openDrawer({ snapId: viewId }) }];
+      const view = [{ label: "在时光机里看", kind: "link" as const, run: () => void tm.openDrawer({ snapId: viewId }) }];
       if (r.conflicts.length || r.failed) {
         pod.result({
           wcPath: p,

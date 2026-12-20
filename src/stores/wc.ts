@@ -54,9 +54,9 @@ export const useWcStore = defineStore("wc", () => {
   let listening = false;
 
   // ---- update (svn update) ----
-  const updating = ref<{ path: string; filesDone: number } | null>(null);
+  const updating = ref<{ path: string; filesDone: number; target?: number } | null>(null);
   /** The banner after an update: shown on the workspace page. */
-  const updateResult = ref<{ path: string; result: UpdateResult; closed: boolean } | null>(null);
+  const updateResult = ref<{ path: string; result: UpdateResult; closed: boolean; kind?: "upto" | "latest" } | null>(null);
 
   /** 更新失败的原因：状态舱「查看原因」打开工作区里的对话框。 */
   const updateFail = ref<{ path: string; message: string; open: boolean } | null>(null);
@@ -252,9 +252,9 @@ export const useWcStore = defineStore("wc", () => {
   }
 
   /** `svn update` with progress; resolves with the result, or null on failure / cancel. */
-  async function runUpdate(path: string, skipSnapshot = false): Promise<UpdateResult | null> {
+  async function runUpdate(path: string, skipSnapshot = false, opts: { revision?: number | null; kind?: "upto" | "latest" } = {}): Promise<UpdateResult | null> {
     if (updating.value) return null;
-    updating.value = { path, filesDone: 0 };
+    updating.value = { path, filesDone: 0, target: opts.revision ?? undefined };
     updateResult.value = null;
     updateFail.value = null;
     usePodStore().clear(`update-fail:${path}`);
@@ -262,11 +262,11 @@ export const useWcStore = defineStore("wc", () => {
     try {
       off = await onSvnProgress((p) => {
         if (p.op === "update" && updating.value?.path === path) {
-          updating.value = { path, filesDone: p.files_done ?? updating.value.filesDone };
+          updating.value = { path, filesDone: p.files_done ?? updating.value.filesDone, target: updating.value.target };
         }
       });
-      const result = await runWithAuth((c) => svnUpdate(path, c, skipSnapshot));
-      updateResult.value = { path, result, closed: false };
+      const result = await runWithAuth((c) => svnUpdate(path, c, skipSnapshot, opts.revision));
+      updateResult.value = { path, result, closed: false, kind: opts.kind };
       await refresh(path);
       return result;
     } catch (e) {
@@ -282,8 +282,8 @@ export const useWcStore = defineStore("wc", () => {
           title: "更新没有执行：快照没存好",
           sub: err.message.split("\n")[0],
           buttons: [
-            { label: "不存快照，仍要更新", kind: "secondary", run: () => { usePodStore().clear(id); void runUpdate(path, true); } },
-            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path); } },
+            { label: "不存快照，仍要更新", kind: "secondary", run: () => { usePodStore().clear(id); void runUpdate(path, true, opts); } },
+            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
           ],
         });
         return null;
@@ -301,7 +301,7 @@ export const useWcStore = defineStore("wc", () => {
           sub: net ? "工作副本没有变化" : "查看原因了解详情",
           buttons: [
             { label: "查看原因", kind: "link", run: () => { if (updateFail.value) updateFail.value.open = true; } },
-            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path); } },
+            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
           ],
         });
       }

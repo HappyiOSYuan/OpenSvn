@@ -2,8 +2,8 @@
 import { CircleAlert, Eye, File as FileIcon, FileQuestionMark, FileWarning, FileX, Folder, GitMerge, RefreshCw } from "lucide-vue-next";
 import { ref, watch } from "vue";
 import { runWithAuth } from "../../api/runWithAuth";
-import { svnDiff, toCommandError } from "../../api/svn";
-import type { CommandError, DiffFile } from "../../api/types";
+import { svnCompareFile, svnDiff, toCommandError } from "../../api/svn";
+import type { CommandError, CompareSide, DiffFile } from "../../api/types";
 import { formatSize } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
 import DiffSkeleton from "./DiffSkeleton.vue";
@@ -18,6 +18,8 @@ const props = defineProps<{
   file: string;
   /** With a revision: that revision's change (svn diff -c). */
   revision?: number | null;
+  /** Compare two versions of `file` (revision A against B, a revision or "WORKING") instead of showing a change. */
+  compare?: { a: number; b: CompareSide } | null;
   /** With a revision: `file` lives in this other branch / tag URL, not the working copy. */
   baseUrl?: string | null;
   mode: "split" | "inline";
@@ -47,7 +49,7 @@ let token = 0;
 let lastStamp = props.stamp;
 
 async function load(force = false) {
-  const key = `${props.path}\0${props.file}\0${props.revision ?? ""}\0${props.baseUrl ?? ""}\0${force ? 1 : 0}`;
+  const key = `${props.path}\0${props.file}\0${props.revision ?? ""}\0${props.baseUrl ?? ""}\0${props.compare ? `${props.compare.a}:${props.compare.b}` : ""}\0${force ? 1 : 0}`;
   const seq = ++token;
   error.value = null;
   if (props.untracked || props.missing || props.conflict) {
@@ -65,7 +67,8 @@ async function load(force = false) {
   }
   loading.value = true;
   try {
-    const d = await runWithAuth((c) => svnDiff(props.path, props.file, props.revision, force, props.baseUrl, c));
+    const cmp = props.compare;
+    const d = await runWithAuth((c) => (cmp ? svnCompareFile(props.path, props.file, cmp.a, cmp.b, c) : svnDiff(props.path, props.file, props.revision, force, props.baseUrl, c)));
     if (seq !== token) return;
     cache.set(key, d);
     diff.value = d;
@@ -81,7 +84,7 @@ async function load(force = false) {
 }
 
 watch(
-  () => [props.path, props.file, props.revision, props.baseUrl, props.untracked, props.missing, !!props.conflict],
+  () => [props.path, props.file, props.revision, props.baseUrl, props.untracked, props.missing, !!props.conflict, props.compare?.a, props.compare?.b],
   () => void load(),
   { immediate: true },
 );
