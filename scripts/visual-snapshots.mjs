@@ -3,7 +3,7 @@
 //   npm run visual:update   write the baseline to tests/visual/baseline/
 //   npm run visual          compare; differences land in tests/visual/report/index.html
 //   -- --only a,b           only the named scenarios      -- --no-build   reuse dist-visual/
-// Differences never fail the run (intended UI changes are common): they are printed as warnings.
+// Differences fail the run (exit code 1) after the report is written; screenshots use a frozen clock (?visual=1, src/mock/visualClock.ts).
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import path from "node:path";

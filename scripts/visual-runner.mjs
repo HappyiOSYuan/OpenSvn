@@ -168,7 +168,8 @@ async function main() {
     if (changed.length || fresh.length) console.log(`report: ${path.join(cfg.reportDir, "index.html")}`);
     if (process.env.GITHUB_ACTIONS && changed.length) console.log(`::warning title=界面截图有差异::${changed.length} 张截图与基线不同，见 visual-report 产物`);
   }
-  app.exit(0);
+  // Differences fail the run (exit code 1); the report is already written. CI decides whether that blocks (.github/workflows/visual.yml).
+  app.exit(!update && rows.some((r) => r.kind === "changed" || r.kind === "size") ? 1 : 0);
 }
 
 // No top-level await: Electron would not emit `ready` until the entry module finished evaluating.
