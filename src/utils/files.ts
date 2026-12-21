@@ -216,7 +216,6 @@ export function itemChanged(i: DirItem): boolean {
   return i.prop_status === "modified" || i.prop_status === "conflicted";
 }
 export const isConflict = (i: DirItem) => i.status === "conflicted" || i.prop_status === "conflicted";
-export const isUntracked = (i: DirItem) => i.status === "unversioned";
 export const isIgnored = (i: DirItem) => i.status === "ignored";
 /** Not under svn's control (no rename, no props, no lock, no history). */
 export const isUnversioned = (i: DirItem) => i.status === "unversioned" || i.status === "ignored";

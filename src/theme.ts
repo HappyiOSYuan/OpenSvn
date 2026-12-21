@@ -32,10 +32,6 @@ export function applyTheme(mode: ThemeMode) {
   apply();
 }
 
-export function isDark(): boolean {
-  return root().classList.contains("dark");
-}
-
 // ---- 实底回退（handoff 2.5 / 8）：一个根类 html.solid，原因集合里有任何一条就开 ----
 const solidReasons = new Set<string>();
 

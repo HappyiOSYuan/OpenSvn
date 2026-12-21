@@ -1,4 +1,4 @@
-import type { BranchItem, RefKind } from "../api/types";
+import type { RefKind } from "../api/types";
 
 /** A trunk / branch / tag as the UI names it. */
 export interface RefName {
@@ -24,8 +24,6 @@ export function refOf(url: string | null | undefined): RefName {
   return { kind: pre === "tags" ? "tag" : "branch", name, full, pre: `${pre}/` };
 }
 
-export const refOfItem = (b: BranchItem): RefName => refOf(b.url);
-
 /** "11月28日" style date for the branch list. */
 export function monthDay(iso: string): string {
   const d = new Date(iso);
@@ -36,7 +34,3 @@ export function monthDay(iso: string): string {
 /** Characters svn paths used for branch names must not contain (matches the backend rule). */
 export const BAD_NAME = /[\s\\:*?"<>|]/;
 
-/** Local time "12月15日" for a log date. */
-export function logDay(iso: string): string {
-  return monthDay(iso);
-}

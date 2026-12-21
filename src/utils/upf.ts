@@ -88,9 +88,6 @@ export function consequence(f: PreflightFile, c: PreflightChoice): string | null
   return null;
 }
 
-/** 选「以服务器为准」时，本地版本会进废纸篓吗（属性、本地已删的不进）。 */
-export const goesToTrash = (f: PreflightFile) => f.hint !== "property" && f.hint !== "local_delete_server_edit";
-
 /** 结果说明里文件的标签。 */
 export function conflictLabel(f: PreflightFile): string {
   if (f.tree) return "树冲突";

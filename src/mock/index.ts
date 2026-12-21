@@ -1581,18 +1581,24 @@ async function runPageScenario(router: Router) {
         await toGroups();
         return;
       case "cl-gmenu":
-        await toGroups();
-        await click(".clg-h .btn");
+        await loaded();
+        await router.replace("/commit");
+        cl.view = "group";
+        await waitFor(() => document.querySelector(".cg-g"));
+        await click('.cg-g .btn[title="分组操作"]');
         return;
       case "cl-rename":
         await toGroups();
         cl.startRename(cld.G_REFUND);
         return;
       case "cl-deleted":
-        await toGroups();
-        await click(".clg-h .btn");
-        await waitFor(() => document.querySelector(".ws-menu .red"));
-        (document.querySelector(".ws-menu .red") as HTMLElement | null)?.click();
+        await loaded();
+        await router.replace("/commit");
+        cl.view = "group";
+        await waitFor(() => document.querySelector(".cg-g"));
+        await click('.cg-g .btn[title="分组操作"]');
+        await waitFor(() => document.querySelectorAll(".ctx-menu .side-menu-item")[1]);
+        (document.querySelectorAll(".ctx-menu .side-menu-item")[1] as HTMLElement | undefined)?.click();
         return;
       case "ci-scope-menu":
       case "ci-group":

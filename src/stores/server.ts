@@ -87,10 +87,6 @@ export interface Cell {
 export const parentOf = (p: string): string | null => (p === "/" ? null : p.lastIndexOf("/") === 0 ? "/" : p.slice(0, p.lastIndexOf("/")));
 export const sortPaths = (ps: string[]) => [...ps].sort((a, b) => (a === "/" ? -1 : b === "/" ? 1 : a.localeCompare(b)));
 
-export function useServerErrorText(e: unknown): string {
-  return toCommandError(e).message;
-}
-
 export const useServerStore = defineStore("server", () => {
   const pod = usePodStore();
   const nodes = ref<ServerNode[]>([]);
