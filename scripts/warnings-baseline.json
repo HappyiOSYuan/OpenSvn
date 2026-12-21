@@ -1,0 +1,8 @@
+{
+  "vite": [
+    "chunk-size: a chunk is larger than the limit",
+    "dynamic-import: src/api/bridge.ts <- src/stores/repo.ts",
+    "dynamic-import: src/router/index.ts <- src/stores/access.ts, src/stores/restore.ts",
+    "dynamic-import: src/utils/clipboard.ts <- src/components/repo/RepoSide.vue?vue&type=script&setup=true&lang.ts"
+  ]
+}
