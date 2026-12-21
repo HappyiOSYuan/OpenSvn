@@ -197,7 +197,7 @@ export const useClStore = defineStore("changelist", () => {
     }
     promote(name);
     await load(p);
-    pod.result({ wcPath: p, tone: "ok", title: `已新建分组「${name}」`, sub: "把文件拖进去，或右键文件选「移到分组」" });
+    pod.result({ wcPath: p, tone: "ok", title: `已新建分组「${name}」`, sub: "把文件拖进去，或右键文件选「移到分组…」" });
     return true;
   }
 

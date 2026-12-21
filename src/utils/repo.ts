@@ -89,20 +89,6 @@ export const isStale = (e: CommandError) => e.kind === "target_exists" || e.kind
 /** First line of an svn message, for a one-line status. */
 export const firstLine = (s: string) => s.split("\n").find((l) => l.trim())?.replace(/^svn:\s*(\(W?E\d+\)\s*)?(E\d+:\s*)?/, "").trim() ?? s;
 
-/** ` 2`, ` 3` ... for a name that is taken; mirrors the backend's copy-in-working-copy rule. */
-export function copyName(name: string, isDir: boolean, taken: Set<string>): string {
-  const dot = isDir ? -1 : name.lastIndexOf(".");
-  const stem = dot > 0 ? name.slice(0, dot) : name;
-  const ext = dot > 0 ? name.slice(dot) : "";
-  const first = `${stem}-copy${ext}`;
-  if (!taken.has(first)) return first;
-  for (let n = 2; n < 100; n++) {
-    const cand = `${stem}-copy ${n}${ext}`;
-    if (!taken.has(cand)) return cand;
-  }
-  return first;
-}
-
 /** The commit-message wording of the branch dialog. */
 export function copyMessage(kind: "copy" | "branch" | "tag", name: string, from: string): string {
   if (kind === "branch") return `创建分支 ${name}`;
