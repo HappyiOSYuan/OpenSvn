@@ -3,7 +3,6 @@ import { platformName } from "../platform";
 
 /** File extensions the image comparison takes over from the plain diff. */
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "psd", "ai", "tif", "tiff", "sketch", "heic", "heif", "icns", "xcf"]);
-const PDF_EXT = new Set(["pdf"]);
 
 export const extName = (name: string) => {
   const i = name.lastIndexOf(".");
@@ -11,17 +10,8 @@ export const extName = (name: string) => {
 };
 export const isImageName = (name: string) => IMAGE_EXT.has(extName(name));
 export const isSvgName = (name: string) => extName(name) === "svg";
-export const isPdfName = (name: string) => PDF_EXT.has(extName(name));
 const base = (p: string) => p.slice(Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1);
 export const baseName = base;
-
-/** The absolute path of a path relative to a working copy, with the working copy's own separator. */
-export function absOf(root: string, rel: string): string {
-  const r = root.replace(/[/\\]+$/, "");
-  const sep = r.includes("\\") && !r.includes("/") ? "\\" : "/";
-  const tail = rel === "." || rel === "" ? "" : sep + rel.split(/[/\\]/).join(sep);
-  return r + tail;
-}
 
 /** A `file://` address of a local path (a `data:` address stays as it is: demo mode). */
 export function fileUrl(path: string): string {

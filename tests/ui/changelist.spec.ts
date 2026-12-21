@@ -55,3 +55,19 @@ test("UI-09b 新建分组重名：提示已有同名分组，输入框留着改�
   await expect(input).toHaveCount(0);
   await expect(page.getByRole("group", { name: /^分组 接口联调二期/ })).toBeVisible();
 });
+
+test("UI-19 右键移到分组：右键不在分组里的文件选已有分组，文件进入该分组；再右键选移出分组，文件离开", async ({ openScenario }) => {
+  const page = await openScenario("cl-groups");
+  await page.getByRole("button", { name: /^提交 \d+$/ }).first().click();
+  const box = page.getByRole("group", { name: /^分组 接口联调/ });
+  await expect(box.getByText("pom.xml")).toHaveCount(0);
+  await page.locator(".cm-tr.file").filter({ hasText: "pom.xml" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "移到分组…" }).click();
+  await page.locator(".pk-pop").getByRole("button", { name: /接口联调/ }).click();
+  await expect(box.getByText("pom.xml")).toBeVisible();
+  await expect(box.locator("[data-ct]")).toHaveText("1");
+  await box.locator(".cm-tr.file").filter({ hasText: "pom.xml" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "移出分组" }).click();
+  await expect(box.getByText("pom.xml")).toHaveCount(0);
+  await expect(page.getByText("pom.xml").first()).toBeVisible();
+});

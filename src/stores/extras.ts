@@ -18,8 +18,6 @@ export type ImageMode = "side" | "slide" | "blink" | "diff";
 export type ImageBg = "check" | "light" | "dark";
 /** `fit` or a scale (1 = 100%). */
 export type ImageZoom = "fit" | number;
-export const ZOOMS: ImageZoom[] = ["fit", 1, 2, 4];
-
 /** What one entry of the quick look can be: a file on this computer, or a file of the repository at a revision. */
 export interface QlItem {
   id: string;
