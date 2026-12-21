@@ -1,4 +1,7 @@
-# Screenshot comparison of the demo app. Differences only warn (intended UI changes are common).
+# Screenshot comparison of the demo app. On a pull request a difference fails the job, unless the PR
+# is labelled `ui-change` (a deliberate UI change; the lead adds the label): then it only warns.
+# On main (after the merge) differences only warn and the current screenshots always become the new
+# baseline; failing there would keep the old baseline forever and fail every later pull request.
 # The baseline is the artifact "visual-baseline" of the last successful run on main.
 name: Visual
 
@@ -6,6 +9,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # labeled / unlabeled: adding or removing `ui-change` reruns the check with the new label set.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -35,12 +40,18 @@ jobs:
           fi
       - name: Compare with the baseline
         if: steps.baseline.outputs.found == 'true'
-        run: npm run visual
+        # Push to main, or a PR labelled `ui-change`: differences only warn. A PR without the label fails.
+        run: |
+          if [ "${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ui-change') }}" = "true" ]; then
+            npm run visual || echo "::warning title=界面截图有差异::main 上或带 ui-change 标签的 PR 只警告不失败，见 visual-report 产物"
+          else
+            npm run visual
+          fi
       - name: No baseline yet, create one (nothing to compare)
         if: steps.baseline.outputs.found != 'true'
         run: npm run visual:update
       - name: Upload the report
-        if: steps.baseline.outputs.found == 'true'
+        if: always() && steps.baseline.outputs.found == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: visual-report
