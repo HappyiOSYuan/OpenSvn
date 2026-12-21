@@ -154,7 +154,7 @@ function buildLog(): SvnLogEntry[] {
     entry(4816, "周明浩", "2026-12-13T11:42:00", "抽离账单明细分页查询参数，降低大批量对账内存占用", 3),
     entry(4812, "林致远", "2026-12-12T16:18:00", "新增第三方支付退单状态映射与异常告警字段", 5),
     entry(4808, "赵文静", "2026-12-11T09:54:00", "统一各通道清算手续费四舍五入精度至分位后两位", 2),
-    entry(4801, "周明浩", "2026-12-09T17:30:00", "结算批次任务增加按渠道并行执行开关", 7),
+    entry(4801, "周明浩", "2026-12-09T17:30:00", "结算批次任务增加按渠道并行执行开关", 14),
     entry(4796, "陈思琪", "2026-12-08T10:12:00", "修正对账差异报表导出时的中文文件名编码", 1),
     entry(4791, "周明浩", "2026-12-06T18:45:00", "补充结算批处理超时重试日志与告警上下文", 3),
     entry(4785, "林致远", "2026-12-05T15:08:00", "支持跨境多币种账单按结算日汇率折算汇总", 4),
@@ -187,6 +187,14 @@ export function revisionFiles(rev: number): RevisionFile[] {
       { path: F_RATE, action: "M", kind: "file" },
       { path: F_CONFLICT, action: "M", kind: "file" },
       { path: `${SRC}/service/ChannelToleranceTest.java`, action: "A", kind: "file" },
+    ];
+  }
+  if (rev === 4801) {
+    const names = ["BatchRunner", "ChannelDispatcher", "ParallelSwitch", "BatchContext", "RetryPolicy", "ChannelPool", "SettleScheduler", "BatchMetrics", "BatchAuditLog", "ChannelFilter", "SwitchConfig", "TaskRegistry"];
+    return [
+      { path: F_CLEARING, action: "M", kind: "file" },
+      { path: F_RATE, action: "M", kind: "file" },
+      ...names.map((n) => ({ path: `${SRC}/service/${n}.java`, action: "M" as const, kind: "file" as const })),
     ];
   }
   if (rev === 4796) return [{ path: F_EXPORTER, action: "M", kind: "file" }];

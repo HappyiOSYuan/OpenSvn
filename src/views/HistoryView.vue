@@ -50,7 +50,7 @@ import { fullDateTime, relativeDateTime, shortDateTime } from "../utils/format";
 import { middleEllipsis, splitPath } from "../utils/wc";
 import "../styles/history.css";
 
-const PAGE = 50;
+const PAGE = 30;
 const route = useRoute();
 const router = useRouter();
 const ws = useWorkspaceStore();
@@ -275,6 +275,58 @@ const query = () => {
   };
 };
 
+// ---- 文件列表和差异区之间的分隔条 ----
+const FILE_ROW = 26;
+const FILES_PAD = 12;
+const detEl = ref<HTMLElement | null>(null);
+const detH = ref(0);
+const headH = ref(0);
+const gripping = ref(false);
+function measureDet() {
+  detH.value = detEl.value?.clientHeight ?? 0;
+  headH.value = (detEl.value?.querySelector(".h2-dh") as HTMLElement | null)?.offsetHeight ?? 0;
+}
+/** 文件列表的最高像素：差异区至少留 160px，文件列表至少 3 行。 */
+const filesMinPx = FILE_ROW * 3 + FILES_PAD;
+const filesCapPx = computed(() => Math.max(filesMinPx, detH.value - headH.value - 160));
+const filesMax = computed(() => {
+  if (!detH.value) return 132;
+  const r = hs.filesRatio;
+  if (r !== null) return Math.round(Math.max(filesMinPx, Math.min(filesCapPx.value, r * detH.value)));
+  // 默认：详情栏的 40%，不少于 5 行，窗口小时让差异区留出约 200px。
+  return Math.round(Math.max(132, Math.min(detH.value * 0.4, detH.value - headH.value - 200)));
+});
+function startFilesGrip(e: PointerEvent) {
+  e.preventDefault();
+  const files = detEl.value?.querySelector(".h2-files") as HTMLElement | null;
+  if (!files) return;
+  measureDet();
+  const startY = e.clientY;
+  const startH = files.offsetHeight;
+  gripping.value = true;
+  const move = (ev: PointerEvent) => {
+    const px = Math.max(filesMinPx, Math.min(filesCapPx.value, startH + ev.clientY - startY));
+    hs.setFilesRatio(px / detH.value);
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    gripping.value = false;
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+let detObserver: ResizeObserver | null = null;
+watch(detEl, (el) => {
+  detObserver?.disconnect();
+  detObserver = null;
+  if (!el) return;
+  measureDet();
+  detObserver = new ResizeObserver(measureDet);
+  detObserver.observe(el);
+});
+onBeforeUnmount(() => detObserver?.disconnect());
+
 async function loadFirst() {
   const seq = ++listToken;
   loading.value = true;
@@ -330,6 +382,13 @@ async function loadMore() {
     if (seq === listToken) loadingMore.value = false;
   }
 }
+/** 一页填不满列表时不会触发滚动，补一次检查，接着加载。 */
+function fillIfShort() {
+  const el = listEl.value;
+  if (!el || search.active || loading.value || loadingMore.value || !hasMore.value) return;
+  if (el.scrollHeight <= el.clientHeight + 80) void loadMore();
+}
+watch([entries, loadingMore], () => void nextTick(fillIfShort));
 function onScroll() {
   const el = listEl.value;
   if (el && el.scrollHeight - el.scrollTop - el.clientHeight <= 80) {
@@ -1048,7 +1107,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
         </div>
       </section>
 
-      <section class="paper h2-det">
+      <section ref="detEl" :class="['paper', 'h2-det', { 'h2-gripping': gripping }]">
         <template v-if="current">
           <!-- 修订详情 -->
           <template v-if="hs.mode === 'diff'">
@@ -1079,7 +1138,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             <div v-if="filesLoading" class="h2-files"><div v-for="w in [60, 48, 72]" :key="w" class="h2-tr"><Skeleton shape="sq" /><Skeleton :w="`${w}%`" /></div></div>
             <div v-else-if="filesError" class="h2-empty">{{ filesError.message }}</div>
             <template v-else-if="files.length">
-              <div class="h2-files">
+              <div class="h2-files" :style="{ maxHeight: `${filesMax}px` }">
                 <button v-for="f in files" :key="f.path" type="button" :class="['h2-tr', { sel: f.path === hs.file }]" :title="f.path" @click="hs.file = f.path" @contextmenu="onFileMenu($event, f.path, f.action)">
                   <span :class="['badge', badgeOf(f.action)]" :aria-label="ACTION_NAME[badgeOf(f.action)]">{{ badgeOf(f.action) }}</span>
                   <span class="p">&lrm;{{ f.path }}&lrm;</span>
@@ -1088,6 +1147,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                   <span v-if="!viewing && fileOfRepo(f.path)" class="btn ghost hf-act" role="button" tabindex="0" title="更多" aria-label="这个文件的更多操作" aria-haspopup="menu" @click.stop="onFileAct($event, f)" @keydown.enter.stop.prevent="onFileAct($event as unknown as MouseEvent, f)"><Ellipsis class="ic" /></span>
                 </button>
               </div>
+              <div class="h2-grip"><div class="h2-grip-bar" title="拖动调整高度，双击恢复" @pointerdown="startFilesGrip" @dblclick="hs.setFilesRatio(null)" /></div>
               <div v-if="hs.file" class="h2-body" @contextmenu="onFileMenu($event, hs.file, curFile?.action)">
                 <div v-if="curFile?.action === 'D'" class="h2-ph">
                   <FileX class="ic" />
