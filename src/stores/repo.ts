@@ -3,7 +3,7 @@
 import { defineStore } from "pinia";
 import { computed, nextTick, reactive, ref, shallowRef, watch } from "vue";
 import { runWithAuth } from "../api/runWithAuth";
-import { appPath, openPath } from "../api/bridge";
+import { appPath, openPath, revealInFolder } from "../api/bridge";
 import {
   onSvnProgress,
   repoBlame,
@@ -1101,7 +1101,7 @@ export const useRepoStore = defineStore("repo", () => {
         wcPath: null,
         title: `已导出到 ${o.dest}`,
         sub: o.file ? undefined : `${res.revision ? `r${res.revision}，` : ""}${res.files} 个文件`,
-        buttons: [{ label: `在${fileManagerWord()}中显示`, kind: "secondary", run: () => void import("../api/bridge").then((m) => m.revealInFolder(o.dest)) }],
+        buttons: [{ label: `在${fileManagerWord()}中显示`, kind: "secondary", run: () => void revealInFolder(o.dest) }],
         ttl: 6000,
       });
     } catch (e) {
