@@ -53,6 +53,8 @@ import { useMergeStore } from "../stores/merge";
 export { scenarios } from "./scenarios";
 
 const params = new URLSearchParams(window.location.search);
+/** The version the demo shows. Screenshot mode (?visual=1) pins it, so a version bump does not change every screenshot (the sidebar shows it). */
+const APP_VERSION = params.get("visual") === "1" ? "2.7.1" : pkg.version;
 const scenarioName = params.get("scenario") ?? "workspace";
 const info = scenarios.find((s) => s.name === scenarioName);
 /** Window-size and theme variants share the behavior of the base scenario. */
@@ -520,7 +522,7 @@ function handler(cmd: string, payload: unknown): unknown {
         return scenarioName === "setup-install-failed" ? 1 : 0;
       })();
     case "app_info":
-      return { version: pkg.version, svn: state.detection, platform: exPlatform(baseName) ?? "macos", vibrancy: !WITHOUT_VIBRANCY };
+      return { version: APP_VERSION, svn: state.detection, platform: exPlatform(baseName) ?? "macos", vibrancy: !WITHOUT_VIBRANCY };
     case "settings_get":
     case "settings_set": {
       if (cmd === "settings_set") {
@@ -1184,13 +1186,13 @@ export function installMock() {
         listeners.set(event, set);
         return () => set.delete(cb);
       },
-      appVersion: async () => pkg.version,
+      appVersion: async () => APP_VERSION,
       revealInFolder: async () => {},
       appPath: async (n: string) => (n === "desktop" ? "/Users/linzhiyuan/Desktop" : n === "open" ? "/tmp/opensvn-open" : "/Users/linzhiyuan"),
       openPath: async () => "",
       openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : "/Users/linzhiyuan/Workspace"),
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
-      update: createUpdateMock(pkg.version, auInit(params.get("update") ?? (baseName.startsWith("au-") ? baseName.slice(3) : null))),
+      update: createUpdateMock(APP_VERSION, auInit(params.get("update") ?? (baseName.startsWith("au-") ? baseName.slice(3) : null))),
     };
   }
 }
