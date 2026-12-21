@@ -9,8 +9,8 @@ import { joinPath, nameOf } from "../../utils/files";
 import { ancestorsFrom, byDirsFirst } from "../../utils/repo";
 
 /** 对话框里选服务器上的目录：从根开始，按需展开（读最新版本）。`blocked` 里的目录和它们的子目录不能选。 */
-const props = defineProps<{ modelValue: string; blocked?: string[]; home?: string }>();
-const emit = defineEmits<{ "update:modelValue": [p: string] }>();
+const props = defineProps<{ blocked?: string[]; home?: string }>();
+const model = defineModel<string>({ required: true });
 const repo = useRepoStore();
 
 const kids = reactive<Record<string, { phase: "loading" | "ready" | "error"; dirs: RepoEntry[] }>>({});
@@ -35,7 +35,7 @@ async function toggle(p: string) {
 }
 onMounted(async () => {
   await load("");
-  for (const a of ancestorsFrom(props.modelValue)) {
+  for (const a of ancestorsFrom(model.value)) {
     open[a] = true;
     await load(a);
   }
@@ -68,11 +68,11 @@ const rows = computed<R[]>(() => {
 <template>
   <div class="dpick-rb" role="tree" aria-label="选择目录">
     <div class="dr">
-      <button type="button" :class="['dp', { on: modelValue === '' }]" :disabled="blockedBy('')" @click="emit('update:modelValue', '')"><Database />仓库根目录</button>
+      <button type="button" :class="['dp', { on: model === '' }]" :disabled="blockedBy('')" @click="model = ''"><Database />仓库根目录</button>
     </div>
     <div v-for="r in rows" :key="r.path" class="dr" :style="{ paddingLeft: `${r.depth * 16}px` }" role="treeitem" :aria-expanded="r.open">
       <button type="button" :class="['tg', { open: r.open }]" tabindex="-1" :aria-label="r.open ? '收起' : '展开'" @click="toggle(r.path)"><ChevronRight /></button>
-      <button type="button" :class="['dp', { on: modelValue === r.path }]" :disabled="blockedBy(r.path)" @click="emit('update:modelValue', r.path)">
+      <button type="button" :class="['dp', { on: model === r.path }]" :disabled="blockedBy(r.path)" @click="model = r.path">
         <Folder />{{ nameOf(r.path) }}<span v-if="home === r.path" class="here">现在在这里</span>
       </button>
     </div>
