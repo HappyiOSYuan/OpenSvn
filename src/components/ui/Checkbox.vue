@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { Check } from "lucide-vue-next";
 
-defineProps<{ modelValue: boolean; indeterminate?: boolean; disabled?: boolean; label?: string }>();
-defineEmits<{ "update:modelValue": [value: boolean] }>();
+defineProps<{ indeterminate?: boolean; disabled?: boolean; label?: string }>();
+const model = defineModel<boolean>({ required: true });
 </script>
 
 <template>
@@ -10,12 +10,12 @@ defineEmits<{ "update:modelValue": [value: boolean] }>();
     type="button"
     class="check-row"
     role="checkbox"
-    :aria-checked="indeterminate ? 'mixed' : modelValue"
+    :aria-checked="indeterminate ? 'mixed' : model"
     :disabled="disabled"
-    @click="$emit('update:modelValue', !modelValue)"
+    @click="model = !model"
   >
-    <span :class="['cb', { on: modelValue && !indeterminate, half: indeterminate, dis: disabled }]">
-      <Check v-if="modelValue && !indeterminate" class="ic inv xs" />
+    <span :class="['cb', { on: model && !indeterminate, half: indeterminate, dis: disabled }]">
+      <Check v-if="model && !indeterminate" class="ic inv xs" />
     </span>
     <span v-if="label || $slots.default"><slot>{{ label }}</slot></span>
   </button>
