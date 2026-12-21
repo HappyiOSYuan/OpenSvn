@@ -2,8 +2,8 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 
 /** 分段控件（handoff 3.7）：滑块在选项间 240ms 弹簧滑动。 */
-const props = defineProps<{ options: { value: T; label: string; icon?: Component; disabled?: boolean; title?: string }[]; modelValue: T }>();
-defineEmits<{ "update:modelValue": [value: T] }>();
+const props = defineProps<{ options: { value: T; label: string; icon?: Component; disabled?: boolean; title?: string }[] }>();
+const model = defineModel<T>({ required: true });
 
 const root = ref<HTMLElement | null>(null);
 const knob = ref({ left: 0, width: 0 });
@@ -28,7 +28,7 @@ onMounted(async () => {
   }
 });
 onBeforeUnmount(() => ro?.disconnect());
-watch(() => [props.modelValue, props.options], async () => {
+watch(() => [model.value, props.options], async () => {
   await nextTick();
   place();
 }, { deep: true });
@@ -41,11 +41,11 @@ watch(() => [props.modelValue, props.options], async () => {
       v-for="o in options"
       :key="o.value"
       type="button"
-      :class="{ on: o.value === modelValue }"
-      :aria-pressed="o.value === modelValue"
+      :class="{ on: o.value === model }"
+      :aria-pressed="o.value === model"
       :disabled="o.disabled"
       :title="o.title"
-      @click="$emit('update:modelValue', o.value)"
+      @click="model = o.value"
     >
       <component :is="o.icon" v-if="o.icon" class="ic" />{{ o.label }}
     </button>

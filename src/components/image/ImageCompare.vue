@@ -28,12 +28,11 @@ const props = defineProps<{
   rightLabel: string;
   /** The picture is new: there is nothing on the left to compare with. */
   svg?: boolean;
-  /** SVG shows its source (the normal text diff) instead of the picture. */
-  src?: boolean;
   /** Absolute path for "用默认应用打开" (the working file); empty when the file is not on this computer. */
   openAbs?: string;
 }>();
-const emit = defineEmits<{ (e: "update:src", v: boolean): void }>();
+/** SVG shows its source (the normal text diff) instead of the picture. */
+const src = defineModel<boolean>("src");
 
 const ex = useExtrasStore();
 
@@ -386,7 +385,7 @@ watch(mode, () => {
   void nextTick(measure);
 });
 const modeModel = computed({ get: () => ex.img.mode, set: (v: string) => ex.setImg({ mode: v as ImageMode }) });
-const srcModel = computed({ get: () => (props.src ? "src" : "img"), set: (v: string) => emit("update:src", v === "src") });
+const srcModel = computed({ get: () => (src.value ? "src" : "img"), set: (v: string) => { src.value = v === "src"; } });
 const whichLabel = computed(() => (showB.value ? props.rightLabel : props.leftLabel));
 </script>
 

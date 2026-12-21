@@ -12,11 +12,11 @@ import { fmtBytes } from "../../utils/transfer";
 const props = defineProps<{
   session: XfSession;
   filter: "all" | "done" | "rest" | "bad";
-  follow: boolean;
   /** Skeleton rows while svn still compares (update, before the plan). */
   skeleton?: boolean;
 }>();
-const emit = defineEmits<{ "update:follow": [boolean]; dir: [("up" | "down" | "in")] }>();
+const follow = defineModel<boolean>("follow", { required: true });
+const emit = defineEmits<{ dir: [("up" | "down" | "in")] }>();
 
 const tf = useTransferStore();
 const ROW = 34;
@@ -83,7 +83,7 @@ function report() {
   emit("dir", y + ROW < top.value ? "up" : y > top.value + height.value ? "down" : "in");
 }
 function stopFollow() {
-  if (!programmatic && props.follow && running.value) emit("update:follow", false);
+  if (!programmatic && follow.value && running.value) follow.value = false;
 }
 function measure() {
   if (el.value) height.value = el.value.clientHeight;
@@ -92,7 +92,7 @@ function measure() {
 watch(
   () => tf.tick,
   async () => {
-    if (props.follow && running.value) {
+    if (follow.value && running.value) {
       await nextTick();
       followNow(false);
     }
@@ -100,7 +100,7 @@ watch(
   },
 );
 watch(
-  () => [props.follow, props.filter] as const,
+  () => [follow.value, props.filter] as const,
   async ([f]) => {
     await nextTick();
     if (f) followNow(true);
@@ -110,7 +110,7 @@ watch(
 onMounted(() => {
   measure();
   if (typeof ResizeObserver !== "undefined" && el.value) new ResizeObserver(measure).observe(el.value);
-  if (props.follow && running.value) followNow(true);
+  if (follow.value && running.value) followNow(true);
   report();
 });
 
