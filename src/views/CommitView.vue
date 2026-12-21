@@ -17,7 +17,8 @@ import Btn from "../components/ui/Btn.vue";
 import Seg from "../components/ui/Seg.vue";
 import DragLayer from "../components/changelist/DragLayer.vue";
 import { useClDrag } from "../components/changelist/useClDrag";
-import { openContextMenuAt } from "../composables/useContextMenu";
+import { openContextMenu, openContextMenuAt, type ContextMenuItem } from "../composables/useContextMenu";
+import MovePicker from "../components/changelist/MovePicker.vue";
 import { useUptoStore } from "../stores/upto";
 import { UNREACH_RE, useRelocateStore } from "../stores/relocate";
 import { useRestoreStore } from "../stores/restore";
@@ -327,6 +328,16 @@ function groupMenu(e: MouseEvent, name: string) {
     { label: "改名", run: () => cl.startRename(name) },
     { label: "解散分组", sub: "文件回到不在分组里，改动不受影响", run: () => void cl.deleteGroup(name) },
   ]);
+}
+// 右键文件：移到分组…（和拖拽一致，只作用于右键的这一个文件）
+const picker = ref<{ ids: string[]; x: number; y: number } | null>(null);
+function fileMenu(e: MouseEvent, file: string) {
+  if (locked.value) return;
+  const ids = [file];
+  const { clientX: x, clientY: y } = e;
+  const items: ContextMenuItem[] = [{ label: "移到分组…", icon: Layers, run: () => void (picker.value = { ids, x, y }) }];
+  if (ids.some((id) => cl.groupOf(id))) items.push({ label: "移出分组", icon: Undo2, run: () => void cl.moveTo(null, ids) });
+  openContextMenu(e, items);
 }
 const { drag, onDown } = useClDrag({
   enabled: () => inGroups.value && !locked.value && !cl.edit,
@@ -1016,7 +1027,7 @@ onBeforeUnmount(() => {
                 <Btn variant="ghost" size="xs" icon title="分组操作" aria-haspopup="menu" @click="groupMenu($event, g.name)"><Ellipsis /></Btn>
               </div>
               <div v-if="cl.edit?.gid === g.name && cl.edit.err" class="cg-err" role="alert">{{ cl.edit.err }}</div>
-              <div v-for="i in g.commitable" :key="i.s.path" :class="['cm-tr file cg-f', { sel: cs.focus === i.s.path }]" :style="{ '--d': 0 }" :title="i.s.path" @click="cs.focus = i.s.path" @pointerdown="onDown($event, i.s.path)">
+              <div v-for="i in g.commitable" :key="i.s.path" :class="['cm-tr file cg-f', { sel: cs.focus === i.s.path }]" :style="{ '--d': 0 }" :title="i.s.path" @click="cs.focus = i.s.path" @pointerdown="onDown($event, i.s.path)" @contextmenu="fileMenu($event, i.s.path)">
                 <span class="gr"><GripVertical class="ic" /></span>
                 <button type="button" :class="['cb', { on: isChecked(i.s.path) }]" role="checkbox" :aria-checked="isChecked(i.s.path)" @click.stop="setChecked([i.s.path], !isChecked(i.s.path))"><Check v-if="isChecked(i.s.path)" class="ic inv xs" /></button>
                 <span :class="['badge', BADGE[bk(i.s)]]" :aria-label="BADGE_LABEL[bk(i.s)]">{{ BADGE_CH[bk(i.s)] }}</span>
@@ -1034,7 +1045,7 @@ onBeforeUnmount(() => {
                 <button v-if="ungrouped.length" type="button" :class="['cb', { on: stateOf(ungrouped) === 'on', half: stateOf(ungrouped) === 'half' }]" role="checkbox" :aria-checked="stateOf(ungrouped) === 'half' ? 'mixed' : stateOf(ungrouped) === 'on'" aria-label="选中不在分组里的文件" @click="setChecked(ungrouped.map((i) => i.s.path), stateOf(ungrouped) !== 'on')"><Check v-if="stateOf(ungrouped) === 'on'" class="ic inv xs" /></button>
                 <span class="gn">不在分组里</span><span class="ct">{{ ungrouped.length }}</span>
               </div>
-              <div v-for="i in ungrouped" :key="i.s.path" :class="['cm-tr file cg-f', { sel: cs.focus === i.s.path }]" :style="{ '--d': 0 }" :title="i.s.path" @click="cs.focus = i.s.path" @pointerdown="onDown($event, i.s.path)">
+              <div v-for="i in ungrouped" :key="i.s.path" :class="['cm-tr file cg-f', { sel: cs.focus === i.s.path }]" :style="{ '--d': 0 }" :title="i.s.path" @click="cs.focus = i.s.path" @pointerdown="onDown($event, i.s.path)" @contextmenu="fileMenu($event, i.s.path)">
                 <span class="gr"><GripVertical class="ic" /></span>
                 <button type="button" :class="['cb', { on: isChecked(i.s.path) }]" role="checkbox" :aria-checked="isChecked(i.s.path)" @click.stop="setChecked([i.s.path], !isChecked(i.s.path))"><Check v-if="isChecked(i.s.path)" class="ic inv xs" /></button>
                 <span :class="['badge', BADGE[bk(i.s)]]" :aria-label="BADGE_LABEL[bk(i.s)]">{{ BADGE_CH[bk(i.s)] }}</span>
@@ -1052,7 +1063,7 @@ onBeforeUnmount(() => {
               <Folder class="fo" /><span class="dn trunc">{{ r.label }}</span>
               <span v-if="r.self" :class="['badge', BADGE[bk(r.self.s)]]" :aria-label="BADGE_LABEL[bk(r.self.s)]">{{ BADGE_CH[bk(r.self.s)] }}</span>
             </div>
-            <div v-else :class="['cm-tr file', { sel: cs.focus === r.item.s.path, leaving: isLeaving([r.item.s.path]) }]" :style="{ '--d': r.depth, ...leaveStyle([r.item.s.path]) }" :title="r.root ? '工作副本根目录' : r.item.s.path" @click="cs.focus = r.item.s.path">
+            <div v-else :class="['cm-tr file', { sel: cs.focus === r.item.s.path, leaving: isLeaving([r.item.s.path]) }]" :style="{ '--d': r.depth, ...leaveStyle([r.item.s.path]) }" :title="r.root ? '工作副本根目录' : r.item.s.path" @click="cs.focus = r.item.s.path" @contextmenu="fileMenu($event, r.item.s.path)">
               <button type="button" :class="['cb', { on: isChecked(r.item.s.path) }]" role="checkbox" :aria-checked="isChecked(r.item.s.path)" @click.stop="setChecked([r.item.s.path], !isChecked(r.item.s.path))">
                 <Check v-if="isChecked(r.item.s.path)" class="ic inv xs" />
               </button>
@@ -1210,5 +1221,6 @@ onBeforeUnmount(() => {
     @back="cs.stage = 'review'"
     @confirm="confirmSubmit"
   />
+  <MovePicker :open="!!picker" :ids="picker?.ids ?? []" :x="picker?.x ?? 0" :y="picker?.y ?? 0" @close="picker = null" @done="picker = null" />
   <PrecommitFailed :open="cs.stage === 'failed'" :error="cs.checkError" :file-count="checked.length" :branch="branch" :narrow="narrow" @cancel="cs.stage = 'idle'" @skip="skipCheck" @retry="retryCheck" />
 </template>

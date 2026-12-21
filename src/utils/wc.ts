@@ -43,16 +43,6 @@ export function badgeKind(s: SvnStatus): "conflict" | "prop" | "modified" | "add
   return cat;
 }
 
-/** Same ordering the table shows: conflicts first, then by path. */
-export function comparePath(a: { path: string }, b: { path: string }): number {
-  return a.path.localeCompare(b.path, "zh-CN");
-}
-
-export function branchOf(url: string | null | undefined): string {
-  const m = (url ?? "").match(/\/(trunk|branches\/[^/]+|tags\/[^/]+)(?:\/|$)/);
-  return m ? m[1] : "";
-}
-
 /** Shorten a long path in the middle ("src/modules/…/Handler.java"), keeping the file name visible. */
 export function middleEllipsis(text: string, max = 32): string {
   if (text.length <= max) return text;
