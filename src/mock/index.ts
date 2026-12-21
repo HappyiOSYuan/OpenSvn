@@ -1,5 +1,6 @@
 // Demo mode (npm run dev:mock): a fake `window.opensvn` answers every backend command with sample data.
 // Only imported when import.meta.env.MODE === "mock"; never part of the production bundle.
+import "./visualClock";
 import type { Router } from "vue-router";
 import pkg from "../../package.json";
 import { boot } from "../boot";
