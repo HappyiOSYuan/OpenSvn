@@ -73,6 +73,8 @@ OpenSvn 是 macOS 和 Windows 上的 SVN 桌面客户端。除了日常的「看
 | macOS（Intel） | `OpenSvn-<版本>-mac-x64.dmg` |
 | Windows 10 / 11（64 位） | `OpenSvn-<版本>-win-x64.exe` |
 
+macOS 版需要 macOS 13 或更新的系统。
+
 安装包没有经过 Apple 公证和 Windows 代码签名，第一次打开时系统会拦一下：
 
 - **macOS**：把 OpenSvn 拖进「应用程序」后打开，如果提示无法验证开发者，到「系统设置 → 隐私与安全性」页面下方点「仍要打开」。也可以在终端执行 `xattr -dr com.apple.quarantine /Applications/OpenSvn.app` 后再打开。
@@ -83,6 +85,8 @@ OpenSvn 是 macOS 和 Windows 上的 SVN 桌面客户端。除了日常的「看
 OpenSvn 使用本机的 svn 命令行（1.8 及以上）：
 
 - **macOS**：`brew install subversion`。装了 Homebrew 的话，OpenSvn 首次启动时可以直接帮你安装。
+  - 从「访达」打开的应用读不到终端里的 PATH，所以 OpenSvn 只在 `/opt/homebrew/bin`、`/usr/local/bin`（Homebrew）和 `/opt/local/bin`（MacPorts）里找 svn
+  - 用其他方式装的 svn（自己编译、conda 等）放在别的目录，需要在 OpenSvn 里手动指定 svn 的位置
 - **Windows**：安装任意 svn 命令行工具（svn.exe）即可，不一定要装 TortoiseSVN：
   - 推荐 [SlikSVN](https://sliksvn.com/download/)：免费的纯命令行版，按默认位置安装后自动找到
   - 已装 TortoiseSVN：重新运行它的安装程序，勾选「command line client tools」
