@@ -6,8 +6,8 @@ import { toCommandError } from "../../api/svn";
 import type { AdminTreeEntry } from "../../api/types";
 
 /** 仓库目录树：一次只读一层（svnlook tree），点开才读下一层；点一行选中那个目录。 */
-const props = defineProps<{ node: string; repo: string; modelValue: string }>();
-const emit = defineEmits<{ "update:modelValue": [path: string] }>();
+const props = defineProps<{ node: string; repo: string }>();
+const model = defineModel<string>({ required: true });
 
 interface Slot { kids: AdminTreeEntry[]; loaded: boolean; busy: boolean; open: boolean; error: string }
 const slots = reactive<Record<string, Slot>>({});
@@ -58,8 +58,8 @@ const root = computed(() => slot("/"));
 
 <template>
   <div class="ptree" role="tree">
-    <div :class="['pt-r', { on: modelValue === '/' }]" role="treeitem" tabindex="0" @click="emit('update:modelValue', '/')" @keydown.enter.prevent="emit('update:modelValue', '/')"><span class="pt-tw" /><Database class="ic sm" /><span class="mono">/</span></div>
-    <div v-for="r in rows" :key="r.path" :class="['pt-r', { on: modelValue === r.path }]" role="treeitem" tabindex="0" :style="{ paddingLeft: `${8 + (r.depth + 1) * 16}px` }" @click="emit('update:modelValue', r.path)" @keydown.enter.prevent="emit('update:modelValue', r.path)">
+    <div :class="['pt-r', { on: model === '/' }]" role="treeitem" tabindex="0" @click="model = '/'" @keydown.enter.prevent="model = '/'"><span class="pt-tw" /><Database class="ic sm" /><span class="mono">/</span></div>
+    <div v-for="r in rows" :key="r.path" :class="['pt-r', { on: model === r.path }]" role="treeitem" tabindex="0" :style="{ paddingLeft: `${8 + (r.depth + 1) * 16}px` }" @click="model = r.path" @keydown.enter.prevent="model = r.path">
       <span :class="['pt-tw', { leaf: r.leaf }]" role="button" :aria-label="r.open ? '收起' : '展开'" @click.stop="toggle(r.path)"><LoaderCircle v-if="r.busy" class="spin" /><ChevronRight v-else :class="{ open: r.open }" /></span>
       <Folder class="ic sm" /><span class="mono">{{ r.name }}</span>
     </div>
