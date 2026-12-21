@@ -37,9 +37,28 @@ export const useHistoryStore = defineStore("history", () => {
     from.value = "";
     to.value = "";
   }
+  /** 详情栏里文件列表占详情栏高度的比例；null = 用默认。跟着界面偏好存在本机。 */
+  const FILES_KEY = "opensvn.history.v1";
+  function loadFilesRatio(): number | null {
+    try {
+      const v = (JSON.parse(localStorage.getItem(FILES_KEY) ?? "{}") as { filesRatio?: unknown }).filesRatio;
+      return typeof v === "number" && v > 0 && v < 1 ? v : null;
+    } catch {
+      return null;
+    }
+  }
+  const filesRatio = ref<number | null>(loadFilesRatio());
+  function setFilesRatio(v: number | null) {
+    filesRatio.value = v;
+    try {
+      localStorage.setItem(FILES_KEY, JSON.stringify({ filesRatio: v }));
+    } catch {
+      // 存不下就只在这次运行里生效
+    }
+  }
   function resetSelection() {
     selected.value = null;
     file.value = null;
   }
-  return { search, author, days, from, to, selected, file, mode, enterTimeline, leaveTimeline, resetFilters, resetSelection };
+  return { search, author, days, from, to, selected, file, mode, filesRatio, setFilesRatio, enterTimeline, leaveTimeline, resetFilters, resetSelection };
 });
