@@ -7,6 +7,7 @@ import { usePodStore } from "../../stores/pod";
 import { useRepoStore } from "../../stores/repo";
 import { useUiStore } from "../../stores/ui";
 import { useWorkspaceStore } from "../../stores/workspace";
+import { copyText } from "../../utils/clipboard";
 import Btn from "../ui/Btn.vue";
 import FilesMenu, { type FMenuItem } from "../files/FilesMenu.vue";
 import "../../styles/repo.css";
@@ -62,7 +63,7 @@ function menuFor(e: MouseEvent, b: RepoBookmark) {
   const items: FMenuItem[] = [
     { label: "打开", run: () => void open(b) },
     { label: "改名", icon: Pencil, run: () => startRename(b) },
-    { label: "复制地址", icon: Link2, run: () => void import("../../utils/clipboard").then((m) => m.copyText(b.url)) },
+    { label: "复制地址", icon: Link2, run: () => void copyText(b.url) },
     { label: "检出…", icon: FolderDown, run: () => void checkout(b) },
     { sep: true },
     { label: "从列表隐藏", icon: EyeOff, run: () => void repo.hideBookmark(b.id) },
