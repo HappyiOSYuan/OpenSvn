@@ -19,9 +19,11 @@
     "dist:mac-universal": "node scripts/stage-core.mjs --universal && npm run build && npm run build:electron && electron-builder --mac dmg --universal",
     "test:updater": "node scripts/test-updater.mjs",
     "visual": "node scripts/visual-snapshots.mjs",
-    "visual:update": "node scripts/visual-snapshots.mjs --update"
+    "visual:update": "node scripts/visual-snapshots.mjs --update",
+    "ui-test": "node scripts/ui-test.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.20.8",
     "@vitejs/plugin-vue": "^5",
     "concurrently": "^10.1.0",
