@@ -10,11 +10,13 @@ import { createLogger } from "vite";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const baselineFile = path.join(root, "scripts/warnings-baseline.json");
+// Vite prints forward slashes on every platform; on Windows `root` has backslashes.
+const rootPosix = root.replace(/\\/g, "/");
 
 function keyOf(msg) {
-  const text = msg.replace(/\x1b\[[0-9;]*m/g, "").split(root + "/").join("").replace(/^\[plugin [^\]]+\]\s*/, "").trim();
+  const text = msg.replace(/\x1b\[[0-9;]*m/g, "").split(rootPosix + "/").join("").replace(/^\[plugin [^\]]+\]\s*/, "").trim();
   const dyn = text.match(/^\(!\) (\S+) is dynamically imported by (.+?) but also statically imported/);
-  if (dyn) return `dynamic-import: ${dyn[1]} <- ${dyn[2]}`;
+  if (dyn) return `dynamic-import: ${dyn[1]} <- ${dyn[2].split(", ").sort().join(", ")}`;
   if (/Some chunks are larger than/.test(text)) return "chunk-size: a chunk is larger than the limit";
   return text.split("\n")[0];
 }
