@@ -23,6 +23,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: UI tests (Playwright drives Electron on the demo data)
+        run: npm run ui-test
       - name: Download the baseline of the last successful run on main
         id: baseline
         continue-on-error: true

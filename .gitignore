@@ -21,3 +21,8 @@ tests/visual/baseline/
 tests/visual/current/
 tests/visual/report/
 dist-visual/
+
+# UI tests (npm run ui-test)
+dist-uitest/
+tests/ui/report/
+test-results/
