@@ -23,6 +23,7 @@ const WRITE_METHODS = new Set([
   "hook_file_save", "hook_file_restore", "hook_file_delete", "hook_enable", "hook_disable",
   "hook_rules_save", "hook_rules_remove", "hook_message_save", "hook_message_remove",
   "user_disable", "user_enable", "note_set", "repo_verify", "backup_verify",
+  "server_schedule_save", "server_schedule_remove", "server_schedule_run", "repo_dump", "repo_load",
 ]);
 let writesRunning = 0;
 
@@ -211,6 +212,18 @@ const METHODS = new Set([
   "backup_verify",
   "verify_cancel",
   "verify_status",
+  "server_schedule_get",
+  "server_schedule_preview",
+  "server_schedule_save",
+  "server_schedule_remove",
+  "server_schedule_run",
+  "server_schedule_cancel",
+  "server_schedule_log",
+  "repo_dump",
+  "repo_load",
+  "repo_load_check",
+  "dump_status",
+  "dump_cancel",
   "repo_bookmarks_list",
   "repo_bookmark_add",
   "repo_bookmark_rename",
@@ -276,7 +289,7 @@ const METHODS = new Set([
   "preview_file",
 ]);
 
-const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress"]);
+const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress", "schedule-progress", "dump-progress"]);
 
 app.setName("OpenSvn");
 

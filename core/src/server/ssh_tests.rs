@@ -827,6 +827,93 @@ fn disable_access_notes_and_verify_work_remotely() {
     assert!(super::verify::status(env).unwrap().repos["proj"].ok);
 }
 
+#[cfg(unix)]
+#[test]
+fn dumps_and_loads_are_streamed_and_the_schedule_runs_over_ssh() {
+    use super::dump::{self, DumpParams, LoadParams};
+    let Some(r) = remote() else { return };
+    let env = &r.env;
+    // More than any buffer on the way (channel window 2 MB).
+    super::dump_tests::seed(env, r.work.path(), 8 << 20);
+    let local = r.work.path().join("here.dump");
+    let there = r.work.path().join("there.dump");
+    let dump_to = |target: &str, path: &Path| DumpParams {
+        repo: "proj".into(),
+        target: target.into(),
+        path: path.to_string_lossy().into_owned(),
+        from: None,
+        to: None,
+        deltas: false,
+        overwrite: false,
+    };
+    let load_from = |repo: &str, source: &str, path: &Path| LoadParams {
+        repo: repo.into(),
+        source: source.into(),
+        path: path.to_string_lossy().into_owned(),
+        new_uuid: false,
+        bypass_prop_validation: false,
+    };
+    let mut last = 0;
+    let done = dump::dump(env, &dump_to("local", &local), &mut |p| last = p.revision).unwrap();
+    assert!(done.bytes > 8 << 20 && last == 3, "{done:?}");
+    let on_server = dump::dump(env, &dump_to("server", &there), &mut |_| {}).unwrap();
+    assert_eq!(on_server.bytes, done.bytes);
+    assert!(super::dump_tests::partials(r.work.path()).is_empty());
+    let looked = dump::load_check(env, "server", there.to_str().unwrap()).unwrap();
+    assert_eq!((looked.bytes, looked.first_revision, looked.problem), (done.bytes, Some(0), None));
+    assert_eq!(dump::load_check(env, "server", "/no/such.dump").unwrap_err().kind, ErrorKind::NotFound);
+    for (name, source, file) in [("up", "local", &local), ("kept", "server", &there)] {
+        dump::load(env, &load_from(name, source, file), &mut |_| {}).unwrap();
+        super::dump_tests::assert_same(env, "proj", name);
+    }
+
+    // Cancelled in the middle: no file, no repository, and the connection still works.
+    for (target, path) in [("local", r.work.path().join("c1.dump")), ("server", r.work.path().join("c2.dump"))] {
+        let e = dump::dump(env, &dump_to(target, &path), &mut |p| {
+            if p.phase == "start" {
+                dump::cancel(&env.cfg.id, "proj");
+            }
+        })
+        .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Cancelled);
+        assert!(!path.exists() && super::dump_tests::partials(r.work.path()).is_empty());
+    }
+    for (name, source, file) in [("half1", "local", &local), ("half2", "server", &there)] {
+        let e = dump::load(env, &load_from(name, source, file), &mut |p| {
+            if p.phase == "start" {
+                dump::cancel(&env.cfg.id, name);
+            }
+        })
+        .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Cancelled);
+        assert!(!env.repo_path(name).exists());
+    }
+
+    // The schedule, installed and run through SSH with a fake crontab.
+    let crontab = super::cron_tests::fake_crontab(r.work.path());
+    let mut cfg = env.cfg.clone();
+    cfg.backup_dir = r.work.path().join("srv-backups").to_string_lossy().into_owned();
+    let env = Env::new(env.node.clone(), cfg);
+    let plan = super::cron::Plan { time: "02:00".into(), weekdays: vec![], keep: 2 };
+    assert!(super::cron::save(&env, &crontab, &plan).unwrap().installed);
+    let mut seen = Vec::new();
+    let last = super::cron::run_now(&env, &crontab, &mut |p| seen.push((p.phase, p.repo))).unwrap().unwrap();
+    assert_eq!(last.trigger, "manual");
+    assert_eq!(last.repos.len(), 3);
+    assert!(last.repos.iter().all(|x| x.ok), "{last:?}");
+    assert!(seen.contains(&("ok", Some("proj".to_string()))) && seen.last().unwrap().0 == "done");
+    let e = super::cron::run_now(&env, &crontab, &mut |p| {
+        if p.phase == "start" {
+            super::cron::cancel(&env.cfg.id);
+        }
+    })
+    .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Cancelled);
+    let status = super::cron::get(&env, &crontab).unwrap();
+    assert!(!status.running, "{status:?}");
+    assert!(!env.backup_root().join(".opensvn/lock").exists());
+}
+
 // ------------------------------------------------------------------ the rpc layer
 
 async fn call(ctx: &Ctx, method: &str, params: Value) -> Result<Value, crate::svn::error::CommandError> {

@@ -42,6 +42,15 @@ pub struct DirEntry {
     pub is_dir: bool,
 }
 
+/// Data piped through a long command (dump, load) without holding it in memory.
+#[derive(Default)]
+pub struct Streams<'a> {
+    /// Fed to stdin, as fast as the program takes it.
+    pub input: Option<&'a mut (dyn Read + Send)>,
+    /// Receives stdout. Without it stdout is read line by line like stderr.
+    pub output: Option<&'a mut (dyn Write + Send)>,
+}
+
 pub trait Node: Send + Sync {
     fn id(&self) -> &str;
     /// `unix` or `windows`: which script flavour to generate.
@@ -104,6 +113,40 @@ pub trait Node: Send + Sync {
         cancel: &AtomicBool,
         on_line: &mut dyn FnMut(&str),
     ) -> NodeResult<RunOutput>;
+    /// A program with no time limit whose data is streamed; `cancel` ends it. `on_line` sees the
+    /// lines of stderr (and of stdout when there is no `output`), `on_bytes` the bytes moved so far.
+    /// `stderr` of the result holds the end of what the program complained.
+    fn run_stream(
+        &self,
+        program: &Path,
+        args: &[String],
+        io: Streams,
+        cancel: &AtomicBool,
+        on_line: &mut dyn FnMut(&str),
+        on_bytes: &mut dyn FnMut(u64),
+    ) -> NodeResult<RunOutput>;
+}
+
+/// How much of a long command's error text is kept.
+pub const STREAM_TEXT_MAX: usize = 64 * 1024;
+
+pub fn keep_tail(text: &mut Vec<u8>) {
+    if text.len() > STREAM_TEXT_MAX {
+        text.drain(..text.len() - STREAM_TEXT_MAX);
+    }
+}
+
+/// Split complete lines off `pending`.
+pub fn take_lines(pending: &mut Vec<u8>, mut each: impl FnMut(&str)) {
+    while let Some(pos) = pending.iter().position(|&b| b == b'\n' || b == b'\r') {
+        let raw: Vec<u8> = pending.drain(..=pos).collect();
+        if raw.len() > 1 {
+            each(&String::from_utf8_lossy(&raw[..raw.len() - 1]));
+        }
+    }
+    if pending.len() > STREAM_TEXT_MAX {
+        pending.clear();
+    }
 }
 
 pub fn cancelled_error() -> CommandError {
@@ -306,6 +349,171 @@ impl Node for LocalNode {
     ) -> NodeResult<RunOutput> {
         run_local(program, args, None, timeout, Some(cancel), on_line)
     }
+
+    fn run_stream(
+        &self,
+        program: &Path,
+        args: &[String],
+        io: Streams,
+        cancel: &AtomicBool,
+        on_line: &mut dyn FnMut(&str),
+        on_bytes: &mut dyn FnMut(u64),
+    ) -> NodeResult<RunOutput> {
+        stream_local(program, args, io, cancel, on_line, on_bytes)
+    }
+}
+
+fn command(program: &Path, args: &[String]) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    #[cfg(unix)]
+    {
+        // Same locale rule as the svn executor: the tools must speak UTF-8.
+        #[cfg(target_os = "macos")]
+        cmd.env("LC_ALL", "en_US.UTF-8");
+        #[cfg(not(target_os = "macos"))]
+        cmd.env("LC_ALL", "C.UTF-8");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+fn stream_local(
+    program: &Path,
+    args: &[String],
+    io: Streams,
+    cancel: &AtomicBool,
+    on_line: &mut dyn FnMut(&str),
+    on_bytes: &mut dyn FnMut(u64),
+) -> NodeResult<RunOutput> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(cancelled_error());
+    }
+    let Streams { input, output } = io;
+    let mut cmd = command(program, args);
+    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| CommandError::other(format!("无法运行 {}：{e}", program.display())))?;
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let moved = AtomicU64::new(0);
+    let broken = AtomicBool::new(false);
+    let data_out = output.is_some();
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, Vec<u8>)>();
+    std::thread::scope(|scope| {
+        let (moved, broken) = (&moved, &broken);
+        let mut failure: Option<CommandError> = None;
+        let writer = input.zip(stdin).map(|(input, mut pipe)| {
+            scope.spawn(move || {
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    let n = match input.read(&mut buf) {
+                        Ok(0) => return None,
+                        Ok(n) => n,
+                        Err(e) => {
+                            broken.store(true, Ordering::SeqCst);
+                            return Some(e.to_string());
+                        }
+                    };
+                    // The program ended early: its own message says why.
+                    if pipe.write_all(&buf[..n]).is_err() {
+                        return None;
+                    }
+                    moved.fetch_add(n as u64, Ordering::SeqCst);
+                }
+            })
+        });
+        let pump = |mut from: Box<dyn Read + Send>, is_err: bool, tx: std::sync::mpsc::Sender<(bool, Vec<u8>)>| {
+            move || {
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = from.read(&mut buf) {
+                    if n == 0 || tx.send((is_err, buf[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+            }
+        };
+        let mut saver = None;
+        match (stdout, output) {
+            (Some(mut out), Some(to)) => {
+                saver = Some(scope.spawn(move || {
+                    let mut buf = vec![0u8; 64 * 1024];
+                    loop {
+                        match out.read(&mut buf) {
+                            Ok(0) | Err(_) => return to.flush().err().map(|e| e.to_string()),
+                            Ok(n) => {
+                                if let Err(e) = to.write_all(&buf[..n]) {
+                                    broken.store(true, Ordering::SeqCst);
+                                    return Some(e.to_string());
+                                }
+                                moved.fetch_add(n as u64, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                }));
+            }
+            (Some(out), None) => {
+                scope.spawn(pump(Box::new(out), false, tx.clone()));
+            }
+            _ => {}
+        }
+        if let Some(err) = stderr {
+            scope.spawn(pump(Box::new(err), true, tx.clone()));
+        }
+        drop(tx);
+        let (mut said, mut pending_out, mut pending_err) = (Vec::new(), Vec::new(), Vec::new());
+        let mut take = |is_err: bool, data: Vec<u8>, on_line: &mut dyn FnMut(&str)| {
+            if is_err {
+                said.extend_from_slice(&data);
+                keep_tail(&mut said);
+            }
+            let pending = if is_err { &mut pending_err } else { &mut pending_out };
+            pending.extend_from_slice(&data);
+            take_lines(pending, on_line);
+        };
+        let status = loop {
+            match rx.recv_timeout(Duration::from_millis(15)) {
+                Ok((is_err, data)) => take(is_err, data, on_line),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_millis(15)),
+            }
+            on_bytes(moved.load(Ordering::SeqCst));
+            match child.try_wait() {
+                Ok(Some(status)) => break status.code().unwrap_or(-1),
+                Ok(None) => {}
+                Err(e) => {
+                    failure = Some(CommandError::other(format!("无法等待 {}：{e}", program.display())));
+                }
+            }
+            if cancel.load(Ordering::SeqCst) || broken.load(Ordering::SeqCst) || failure.is_some() {
+                let _ = child.kill();
+                let _ = child.wait();
+                break -1;
+            }
+        };
+        for (is_err, data) in rx.iter() {
+            take(is_err, data, on_line);
+        }
+        let read_failed = writer.and_then(|w| w.join().ok().flatten());
+        let write_failed = saver.and_then(|w| w.join().ok().flatten());
+        on_bytes(moved.load(Ordering::SeqCst));
+        if cancel.load(Ordering::SeqCst) {
+            return Err(cancelled_error());
+        }
+        if let Some(e) = read_failed {
+            return Err(CommandError::other(format!("读取来源文件失败：{e}")));
+        }
+        if let Some(e) = write_failed.filter(|_| data_out) {
+            return Err(CommandError::other(format!("写入文件失败：{e}")));
+        }
+        if let Some(e) = failure {
+            return Err(e);
+        }
+        Ok(RunOutput { status, stdout: String::new(), stderr: String::from_utf8_lossy(&said).into_owned() })
+    })
 }
 
 fn run_local(
@@ -320,23 +528,9 @@ fn run_local(
     if cancelled() {
         return Err(cancelled_error());
     }
-    let mut cmd = Command::new(program);
-    cmd.args(args);
-    #[cfg(unix)]
-    {
-        // Same locale rule as the svn executor: the tools must speak UTF-8.
-        #[cfg(target_os = "macos")]
-        cmd.env("LC_ALL", "en_US.UTF-8");
-        #[cfg(not(target_os = "macos"))]
-        cmd.env("LC_ALL", "C.UTF-8");
-    }
+    let mut cmd = command(program, args);
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
     let mut child = cmd
         .spawn()
         .map_err(|e| CommandError::other(format!("无法运行 {}：{e}", program.display())))?;
