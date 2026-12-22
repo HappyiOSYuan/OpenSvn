@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld("opensvn", {
   setSidebarRail: (rail: boolean) => ipcRenderer.send("window:sidebar-rail", rail),
   /** The answer to "unsaved changes" after the window refused to close. */
   closeAnswer: (proceed: boolean) => ipcRenderer.send("window:close-answer", proceed),
+  /** Asked while the window is closing: the long tasks this close would cancel (none when the app stays). */
+  closeTasks: () => ipcRenderer.sendSync("window:close-tasks"),
   appPath: (name: string) => ipcRenderer.invoke("app:path", name),
   openPath: (target: string) => ipcRenderer.invoke("shell:open-path", target),
   saveTextFile: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:save-text", opts),

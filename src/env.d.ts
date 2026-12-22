@@ -19,6 +19,7 @@ interface Window {
     revealInFolder(target: string): Promise<void>;
     setSidebarRail?(rail: boolean): void;
     closeAnswer?(proceed: boolean): void;
+    closeTasks?(): import("./utils/quitTasks").QuitTask[];
     /** A well-known folder: home, desktop, documents, downloads, or `open` (the temp folder files go to before they are opened). */
     appPath(name: "home" | "desktop" | "documents" | "downloads" | "open"): Promise<string>;
     /** Open a file OpenSvn exported to the `open` folder with the system's default application; resolves to an error text ("" = opened). */

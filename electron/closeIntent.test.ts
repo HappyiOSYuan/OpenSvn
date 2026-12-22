@@ -42,3 +42,14 @@ test("install at quit", () => {
   assert.equal(installAtQuit({ ...base, requested: true, started: true }), null);
   assert.equal(installAtQuit({ ...base, requested: true, ready: false }), null);
 });
+
+test("what ends the app: a quit anywhere, closing the window except on macOS, never a reload", () => {
+  const c = new CloseIntent();
+  assert.equal(c.exits("win32"), false);
+  c.windowClosing();
+  assert.equal(c.exits("win32"), true);
+  assert.equal(c.exits("linux"), true);
+  assert.equal(c.exits("darwin"), false);
+  c.quitRequested();
+  assert.equal(c.exits("darwin"), true);
+});

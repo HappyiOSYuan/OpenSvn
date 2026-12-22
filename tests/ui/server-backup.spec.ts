@@ -188,3 +188,73 @@ test("UI-92 导入服务器上的文件：不定长进度，状态舱可取消",
   await pod.getByRole("button", { name: "取消" }).click();
   await expect(pod).toContainText("已取消导入 payment-core");
 });
+
+const INSTALLED = ["试跑一次", "重新检查", "看日志", "停用…"];
+const BLOCKED = ["切回由这台电脑执行", "重新检测"];
+const STATES = [
+  { scenario: "srv-sched-denied", state: "denied", title: "当前 SSH 账号 ops 没有权限使用定时任务（crontab）", buttons: BLOCKED },
+  { scenario: "srv-sched-stopped", state: "stopped", title: "服务器的 cron 服务没有在运行", buttons: INSTALLED },
+  { scenario: "srv-sched-unknown", state: "unknown", title: "定时任务已写入，但无法确认服务器的 cron 服务是否在运行", buttons: INSTALLED },
+  { scenario: "srv-sched-missed", state: "missed", title: "预定时间已过，但没有找到运行记录", buttons: INSTALLED },
+  { scenario: "srv-sched-running", state: "running", title: "服务器上正有一个备份在进行", buttons: ["重新检查", "看日志", "停用…"] },
+  { scenario: "srv-sched-fatal", state: "fatal", title: "上次自动备份没有完成", buttons: INSTALLED },
+  { scenario: "srv-sched-cut", state: "cut", title: "上次运行异常中断，没有写下结束时间", buttons: INSTALLED },
+  { scenario: "srv-sched-ok-busy", state: "busy", title: "无法开始试跑：服务器上已有另一个备份正在进行", buttons: INSTALLED },
+];
+for (const s of STATES) {
+  test(`UI-110 服务器定时备份状态 ${s.state}：标题和按钮`, async ({ openScenario }) => {
+    const page = await openScenario(s.scenario);
+    // Where nothing can be installed yet, the choice is still on this computer.
+    if (s.state === "denied") await page.getByRole("button", { name: "由服务器执行" }).click();
+    if (s.state === "busy") await page.getByRole("button", { name: "试跑一次" }).click();
+    await expect(banner(page)).toHaveAttribute("data-state", s.state);
+    await expect(banner(page).locator(".sb-t b")).toHaveText(s.title);
+    await expect(banner(page).getByRole("button")).toHaveText(s.buttons);
+  });
+}
+
+test("UI-111 两个导出同时进行：状态舱说明另有几个，取消一个后换成另一个", async ({ openScenario }) => {
+  const page = await openScenario("srv-dump-slow");
+  for (const repo of ["ops-console", "coupon-engine"]) {
+    await page.getByRole("button", { name: `导出仓库 ${repo}` }).click();
+    const box = page.getByRole("dialog");
+    await box.getByRole("button", { name: "开始导出" }).click();
+    await box.getByRole("button", { name: "放到后台继续" }).click();
+  }
+  const pod = page.locator(".pod");
+  await expect(pod).toContainText("正在导出 ops-console");
+  await expect(pod).toContainText("另有 1 个");
+  await pod.getByRole("button", { name: "取消" }).click();
+  await expect(pod).toContainText("正在导出 coupon-engine");
+  await expect(pod.getByText("另有 1 个")).toHaveCount(0);
+});
+
+test("UI-112 重新载入后接回正在进行的分段导出，进度按所选版本段算", async ({ openScenario }) => {
+  const page = await openScenario("srv-dump-restored");
+  const pod = page.locator(".pod");
+  await expect(pod).toContainText("正在导出 ops-console");
+  await expect(pod).toContainText("r114200 / r128400");
+  await pod.getByRole("button", { name: "查看" }).click();
+  // 14201 of 28401 versions; counted from r0 this would read 88%.
+  await expect(page.getByRole("dialog").locator(".prog-meta")).toContainText("50%");
+});
+
+test("UI-113 取消导入但半成品删不掉：按失败显示，让人手动检查", async ({ openScenario }) => {
+  const page = await openScenario("srv-dump-slow-stuck");
+  await page.getByRole("button", { name: "从文件导入…" }).click();
+  const box = dialog(page, "从文件导入新仓库");
+  await box.getByLabel("导出文件路径").fill("/data/all.dump");
+  await box.getByLabel("导出文件路径").press("Enter");
+  await box.getByLabel("新仓库名称").fill("payment-core");
+  await box.getByRole("button", { name: "开始导入" }).click();
+  await box.getByRole("button", { name: "放到后台继续" }).click();
+  const pod = page.locator(".pod");
+  await pod.getByRole("button", { name: "取消" }).click();
+  await expect(pod).toContainText("导入 payment-core 没有完成");
+  await expect(pod.getByText("已取消导入 payment-core")).toHaveCount(0);
+  // The running entry leaves first.
+  await expect(pod.getByText("正在取消 payment-core")).toHaveCount(0);
+  await expect(pod.getByRole("button", { name: "查看" })).toHaveCount(1);
+  await pod.getByRole("button", { name: "查看" }).click();
+  await expect(page.getByRole("dialog")).toContainText("请手动检查：/srv/svn/payment-core");
+});

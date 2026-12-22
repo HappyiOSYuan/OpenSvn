@@ -559,6 +559,10 @@ export const useHooksStore = defineStore("hooks", () => {
   sv.guardTab(mayLeave);
 
   let closing = false;
+  // The close may still be refused by another question (running tasks): new edits are asked about again.
+  watch(dirty, (d) => {
+    if (d) closing = false;
+  });
   window.addEventListener("beforeunload", (ev) => {
     if (closing || !dirty.value) return;
     ev.preventDefault();

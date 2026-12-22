@@ -66,6 +66,8 @@ pub struct DumpProgress {
     pub phase: &'static str,
     /// The last version written or read (of the original, when loading).
     pub revision: u64,
+    /// Dump: the first version to write.
+    pub from: u64,
     /// Dump: the last version to write. 0 when unknown.
     pub total: u64,
     pub bytes: u64,
@@ -104,6 +106,7 @@ pub struct Job {
     pub cancelling: bool,
     pub started: i64,
     pub revision: u64,
+    pub from: u64,
     pub total: u64,
     pub bytes: u64,
     pub total_bytes: u64,
@@ -140,10 +143,24 @@ pub fn cancel(node: &str, repo: &str) -> bool {
     found
 }
 
+/// Set while the app is closing: no new job may start.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
 pub fn cancel_all() {
     for e in jobs().iter() {
         e.cancel.store(true, Ordering::SeqCst);
     }
+}
+
+/// `cancel_all` for good (the app is closing).
+pub fn shutdown() {
+    CLOSING.store(true, Ordering::SeqCst);
+    cancel_all();
+}
+
+/// Whether no job is running; one stops counting only after it has cleaned up.
+pub fn idle() -> bool {
+    !jobs().iter().any(|e| e.job.running)
 }
 
 /// Refused while the repository is being exported or imported.
@@ -168,10 +185,14 @@ struct Running {
 }
 
 impl Running {
-    fn start(env: &Env, repo: &str, op: &'static str, path: &str, place: &str, total: u64, total_bytes: u64) -> NodeResult<Running> {
+    fn start(env: &Env, repo: &str, op: &'static str, path: &str, place: &str, (from, total): (u64, u64), total_bytes: u64) -> NodeResult<Running> {
         let repo_path = env.repo_path(repo);
         let node = env.cfg.id.clone();
         let mut jobs = jobs();
+        // Looked at under the lock `cancel_all` takes: a job is either cancelled or never starts.
+        if CLOSING.load(Ordering::SeqCst) {
+            return Err(super::node::cancelled_error());
+        }
         if jobs.iter().any(|e| e.job.running && e.job.node == node && e.repo_path == repo_path) {
             return Err(CommandError::with_kind(ErrorKind::ServerBusy, format!("仓库 {repo} 正在导出或导入，请等它完成")));
         }
@@ -190,6 +211,7 @@ impl Running {
             cancelling: false,
             started: unix_now(),
             revision: 0,
+            from,
             total,
             bytes: 0,
             total_bytes,
@@ -214,6 +236,7 @@ impl Running {
                 op: j.op,
                 phase,
                 revision: j.revision,
+                from: j.from,
                 total: j.total,
                 bytes: j.bytes,
                 total_bytes: j.total_bytes,
@@ -363,7 +386,7 @@ pub fn dump(env: &Env, p: &DumpParams, progress: ProgressFn) -> NodeResult<DumpR
         args.push("--deltas".into());
     }
     let place = if server { "server" } else { "local" };
-    let mut job = Running::start(env, &p.repo, "dump", &path, place, to, 0)?;
+    let mut job = Running::start(env, &p.repo, "dump", &path, place, (from, to), 0)?;
     job.report("start", None, None, progress);
     if let Err(e) = create_partial(env, server, &partial) {
         return job.finish(Err(e), progress);
@@ -409,7 +432,7 @@ fn dump_into(
     let cancel = job.cancel.clone();
     // svnadmin warns in the middle of its progress lines; the end of stderr may not keep them.
     let mut warnings = Vec::new();
-    let mut revision = 0;
+    let revision = std::cell::Cell::new(0);
     let mut bytes = 0;
     let mut out = if server {
         let mut full = vec![partial.to_string()];
@@ -463,19 +486,19 @@ fn dump_into(
             io,
             &cancel,
             &mut |line| match dumped_revision(line) {
-                Some(n) => revision = n,
+                Some(n) => revision.set(n),
                 None if line.starts_with("WARNING") => warnings.push(line.to_string()),
                 None => {}
             },
             &mut |n| {
                 bytes = n;
                 let (job, progress) = &mut *shared.borrow_mut();
-                job.report("run", None, Some(n), *progress);
+                job.report("run", Some(revision.get()), Some(n), *progress);
             },
         )?;
         file.sync_all().map_err(|e| CommandError::other(format!("无法写入 {partial}：{e}")))?;
         let (job, progress) = shared.into_inner();
-        job.report("run", Some(revision), Some(bytes), progress);
+        job.report("run", Some(revision.get()), Some(bytes), progress);
         out
     };
     if out.success() {
@@ -667,7 +690,7 @@ pub fn load(env: &Env, p: &LoadParams, progress: ProgressFn) -> NodeResult<LoadR
     }
     let svnadmin = tools::require(env.node.as_ref(), "svnadmin")?.path;
     let place = if server { "server" } else { "local" };
-    let mut job = Running::start(env, &p.repo, "load", &path, place, 0, size)?;
+    let mut job = Running::start(env, &p.repo, "load", &path, place, (0, 0), size)?;
     // Refuses a name that is taken, and sets up conf like any new repository.
     if let Err(e) = repos::create(env, &p.repo, false) {
         return job.finish(Err(e), progress);
@@ -742,7 +765,13 @@ fn remove_half_made(env: &Env, target: &Path, token: &str, mut error: CommandErr
     let ours = marker.as_deref() == Some(token);
     let removed = ours && env.node.remove_dir_all(target).is_ok();
     if !removed {
-        error.message = format!("{}\n没能删除这次新建的半成品仓库，请手动检查：{}", error.message, env.shown(target));
+        let shown = env.shown(target);
+        // Not "cancelled" any more: the page would report success and drop the sentence.
+        if error.kind == ErrorKind::Cancelled {
+            error = CommandError::other(format!("导入已取消，但没能删除这次新建的半成品仓库，请手动检查：{shown}"));
+        } else {
+            error.message = format!("{}\n没能删除这次新建的半成品仓库，请手动检查：{shown}", error.message);
+        }
     }
     error
 }
