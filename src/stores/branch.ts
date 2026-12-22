@@ -12,9 +12,10 @@ import { useTmStore } from "./timemachine";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
 import { useWsViewStore } from "./wsView";
+import { t } from "../i18n";
 
 const NET_RE = /E170013|E731001|E670002|E670003|E670008|Unable to connect|No such host|timed out|nodename nor servname/i;
-const REV_MISSING = "这个版本不存在";
+const revMissing = () => t("这个版本不存在");
 const DENIED_RE = /E220004|E175013|E195023|Access denied|403|Forbidden|authorization failed/i;
 
 /** Hash routing: stores have no router, the hash is the router. */
@@ -267,10 +268,10 @@ export const useBranchStore = defineStore("branch", () => {
     pod.task({
       id,
       wcPath: p,
-      title: `正在切换到 ${to.full}`,
-      sub: local ? `正在存 ${local} 个文件的快照` : "正在记下当前位置",
-      sideText: `正在切换到 ${to.name}…`,
-      buttons: [{ label: "取消", kind: "secondary", run: () => void svnCancel("switch").catch(() => undefined) }],
+      title: t("正在切换到 {full}", { full: to.full }),
+      sub: local ? t("正在存 {local} 个文件的快照", { local }) : t("正在记下当前位置"),
+      sideText: t("正在切换到 {name}…", { name: to.name }),
+      buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("switch").catch(() => undefined) }],
     });
     let off: (() => void) | null = null;
     try {
@@ -306,17 +307,17 @@ export const useBranchStore = defineStore("branch", () => {
         wcPath: p,
         tone: "warn",
         persistent: true,
-        title: `已${created ? "创建并" : ""}切换到 ${to.full}，${n} 个文件有冲突`,
-        sub: `${r.conflicts[0].split("/").pop()}：你的改动和 ${to.name} 的内容落在同一处`,
+        title: created ? t("已创建并切换到 {full}，{n} 个文件有冲突", { full: to.full, n }) : t("已切换到 {full}，{n} 个文件有冲突", { full: to.full, n }),
+        sub: t("{file}：你的改动和 {name} 的内容落在同一处", { file: r.conflicts[0].split("/").pop() ?? "", name: to.name }),
         buttons: [
-          ...(snapId ? [{ label: "在时光机里看", kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
-          { label: "去解决", kind: "primary" as const, run: () => goto("/conflict") },
+          ...(snapId ? [{ label: t("在时光机里看"), kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
+          { label: t("去解决"), kind: "primary" as const, run: () => goto("/conflict") },
         ],
       });
       return;
     }
-    const title = `已${created ? "创建并" : ""}切换到 ${to.full}`;
-    const sub = local ? `r${r.revision}，${local} 个本地改动已带过来` : `r${r.revision}，工作副本没有本地改动`;
+    const title = created ? t("已创建并切换到 {full}", { full: to.full }) : t("已切换到 {full}", { full: to.full });
+    const sub = local ? t("r{revision}，{local} 个本地改动已带过来", { revision: r.revision, local }) : t("r{revision}，工作副本没有本地改动", { revision: r.revision });
     if (snapId) {
       pod.undo({
         wcPath: p,
@@ -333,7 +334,7 @@ export const useBranchStore = defineStore("branch", () => {
     const snapId = err.snapshot_id ?? null;
     const retry = () => void runSwitch(o);
     if (err.kind === "cancelled" && !snapId) {
-      pod.result({ wcPath: p, tone: "warn", title: "已取消切换", sub: "工作副本没有变化" });
+      pod.result({ wcPath: p, tone: "warn", title: t("已取消切换"), sub: t("工作副本没有变化") });
       return;
     }
     if (snapId) {
@@ -343,11 +344,11 @@ export const useBranchStore = defineStore("branch", () => {
         wcPath: p,
         tone: "err",
         persistent: true,
-        title: err.kind === "cancelled" ? "切换已取消，没有做完" : net ? "切换中断了：没能连接服务器" : "切换中断了",
-        sub: "工作副本停在两个分支之间，可以撤销切换",
+        title: err.kind === "cancelled" ? t("切换已取消，没有做完") : net ? t("切换中断了：没能连接服务器") : t("切换中断了"),
+        sub: t("工作副本停在两个分支之间，可以撤销切换"),
         buttons: [
-          { label: "查看原因", kind: "link", run: () => showFail("切换中断了", err.message) },
-          { label: "撤销切换", kind: "primary", run: () => void tm.openDrawer({ snapId, step: "undo" }) },
+          { label: t("查看原因"), kind: "link", run: () => showFail(t("切换中断了"), err.message) },
+          { label: t("撤销切换"), kind: "primary", run: () => void tm.openDrawer({ snapId, step: "undo" }) },
         ],
       });
       return;
@@ -357,39 +358,39 @@ export const useBranchStore = defineStore("branch", () => {
       wcPath: p,
       tone: "err",
       persistent: true,
-      title: net ? "切换失败：没能连接服务器" : "切换失败",
-      sub: `工作副本没有变化，仍在 ${from.full}`,
+      title: net ? t("切换失败：没能连接服务器") : t("切换失败"),
+      sub: t("工作副本没有变化，仍在 {full}", { full: from.full }),
       buttons: [
-        { label: "查看原因", kind: "link", run: () => showFail("切换失败", err.message, retry, `没能切换到 ${to.full}，工作副本没有变化。下面是 svn 的输出。`) },
-        { label: "重试", kind: "primary", run: () => { pod.clear(`switch-fail:${p}`); retry(); } },
+        { label: t("查看原因"), kind: "link", run: () => showFail(t("切换失败"), err.message, retry, t("没能切换到 {full}，工作副本没有变化。下面是 svn 的输出。", { full: to.full })) },
+        { label: t("重试"), kind: "primary", run: () => { pod.clear(`switch-fail:${p}`); retry(); } },
       ],
     });
   }
 
   async function confirmSwitch() {
-    const t = menu.target;
-    if (!t) return;
+    const item = menu.target;
+    if (!item) return;
     const rev = menu.revMode === "rev" && /^\d+$/.test(menu.rev) ? Number(menu.rev) : null;
     if (rev != null) {
       menu.revErr = "";
       menu.checking = true;
       try {
-        const ok = await runWithAuth((c) => repoRevExists(t.url, rev, c));
+        const ok = await runWithAuth((c) => repoRevExists(item.url, rev, c));
         if (!ok) {
-          menu.revErr = REV_MISSING;
+          menu.revErr = revMissing();
           return;
         }
       } catch (e) {
         const err = toCommandError(e);
         if (err.kind === "auth_required" || err.kind === "cert_untrusted") return;
-        menu.revErr = "没能确认这个版本是否存在，请检查网络后重试";
+        menu.revErr = t("没能确认这个版本是否存在，请检查网络后重试");
         return;
       } finally {
         menu.checking = false;
       }
     }
     closeMenu();
-    await runSwitch({ url: t.url, rev });
+    await runSwitch({ url: item.url, rev });
   }
 
   /** 撤销切换（时光机抽屉里的确认步骤）：回到原路径原版本，写回切换前的本地改动。 */
@@ -402,7 +403,7 @@ export const useBranchStore = defineStore("branch", () => {
     const id = `undo-switch:${p}`;
     tm.busy = "undo";
     tm.open = false;
-    pod.task({ id, wcPath: p, title: `正在撤销切换：回到 ${from.full}`, sideText: `正在回到 ${from.name}…`, buttons: [{ label: "取消", kind: "secondary", run: () => void svnCancel("undo_switch").catch(() => undefined) }] });
+    pod.task({ id, wcPath: p, title: t("正在撤销切换：回到 {full}", { full: from.full }), sideText: t("正在回到 {name}…", { name: from.name }), buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("undo_switch").catch(() => undefined) }] });
     let off: (() => void) | null = null;
     try {
       off = await onSvnProgress((e) => {
@@ -416,23 +417,23 @@ export const useBranchStore = defineStore("branch", () => {
       await refreshAfter(p);
       void tm.reload({ quiet: true });
       if (r.cancelled) {
-        pod.result({ wcPath: p, tone: "warn", title: "已取消撤销切换", sub: `工作副本现在在 r${r.revision}` });
+        pod.result({ wcPath: p, tone: "warn", title: t("已取消撤销切换"), sub: t("工作副本现在在 r{revision}", { revision: r.revision }) });
         return;
       }
       const viewId = r.new_snapshot_id ?? snapId;
-      const view = [{ label: "在时光机里看", kind: "link" as const, run: () => void tm.openDrawer({ snapId: viewId }) }];
+      const view = [{ label: t("在时光机里看"), kind: "link" as const, run: () => void tm.openDrawer({ snapId: viewId }) }];
       if (r.conflicts.length || r.failed) {
         pod.result({
           wcPath: p,
           tone: "warn",
           persistent: true,
-          title: `已切回 ${from.full}，${r.failed + r.conflicts.length} 个文件的本地改动没有写回`,
+          title: t("已切回 {full}，{failed} 个文件的本地改动没有写回", { full: from.full, failed: r.failed + r.conflicts.length }),
           sub: `r${r.revision}`,
           buttons: view,
         });
         return;
       }
-      pod.result({ wcPath: p, tone: "ok", title: `已切回 ${from.full}`, sub: `r${r.revision}，写回了切换前 ${r.restored} 个文件的本地改动`, buttons: view, ttl: 5000 });
+      pod.result({ wcPath: p, tone: "ok", title: t("已切回 {full}", { full: from.full }), sub: t("r{revision}，写回了切换前 {restored} 个文件的本地改动", { revision: r.revision, restored: r.restored }), buttons: view, ttl: 5000 });
     } catch (e) {
       off?.();
       pod.clear(id);
@@ -440,7 +441,7 @@ export const useBranchStore = defineStore("branch", () => {
       const err = toCommandError(e);
       if (err.kind === "auth_required" || err.kind === "cert_untrusted") return;
       if (err.kind === "cancelled") {
-        pod.result({ wcPath: p, tone: "warn", title: "已取消撤销切换" });
+        pod.result({ wcPath: p, tone: "warn", title: t("已取消撤销切换") });
         return;
       }
       const net = NET_RE.test(err.message);
@@ -448,11 +449,11 @@ export const useBranchStore = defineStore("branch", () => {
         wcPath: p,
         tone: "err",
         persistent: true,
-        title: net ? "撤销切换失败：没能连接服务器" : "撤销切换失败",
-        sub: `工作副本没有变化，快照还在（${from.full} r${fromRev}）`,
+        title: net ? t("撤销切换失败：没能连接服务器") : t("撤销切换失败"),
+        sub: t("工作副本没有变化，快照还在（{full} r{fromRev}）", { full: from.full, fromRev }),
         buttons: [
-          { label: "查看原因", kind: "link", run: () => showFail("撤销切换失败", err.message, () => void undoSwitch(snapId, choices)) },
-          { label: "重试", kind: "primary", run: () => void undoSwitch(snapId, choices) },
+          { label: t("查看原因"), kind: "link", run: () => showFail(t("撤销切换失败"), err.message, () => void undoSwitch(snapId, choices)) },
+          { label: t("重试"), kind: "primary", run: () => void undoSwitch(snapId, choices) },
         ],
       });
     }
@@ -505,7 +506,9 @@ export const useBranchStore = defineStore("branch", () => {
     nameErr: "",
   });
 
-  const kindWord = computed(() => (nb.kind === "tag" ? "标签" : "分支"));
+  /** Full sentences for each kind: the word cannot be slotted into an English one. */
+  const byKind = <V,>(tag: V, branch: V): V => (nb.kind === "tag" ? tag : branch);
+  const kindWord = computed(() => byKind(t("标签"), t("分支")));
   const nbMissing = computed(() => !!repo.value && (nb.kind === "branch" ? !repo.value.has_branches_dir : !repo.value.has_tags_dir));
   const defaultParent = computed(() => {
     const dir = nb.kind === "branch" ? "branches" : "tags";
@@ -521,7 +524,7 @@ export const useBranchStore = defineStore("branch", () => {
   });
   const nbDirLabel = computed(() => {
     const d = nbDir.value;
-    if (!d) return "选择目录";
+    if (!d) return t("选择目录");
     const root = projectRoot.value;
     return root && d.startsWith(`${root}/`) ? `${d.slice(root.length + 1)}/` : `${d.split("/").pop()}/`;
   });
@@ -530,11 +533,11 @@ export const useBranchStore = defineStore("branch", () => {
     const n = nb.name.trim();
     if (nb.nameErr) return nb.nameErr;
     if (!n) return "";
-    if (BAD_NAME.test(n)) return "名称里不能有空格和 \\ : * ? \" < > |";
-    if (nbToUrl.value && repo.value?.items.some((b) => b.url === nbToUrl.value)) return `已经有叫 ${n} 的${kindWord.value}`;
+    if (BAD_NAME.test(n)) return t("名称里不能有空格和 \\ : * ? \" < > |");
+    if (nbToUrl.value && repo.value?.items.some((b) => b.url === nbToUrl.value)) return byKind(t("已经有叫 {name} 的标签", { name: n }), t("已经有叫 {name} 的分支", { name: n }));
     return "";
   });
-  const nbMessage = computed(() => (nb.msgTouched ? nb.message : `创建${kindWord.value} ${nb.name.trim()}`.trim()));
+  const nbMessage = computed(() => (nb.msgTouched ? nb.message : byKind(t("创建标签 {name}", { name: nb.name.trim() }), t("创建分支 {name}", { name: nb.name.trim() })).trim()));
   const nbHeadRev = computed(() => head.value ?? itemOf(nb.srcUrl)?.rev ?? null);
   const nbRevValid = computed(() => nb.revMode !== "rev" || /^\d+$/.test(nb.rev));
   const nbCanSubmit = computed(
@@ -608,7 +611,6 @@ export const useBranchStore = defineStore("branch", () => {
     const p = path.value;
     const name = nb.name.trim();
     const to = nbToUrl.value;
-    const word = kindWord.value;
     const switchAfter = nb.kind === "branch" && nb.switchAfter && nbCanSwitch.value;
     const fromRev = nb.revMode === "rev" ? Number(nb.rev) : nb.revMode === "wc" ? (curRev.value ?? "HEAD") : "HEAD";
     nb.err = "";
@@ -621,20 +623,20 @@ export const useBranchStore = defineStore("branch", () => {
         const ok = await runWithAuth((c) => repoRevExists(nb.srcUrl, Number(nb.rev), c));
         if (!ok) {
           nb.phase = "form";
-          nb.revErr = REV_MISSING;
+          nb.revErr = revMissing();
           return;
         }
       } catch (e) {
         nb.phase = "form";
         const err = toCommandError(e);
         if (err.kind === "auth_required" || err.kind === "cert_untrusted") return;
-        nb.revErr = "没能确认这个版本是否存在，请检查网络后重试";
+        nb.revErr = t("没能确认这个版本是否存在，请检查网络后重试");
         return;
       }
     }
     nb.phase = "running";
     const id = `create:${p}`;
-    pod.task({ id, wcPath: p, title: `正在创建${word} ${name}`, sub: "svn copy，在服务器上完成", sideText: `正在创建${word}…` });
+    pod.task({ id, wcPath: p, title: byKind(t("正在创建标签 {name}", { name }), t("正在创建分支 {name}", { name })), sub: t("svn copy，在服务器上完成"), sideText: byKind(t("正在创建标签…"), t("正在创建分支…")) });
     try {
       const r = await runWithAuth((c) =>
         branchCreate({
@@ -659,7 +661,7 @@ export const useBranchStore = defineStore("branch", () => {
       if (r.switched) {
         await refreshAfter(p);
         afterSwitch(p, r.switched, made, localCount.value, true);
-        if (r.server_message || r.post_commit_warning) pod.result({ id: `create-post:${p}`, wcPath: p, title: "", ...postCommitPod(r, `已创建${word} ${made.full}，r${r.revision}`) });
+        if (r.server_message || r.post_commit_warning) pod.result({ id: `create-post:${p}`, wcPath: p, title: "", ...postCommitPod(r, byKind(t("已创建标签 {full}，r{revision}", { full: made.full, revision: r.revision }), t("已创建分支 {full}，r{revision}", { full: made.full, revision: r.revision }))) });
         return;
       }
       if (r.switch_error) {
@@ -667,9 +669,9 @@ export const useBranchStore = defineStore("branch", () => {
           wcPath: p,
           tone: "warn",
           persistent: true,
-          title: `已创建${word} ${made.full}，但没能切换过去`,
+          title: byKind(t("已创建标签 {full}，但没能切换过去", { full: made.full }), t("已创建分支 {full}，但没能切换过去", { full: made.full })),
           sub: r.switch_error.message.split("\n")[0],
-          buttons: [{ label: "切换过去", kind: "primary", run: () => void runSwitch({ url: r.url, created: true }) }],
+          buttons: [{ label: t("切换过去"), kind: "primary", run: () => void runSwitch({ url: r.url, created: true }) }],
         });
         return;
       }
@@ -678,37 +680,37 @@ export const useBranchStore = defineStore("branch", () => {
         wcPath: p,
         tone: "ok",
         ttl: 6000,
-        title: `已创建${word} ${made.full}`,
-        sub: `r${r.revision}，从 ${fromWhat} 复制`,
+        title: byKind(t("已创建标签 {full}", { full: made.full }), t("已创建分支 {full}", { full: made.full })),
+        sub: t("r{revision}，从 {fromWhat} 复制", { revision: r.revision, fromWhat }),
         buttons: [
-          ...(nb.kind === "branch" && conflictCount.value === 0 ? [{ label: "切换过去", kind: "primary" as const, run: () => void runSwitch({ url: r.url, created: true }) }] : []),
-          { label: "复制地址", kind: "link" as const, run: () => void copyAddress(r.url) },
+          ...(nb.kind === "branch" && conflictCount.value === 0 ? [{ label: t("切换过去"), kind: "primary" as const, run: () => void runSwitch({ url: r.url, created: true }) }] : []),
+          { label: t("复制地址"), kind: "link" as const, run: () => void copyAddress(r.url) },
         ],
-        ...postCommitPod(r, `已创建${word} ${made.full}，r${r.revision}`),
+        ...postCommitPod(r, byKind(t("已创建标签 {full}，r{revision}", { full: made.full, revision: r.revision }), t("已创建分支 {full}，r{revision}", { full: made.full, revision: r.revision }))),
       });
     } catch (e) {
       pod.clear(id);
       nb.phase = "form";
       const err = toCommandError(e);
       if (err.kind === "auth_required" || err.kind === "cert_untrusted") return;
-      if (err.kind === "invalid_name") nb.nameErr = "名称里不能有空格和 \\ : * ? \" < > |";
-      else if (err.kind === "duplicate_name") nb.nameErr = `已经有叫 ${name} 的${word}`;
+      if (err.kind === "invalid_name") nb.nameErr = t("名称里不能有空格和 \\ : * ? \" < > |");
+      else if (err.kind === "duplicate_name") nb.nameErr = byKind(t("已经有叫 {name} 的标签", { name }), t("已经有叫 {name} 的分支", { name }));
       else {
         nb.raw = err.message.split("\n").filter(Boolean).pop() ?? err.message;
         nb.err =
           err.kind === "authz_denied" || DENIED_RE.test(err.message)
-            ? `没有权限在 ${nbDirLabel.value} 下创建${word}。`
+            ? byKind(t("没有权限在 {value} 下创建标签。", { value: nbDirLabel.value }), t("没有权限在 {value} 下创建分支。", { value: nbDirLabel.value }))
             : NET_RE.test(err.message)
-              ? "没能连接服务器，什么都没有创建。"
+              ? t("没能连接服务器，什么都没有创建。")
               : err.kind === "not_found"
-                ? "服务器上找不到来源或目标目录。"
-                : `没能创建${word}，服务器上什么都没有改。`;
+                ? t("服务器上找不到来源或目标目录。")
+                : byKind(t("没能创建标签，服务器上什么都没有改。"), t("没能创建分支，服务器上什么都没有改。"));
       }
     }
   }
   async function copyAddress(url: string) {
     await copyText(url);
-    pod.result({ tone: "ok", title: "已复制地址", sub: url, wcPath: null, ttl: 3000 });
+    pod.result({ tone: "ok", title: t("已复制地址"), sub: url, wcPath: null, ttl: 3000 });
   }
 
   return {

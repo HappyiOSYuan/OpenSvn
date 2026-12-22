@@ -3,6 +3,7 @@ import { svnAuthList, svnTrustCert, toCommandError } from "./svn";
 import type { Credentials } from "./types";
 import { useAccessStore } from "../stores/access";
 import { useUiStore } from "../stores/ui";
+import { t } from "../i18n";
 
 /** Pull `https://host:port` out of an svn realm like `<https://host:8443> Realm name`. */
 export function serverFromRealm(realm: string | null | undefined): string {
@@ -49,7 +50,7 @@ export async function runWithAuth<T>(fn: (credentials?: Credentials) => Promise<
               savedUser = "";
             }
           }
-          return ui.requestAuth({ server: serverFromRealm(realm), realm, username, error: wrong ? "用户名或密码错误" : "", savedUser });
+          return ui.requestAuth({ server: serverFromRealm(realm), realm, username, error: wrong ? t("用户名或密码错误") : "", savedUser });
         });
         if (!next) throw err;
         used = next;

@@ -9,10 +9,15 @@ import repo from "./repo.ts";
 import server from "./server.ts";
 import settings from "./settings.ts";
 import shell from "./shell.ts";
+import storesChanges from "./stores-changes.ts";
+import storesFiles from "./stores-files.ts";
+import storesRepo from "./stores-repo.ts";
+import storesServer from "./stores-server.ts";
+import storesMenu from "./stores-menu.ts";
 import updater from "./updater.ts";
 import workspace from "./workspace.ts";
 import { mergeTables } from "./merge.ts";
 
-export const AREAS: Record<string, Record<string, string>> = { common, shell, settings, updater, notify, native, workspace, commit, history, conflict, repo, server };
+export const AREAS: Record<string, Record<string, string>> = { common, shell, settings, updater, notify, native, workspace, commit, history, conflict, repo, server, storesChanges, storesFiles, storesRepo, storesServer, storesMenu };
 
 export const en: Record<string, string> = mergeTables(AREAS);

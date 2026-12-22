@@ -14,6 +14,8 @@ import type {
 } from "../api/types";
 import { usePodStore } from "./pod";
 import { plain, useServerStore } from "./server";
+import { t } from "../i18n";
+import { clauses } from "../i18n";
 
 export interface HookEditor {
   name: string;
@@ -41,16 +43,18 @@ export type HookDialog =
   | { kind: "convert" }
   | { kind: "rulesRemove" };
 
+/** A [hook, when it runs] pair whose text follows the language. */
+const stdHook = (name: string, when: () => string) => Object.defineProperty([name, ""], 1, { get: when, enumerable: true }) as [string, string];
 export const STANDARD_HOOKS: [string, string][] = [
-  ["start-commit", "准备提交前（未传文件）"],
-  ["pre-commit", "提交写入前（可拦截）"],
-  ["post-commit", "提交完成后（通知与提示）"],
-  ["pre-revprop-change", "修改版本属性前（如提交说明）"],
-  ["post-revprop-change", "修改版本属性后"],
-  ["pre-lock", "锁定文件前"],
-  ["post-lock", "锁定文件后"],
-  ["pre-unlock", "解锁文件前"],
-  ["post-unlock", "解锁文件后"],
+  stdHook("start-commit", () => t("准备提交前（未传文件）")),
+  stdHook("pre-commit", () => t("提交写入前（可拦截）")),
+  stdHook("post-commit", () => t("提交完成后（通知与提示）")),
+  stdHook("pre-revprop-change", () => t("修改版本属性前（如提交说明）")),
+  stdHook("post-revprop-change", () => t("修改版本属性后")),
+  stdHook("pre-lock", () => t("锁定文件前")),
+  stdHook("post-lock", () => t("锁定文件后")),
+  stdHook("pre-unlock", () => t("解锁文件前")),
+  stdHook("post-unlock", () => t("解锁文件后")),
 ];
 
 export const useHooksStore = defineStore("hooks", () => {
@@ -246,7 +250,7 @@ export const useHooksStore = defineStore("hooks", () => {
       try {
         content = (await api.hookFileRead(nid(), repo(), `${hook}.tmpl`)).content ?? content;
       } catch (e) {
-        pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: `没能读取 ${hook}.tmpl`, sub: sv.noteErr(e) });
+        pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能读取 {hook}.tmpl", { hook }), sub: sv.noteErr(e) });
         return;
       }
     }
@@ -295,7 +299,7 @@ export const useHooksStore = defineStore("hooks", () => {
       if (ed.value === e) e.preview = p;
     } catch (err) {
       if (ed.value === e) e.mode = "code";
-      pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: "没能算出差异", sub: sv.noteErr(err) });
+      pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能算出差异"), sub: sv.noteErr(err) });
     }
   }
   /** Check, then show what changes. */
@@ -310,7 +314,7 @@ export const useHooksStore = defineStore("hooks", () => {
       else if (!p.check.ok) stopAtError(p.check);
       else dlg.value = { kind: "savediff", preview: p };
     } catch (err) {
-      pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: `没能保存 ${e.name}`, sub: sv.noteErr(err) });
+      pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能保存 {name}", { name: e.name }), sub: sv.noteErr(err) });
     } finally {
       busy.value = "";
     }
@@ -337,8 +341,8 @@ export const useHooksStore = defineStore("hooks", () => {
       pod.result({
         id: "srv-hook-file",
         wcPath: null,
-        title: `已保存 ${e.name}`,
-        sub: [r.backup ? `原内容备份为 ${r.backup}` : "", r.check.checkable ? "" : "没有做语法检查"].filter(Boolean).join("，") || undefined,
+        title: t("已保存 {name}", { name: e.name }),
+        sub: clauses([r.backup ? t("原内容备份为 {backup}", { backup: r.backup }) : "", r.check.checkable ? "" : t("没有做语法检查")].filter(Boolean)) || undefined,
         ttl: 5000,
       });
       void refresh();
@@ -348,7 +352,7 @@ export const useHooksStore = defineStore("hooks", () => {
       if (ce.kind === "authz_changed") dlg.value = { kind: "conflict" };
       else {
         dlg.value = null;
-        pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: `没能保存 ${e.name}`, sub: sv.noteErr(err) });
+        pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能保存 {name}", { name: e.name }), sub: sv.noteErr(err) });
       }
       return false;
     } finally {
@@ -366,7 +370,7 @@ export const useHooksStore = defineStore("hooks", () => {
     try {
       e.sha = (await api.hookFileRead(nid(), repo(), e.name)).sha256;
     } catch (err) {
-      pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: `没能读取 ${e.name}`, sub: sv.noteErr(err) });
+      pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能读取 {name}", { name: e.name }), sub: sv.noteErr(err) });
       return;
     }
     await write();
@@ -377,11 +381,11 @@ export const useHooksStore = defineStore("hooks", () => {
     try {
       await api.hookFileRestore(nid(), repo(), e.name, id);
       dlg.value = null;
-      pod.result({ id: "srv-hook-file", wcPath: null, title: `已回滚 ${e.name}`, sub: `恢复为 ${id}`, ttl: 5000 });
+      pod.result({ id: "srv-hook-file", wcPath: null, title: t("已回滚 {name}", { name: e.name }), sub: t("恢复为 {id}", { id }), ttl: 5000 });
       await refresh();
       await openFile(e.name);
     } catch (err) {
-      pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: "没能回滚", sub: sv.noteErr(err) });
+      pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能回滚"), sub: sv.noteErr(err) });
     }
   }
 
@@ -395,14 +399,14 @@ export const useHooksStore = defineStore("hooks", () => {
         pod.result({
           id: "srv-hook-switch",
           wcPath: null,
-          title: s.enabled ? `已停用 ${hook}` : `已启用 ${hook}`,
-          sub: s.enabled && hook === "pre-commit" ? "现在所有提交都会直接放行" : undefined,
+          title: s.enabled ? t("已停用 {hook}", { hook }) : t("已启用 {hook}", { hook }),
+          sub: s.enabled && hook === "pre-commit" ? t("现在所有提交都会直接放行") : undefined,
           ttl: 5000,
         });
         await Promise.all([refresh(), sv.loadHook()]);
         if (sel.value === hook && ed.value) await show(hook, script.value);
       } catch (e) {
-        pod.result({ id: "srv-hook-switch", wcPath: null, tone: "err", title: s.enabled ? `没能停用 ${hook}` : `没能启用 ${hook}`, sub: sv.noteErr(e) });
+        pod.result({ id: "srv-hook-switch", wcPath: null, tone: "err", title: s.enabled ? t("没能停用 {hook}", { hook }) : t("没能启用 {hook}", { hook }), sub: sv.noteErr(e) });
       } finally {
         busy.value = "";
       }
@@ -436,7 +440,7 @@ export const useHooksStore = defineStore("hooks", () => {
       dlg.value = null;
       rulesBase.value = JSON.stringify(rulesForm.value);
       takeRules(r.status);
-      pod.result({ id: "srv-hook-rules", wcPath: null, title: "提交拦截规则已生效", sub: confirm && r.modified.length ? "手改过的文件已先备份" : undefined, ttl: 4000 });
+      pod.result({ id: "srv-hook-rules", wcPath: null, title: t("提交拦截规则已生效"), sub: confirm && r.modified.length ? t("手改过的文件已先备份") : undefined, ttl: 4000 });
       await Promise.all([loadFiles(), sv.loadHook()]);
       return true;
     } catch (e) {
@@ -460,7 +464,7 @@ export const useHooksStore = defineStore("hooks", () => {
       dlg.value = null;
       rulesForm.value = null;
       takeRules(r.status);
-      pod.result({ id: "srv-hook-rules", wcPath: null, title: "提交拦截规则已卸载", ttl: 4000 });
+      pod.result({ id: "srv-hook-rules", wcPath: null, title: t("提交拦截规则已卸载"), ttl: 4000 });
       await Promise.all([loadFiles(), sv.loadHook()]);
       return true;
     } catch (e) {
@@ -505,7 +509,7 @@ export const useHooksStore = defineStore("hooks", () => {
       dlg.value = null;
       msgBase.value = JSON.stringify(msgForm.value);
       takeMsg(r.status);
-      pod.result({ id: "srv-hook-msg", wcPath: null, title: on ? "提交成功信息已保存" : "已关闭提交成功信息", ttl: 4000 });
+      pod.result({ id: "srv-hook-msg", wcPath: null, title: on ? t("提交成功信息已保存") : t("已关闭提交成功信息"), ttl: 4000 });
       await loadFiles();
       return true;
     } catch (e) {

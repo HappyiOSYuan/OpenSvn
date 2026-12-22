@@ -13,6 +13,8 @@ import {
   type LucideIcon,
 } from "lucide-vue-next";
 import type { DirItem } from "../api/types";
+import { getLang, t } from "../i18n/core.ts";
+import { monthDay } from "../i18n/format.ts";
 
 // ---- columns (handoff 1) ----
 export type ColKey = "st" | "rev" | "who" | "date" | "size" | "kind" | "wrev" | "mtime" | "owner";
@@ -33,69 +35,72 @@ export interface ColDef {
   desc?: boolean;
 }
 
+/** English words need more room in some columns; Chinese widths stay as they were. */
+const px = (zh: number, en: number) => (getLang() === "en" ? en : zh);
+
 export const COLS: ColDef[] = [
-  { key: "st", label: "状态", w: 112, wNarrow: 84, min: 72 },
-  { key: "rev", label: "版本", w: 64, wNarrow: 56, min: 48, right: true, desc: true },
-  { key: "who", label: "作者", w: 76, wNarrow: 64, min: 56 },
-  { key: "date", label: "最后修改", w: 120, wNarrow: 84, min: 84, desc: true },
-  { key: "size", label: "大小", w: 72, wNarrow: null, min: 56, right: true, narrow: true, desc: true },
-  { key: "kind", label: "类型", w: 104, wNarrow: null, min: 72, narrow: true },
-  { key: "wrev", label: "工作副本版本", w: 92, wNarrow: null, min: 72, right: true, optional: true, desc: true },
-  { key: "mtime", label: "本地修改", w: 120, wNarrow: null, min: 84, optional: true, desc: true },
-  { key: "owner", label: "锁定者", w: 84, wNarrow: null, min: 64, optional: true },
+  { key: "st", get label() { return t("状态"); }, w: 112, get wNarrow() { return px(84, 108); }, min: 72 },
+  { key: "rev", get label() { return t("版本", { ctx: "column" }); }, w: 64, wNarrow: 56, min: 48, right: true, desc: true },
+  { key: "who", get label() { return t("作者"); }, w: 76, wNarrow: 64, min: 56 },
+  { key: "date", get label() { return t("最后修改", { ctx: "column" }); }, w: 120, wNarrow: 84, min: 84, desc: true },
+  { key: "size", get label() { return t("大小"); }, w: 72, wNarrow: null, min: 56, right: true, narrow: true, desc: true },
+  { key: "kind", get label() { return t("类型"); }, w: 104, wNarrow: null, min: 72, narrow: true },
+  { key: "wrev", get label() { return t("工作副本版本"); }, w: 92, wNarrow: null, min: 72, right: true, optional: true, desc: true },
+  { key: "mtime", get label() { return t("本地修改"); }, w: 120, wNarrow: null, min: 84, optional: true, desc: true },
+  { key: "owner", get label() { return t("锁定者"); }, w: 84, wNarrow: null, min: 64, optional: true },
 ];
 export const COL_BY_KEY = Object.fromEntries(COLS.map((c) => [c.key, c])) as Record<ColKey, ColDef>;
 
 export type SortKey = "name" | ColKey;
 
 // ---- kinds ----
-const KIND: Record<string, [string, LucideIcon]> = {
-  java: ["Java 源文件", FileCode],
-  kt: ["Kotlin 源文件", FileCode],
-  ts: ["TypeScript 源文件", FileCode],
-  js: ["JavaScript 源文件", FileCode],
-  vue: ["Vue 组件", FileCode],
-  rs: ["Rust 源文件", FileCode],
-  py: ["Python 脚本", FileCode],
-  swift: ["Swift 源文件", FileCode],
-  c: ["C 源文件", FileCode],
-  h: ["C 头文件", FileCode],
-  cpp: ["C++ 源文件", FileCode],
-  go: ["Go 源文件", FileCode],
-  xml: ["XML 配置", FileCode],
-  html: ["HTML 文档", FileCode],
-  css: ["样式表", FileCode],
-  sql: ["SQL 脚本", FileCode],
-  json: ["JSON 数据", FileBraces],
-  yml: ["YAML 配置", FileBraces],
-  yaml: ["YAML 配置", FileBraces],
-  toml: ["TOML 配置", FileBraces],
-  properties: ["属性文件", FileCog],
-  md: ["Markdown 文档", FileText],
-  txt: ["文本", FileText],
-  log: ["日志", FileText],
-  docx: ["Word 文档", FileText],
-  doc: ["Word 文档", FileText],
-  pdf: ["PDF 文档", FileText],
-  xlsx: ["Excel 工作簿", FileSpreadsheet],
-  xls: ["Excel 工作簿", FileSpreadsheet],
-  csv: ["CSV 表格", FileSpreadsheet],
-  png: ["PNG 图像", FileImage],
-  jpg: ["JPEG 图像", FileImage],
-  jpeg: ["JPEG 图像", FileImage],
-  gif: ["GIF 图像", FileImage],
-  svg: ["SVG 图像", FileImage],
-  webp: ["WebP 图像", FileImage],
-  ico: ["图标", FileImage],
-  sh: ["Shell 脚本", FileTerminal],
-  bat: ["批处理脚本", FileTerminal],
-  ps1: ["PowerShell 脚本", FileTerminal],
-  jar: ["Java 归档", FileArchive],
-  zip: ["ZIP 压缩包", FileArchive],
-  gz: ["压缩包", FileArchive],
-  tar: ["压缩包", FileArchive],
-  iml: ["IDEA 模块", FileCog],
-  gitignore: ["文本", FileText],
+const KIND: Record<string, [() => string, LucideIcon]> = {
+  java: [() => t("Java 源文件"), FileCode],
+  kt: [() => t("Kotlin 源文件"), FileCode],
+  ts: [() => t("TypeScript 源文件"), FileCode],
+  js: [() => t("JavaScript 源文件"), FileCode],
+  vue: [() => t("Vue 组件"), FileCode],
+  rs: [() => t("Rust 源文件"), FileCode],
+  py: [() => t("Python 脚本"), FileCode],
+  swift: [() => t("Swift 源文件"), FileCode],
+  c: [() => t("C 源文件"), FileCode],
+  h: [() => t("C 头文件"), FileCode],
+  cpp: [() => t("C++ 源文件"), FileCode],
+  go: [() => t("Go 源文件"), FileCode],
+  xml: [() => t("XML 配置"), FileCode],
+  html: [() => t("HTML 文档"), FileCode],
+  css: [() => t("样式表"), FileCode],
+  sql: [() => t("SQL 脚本"), FileCode],
+  json: [() => t("JSON 数据"), FileBraces],
+  yml: [() => t("YAML 配置"), FileBraces],
+  yaml: [() => t("YAML 配置"), FileBraces],
+  toml: [() => t("TOML 配置"), FileBraces],
+  properties: [() => t("属性文件"), FileCog],
+  md: [() => t("Markdown 文档"), FileText],
+  txt: [() => t("文本"), FileText],
+  log: [() => t("日志"), FileText],
+  docx: [() => t("Word 文档"), FileText],
+  doc: [() => t("Word 文档"), FileText],
+  pdf: [() => t("PDF 文档"), FileText],
+  xlsx: [() => t("Excel 工作簿"), FileSpreadsheet],
+  xls: [() => t("Excel 工作簿"), FileSpreadsheet],
+  csv: [() => t("CSV 表格"), FileSpreadsheet],
+  png: [() => t("PNG 图像"), FileImage],
+  jpg: [() => t("JPEG 图像"), FileImage],
+  jpeg: [() => t("JPEG 图像"), FileImage],
+  gif: [() => t("GIF 图像"), FileImage],
+  svg: [() => t("SVG 图像"), FileImage],
+  webp: [() => t("WebP 图像"), FileImage],
+  ico: [() => t("图标"), FileImage],
+  sh: [() => t("Shell 脚本"), FileTerminal],
+  bat: [() => t("批处理脚本"), FileTerminal],
+  ps1: [() => t("PowerShell 脚本"), FileTerminal],
+  jar: [() => t("Java 归档"), FileArchive],
+  zip: [() => t("ZIP 压缩包"), FileArchive],
+  gz: [() => t("压缩包"), FileArchive],
+  tar: [() => t("压缩包"), FileArchive],
+  iml: [() => t("IDEA 模块"), FileCog],
+  gitignore: [() => t("文本"), FileText],
 };
 
 export function extOf(name: string): string {
@@ -105,8 +110,9 @@ export function extOf(name: string): string {
 
 /** [label, icon] of one item. */
 export function kindOf(item: Pick<DirItem, "kind" | "name" | "status" | "external">, extRoot = false): [string, LucideIcon] {
-  if (item.kind === "dir") return [extRoot || item.status === "external" ? "外部定义的目录" : "文件夹", Folder];
-  return KIND[extOf(item.name)] ?? ["文件", FileIcon];
+  if (item.kind === "dir") return [extRoot || item.status === "external" ? t("外部定义的目录") : t("文件夹"), Folder];
+  const kind = KIND[extOf(item.name)];
+  return kind ? [kind[0](), kind[1]] : [t("文件"), FileIcon];
 }
 
 // ---- numbers and dates ----
@@ -130,11 +136,10 @@ export function fmtWhen(value: string | number | null | undefined, short = false
   if (Number.isNaN(d.getTime())) return "";
   const diff = Math.round((dayStart(now) - dayStart(d)) / 86_400_000);
   const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
-  if (diff === 0) return short ? hm : `今天 ${hm}`;
-  if (diff === 1) return short ? "昨天" : `昨天 ${hm}`;
-  const year = d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()}年`;
-  const md = `${d.getMonth() + 1}月${d.getDate()}日`;
-  return short ? `${year}${md}` : `${year}${md} ${hm}`;
+  if (diff === 0) return short ? hm : t("今天 {time}", { time: hm });
+  if (diff === 1) return short ? t("昨天") : t("昨天 {time}", { time: hm });
+  const md = monthDay(d, now);
+  return short ? md : `${md} ${hm}`;
 }
 
 // ---- names ----
@@ -150,20 +155,20 @@ export interface NameCheck {
 
 /** The check a new name goes through (decision 7: the Windows rules everywhere). */
 export function checkName(name: string, current: string, siblings: string[]): NameCheck {
-  if (name.trim() === "") return { kind: "error", text: "名称不能为空" };
+  if (name.trim() === "") return { kind: "error", text: t("名称不能为空") };
   const bad = name.match(ILLEGAL);
-  if (bad) return { kind: "error", text: `名称不能包含 ${bad[0]}（Windows 不允许 \\ / : * ? " < > |），Windows 上的同事会检出失败` };
-  if (name === "." || name === "..") return { kind: "error", text: "名称不能是 . 或 .." };
-  if (/[. ]$/.test(name)) return { kind: "error", text: "名称不能以点或空格结尾（Windows 不允许）" };
-  if (RESERVED.test(name)) return { kind: "error", text: `${name.split(".")[0]} 是 Windows 的保留名称，Windows 上的同事会检出失败` };
+  if (bad) return { kind: "error", text: t("名称不能包含 {char}（Windows 不允许 \\ / : * ? \" < > |），Windows 上的同事会检出失败", { char: bad[0] }) };
+  if (name === "." || name === "..") return { kind: "error", text: t("名称不能是 . 或 ..") };
+  if (/[. ]$/.test(name)) return { kind: "error", text: t("名称不能以点或空格结尾（Windows 不允许）") };
+  if (RESERVED.test(name)) return { kind: "error", text: t("{name} 是 Windows 的保留名称，Windows 上的同事会检出失败", { name: name.split(".")[0] }) };
   if (name === current) return { kind: "ok", text: "" };
   const lower = name.toLowerCase();
   if (lower === current.toLowerCase()) {
-    return { kind: "info", text: "只改了大小写。macOS 和 Windows 的磁盘不区分大小写，OpenSvn 会分两步改名（先改成临时名再改回），按回车继续" };
+    return { kind: "info", text: t("只改了大小写。macOS 和 Windows 的磁盘不区分大小写，OpenSvn 会分两步改名（先改成临时名再改回），按回车继续") };
   }
   if (siblings.some((s) => s !== current && s.toLowerCase() === lower)) {
     const taken = siblings.find((s) => s.toLowerCase() === lower);
-    return { kind: "error", text: `这个目录里已经有 ${taken}`, taken };
+    return { kind: "error", text: t("这个目录里已经有 {name}", { name: taken ?? "" }), taken };
   }
   return { kind: "ok", text: "" };
 }
@@ -199,17 +204,17 @@ export interface StatusInfo {
   long: string;
 }
 export const STATUS: Record<string, StatusInfo> = {
-  modified: { letter: "M", cls: "M", word: "修改", long: "已修改" },
-  added: { letter: "A", cls: "A", word: "新增", long: "新增" },
-  deleted: { letter: "D", cls: "D", word: "删除", long: "删除" },
-  replaced: { letter: "R", cls: "R", word: "替换", long: "替换" },
-  conflicted: { letter: "C", cls: "C", word: "冲突", long: "冲突" },
-  unversioned: { letter: "?", cls: "Q", word: "未跟踪", long: "未跟踪" },
-  missing: { letter: "!", cls: "N", word: "缺失", long: "缺失" },
-  ignored: { letter: "I", cls: "I", word: "已忽略", long: "已忽略" },
-  incomplete: { letter: "!", cls: "N", word: "不完整", long: "不完整" },
-  obstructed: { letter: "~", cls: "N", word: "被占用", long: "被占用" },
-  merged: { letter: "G", cls: "M", word: "已合并", long: "已合并" },
+  modified: { letter: "M", cls: "M", get word() { return t("修改", { ctx: "status" }); }, get long() { return t("已修改", { ctx: "status" }); } },
+  added: { letter: "A", cls: "A", get word() { return t("新增", { ctx: "status" }); }, get long() { return t("新增", { ctx: "status" }); } },
+  deleted: { letter: "D", cls: "D", get word() { return t("删除", { ctx: "status" }); }, get long() { return t("删除", { ctx: "status" }); } },
+  replaced: { letter: "R", cls: "R", get word() { return t("替换", { ctx: "status" }); }, get long() { return t("替换", { ctx: "status" }); } },
+  conflicted: { letter: "C", cls: "C", get word() { return t("冲突", { ctx: "status" }); }, get long() { return t("冲突", { ctx: "status" }); } },
+  unversioned: { letter: "?", cls: "Q", get word() { return t("未跟踪", { ctx: "status" }); }, get long() { return t("未跟踪", { ctx: "status" }); } },
+  missing: { letter: "!", cls: "N", get word() { return t("缺失", { ctx: "status" }); }, get long() { return t("缺失", { ctx: "status" }); } },
+  ignored: { letter: "I", cls: "I", get word() { return t("已忽略", { ctx: "status" }); }, get long() { return t("已忽略", { ctx: "status" }); } },
+  incomplete: { letter: "!", cls: "N", get word() { return t("不完整", { ctx: "status" }); }, get long() { return t("不完整", { ctx: "status" }); } },
+  obstructed: { letter: "~", cls: "N", get word() { return t("被占用", { ctx: "status" }); }, get long() { return t("被占用", { ctx: "status" }); } },
+  merged: { letter: "G", cls: "M", get word() { return t("已合并", { ctx: "status" }); }, get long() { return t("已合并", { ctx: "status" }); } },
 };
 const ORDER: Record<string, number> = { conflicted: 0, missing: 1, incomplete: 1, modified: 2, replaced: 3, added: 4, deleted: 5, unversioned: 6, external: 7, normal: 8, ignored: 9 };
 export const statusRank = (s: string) => ORDER[s] ?? 8;

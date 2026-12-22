@@ -7,6 +7,7 @@ import * as api from "../api/server";
 import { toCommandError } from "../api/svn";
 import type { VerifyProgress, VerifyResult } from "../api/types";
 import { usePodStore } from "./pod";
+import { t } from "../i18n";
 
 export interface Check {
   node: string;
@@ -45,8 +46,8 @@ export const useVerifyStore = defineStore("verify", () => {
   /** Why a check of `repo` (or of one of its backups) cannot start now; "" when it can. */
   function blockedWhy(node: string, repo: string): string {
     const c = checkOf(node, repo);
-    if (c) return c.id === null ? "这个仓库正在检查，完成后才能再开始" : "这个仓库的一份备份正在检查。同一个仓库和它的备份一次只能查一个";
-    return queued(node, repo) ? "已经在排队" : "";
+    if (c) return c.id === null ? t("这个仓库正在检查，完成后才能再开始") : t("这个仓库的一份备份正在检查。同一个仓库和它的备份一次只能查一个");
+    return queued(node, repo) ? t("已经在排队") : "";
   }
 
   function setResult(node: string, repo: string, id: string | null, r: VerifyResult) {
@@ -96,7 +97,7 @@ export const useVerifyStore = defineStore("verify", () => {
     if (checkOf(node, repo)) return;
     queue.value = queue.value.filter((q) => !same(q, node, repo));
     running.value = [...running.value, { node, repo, id, revision: 0, total: 0, cancelling: false, mine: true }];
-    const what = id === null ? repo : `${repo} 的备份`;
+    const what = id === null ? repo : t("{repo} 的备份", { repo });
     const podId = `verify-done:${key(node, repo, id)}`;
     try {
       const rep = await (id === null ? api.repoVerify(node, repo) : api.backupVerify(node, repo, id));
@@ -105,15 +106,15 @@ export const useVerifyStore = defineStore("verify", () => {
       else unsaved.delete(key(node, repo, id));
       setResult(node, repo, id, result);
       drop(node, repo);
-      if (save_error) pod.result({ id: podId, wcPath: null, tone: "warn", title: `${what}${result.ok ? "完好" : "发现问题"}，但结果没能保存`, sub: save_error.split("\n")[0] });
-      else if (result.ok) pod.result({ id: podId, wcPath: null, title: `${what}检查完成，数据完好` });
-      else pod.result({ id: podId, wcPath: null, tone: "err", title: `${what}检查发现问题` });
+      if (save_error) pod.result({ id: podId, wcPath: null, tone: "warn", title: result.ok ? t("{what}完好，但结果没能保存", { what }) : t("{what}发现问题，但结果没能保存", { what }), sub: save_error.split("\n")[0] });
+      else if (result.ok) pod.result({ id: podId, wcPath: null, title: t("{what}检查完成，数据完好", { what }) });
+      else pod.result({ id: podId, wcPath: null, tone: "err", title: t("{what}检查发现问题", { what }) });
     } catch (e) {
       drop(node, repo);
       const err = toCommandError(e);
       // Cancelling is what the user asked for, not a failure.
-      if (err.kind === "cancelled") pod.result({ id: podId, wcPath: null, title: `已取消检查 ${what}` });
-      else pod.result({ id: podId, wcPath: null, tone: "err", title: `没能检查 ${what}`, sub: err.message.split("\n")[0].slice(0, 120) });
+      if (err.kind === "cancelled") pod.result({ id: podId, wcPath: null, title: t("已取消检查 {what}", { what }) });
+      else pod.result({ id: podId, wcPath: null, tone: "err", title: t("没能检查 {what}", { what }), sub: err.message.split("\n")[0].slice(0, 120) });
     } finally {
       // A repository that had to wait for this check (its backup was being checked) can go now.
       void next(node);
@@ -153,7 +154,7 @@ export const useVerifyStore = defineStore("verify", () => {
       else if (!c.mine) window.setTimeout(() => void refresh(node).catch(() => {}), 800);
     } catch (e) {
       c.cancelling = false;
-      pod.result({ id: "verify-cancel", wcPath: null, tone: "err", title: "没能取消检查", sub: toCommandError(e).message });
+      pod.result({ id: "verify-cancel", wcPath: null, tone: "err", title: t("没能取消检查"), sub: toCommandError(e).message });
     }
   }
 

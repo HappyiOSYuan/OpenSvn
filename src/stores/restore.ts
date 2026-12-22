@@ -9,6 +9,8 @@ import { useTmStore } from "./timemachine";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
 import { useWsViewStore } from "./wsView";
+import { t } from "../i18n";
+import { clauses } from "../i18n";
 
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1) || p;
 
@@ -77,8 +79,8 @@ export const useRestoreStore = defineStore("restore", () => {
   const unavailable = computed(() => {
     const o = dlg.opts;
     if (!o) return "";
-    if (absent.value) return `${isDir.value ? "这个目录" : "这个文件"}在 r${dlg.revision} 时还没有，不能恢复成那个样子`;
-    if (deleted.value && o.exists_now) return `原位置已经有一个 ${name.value}，先改名或移走它`;
+    if (absent.value) return isDir.value ? t("这个目录在 r{rev} 时还没有，不能恢复成那个样子", { rev: dlg.revision }) : t("这个文件在 r{rev} 时还没有，不能恢复成那个样子", { rev: dlg.revision });
+    if (deleted.value && o.exists_now) return t("原位置已经有一个 {value}，先改名或移走它", { value: name.value });
     return "";
   });
 
@@ -135,7 +137,7 @@ export const useRestoreStore = defineStore("restore", () => {
     const rev = dlg.revision;
     const file = name.value;
     const id = `restore-rev:${p}`;
-    pod.task({ id, wcPath: p, title: `正在恢复 ${file}`, sub: "时光机正在存一份", sideText: `正在恢复 ${file}…`, progress: null, buttons: [{ label: "取消", kind: "secondary", run: () => void svnCancel("restore_rev").catch(() => undefined) }] });
+    pod.task({ id, wcPath: p, title: t("正在恢复 {file}", { file }), sub: t("时光机正在存一份"), sideText: t("正在恢复 {file}…", { file }), progress: null, buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("restore_rev").catch(() => undefined) }] });
     try {
       const r = await runWithAuth((c) => svnRestoreToRevision(p, target, rev, renamed.value ? dlg.mode : undefined, c));
       pod.clear(id);
@@ -151,7 +153,7 @@ export const useRestoreStore = defineStore("restore", () => {
       view.selected = [shownPath];
       view.focus = shownPath;
       view.anchor = shownPath;
-      if (!dir) tm.mark([{ path: shownPath, label: "已恢复" }]);
+      if (!dir) tm.mark([{ path: shownPath, label: t("已恢复") }]);
       // 路由切换会结束撤销浮条：先切过去，再放浮条
       const { default: router } = await import("../router");
       await router.push("/workspace");
@@ -159,14 +161,14 @@ export const useRestoreStore = defineStore("restore", () => {
       await new Promise<void>((res) => window.setTimeout(res, 60));
       const conflicts = r.conflicts.length;
       const snapId = r.snapshot_id;
-      const done = deleted.value || r.action === "copy" ? `已恢复 ${file}` : dir ? `已把 ${file} 恢复成 r${rev} 的样子` : `已把 ${file} 恢复成 r${rev} 的样子`;
+      const done = deleted.value || r.action === "copy" ? t("已恢复 {file}", { file }) : t("已把 {file} 恢复成 r{rev} 的样子", { file, rev });
       if (conflicts) {
-        pod.result({ wcPath: p, tone: "warn", persistent: true, title: `${done}，${conflicts} 个文件有冲突`, sub: "解决冲突后才能提交", buttons: [{ label: "去解决", kind: "primary", run: () => goto("/conflict") }] });
+        pod.result({ wcPath: p, tone: "warn", persistent: true, title: clauses([done, t("{n} 个文件有冲突", { n: conflicts })]), sub: t("解决冲突后才能提交"), buttons: [{ label: t("去解决"), kind: "primary", run: () => goto("/conflict") }] });
         return;
       }
       if (snapId) {
-        pod.undo({ wcPath: p, title: done, sub: "是本地改动，还没提交", label: "撤销", viewLabel: "在时光机里看", onUndo: () => void undo(p, snapId), onView: () => void tm.openDrawer({ snapId }) });
-      } else pod.result({ wcPath: p, tone: "ok", ttl: 6000, title: done, sub: "是本地改动，还没提交" });
+        pod.undo({ wcPath: p, title: done, sub: t("是本地改动，还没提交"), label: t("撤销"), viewLabel: t("在时光机里看"), onUndo: () => void undo(p, snapId), onView: () => void tm.openDrawer({ snapId }) });
+      } else pod.result({ wcPath: p, tone: "ok", ttl: 6000, title: done, sub: t("是本地改动，还没提交") });
     } catch (e) {
       pod.clear(id);
       dlg.busy = false;
@@ -178,7 +180,7 @@ export const useRestoreStore = defineStore("restore", () => {
         return;
       }
       dlg.open = false;
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: `没能恢复 ${file}`, sub: "工作副本没有变化", buttons: [{ label: "查看原因", kind: "link", run: () => br.showFail("恢复失败", err.message) }] });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("没能恢复 {file}", { file }), sub: t("工作副本没有变化"), buttons: [{ label: t("查看原因"), kind: "link", run: () => br.showFail(t("恢复失败"), err.message) }] });
     }
   }
 
@@ -190,9 +192,9 @@ export const useRestoreStore = defineStore("restore", () => {
       useWsViewStore().stamp++;
       void tm.reload({ quiet: true });
       const bad = r.failed.length;
-      pod.result({ wcPath: p, tone: bad ? "warn" : "ok", persistent: bad > 0, ttl: 3000, title: bad ? `退回到恢复之前没有完全完成，${bad} 个文件没有处理` : "已退回到恢复之前", sub: bad ? r.failed[0] : undefined });
+      pod.result({ wcPath: p, tone: bad ? "warn" : "ok", persistent: bad > 0, ttl: 3000, title: bad ? t("退回到恢复之前没有完全完成，{bad} 个文件没有处理", { bad }) : t("已退回到恢复之前"), sub: bad ? r.failed[0] : undefined });
     } catch (e) {
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: "没能退回到恢复之前", sub: toCommandError(e).message.split("\n")[0] });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("没能退回到恢复之前"), sub: toCommandError(e).message.split("\n")[0] });
     }
   }
 

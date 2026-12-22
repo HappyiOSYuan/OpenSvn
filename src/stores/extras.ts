@@ -8,6 +8,7 @@ import { isMacPlatform } from "../utils/extras";
 import { useSettingsStore } from "./settings";
 import { usePodStore } from "./pod";
 import { useOpenFileStore } from "./openFile";
+import { t } from "../i18n";
 
 const IMG_KEY = "opensvn.imageCompare";
 const goto = (to: string) => {
@@ -85,28 +86,28 @@ export const useExtrasStore = defineStore("extras", () => {
   async function openInTerminal(dir: string, wcPath: string | null = null): Promise<boolean> {
     try {
       const r = await openTerminal(dir);
-      pod.result({ wcPath, tone: "ok", title: `已在${r.name}中打开`, sub: r.dir, ttl: 2600 });
+      pod.result({ wcPath, tone: "ok", title: t("已在{name}中打开", { name: r.name }), sub: r.dir, ttl: 2600 });
       return true;
     } catch (e) {
       const err = toCommandError(e);
       if (err.kind !== "tool_not_found") {
-        pod.result({ wcPath, tone: "err", title: "没能打开终端", sub: err.message.split("\n")[0], persistent: true });
+        pod.result({ wcPath, tone: "err", title: t("没能打开终端"), sub: err.message.split("\n")[0], persistent: true });
         return false;
       }
       const list = await loadTerminals(true);
       const settings = useSettingsStore();
-      const chosen = list?.terminals.find((t) => t.id === settings.terminalApp)?.name ?? err.tool ?? "终端";
+      const chosen = list?.terminals.find((item) => item.id === settings.terminalApp)?.name ?? err.tool ?? t("终端");
       const fallback = err.candidates?.[0] ?? list?.default ?? null;
-      const fbName = list?.terminals.find((t) => t.id === fallback)?.name ?? "";
+      const fbName = list?.terminals.find((item) => item.id === fallback)?.name ?? "";
       pod.result({
         wcPath,
         tone: "warn",
         persistent: true,
-        title: `没有找到 ${chosen}`,
-        sub: "可能已经卸载了，或者被移出了「应用程序」",
+        title: t("没有找到 {chosen}", { chosen }),
+        sub: t("可能已经卸载了，或者被移出了「应用程序」"),
         buttons: [
-          ...(fallback && fbName ? [{ label: `用${fbName}打开`, kind: "secondary" as const, run: () => void useFallbackTerminal(dir, wcPath, fallback as TerminalId, chosen) }] : []),
-          { label: "去设置", kind: "primary" as const, run: () => goto("/settings?section=terminal") },
+          ...(fallback && fbName ? [{ label: t("用{fbName}打开", { fbName }), kind: "secondary" as const, run: () => void useFallbackTerminal(dir, wcPath, fallback as TerminalId, chosen) }] : []),
+          { label: t("去设置"), kind: "primary" as const, run: () => goto("/settings?section=terminal") },
         ],
       });
       return false;
@@ -141,9 +142,9 @@ export const useExtrasStore = defineStore("extras", () => {
     const key = `${item.remote?.url}@${item.remote?.rev ?? ""}`;
     const hit = exported.get(key);
     if (hit) return hit;
-    if (!item.remote) throw new Error("没有可看的文件");
+    if (!item.remote) throw new Error(t("没有可看的文件"));
     const { url, rev } = item.remote;
-    const id = pod.task({ wcPath: null, title: `正在取 ${item.name}`, sub: `svn cat${rev != null ? ` -r ${rev}` : ""}，取完交给${isMacPlatform() ? "系统快速查看" : "预览面板"}`, sideText: undefined });
+    const id = pod.task({ wcPath: null, title: t("正在取 {name}", { name: item.name }), sub: t("{cmd}，取完交给{viewer}", { cmd: rev != null ? `svn cat -r ${rev}` : "svn cat", viewer: isMacPlatform() ? t("系统快速查看") : t("预览面板") }), sideText: undefined });
     try {
       const r = await runWithAuth((c) => quickLookExport(url, rev ?? undefined, c));
       exported.set(key, r.path);
@@ -162,11 +163,11 @@ export const useExtrasStore = defineStore("extras", () => {
     };
     window.addEventListener("blur", blur);
     window.addEventListener("focus", focus);
-    const t = window.setTimeout(clearMark, 5 * 60_000);
+    const item = window.setTimeout(clearMark, 5 * 60_000);
     markOff = () => {
       window.removeEventListener("blur", blur);
       window.removeEventListener("focus", focus);
-      window.clearTimeout(t);
+      window.clearTimeout(item);
       markOff = null;
     };
   }
@@ -187,7 +188,7 @@ export const useExtrasStore = defineStore("extras", () => {
         watchMark();
       } catch (e) {
         ql.mark = "";
-        pod.result({ wcPath: null, tone: "err", title: "没能快速查看", sub: toCommandError(e).message.split("\n")[0], persistent: true });
+        pod.result({ wcPath: null, tone: "err", title: t("没能快速查看"), sub: toCommandError(e).message.split("\n")[0], persistent: true });
       }
       return;
     }

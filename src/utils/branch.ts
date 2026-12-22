@@ -1,3 +1,4 @@
+import { monthDay as dayText } from "../i18n/format.ts";
 import type { RefKind } from "../api/types";
 
 /** A trunk / branch / tag as the UI names it. */
@@ -28,7 +29,7 @@ export function refOf(url: string | null | undefined): RefName {
 export function monthDay(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  return dayText(d);
 }
 
 /** Characters svn paths used for branch names must not contain (matches the backend rule). */
