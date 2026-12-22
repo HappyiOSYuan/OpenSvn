@@ -29,34 +29,34 @@ fn unique(tag: &str) -> String {
 
 /// A name that is valid on macOS, Windows and Linux alike.
 pub fn check_new_name(name: &str) -> Result<(), SvnError> {
-    let bad = |why: &str| Err(SvnError::InvalidName(format!("“{name}” 不能用作名字：{why}")));
+    let bad = |why: &str| Err(SvnError::InvalidName(tr!("“{name}” 不能用作名字：{why}", name, why)));
     if name.is_empty() || name.trim().is_empty() {
-        return bad("名字不能为空");
+        return bad(&tr!("名字不能为空"));
     }
     if name == "." || name == ".." || name.eq_ignore_ascii_case(".svn") {
-        return bad("这是保留的名字");
+        return bad(&tr!("这是保留的名字"));
     }
     if let Some(c) = name.chars().find(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()) {
-        return bad(&format!("不能含有 {c}"));
+        return bad(&tr!("不能含有 {c}", c));
     }
     if name.ends_with('.') || name.ends_with(' ') {
-        return bad("不能以点或空格结尾");
+        return bad(&tr!("不能以点或空格结尾"));
     }
     if name.len() > 255 {
-        return bad("名字太长");
+        return bad(&tr!("名字太长"));
     }
     let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
     let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
         || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit() && stem != "COM0" && stem != "LPT0");
     if reserved {
-        return bad("Windows 不允许这个名字");
+        return bad(&tr!("Windows 不允许这个名字"));
     }
     Ok(())
 }
 
 fn target_exists(to: &str) -> SvnError {
     SvnError::Structured(Box::new(
-        CommandError::with_kind(ErrorKind::TargetExists, format!("{to} 已经存在")).with_file(|f| f.target = Some(to.to_string())),
+        CommandError::with_kind(ErrorKind::TargetExists, tr!("{to} 已经存在", to)).with_file(|f| f.target = Some(to.to_string())),
     ))
 }
 
@@ -197,7 +197,7 @@ async fn prepare_parents(wc: &str, to: &str) -> Result<Parents, SvnError> {
                 made.added.push(path.clone());
             }
         } else if full.symlink_metadata().is_ok() {
-            return Err(SvnError::Refused(format!("{path} 是文件，不能当作目标文件夹")));
+            return Err(SvnError::Refused(tr!("{path} 是文件，不能当作目标文件夹", path)));
         } else {
             made.created.push(path.clone());
         }
@@ -227,7 +227,7 @@ async fn move_tracked(wc: &str, from: &str, to: &str) -> Result<(), SvnError> {
                 let (t, f) = (Path::new(wc).join(&temp), Path::new(wc).join(from));
                 match std::fs::rename(&t, &f) {
                     Ok(()) => Err(e),
-                    Err(_) => Err(SvnError::CommandFailed(format!("{e}；改回原名也失败了（{back}），文件现在叫 {temp}"))),
+                    Err(_) => Err(SvnError::CommandFailed(tr!("{e}；改回原名也失败了（{back}），文件现在叫 {temp}", e, back, temp))),
                 }
             }
         },
@@ -237,9 +237,9 @@ async fn move_tracked(wc: &str, from: &str, to: &str) -> Result<(), SvnError> {
 fn move_untracked(wc: &str, from: &str, to: &str) -> Result<(), SvnError> {
     let (f, t) = (Path::new(wc).join(from), Path::new(wc).join(to));
     if let Some(parent) = t.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| SvnError::CommandFailed(format!("无法创建文件夹：{e}")))?;
+        std::fs::create_dir_all(parent).map_err(|e| SvnError::CommandFailed(tr!("无法创建文件夹：{e}", e)))?;
     }
-    std::fs::rename(&f, &t).map_err(|e| SvnError::CommandFailed(format!("无法移动 {from}：{e}")))
+    std::fs::rename(&f, &t).map_err(|e| SvnError::CommandFailed(tr!("无法移动 {from}：{e}", from, e)))
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -258,10 +258,10 @@ struct Pair {
 /// Check one move and say which kind it is.
 async fn check_pair(wc: &str, from: &str, to: &str) -> Result<Pair, SvnError> {
     if from == to {
-        return Err(SvnError::Refused("名字没有变化".into()));
+        return Err(SvnError::Refused(tr!("名字没有变化")));
     }
     if to.starts_with(&format!("{from}/")) {
-        return Err(SvnError::Refused(format!("不能把 {from} 移到它自己的里面")));
+        return Err(SvnError::Refused(tr!("不能把 {from} 移到它自己的里面", from)));
     }
     let (full_from, full_to) = (Path::new(wc).join(from), Path::new(wc).join(to));
     if full_to.symlink_metadata().is_ok() && !same_file(&full_from, &full_to) {
@@ -269,12 +269,12 @@ async fn check_pair(wc: &str, from: &str, to: &str) -> Result<Pair, SvnError> {
     }
     let state = state_of(wc, from).await;
     match &state {
-        State::Absent => return Err(SvnError::PathNotFound(format!("找不到 {from}"))),
+        State::Absent => return Err(SvnError::PathNotFound(tr!("找不到 {from}", from))),
         State::Missing => {
-            return Err(SvnError::Refused(format!("{from} 已经不在磁盘上，先恢复它，或者用「修复访达里的改名」")))
+            return Err(SvnError::Refused(tr!("{from} 已经不在磁盘上，先恢复它，或者用「修复访达里的改名」", from)))
         }
         State::Tracked(code) if code == "deleted" => {
-            return Err(SvnError::Refused(format!("{from} 已经标记为删除，不能再移动")))
+            return Err(SvnError::Refused(tr!("{from} 已经标记为删除，不能再移动", from)))
         }
         _ => {}
     }
@@ -335,9 +335,9 @@ pub async fn move_one(env: &Env, wc: &str, from: &str, to: &str) -> Result<MoveR
     check_new_name(name_of(&to))?;
     let pair = check_pair(wc, &from, &to).await?;
     let title = if parent_of(&from) == parent_of(&to) {
-        format!("重命名 {} 为 {}", name_of(&from), name_of(&to))
+        tr!("重命名 {name} 为 {name2}", name = name_of(&from), name2 = name_of(&to))
     } else {
-        format!("移动 {}", name_of(&from))
+        tr!("移动 {name}", name = name_of(&from))
     };
     protected_moves(env, wc, vec![pair], title).await
 }
@@ -345,11 +345,11 @@ pub async fn move_one(env: &Env, wc: &str, from: &str, to: &str) -> Result<MoveR
 /// Move items into the directory `dest_dir`, each keeping its name.
 pub async fn move_many(env: &Env, wc: &str, sources: &[String], dest_dir: &str) -> Result<MoveResult, SvnError> {
     if sources.is_empty() {
-        return Err(SvnError::InvalidArguments("没有选中任何文件".into()));
+        return Err(SvnError::InvalidArguments(tr!("没有选中任何文件")));
     }
     let dest = clean_rel(dest_dir)?;
     if dest != "." && !Path::new(wc).join(&dest).is_dir() {
-        return Err(SvnError::PathNotFound(format!("目标文件夹不存在：{dest}")));
+        return Err(SvnError::PathNotFound(tr!("目标文件夹不存在：{dest}", dest)));
     }
     let mut pairs: Vec<Pair> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -365,9 +365,9 @@ pub async fn move_many(env: &Env, wc: &str, sources: &[String], dest_dir: &str) 
         pairs.push(check_pair(wc, &from, &to).await?);
     }
     if pairs.is_empty() {
-        return Err(SvnError::Refused("这些项目已经在目标文件夹里了".into()));
+        return Err(SvnError::Refused(tr!("这些项目已经在目标文件夹里了")));
     }
-    let title = format!("移动 {} 项到 {}", pairs.len(), if dest == "." { "根目录" } else { name_of(&dest) });
+    let title = tr!("移动 {n} 项到 {name}", n = pairs.len(), name = if dest == "." { tr!("根目录") } else { name_of(&dest).to_string() });
     protected_moves(env, wc, pairs, title).await
 }
 
@@ -407,10 +407,10 @@ async fn undo_record(wc: &str, rec: &MoveRecord) -> Result<(), String> {
     let root = Path::new(wc);
     let (full_from, full_to) = (root.join(&rec.from), root.join(&rec.to));
     if full_to.symlink_metadata().is_err() {
-        return Err(format!("{} 已经不在原来移到的位置，没法撤销", rec.to));
+        return Err(tr!("{to} 已经不在原来移到的位置，没法撤销", to = rec.to));
     }
     if full_from.symlink_metadata().is_ok() && !same_file(&full_from, &full_to) {
-        return Err(format!("{} 现在又有了新的文件，没法撤销", rec.from));
+        return Err(tr!("{from} 现在又有了新的文件，没法撤销", from = rec.from));
     }
     if !rec.tracked {
         if let Some(parent) = full_from.parent() {
@@ -429,14 +429,14 @@ async fn undo_record(wc: &str, rec: &MoveRecord) -> Result<(), String> {
         if let Ok(meta) = full_from.symlink_metadata() {
             let _ = if meta.is_dir() { std::fs::remove_dir_all(&full_from) } else { std::fs::remove_file(&full_from) };
         }
-        return holding.put_back().map_err(|e| format!("无法放回 {}：{e}", rec.to));
+        return holding.put_back().map_err(|e| tr!("无法放回 {to}：{e}", to = rec.to, e));
     }
     match overlay(&holding.path, &full_from) {
         Ok(()) => {
             holding.done();
             Ok(())
         }
-        Err(e) => Err(holding.fail(format!("无法放回 {}：{e}", rec.from))),
+        Err(e) => Err(holding.fail(tr!("无法放回 {from}：{e}", from = rec.from, e))),
     }
 }
 
@@ -453,7 +453,7 @@ struct Holding {
 impl Holding {
     fn take(home: &Path, label: &str) -> Result<Holding, String> {
         let path = home.with_file_name(unique("undo"));
-        std::fs::rename(home, &path).map_err(|e| format!("无法移动 {label}：{e}"))?;
+        std::fs::rename(home, &path).map_err(|e| tr!("无法移动 {label}：{e}", label, e))?;
         Ok(Holding { path, home: home.to_path_buf(), armed: true })
     }
 
@@ -473,7 +473,7 @@ impl Holding {
             }
             Err(e) => {
                 self.armed = false;
-                Err(format!("{e}（内容还在 {}）", self.path.display()))
+                Err(tr!("{e}（内容还在 {path}）", e, path = self.path.display()))
             }
         }
     }
@@ -482,7 +482,7 @@ impl Holding {
     fn fail(&mut self, message: String) -> String {
         match self.put_back() {
             Ok(()) => message,
-            Err(e) => format!("{message}；放回原处也失败了：{e}"),
+            Err(e) => tr!("{message}；放回原处也失败了：{e}", message, e),
         }
     }
 }
@@ -555,10 +555,10 @@ pub struct FileOpUndo {
 fn load_file_op(env: &Env, wc: &str, id: &str, kind: &str) -> Result<(PathBuf, Manifest, FileOpInfo), SvnError> {
     let (dir, manifest) = load(&env.config_dir, wc, id)?;
     let Some(info) = manifest.file_op.clone().filter(|i| i.op == kind && manifest.kind == kind) else {
-        return Err(SvnError::Refused(format!("这不是一条可撤销的{}快照", if kind == "move" { "移动" } else { "删除" })));
+        return Err(SvnError::Refused(if kind == "move" { tr!("这不是一条可撤销的移动快照") } else { tr!("这不是一条可撤销的删除快照") }));
     };
     if manifest.undone {
-        return Err(SvnError::Refused("这次操作已经撤销过了".into()));
+        return Err(SvnError::Refused(tr!("这次操作已经撤销过了")));
     }
     Ok((dir, manifest, info))
 }
@@ -641,7 +641,7 @@ pub async fn delete_with(
     remove: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<DeleteResult, SvnError> {
     if targets.is_empty() {
-        return Err(SvnError::InvalidArguments("没有选中任何文件".into()));
+        return Err(SvnError::InvalidArguments(tr!("没有选中任何文件")));
     }
     let mut tracked: Vec<String> = Vec::new();
     let mut untracked: Vec<String> = Vec::new();
@@ -651,9 +651,9 @@ pub async fn delete_with(
             continue;
         }
         match state_of(wc, &rel).await {
-            State::Absent => return Err(SvnError::PathNotFound(format!("找不到 {rel}"))),
+            State::Absent => return Err(SvnError::PathNotFound(tr!("找不到 {rel}", rel))),
             State::Untracked => untracked.push(rel),
-            State::Tracked(code) if code == "deleted" => return Err(SvnError::Refused(format!("{rel} 已经标记为删除"))),
+            State::Tracked(code) if code == "deleted" => return Err(SvnError::Refused(tr!("{rel} 已经标记为删除", rel))),
             _ => tracked.push(rel),
         }
     }
@@ -663,7 +663,7 @@ pub async fn delete_with(
             items.extend(force_items(wc, rel).await?);
         }
         if !items.is_empty() {
-            return Err(needs_force_error(items, "删除会丢掉还没有提交的改动或没有纳入版本管理的文件".into()));
+            return Err(needs_force_error(items, tr!("删除会丢掉还没有提交的改动或没有纳入版本管理的文件")));
         }
     }
     let mut plans = Vec::new();
@@ -703,7 +703,7 @@ pub async fn delete_with(
         }
         Ok(())
     };
-    let title = format!("删除 {} 项", all.len());
+    let title = tr!("删除 {n} 项", n = all.len());
     let targets_for_info = all.clone();
     let (_, snapshot_id) = run_protected(env, wc, "delete", title, planned, true, op, |_, m| {
         m.file_op = Some(FileOpInfo {
@@ -913,12 +913,12 @@ async fn do_fix(wc: &str, missing: &str, untracked: &str) -> Result<Parents, Svn
     let root = Path::new(wc);
     let (full_old, full_new) = (root.join(missing), root.join(untracked));
     let aside = full_new.with_file_name(unique("fix"));
-    std::fs::rename(&full_new, &aside).map_err(|e| SvnError::CommandFailed(format!("无法移动 {untracked}：{e}")))?;
+    std::fs::rename(&full_new, &aside).map_err(|e| SvnError::CommandFailed(tr!("无法移动 {untracked}：{e}", untracked, e)))?;
     let attempt = async {
         let t = normalize_diff_target(missing);
         execute_svn(&["revert", "-q", "--", t.as_str()], Some(wc)).await?;
-        let data = std::fs::read(&aside).map_err(|e| SvnError::CommandFailed(format!("无法读取 {untracked}：{e}")))?;
-        std::fs::write(&full_old, data).map_err(|e| SvnError::CommandFailed(format!("无法写入 {missing}：{e}")))?;
+        let data = std::fs::read(&aside).map_err(|e| SvnError::CommandFailed(tr!("无法读取 {untracked}：{e}", untracked, e)))?;
+        std::fs::write(&full_old, data).map_err(|e| SvnError::CommandFailed(tr!("无法写入 {missing}：{e}", missing, e)))?;
         if let Ok(meta) = std::fs::metadata(&aside) {
             let _ = std::fs::set_permissions(&full_old, meta.permissions());
         }
@@ -948,7 +948,7 @@ async fn do_fix(wc: &str, missing: &str, untracked: &str) -> Result<Parents, Svn
             }
             match std::fs::rename(&aside, &full_new) {
                 Ok(()) => Err(e),
-                Err(back) => Err(SvnError::CommandFailed(format!("{e}；放回 {untracked} 也失败了：{back}（内容还在 {}）", aside.display()))),
+                Err(back) => Err(SvnError::CommandFailed(tr!("{e}；放回 {untracked} 也失败了：{back}（内容还在 {path}）", e, untracked, back, path = aside.display()))),
             }
         }
     }
@@ -959,14 +959,14 @@ pub async fn fix_rename(env: &Env, wc: &str, missing: &str, untracked: &str) -> 
     let (missing, untracked) = (clean_item(missing)?, clean_item(untracked)?);
     match state_of(wc, &missing).await {
         State::Missing => {}
-        _ => return Err(SvnError::Refused(format!("{missing} 不是缺失的文件"))),
+        _ => return Err(SvnError::Refused(tr!("{missing} 不是缺失的文件", missing))),
     }
     if state_of(wc, &untracked).await != State::Untracked || !Path::new(wc).join(&untracked).is_file() {
-        return Err(SvnError::Refused(format!("{untracked} 不是未跟踪的文件")));
+        return Err(SvnError::Refused(tr!("{untracked} 不是未跟踪的文件", untracked)));
     }
     let planned = capture::plan_unversioned(wc, std::slice::from_ref(&untracked));
     let record = MoveRecord { from: missing.clone(), to: untracked.clone(), tracked: true, fix: true };
-    let title = format!("修复改名 {} 为 {}", name_of(&missing), name_of(&untracked));
+    let title = tr!("修复改名 {name} 为 {name2}", name = name_of(&missing), name2 = name_of(&untracked));
     let (created, snapshot_id) =
         run_protected(env, wc, "move", title, planned, true, do_fix(wc, &missing, &untracked), |created, m| {
             m.file_op = Some(FileOpInfo {

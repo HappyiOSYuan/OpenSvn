@@ -114,8 +114,8 @@ pub async fn lock_info(wc: &str, target: &str, net: &NetSession) -> Result<LockI
 }
 
 fn locked_by_other(path: &str, owner: Option<String>, comment: Option<String>) -> CommandError {
-    let who = owner.clone().unwrap_or_else(|| "别人".to_string());
-    CommandError::with_kind(ErrorKind::LockedByOther, format!("{path} 已被 {who} 锁定"))
+    let who = owner.clone().unwrap_or_else(|| tr!("别人"));
+    CommandError::with_kind(ErrorKind::LockedByOther, tr!("{path} 已被 {who} 锁定", path, who))
         .with_file(|f| {
             f.owner = owner;
             f.comment = comment;
@@ -124,7 +124,7 @@ fn locked_by_other(path: &str, owner: Option<String>, comment: Option<String>) -
 }
 
 fn lock_lost(path: &str) -> CommandError {
-    CommandError::with_kind(ErrorKind::LockLost, format!("{path} 的锁已经失效（被打破、被抢走或已不存在）"))
+    CommandError::with_kind(ErrorKind::LockLost, tr!("{path} 的锁已经失效（被打破、被抢走或已不存在）", path))
         .with_file(|f| f.target = Some(path.to_string()))
 }
 
@@ -181,7 +181,7 @@ async fn run_each(
     net: &NetSession,
 ) -> Result<LockOutcome, SvnError> {
     if targets.is_empty() {
-        return Err(SvnError::InvalidArguments("没有选中任何文件".into()));
+        return Err(SvnError::InvalidArguments(tr!("没有选中任何文件")));
     }
     let mut done = Vec::new();
     let mut failed: Vec<LockFailure> = Vec::new();
@@ -190,7 +190,7 @@ async fn run_each(
         if Path::new(wc).join(&rel).is_dir() {
             failed.push(LockFailure {
                 path: rel.clone(),
-                error: CommandError::other(format!("文件夹不能加锁：{rel}")).with_file(|f| f.target = Some(rel.clone())),
+                error: CommandError::other(tr!("文件夹不能加锁：{rel}", rel)).with_file(|f| f.target = Some(rel.clone())),
             });
             continue;
         }

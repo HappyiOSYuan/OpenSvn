@@ -247,7 +247,7 @@ pub(crate) fn new_id() -> String {
 }
 
 pub(crate) fn snapshot_failed(what: &str, error: &dyn std::fmt::Display) -> SvnError {
-    SvnError::SnapshotFailed(format!("{what}：{error}"))
+    SvnError::SnapshotFailed(tr!("{what}：{error}", what, error))
 }
 
 // ---- layout ------------------------------------------------------------------
@@ -279,7 +279,7 @@ fn valid_id(id: &str) -> bool {
 
 pub fn snapshot_dir(config_dir: &Path, wc: &str, id: &str) -> Result<PathBuf, SvnError> {
     if !valid_id(id) {
-        return Err(SvnError::InvalidArguments(format!("无效的快照编号：{id}")));
+        return Err(SvnError::InvalidArguments(tr!("无效的快照编号：{id}", id)));
     }
     Ok(wc_dir(config_dir, wc).join(id))
 }
@@ -290,10 +290,10 @@ pub fn read_manifest(dir: &Path) -> Option<Manifest> {
 }
 
 pub fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), SvnError> {
-    let text = serde_json::to_string_pretty(manifest).map_err(|e| snapshot_failed("无法写入快照清单", &e))?;
+    let text = serde_json::to_string_pretty(manifest).map_err(|e| snapshot_failed(&tr!("无法写入快照清单"), &e))?;
     let tmp = dir.join("manifest.json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| snapshot_failed("无法写入快照清单", &e))?;
-    std::fs::rename(&tmp, dir.join("manifest.json")).map_err(|e| snapshot_failed("无法写入快照清单", &e))
+    std::fs::write(&tmp, text).map_err(|e| snapshot_failed(&tr!("无法写入快照清单"), &e))?;
+    std::fs::rename(&tmp, dir.join("manifest.json")).map_err(|e| snapshot_failed(&tr!("无法写入快照清单"), &e))
 }
 
 /// Load one snapshot of the working copy `wc`.
@@ -301,7 +301,7 @@ pub fn load(config_dir: &Path, wc: &str, id: &str) -> Result<(PathBuf, Manifest)
     let dir = snapshot_dir(config_dir, wc, id)?;
     match read_manifest(&dir) {
         Some(m) => Ok((dir, m)),
-        None => Err(SvnError::Refused("找不到这条快照，可能已经被清理".into())),
+        None => Err(SvnError::Refused(tr!("找不到这条快照，可能已经被清理"))),
     }
 }
 
@@ -467,7 +467,7 @@ pub fn clear_all(config_dir: &Path) -> Result<ClearReport, SvnError> {
     for dir in wc_dirs(config_dir) {
         for (snapshot_dir, manifest) in manifests_in(&dir).into_iter().filter(|(_, m)| m.kind != STASH_KIND) {
             std::fs::remove_dir_all(&snapshot_dir)
-                .map_err(|e| SvnError::CommandFailed(format!("无法清理快照：{e}")))?;
+                .map_err(|e| SvnError::CommandFailed(tr!("无法清理快照：{e}", e)))?;
             report.removed += 1;
             report.freed_bytes += manifest.bytes;
         }
@@ -486,5 +486,5 @@ pub fn clear_all(config_dir: &Path) -> Result<ClearReport, SvnError> {
 
 pub fn delete_snapshot(config_dir: &Path, wc: &str, id: &str) -> Result<(), SvnError> {
     let (dir, _) = load(config_dir, wc, id)?;
-    std::fs::remove_dir_all(&dir).map_err(|e| SvnError::CommandFailed(format!("无法删除快照：{e}")))
+    std::fs::remove_dir_all(&dir).map_err(|e| SvnError::CommandFailed(tr!("无法删除快照：{e}", e)))
 }

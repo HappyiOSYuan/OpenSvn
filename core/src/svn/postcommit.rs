@@ -19,6 +19,7 @@ pub struct PostCommit {
 }
 
 fn exit_code(header: &str) -> Option<u32> {
+    // i18n-ignore: svn output in a Chinese locale
     ["exit code ", "退出码 "].iter().find_map(|key| {
         let rest = &header[header.find(key)? + key.len()..];
         rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
@@ -36,7 +37,7 @@ pub fn parse(output: &str) -> PostCommit {
         return PostCommit { server_message: None, post_commit_warning: Some(warning) };
     }
     let message = if body == UNTRANSLATABLE {
-        Some("服务器设置了提交成功信息，但 svnserve 不是在 UTF-8 语言环境下运行的，中文传不过来。".to_string())
+        Some(tr!("服务器设置了提交成功信息，但 svnserve 不是在 UTF-8 语言环境下运行的，中文传不过来。"))
     } else {
         (!body.is_empty()).then_some(body)
     };

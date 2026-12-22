@@ -68,11 +68,11 @@ struct BusyGuard(String);
 impl BusyGuard {
     fn take(env: &Env, repo: &str, path: &std::path::Path) -> NodeResult<BusyGuard> {
         let key = format!("{}\u{1}{}", env.node.id(), path.to_string_lossy());
-        let mut set = BUSY.lock().map_err(|_| CommandError::other("备份状态锁已损坏"))?;
+        let mut set = BUSY.lock().map_err(|_| CommandError::other(tr!("备份状态锁已损坏")))?;
         if !set.get_or_insert_with(HashSet::new).insert(key.clone()) {
             return Err(CommandError::with_kind(
                 ErrorKind::ServerBusy,
-                format!("仓库 {repo} 正在备份或恢复，请等它完成"),
+                tr!("仓库 {repo} 正在备份或恢复，请等它完成", repo),
             ));
         }
         Ok(BusyGuard(key))
@@ -139,7 +139,7 @@ pub fn create(env: &Env, repo: &str, how: &str, progress: ProgressFn) -> NodeRes
     let report = |line: &str, files: u32, phase: &'static str| {
         progress(Progress { op: "backup", repo: repo.to_string(), line: line.to_string(), files_done: files, phase })
     };
-    report("开始备份", 0, "start");
+    report(&tr!("开始备份"), 0, "start");
     let mut files = 0u32;
     let result = env.run_tool_timeout(
         "svnadmin",
@@ -159,14 +159,14 @@ pub fn create(env: &Env, repo: &str, how: &str, progress: ProgressFn) -> NodeRes
         let _ = env.node.remove_dir_all(&dest);
         let meta = Meta { how: how.into(), ok: false, error: Some(reason.clone()), revision: None, size_bytes: 0, time: Some(unix_now()) };
         let _ = write_meta(env, repo, &id, &meta);
-        report("备份没有完成", files, "done");
-        return Err(CommandError::other(format!("备份没有完成：{reason}")));
+        report(&tr!("备份没有完成"), files, "done");
+        return Err(CommandError::other(tr!("备份没有完成：{reason}", reason)));
     }
     let revision = youngest_of(env, &dest.to_string_lossy());
     let size = env.node.dir_size(&dest);
     let meta = Meta { how: how.into(), ok: true, error: None, revision, size_bytes: size, time: Some(unix_now()) };
     write_meta(env, repo, &id, &meta)?;
-    report("备份完成", files, "done");
+    report(&tr!("备份完成"), files, "done");
     Ok(entry(env, repo, &id, &dest, &meta))
 }
 
@@ -180,7 +180,7 @@ fn entry(env: &Env, repo: &str, id: &str, dest: &std::path::Path, meta: &Meta) -
         revision: meta.revision,
         how: meta.how.clone(),
         ok: meta.ok,
-        error: meta.error.clone(),
+        error: meta.error.clone().map(super::cron::shown_reason),
     }
 }
 
@@ -208,7 +208,7 @@ fn list_repo(env: &Env, repo: &str) -> Vec<BackupEntry> {
                 Meta {
                     how: "manual".into(),
                     ok,
-                    error: (!ok).then(|| "没有备份记录".to_string()),
+                    error: (!ok).then(|| tr!("没有备份记录")),
                     revision: youngest_of(env, &dest.to_string_lossy()),
                     size_bytes: env.node.dir_size(&dest),
                     time: None,
@@ -231,7 +231,7 @@ pub fn list(env: &Env, repo: Option<&str>) -> NodeResult<Vec<BackupEntry>> {
     match repo {
         Some(r) => {
             if !super::env::valid_repo_name(r) {
-                return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("仓库名无效：{r}")));
+                return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("仓库名无效：{r}", r)));
             }
             Ok(list_repo(env, r))
         }
@@ -254,13 +254,13 @@ pub fn list(env: &Env, repo: Option<&str>) -> NodeResult<Vec<BackupEntry>> {
 
 pub fn delete(env: &Env, repo: &str, id: &str) -> NodeResult<()> {
     if !super::env::valid_repo_name(repo) || !valid_backup_id(id) {
-        return Err(CommandError::with_kind(ErrorKind::InvalidName, "备份名无效"));
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("备份名无效")));
     }
-    let _checking = super::verify::guard_change(env, repo, Some(id), "删除")?;
+    let _checking = super::verify::guard_change(env, repo, Some(id), &tr!("删除"))?;
     let dest = repo_backup_dir(env, repo).join(id);
     let meta = meta_path(env, repo, id);
     if !env.node.exists(&dest) && !env.node.exists(&meta) {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, "没有这份备份"));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有这份备份")));
     }
     if env.node.exists(&dest) {
         env.node.remove_dir_all(&dest)?;
@@ -311,24 +311,24 @@ pub fn restore(
     progress: ProgressFn,
 ) -> NodeResult<RestoreResult> {
     if confirm != repo {
-        return Err(CommandError::with_kind(ErrorKind::ConfirmMismatch, "输入的仓库名和要恢复的不一致，没有恢复"));
+        return Err(CommandError::with_kind(ErrorKind::ConfirmMismatch, tr!("输入的仓库名和要恢复的不一致，没有恢复")));
     }
     if !valid_backup_id(id) {
-        return Err(CommandError::with_kind(ErrorKind::InvalidName, "备份名无效"));
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("备份名无效")));
     }
     let current = require_repo(env, repo)?;
     let backup = list_repo(env, repo)
         .into_iter()
         .find(|b| b.id == id)
-        .ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, "没有这份备份"))?;
+        .ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, tr!("没有这份备份")))?;
     if !backup.ok {
-        return Err(CommandError::other("这份备份没有完成，不能用来恢复"));
+        return Err(CommandError::other(tr!("这份备份没有完成，不能用来恢复")));
     }
     let _busy = BusyGuard::take(env, repo, &current)?;
-    super::dump::ensure_idle(env, repo, "恢复")?;
-    let _scheduled = super::cron::hold(env, repo, "恢复")?;
-    let _checking_repo = super::verify::guard_change(env, repo, None, "恢复")?;
-    let _checking_backup = super::verify::guard_change(env, repo, Some(id), "恢复")?;
+    super::dump::ensure_idle(env, repo, &tr!("恢复"))?;
+    let _scheduled = super::cron::hold(env, repo, &tr!("恢复"))?;
+    let _checking_repo = super::verify::guard_change(env, repo, None, &tr!("恢复"))?;
+    let _checking_backup = super::verify::guard_change(env, repo, Some(id), &tr!("恢复"))?;
     let remote = !env.node.is_local();
     if remote && super::remote::svnserve_serves(env, &current) {
         return Err(super::remote::busy_error());
@@ -337,13 +337,13 @@ pub fn restore(
     if !remote && !ours && probe_port(env.cfg.port) == PortState::Svnserve {
         return Err(CommandError::with_kind(
             ErrorKind::ServerBusy,
-            "有一个不是 OpenSvn 启动的 svnserve 正在运行。恢复期间请先停掉它，再重试。",
+            tr!("有一个不是 OpenSvn 启动的 svnserve 正在运行。恢复期间请先停掉它，再重试。"),
         ));
     }
     let report = |line: &str, files: u32, phase: &'static str| {
         progress(Progress { op: "restore", repo: repo.to_string(), line: line.to_string(), files_done: files, phase })
     };
-    report("开始恢复", 0, "start");
+    report(&tr!("开始恢复"), 0, "start");
     let revision_before = youngest_of(env, &current.to_string_lossy());
     if ours {
         manager.stop(env)?;
@@ -378,14 +378,14 @@ pub fn restore(
         if let Some(reason) = failure {
             let _ = env.node.remove_dir_all(&current);
             env.node.rename(&aside, &current)?;
-            return Err(CommandError::other(format!("恢复没有完成，仓库保持原样：{reason}")));
+            return Err(CommandError::other(tr!("恢复没有完成，仓库保持原样：{reason}", reason)));
         }
         Ok(())
     })();
     let restart = |env: &Env, manager: &Manager| ours && manager.start(env).is_ok();
     if let Err(e) = outcome {
         restart(env, manager);
-        report("恢复没有完成", 0, "done");
+        report(&tr!("恢复没有完成"), 0, "done");
         return Err(e);
     }
     // The old copy goes to the trash (not deleted for good). A remote node has no trash:
@@ -405,7 +405,7 @@ pub fn restore(
         None => (env.node.trash(&aside), None),
     };
     let restarted = restart(env, manager);
-    report("恢复完成", 0, "done");
+    report(&tr!("恢复完成"), 0, "done");
     trash_result?;
     Ok(RestoreResult {
         revision_before,

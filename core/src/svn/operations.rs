@@ -213,7 +213,7 @@ pub async fn info_at(path: &str, revision: &str) -> Result<SvnInfo, SvnError> {
 
 pub(crate) fn check_targets(files: &[String]) -> Result<(), SvnError> {
     if files.is_empty() {
-        return Err(SvnError::InvalidArguments("没有选中任何文件".into()));
+        return Err(SvnError::InvalidArguments(tr!("没有选中任何文件")));
     }
     for file in files {
         let p = Path::new(file);
@@ -221,7 +221,7 @@ pub(crate) fn check_targets(files: &[String]) -> Result<(), SvnError> {
             || p.is_absolute()
             || p.components().any(|c| matches!(c, std::path::Component::ParentDir))
         {
-            return Err(SvnError::InvalidArguments(format!("无效的文件路径：{file}")));
+            return Err(SvnError::InvalidArguments(tr!("无效的文件路径：{file}", file)));
         }
     }
     Ok(())
@@ -369,9 +369,7 @@ pub async fn delete_unversioned_with(
             .iter()
             .any(|e| e.status_code == "unversioned" && normalize(&e.path) == wanted);
         if !untracked {
-            return Err(SvnError::InvalidArguments(format!(
-                "{file} 不是未跟踪文件，已拒绝删除"
-            )));
+            return Err(SvnError::InvalidArguments(tr!("{file} 不是未跟踪文件，已拒绝删除", file)));
         }
     }
     for file in files {
@@ -821,7 +819,7 @@ fn clean_day(day: Option<&str>) -> Result<Option<String>, SvnError> {
     let ok = d.len() == 10
         && d.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
     if !ok {
-        return Err(SvnError::InvalidArguments(format!("无效的日期：{d}")));
+        return Err(SvnError::InvalidArguments(tr!("无效的日期：{d}", d)));
     }
     Ok(Some(d.to_string()))
 }
@@ -832,7 +830,7 @@ fn clean_day(day: Option<&str>) -> Result<Option<String>, SvnError> {
 async fn revision_at(path: &str, root: &str, at: &str, net: &NetSession) -> Result<u64, SvnError> {
     let args = net.build(&["info", "--show-item", "revision", "-r", at], &[root]);
     let out = net.run(&args, Some(path)).await?;
-    out.trim().parse().map_err(|_| SvnError::ParseError(format!("读不到 {at} 对应的版本：{}", out.trim())))
+    out.trim().parse().map_err(|_| SvnError::ParseError(tr!("读不到 {at} 对应的版本：{value}", at, value = out.trim())))
 }
 
 /// The revision window of a date range: `(lowest, highest)`, both inclusive.
@@ -1015,7 +1013,7 @@ pub fn split_lines(text: &str) -> Vec<String> {
 }
 
 fn binary_error(file: &str) -> SvnError {
-    SvnError::Binary(format!("{file} 是二进制文件，无法逐行追溯"))
+    SvnError::Binary(tr!("{file} 是二进制文件，无法逐行追溯", file))
 }
 
 fn is_svn_binary_complaint(error: &SvnError) -> bool {
@@ -1049,10 +1047,10 @@ pub async fn blame_in(
     // changes) without a revision, the repository file at that revision with one.
     let bytes: Vec<u8> = match rev.as_deref() {
         None if base_url.is_some() => {
-            return Err(SvnError::InvalidArguments("看其他分支的文件需要指定版本".into()))
+            return Err(SvnError::InvalidArguments(tr!("看其他分支的文件需要指定版本")))
         }
         None => std::fs::read(Path::new(path).join(file))
-            .map_err(|e| SvnError::CommandFailed(format!("无法读取 {file}：{e}")))?,
+            .map_err(|e| SvnError::CommandFailed(tr!("无法读取 {file}：{e}", file, e)))?,
         Some(rev) => {
             let args = net.build(&["cat", "-r", rev], &[target.as_str()]);
             net.run(&args, Some(path))
@@ -1101,7 +1099,7 @@ pub struct CheckoutResult {
 pub fn check_checkout_dest(dest: &str) -> Result<bool, SvnError> {
     let dest_path = Path::new(dest);
     if dest.trim().is_empty() {
-        return Err(SvnError::InvalidArguments("目标目录不能为空".into()));
+        return Err(SvnError::InvalidArguments(tr!("目标目录不能为空")));
     }
     if !dest_path.exists() {
         return Ok(false);
@@ -1111,7 +1109,7 @@ pub fn check_checkout_dest(dest: &str) -> Result<bool, SvnError> {
     if empty {
         Ok(true)
     } else {
-        Err(SvnError::DestNotEmpty(format!("目标目录不为空：{dest}")))
+        Err(SvnError::DestNotEmpty(tr!("目标目录不为空：{dest}", dest)))
     }
 }
 
@@ -1139,7 +1137,7 @@ pub async fn checkout_with_depth(
     mut on_progress: impl FnMut(&str, u32),
 ) -> Result<CheckoutResult, SvnError> {
     if url.trim().is_empty() {
-        return Err(SvnError::InvalidArguments("仓库地址不能为空".into()));
+        return Err(SvnError::InvalidArguments(tr!("仓库地址不能为空")));
     }
     let existed = check_checkout_dest(dest)?;
     let rev = revision.map(|r| r.to_string());
@@ -1166,7 +1164,7 @@ pub async fn checkout_with_depth(
                 .lines()
                 .find_map(|l| l.trim().strip_prefix("Checked out revision "))
                 .and_then(|r| r.trim_end_matches('.').parse::<u64>().ok())
-                .ok_or_else(|| SvnError::ParseError("无法读取检出的版本号".into()))?;
+                .ok_or_else(|| SvnError::ParseError(tr!("无法读取检出的版本号")))?;
             Ok(CheckoutResult { revision })
         }
         Err(error) => {
@@ -1299,14 +1297,14 @@ pub async fn commit_cancellable(
 ) -> Result<CommitResult, SvnError> {
     check_targets(files)?;
     if message.trim().is_empty() {
-        return Err(SvnError::InvalidArguments("提交说明不能为空".into()));
+        return Err(SvnError::InvalidArguments(tr!("提交说明不能为空")));
     }
     let write_temp = |content: &str| -> Result<tempfile::NamedTempFile, SvnError> {
         let mut file = tempfile::NamedTempFile::new()
-            .map_err(|e| SvnError::CommandFailed(format!("无法创建临时文件：{e}")))?;
+            .map_err(|e| SvnError::CommandFailed(tr!("无法创建临时文件：{e}", e)))?;
         file.write_all(content.as_bytes())
             .and_then(|_| file.flush())
-            .map_err(|e| SvnError::CommandFailed(format!("无法写入临时文件：{e}")))?;
+            .map_err(|e| SvnError::CommandFailed(tr!("无法写入临时文件：{e}", e)))?;
         Ok(file)
     };
     let message_file = write_temp(message)?;
@@ -1344,7 +1342,7 @@ pub async fn commit_cancellable(
         .lines()
         .find_map(|l| l.trim().strip_prefix("Committed revision "))
         .and_then(|r| r.trim_end_matches('.').parse::<u64>().ok())
-        .ok_or_else(|| SvnError::CommandFailed("没有可提交的更改".into()))?;
+        .ok_or_else(|| SvnError::CommandFailed(tr!("没有可提交的更改")))?;
     Ok(CommitResult { revision, changelist_remaining: None, post_commit: postcommit::parse(&output) })
 }
 

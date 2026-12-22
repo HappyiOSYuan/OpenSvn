@@ -105,8 +105,8 @@ fn require_exact(names: &[String], name: &str) -> NodeResult<()> {
         return Ok(());
     }
     let close = names.iter().find(|n| n.eq_ignore_ascii_case(name));
-    let hint = close.map(|n| format!("。仓库名区分大小写，是不是 {n}？")).unwrap_or_default();
-    Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有仓库 {name}{hint}")))
+    let hint = close.map(|n| tr!("。仓库名区分大小写，是不是 {n}？", n)).unwrap_or_default();
+    Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有仓库 {name}{hint}", name, hint)))
 }
 
 /// The rules of one repository by path, in file order. Empty sections have no effect.
@@ -169,17 +169,17 @@ fn build(env: &Env, params: &CopyParams, current: &str, parsed: &Parsed) -> Node
     for t in &params.targets {
         require_exact(&names, t)?;
         if *t == params.source {
-            return Err(invalid("目标仓库不能和来源仓库相同"));
+            return Err(invalid(tr!("目标仓库不能和来源仓库相同")));
         }
         if !chosen.contains(&t.as_str()) {
             chosen.push(t);
         }
     }
     if chosen.is_empty() {
-        return Err(invalid("请至少选一个目标仓库"));
+        return Err(invalid(tr!("请至少选一个目标仓库")));
     }
     if !parsed.errors.is_empty() {
-        return Err(CommandError::with_kind(ErrorKind::AuthzInvalid, "权限文件 conf/authz 有错误，修好后才能复制权限"));
+        return Err(CommandError::with_kind(ErrorKind::AuthzInvalid, tr!("权限文件 conf/authz 有错误，修好后才能复制权限")));
     }
     let source_rules = own_rules(parsed, &params.source);
     let users_of_file = repos::shared_users(env, "authz-db", &env.authz_path());
@@ -284,16 +284,16 @@ pub struct CopyResult {
 }
 
 pub fn apply(env: &Env, params: &CopyParams) -> NodeResult<CopyResult> {
-    let base = params.base_sha256.as_deref().ok_or_else(|| invalid("缺少预览时的指纹，请先预览"))?;
+    let base = params.base_sha256.as_deref().ok_or_else(|| invalid(tr!("缺少预览时的指纹，请先预览")))?;
     let (current, _) = authz::read_current(env)?;
     if authz::sha_of(&current) != base {
-        return Err(CommandError::with_kind(ErrorKind::AuthzChanged, "权限文件在预览之后被改过了。请重新预览，再复制。"));
+        return Err(CommandError::with_kind(ErrorKind::AuthzChanged, tr!("权限文件在预览之后被改过了。请重新预览，再复制。")));
     }
     let built = build(env, params, &current, &authz::parse(&current))?;
     if !params.confirm_clear && built.targets.iter().any(|t| t.cleared) {
         return Err(CommandError::with_kind(
             ErrorKind::ConfirmMismatch,
-            format!("来源仓库 {} 没有自己的规则，替换会清空目标仓库的规则。需要另外确认。", params.source),
+            tr!("来源仓库 {source} 没有自己的规则，替换会清空目标仓库的规则。需要另外确认。", source = params.source),
         ));
     }
     if built.text == current {

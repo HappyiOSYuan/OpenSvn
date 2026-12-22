@@ -23,10 +23,10 @@ use crate::svn::postcommit::{self, PostCommit};
 /// A repository URL the caller gave: not empty, with a scheme.
 pub(crate) fn check_url(url: &str) -> Result<(), SvnError> {
     if url.trim().is_empty() {
-        return Err(SvnError::InvalidArguments("地址不能为空".into()));
+        return Err(SvnError::InvalidArguments(tr!("地址不能为空")));
     }
     if !url.contains("://") {
-        return Err(SvnError::InvalidArguments(format!("不是仓库地址：{url}")));
+        return Err(SvnError::InvalidArguments(tr!("不是仓库地址：{url}", url)));
     }
     Ok(())
 }
@@ -34,7 +34,7 @@ pub(crate) fn check_url(url: &str) -> Result<(), SvnError> {
 /// Write the commit message to a temporary file (`-F`): newlines and quotes go through safely.
 pub(crate) fn message_file(message: &str) -> Result<tempfile::NamedTempFile, SvnError> {
     if message.trim().is_empty() {
-        return Err(SvnError::InvalidArguments("说明不能为空".into()));
+        return Err(SvnError::InvalidArguments(tr!("说明不能为空")));
     }
     crate::files::temp_file_with(message)
 }
@@ -82,7 +82,7 @@ pub(crate) async fn run_commit(
     let refs: Vec<&str> = targets.iter().map(String::as_str).collect();
     let args = net.build(&full, &refs);
     let output = net.run(&args, None).await.map_err(map_edit_error)?;
-    let revision = committed_revision(&output).ok_or_else(|| SvnError::CommandFailed("svn 没有报告新版本号".into()))?;
+    let revision = committed_revision(&output).ok_or_else(|| SvnError::CommandFailed(tr!("svn 没有报告新版本号")))?;
     Ok((revision, postcommit::parse(&output)))
 }
 

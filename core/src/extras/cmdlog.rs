@@ -242,13 +242,13 @@ pub struct Stats {
 }
 
 fn db_err(e: rusqlite::Error) -> String {
-    format!("命令记录出错：{e}")
+    tr!("命令记录出错：{e}", e)
 }
 
 impl Store {
     pub fn open(file: &Path) -> Result<Store, String> {
         if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("无法创建目录：{e}"))?;
+            std::fs::create_dir_all(dir).map_err(|e| tr!("无法创建目录：{e}", e))?;
         }
         let conn = Connection::open(file).map_err(db_err)?;
         conn.busy_timeout(std::time::Duration::from_secs(2)).map_err(db_err)?;
@@ -345,7 +345,7 @@ impl Store {
 
     pub fn list(&self, filter: &Filter, offset: u64, limit: u64) -> Result<Page, String> {
         let (clause, args) = Self::where_clause(filter);
-        let conn = self.conn.lock().map_err(|_| "命令记录被占用".to_string())?;
+        let conn = self.conn.lock().map_err(|_| tr!("命令记录被占用"))?;
         let total: i64 = conn
             .query_row(&format!("SELECT COUNT(*) FROM cmdlog{clause}"), params_from_iter(args.iter()), |r| r.get(0))
             .map_err(db_err)?;
@@ -363,7 +363,7 @@ impl Store {
     }
 
     pub fn get(&self, id: i64) -> Result<Option<Entry>, String> {
-        let conn = self.conn.lock().map_err(|_| "命令记录被占用".to_string())?;
+        let conn = self.conn.lock().map_err(|_| tr!("命令记录被占用"))?;
         conn.query_row(&format!("SELECT {ITEM_COLUMNS}, stdout, stderr, truncated, note FROM cmdlog WHERE id = ?1"), [id], |r| {
             let item = item_of(r)?;
             let args: Vec<String> = serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default();
@@ -383,13 +383,13 @@ impl Store {
     /// The note of a record (empty text removes it). False when the record is gone.
     pub fn set_note(&self, id: i64, text: &str) -> Result<bool, String> {
         let note: String = text.trim().chars().take(NOTE_MAX_CHARS).collect();
-        let conn = self.conn.lock().map_err(|_| "命令记录被占用".to_string())?;
+        let conn = self.conn.lock().map_err(|_| tr!("命令记录被占用"))?;
         Ok(conn.execute("UPDATE cmdlog SET note = ?2 WHERE id = ?1", rusqlite::params![id, note]).map_err(db_err)? > 0)
     }
 
     /// Delete every record (notes too). Returns how many.
     pub fn clear(&self) -> Result<u64, String> {
-        let conn = self.conn.lock().map_err(|_| "命令记录被占用".to_string())?;
+        let conn = self.conn.lock().map_err(|_| tr!("命令记录被占用"))?;
         let n = conn.execute("DELETE FROM cmdlog", []).map_err(db_err)?;
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
         Ok(n as u64)
@@ -397,7 +397,7 @@ impl Store {
 
     pub fn stats(&self) -> Result<Stats, String> {
         let count: i64 = {
-            let conn = self.conn.lock().map_err(|_| "命令记录被占用".to_string())?;
+            let conn = self.conn.lock().map_err(|_| tr!("命令记录被占用"))?;
             conn.query_row("SELECT COUNT(*) FROM cmdlog", [], |r| r.get(0)).map_err(db_err)?
         };
         let size = ["", "-wal", "-shm"]
@@ -411,7 +411,7 @@ impl Store {
     pub fn export(&self, filter: &Filter, format: &str) -> Result<String, String> {
         let (clause, args) = Self::where_clause(filter);
         let ids: Vec<i64> = {
-            let conn = self.conn.lock().map_err(|_| "命令记录被占用".to_string())?;
+            let conn = self.conn.lock().map_err(|_| tr!("命令记录被占用"))?;
             let mut stmt = conn.prepare(&format!("SELECT id FROM cmdlog{clause} ORDER BY id ASC")).map_err(db_err)?;
             let rows = stmt.query_map(params_from_iter(args.iter()), |r| r.get(0)).map_err(db_err)?.collect::<Result<Vec<i64>, _>>().map_err(db_err)?;
             rows
@@ -439,29 +439,29 @@ impl Store {
                 .collect();
             return serde_json::to_string_pretty(&list).map_err(|e| e.to_string());
         }
-        let mut text = String::from("# OpenSvn 命令记录（密码已打码）\n");
+        let mut text = tr!("# OpenSvn 命令记录（密码已打码）\n");
         for e in &entries {
             let when = crate::server::timeutil::format_utc(e.item.started_ms / 1000);
-            let took = e.item.duration_ms.map(|d| format!("{:.2} 秒", d as f64 / 1000.0)).unwrap_or_else(|| "运行中".into());
+            let took = e.item.duration_ms.map(|d| tr!("{seconds} 秒", seconds = format!("{:.2}", d as f64 / 1000.0))).unwrap_or_else(|| tr!("运行中"));
             text.push_str(&format!("\n[{when}] #{} {} {took}", e.item.id, e.item.result));
             if let Some(wc) = &e.item.wc {
-                text.push_str(&format!(" 工作副本：{wc}"));
+                text.push_str(&tr!(" 工作副本：{wc}", wc));
             }
             text.push('\n');
             text.push_str(&format!("$ {}\n", redact_text(&e.item.command)));
             if let Some(size) = e.item.binary_size {
-                text.push_str(&format!("(二进制内容，{size} 字节，不写进记录)\n"));
+                text.push_str(&tr!("(二进制内容，{size} 字节，不写进记录)\n", size));
             }
-            for (label, body) in [("输出", &e.stdout), ("错误", &e.stderr)] {
+            for (label, body) in [(tr!("输出"), &e.stdout), (tr!("错误"), &e.stderr)] {
                 if !body.trim().is_empty() {
                     text.push_str(&format!("--- {label} ---\n{}\n", redact_text(body.trim_end())));
                 }
             }
             if e.truncated {
-                text.push_str("(输出超过 64 KB，已截断)\n");
+                text.push_str(&tr!("(输出超过 64 KB，已截断)\n"));
             }
             if !e.note.is_empty() {
-                text.push_str(&format!("备注：{}\n", e.note));
+                text.push_str(&tr!("备注：{note}\n", note = e.note));
             }
         }
         Ok(text)
@@ -516,7 +516,7 @@ pub fn current() -> Option<Arc<Store>> {
 }
 
 pub fn store_or_err() -> Result<Arc<Store>, CommandError> {
-    current().ok_or_else(|| CommandError::other("命令记录不可用（记录文件无法打开）"))
+    current().ok_or_else(|| CommandError::other(tr!("命令记录不可用（记录文件无法打开）")))
 }
 
 /// One svn call being recorded. Finish it with one of `ok_*` / `fail`; a run dropped without that

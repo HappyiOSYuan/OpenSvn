@@ -39,23 +39,23 @@ impl Default for SshProgram {
 
 /// Apply the `ssh_program` part of a settings patch.
 pub fn apply_patch(current: &SshProgram, patch: &serde_json::Value) -> Result<SshProgram, String> {
-    let Some(map) = patch.as_object() else { return Err("ssh_program 必须是对象".into()) };
+    let Some(map) = patch.as_object() else { return Err(tr!("ssh_program 必须是对象")) };
     let mut next = current.clone();
     if let Some(kind) = map.get("kind") {
         match kind.as_str() {
             Some(k @ ("system" | "openssh" | "tortoiseplink" | "custom")) => next.kind = k.to_string(),
-            _ => return Err("ssh_program.kind 只能是 system、openssh、tortoiseplink 或 custom".into()),
+            _ => return Err(tr!("ssh_program.kind 只能是 system、openssh、tortoiseplink 或 custom")),
         }
     }
     if let Some(path) = map.get("path") {
         next.path = match path {
             serde_json::Value::Null => None,
             serde_json::Value::String(p) => Some(p.trim().to_string()).filter(|p| !p.is_empty()),
-            _ => return Err("ssh_program.path 必须是字符串或 null".into()),
+            _ => return Err(tr!("ssh_program.path 必须是字符串或 null")),
         };
     }
     if next.kind != "system" && next.path.is_none() && next.kind != "openssh" {
-        return Err("要给出 ssh 程序的路径".into());
+        return Err(tr!("要给出 ssh 程序的路径"));
     }
     Ok(next)
 }
@@ -375,12 +375,12 @@ pub fn classify(stderr: &str, env: &SshEnv) -> Option<SshProblem> {
 
 fn message_for(problem: &SshProblem, host: &str) -> String {
     match problem {
-        SshProblem::HostUnknown { .. } => format!("还没有信任主机 {host}"),
-        SshProblem::HostChanged { .. } => format!("主机 {host} 的指纹和上次记录的不一样"),
-        SshProblem::NoKey => "这台电脑上还没有 ssh 密钥".to_string(),
-        SshProblem::KeyLocked => "密钥有口令，ssh 在后台用不了".to_string(),
-        SshProblem::KeyRejected => format!("服务器 {host} 没有接受你的密钥"),
-        SshProblem::Unreachable => format!("连不上 {host}"),
+        SshProblem::HostUnknown { .. } => tr!("还没有信任主机 {host}", host),
+        SshProblem::HostChanged { .. } => tr!("主机 {host} 的指纹和上次记录的不一样", host),
+        SshProblem::NoKey => tr!("这台电脑上还没有 ssh 密钥"),
+        SshProblem::KeyLocked => tr!("密钥有口令，ssh 在后台用不了"),
+        SshProblem::KeyRejected => tr!("服务器 {host} 没有接受你的密钥", host),
+        SshProblem::Unreachable => tr!("连不上 {host}", host),
     }
 }
 
@@ -490,14 +490,14 @@ pub fn test_args(program: &SshProgram, target: &SshTarget) -> (String, Vec<Strin
 
 /// Connect once the way svn would (`ssh host svnserve -t`) and wait for svnserve's greeting.
 pub async fn test(url: &str, program: &SshProgram, tools: &SshTools) -> Result<SshTestResult, CommandError> {
-    let target = parse_url(url).ok_or_else(|| CommandError::with_kind(ErrorKind::InvalidValue, "不是 svn+ssh 地址"))?;
+    let target = parse_url(url).ok_or_else(|| CommandError::with_kind(ErrorKind::InvalidValue, tr!("不是 svn+ssh 地址")))?;
     let (exe, args) = test_args(program, &target);
     let command = display_command(&exe, &args);
     let mut cmd = Command::new(&exe);
     cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let mut child = cmd.spawn().map_err(|e| CommandError::with_kind(ErrorKind::ToolNotFound, format!("没有找到 ssh 程序 {exe}：{e}")))?;
+    let mut child = cmd.spawn().map_err(|e| CommandError::with_kind(ErrorKind::ToolNotFound, tr!("没有找到 ssh 程序 {exe}：{e}", exe, e)))?;
     let stdin = child.stdin.take();
     let mut stderr = child.stderr.take();
     let stdout = child.stdout.take();
@@ -545,7 +545,7 @@ pub async fn test(url: &str, program: &SshProgram, tools: &SshTools) -> Result<S
             Err(error)
         }
         None => {
-            let message = text.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with("debug1:")).unwrap_or("ssh 没有连上").to_string();
+            let message = text.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with("debug1:")).map_or_else(|| tr!("ssh 没有连上"), str::to_string);
             Err(CommandError::other(message).with_access(|a| {
                 a.ssh_host = Some(target.host.clone());
                 a.ssh_command = Some(command.clone());
@@ -598,7 +598,7 @@ pub async fn scan_host(tools: &SshTools, host: &str, port: Option<u16>) -> Resul
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let (_, out, err) = run_tool(&tools.keyscan, &refs, None, Duration::from_secs(20))
         .await
-        .ok_or_else(|| CommandError::with_kind(ErrorKind::SshUnreachable, format!("没能取得 {host} 的主机密钥")))?;
+        .ok_or_else(|| CommandError::with_kind(ErrorKind::SshUnreachable, tr!("没能取得 {host} 的主机密钥", host)))?;
     let mut keys = Vec::new();
     for line in out.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         if let Some(fingerprint) = fingerprint_of_line(tools, line).await {
@@ -606,8 +606,8 @@ pub async fn scan_host(tools: &SshTools, host: &str, port: Option<u16>) -> Resul
         }
     }
     if keys.is_empty() {
-        let why = err.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("主机没有回应");
-        return Err(CommandError::with_kind(ErrorKind::SshUnreachable, format!("没能取得 {host} 的主机密钥：{why}")));
+        let why = err.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with('#')).map_or_else(|| tr!("主机没有回应"), str::to_string);
+        return Err(CommandError::with_kind(ErrorKind::SshUnreachable, tr!("没能取得 {host} 的主机密钥：{why}", host, why)));
     }
     Ok(keys)
 }
@@ -647,20 +647,20 @@ pub struct TrustResult {
 pub async fn trust_host(tools: &SshTools, host: &str, port: Option<u16>, fingerprint: &str) -> Result<TrustResult, CommandError> {
     let wanted = normalize_fingerprint(fingerprint);
     if wanted.len() < 20 || host.trim().is_empty() {
-        return Err(CommandError::with_kind(ErrorKind::InvalidValue, "要给出主机和它的指纹"));
+        return Err(CommandError::with_kind(ErrorKind::InvalidValue, tr!("要给出主机和它的指纹")));
     }
     let known = known_fingerprints(tools, host, port).await;
     if !known.is_empty() {
         return match known.into_iter().find(|k| k.sha256 == wanted) {
             Some(same) => Ok(TrustResult { state: "already_trusted", fingerprint: same }),
-            None => Err(CommandError::with_kind(ErrorKind::SshHostChanged, format!("主机 {host} 已经记录了另一把密钥，不能在这里信任新的"))
+            None => Err(CommandError::with_kind(ErrorKind::SshHostChanged, tr!("主机 {host} 已经记录了另一把密钥，不能在这里信任新的", host))
                 .with_remote(|r| r.fingerprint = Some(Fingerprint { algo: String::new(), sha256: wanted.clone() }))),
         };
     }
     let scanned = scan_host(tools, host, port).await?;
     let Some(matching) = scanned.iter().find(|k| k.fingerprint.sha256 == wanted) else {
         let shown = scanned.first().map(|k| k.fingerprint.clone());
-        return Err(CommandError::with_kind(ErrorKind::SshHostChanged, format!("主机 {host} 现在给出的指纹和你核对过的不一样，没有信任"))
+        return Err(CommandError::with_kind(ErrorKind::SshHostChanged, tr!("主机 {host} 现在给出的指纹和你核对过的不一样，没有信任", host))
             .with_remote(|r| {
                 r.fingerprint = shown;
                 r.old_fingerprint = Some(Fingerprint { algo: String::new(), sha256: wanted.clone() });
@@ -672,9 +672,9 @@ pub async fn trust_host(tools: &SshTools, host: &str, port: Option<u16>, fingerp
 
 fn append_known_host(file: &Path, line: &str) -> Result<(), CommandError> {
     use std::io::Write;
-    let dir = file.parent().ok_or_else(|| CommandError::other("找不到 .ssh 目录"))?;
+    let dir = file.parent().ok_or_else(|| CommandError::other(tr!("找不到 .ssh 目录")))?;
     if !dir.exists() {
-        std::fs::create_dir_all(dir).map_err(|e| CommandError::other(format!("无法创建 {}：{e}", dir.display())))?;
+        std::fs::create_dir_all(dir).map_err(|e| CommandError::other(tr!("无法创建 {path}：{e}", path = dir.display(), e)))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -689,9 +689,9 @@ fn append_known_host(file: &Path, line: &str) -> Result<(), CommandError> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut out = options.open(file).map_err(|e| CommandError::other(format!("无法写入 known_hosts：{e}")))?;
+    let mut out = options.open(file).map_err(|e| CommandError::other(tr!("无法写入 known_hosts：{e}", e)))?;
     let prefix = if existing.is_empty() || existing.ends_with('\n') { "" } else { "\n" };
-    out.write_all(format!("{prefix}{line}\n").as_bytes()).map_err(|e| CommandError::other(format!("无法写入 known_hosts：{e}")))
+    out.write_all(format!("{prefix}{line}\n").as_bytes()).map_err(|e| CommandError::other(tr!("无法写入 known_hosts：{e}", e)))
 }
 
 #[cfg(test)]

@@ -22,12 +22,12 @@ fn read_json<T: for<'de> Deserialize<'de> + Default>(file: &Path) -> T {
 }
 
 fn write_json<T: Serialize>(dir: &Path, name: &str, value: &T) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("无法创建配置目录：{e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| tr!("无法创建配置目录：{e}", e))?;
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     // Write then rename so a crash never leaves a half-written file.
     let tmp = dir.join(format!("{name}.tmp"));
-    std::fs::write(&tmp, text).map_err(|e| format!("无法写入 {name}：{e}"))?;
-    std::fs::rename(&tmp, dir.join(name)).map_err(|e| format!("无法写入 {name}：{e}"))
+    std::fs::write(&tmp, text).map_err(|e| tr!("无法写入 {name}：{e}", name, e))?;
+    std::fs::rename(&tmp, dir.join(name)).map_err(|e| tr!("无法写入 {name}：{e}", name, e))
 }
 
 // ---- commit message history -------------------------------------------------
@@ -263,39 +263,39 @@ pub fn apply_settings_patch(
 ) -> Result<Settings, String> {
     let mut next = current.clone();
     let Some(map) = patch.as_object() else {
-        return Err("设置补丁必须是对象".into());
+        return Err(tr!("设置补丁必须是对象"));
     };
     if let Some(theme) = map.get("theme") {
         match theme.as_str() {
             Some(t @ ("system" | "light" | "dark")) => next.theme = t.to_string(),
-            _ => return Err("theme 只能是 system、light 或 dark".into()),
+            _ => return Err(tr!("theme 只能是 system、light 或 dark")),
         }
     }
     if let Some(days) = map.get("snapshot_retention_days") {
         match days.as_u64().and_then(|d| u32::try_from(d).ok()) {
             Some(d) if SNAPSHOT_RETENTION_CHOICES.contains(&d) => next.snapshot_retention_days = d,
-            _ => return Err("snapshot_retention_days 只能是 7、14 或 30".into()),
+            _ => return Err(tr!("snapshot_retention_days 只能是 7、14 或 30")),
         }
     }
     if let Some(quota) = map.get("snapshot_quota_mb") {
         match quota.as_u64() {
             Some(q) if SNAPSHOT_QUOTA_CHOICES.contains(&q) => next.snapshot_quota_mb = q,
-            _ => return Err("snapshot_quota_mb 只能是 200、500 或 1024".into()),
+            _ => return Err(tr!("snapshot_quota_mb 只能是 200、500 或 1024")),
         }
     }
     if let Some(on) = map.get("auto_refresh") {
         match on.as_bool() {
             Some(b) => next.auto_refresh = b,
-            None => return Err("auto_refresh 必须是布尔值".into()),
+            None => return Err(tr!("auto_refresh 必须是布尔值")),
         }
     }
     if let Some(options) = map.get("diff_options") {
-        let Some(fields) = options.as_object() else { return Err("diff_options 必须是对象".into()) };
+        let Some(fields) = options.as_object() else { return Err(tr!("diff_options 必须是对象")) };
         for (key, slot) in [("ignore_space", &mut next.diff_options.ignore_space), ("ignore_eol", &mut next.diff_options.ignore_eol)] {
             match fields.get(key) {
                 None => {}
                 Some(serde_json::Value::Bool(b)) => *slot = *b,
-                Some(_) => return Err(format!("diff_options.{key} 必须是布尔值")),
+                Some(_) => return Err(tr!("diff_options.{key} 必须是布尔值", key)),
             }
         }
     }
@@ -308,7 +308,7 @@ pub fn apply_settings_patch(
     if let Some(days) = map.get("cmdlog_retention_days") {
         match days.as_u64().and_then(|d| u32::try_from(d).ok()) {
             Some(d) if crate::extras::cmdlog::RETENTION_CHOICES.contains(&d) => next.cmdlog_retention_days = d,
-            _ => return Err("cmdlog_retention_days 只能是 7、30 或 90".into()),
+            _ => return Err(tr!("cmdlog_retention_days 只能是 7、30 或 90")),
         }
     }
     if let Some(app) = map.get("terminal_app") {
@@ -316,13 +316,13 @@ pub fn apply_settings_patch(
             serde_json::Value::Null => None,
             serde_json::Value::String(a) if crate::extras::terminal::KNOWN.contains(&a.as_str()) => Some(a.clone()),
             serde_json::Value::String(a) if a.is_empty() => None,
-            _ => return Err("terminal_app 只能是 terminal、iterm、windows_terminal、powershell、cmd 或 null".into()),
+            _ => return Err(tr!("terminal_app 只能是 terminal、iterm、windows_terminal、powershell、cmd 或 null")),
         };
     }
     if let Some(on) = map.get("update_preflight") {
         match on.as_bool() {
             Some(b) => next.update_preflight = b,
-            None => return Err("update_preflight 必须是布尔值".into()),
+            None => return Err(tr!("update_preflight 必须是布尔值")),
         }
     }
     if let Some(path) = map.get("svn_path") {
@@ -332,7 +332,7 @@ pub fn apply_settings_patch(
                 let p = p.trim();
                 (!p.is_empty()).then(|| p.to_string())
             }
-            _ => return Err("svn_path 必须是字符串或 null".into()),
+            _ => return Err(tr!("svn_path 必须是字符串或 null")),
         };
     }
     Ok(next)
@@ -377,7 +377,7 @@ fn clean_path(path: &str) -> String {
 pub async fn add_workspace(dir: &Path, path: &str) -> Result<Workspace, SvnError> {
     let path = clean_path(path);
     if !Path::new(&path).is_dir() {
-        return Err(SvnError::InvalidArguments(format!("目录不存在：{path}")));
+        return Err(SvnError::InvalidArguments(tr!("目录不存在：{path}", path)));
     }
     // A working copy from an older or newer svn is still one: it is listed so it can be upgraded.
     match operations::info(&path).await {
@@ -426,7 +426,7 @@ pub async fn describe(workspace: Workspace) -> WorkspaceEntry {
         error: None,
     };
     if !Path::new(&workspace.path).is_dir() {
-        entry.error = Some(format!("目录不存在：{}", workspace.path).into());
+        entry.error = Some(tr!("目录不存在：{path}", path = workspace.path).into());
         return entry;
     }
     match operations::info(&workspace.path).await {

@@ -39,10 +39,10 @@ pub struct Plan {
 impl Plan {
     fn checked(&self) -> NodeResult<Plan> {
         if !super::config::valid_time(&self.time) {
-            return Err(CommandError::other("定时备份的时间格式应为 HH:MM"));
+            return Err(CommandError::other(tr!("定时备份的时间格式应为 HH:MM")));
         }
         if self.weekdays.iter().any(|d| *d > 6) {
-            return Err(CommandError::other("星期要在 0（周日）到 6（周六）之间"));
+            return Err(CommandError::other(tr!("星期要在 0（周日）到 6（周六）之间")));
         }
         let mut days = self.weekdays.clone();
         days.sort_unstable();
@@ -74,6 +74,7 @@ LC_ALL=C
 export LC_ALL
 "##;
 
+// i18n-ignore-start: script written to the server, the same in both languages
 const SCRIPT_BODY: &str = r##"
 case "$0" in */*) HERE="${0%/*}" ;; *) HERE=. ;; esac
 TRIGGER="${1:-cron}"
@@ -289,6 +290,7 @@ log "结束"
 cleanup
 exit "$FAILED"
 "##;
+// i18n-ignore-end
 
 pub fn script_text() -> String {
     format!("{SCRIPT_HEAD}{UTF8_LOCALE_SH}{SCRIPT_BODY}")
@@ -343,7 +345,7 @@ fn unquote(text: &str) -> String {
 fn state_dir(env: &Env) -> NodeResult<String> {
     let backup = env.cfg.backup_dir.trim_end_matches('/');
     if !env.cfg.backup_dir.starts_with('/') || env.cfg.backup_dir.contains(['\n', '\r']) {
-        return Err(CommandError::other("备份目录必须是服务器上的绝对路径"));
+        return Err(CommandError::other(tr!("备份目录必须是服务器上的绝对路径")));
     }
     Ok(format!("{backup}/.opensvn"))
 }
@@ -380,12 +382,12 @@ fn read_crontab(env: &Env, program: &str) -> NodeResult<Crontab> {
         return Ok(Crontab::Text(out));
     }
     if status == 127 {
-        return Ok(Crontab::Unusable { allowed: true, reason: "服务器上没有 crontab 命令（没有安装 cron）".into() });
+        return Ok(Crontab::Unusable { allowed: true, reason: tr!("服务器上没有 crontab 命令（没有安装 cron）") });
     }
     if said.contains("not allowed") {
         return Ok(Crontab::Unusable {
             allowed: false,
-            reason: "这个账号不允许使用 cron（见服务器的 /etc/cron.allow、/etc/cron.deny），需要管理员放行".into(),
+            reason: tr!("这个账号不允许使用 cron（见服务器的 /etc/cron.allow、/etc/cron.deny），需要管理员放行"),
         });
     }
     // Having no crontab is not a failure (cronie / vixie / macOS, then busybox).
@@ -393,7 +395,7 @@ fn read_crontab(env: &Env, program: &str) -> NodeResult<Crontab> {
     if out.is_empty() && none {
         return Ok(Crontab::Text(Vec::new()));
     }
-    Err(CommandError::other(format!("读取 crontab 失败，没有做任何改动：{}", err.trim())))
+    Err(CommandError::other(tr!("读取 crontab 失败，没有做任何改动：{value}", value = err.trim())))
 }
 
 fn usable(env: &Env, program: &str) -> NodeResult<Vec<u8>> {
@@ -501,7 +503,7 @@ fn write_crontab(env: &Env, program: &str, dir: &str, old: &[u8], next: &[u8]) -
         let (status, _, err) = sh_bytes(env, "LC_ALL=C \"$1\" \"$2\"", &[program, &file])?;
         let _ = env.node.remove_file(Path::new(&file));
         if status != 0 {
-            return Err(CommandError::other(format!("写入 crontab 失败：{}", err.trim())));
+            return Err(CommandError::other(tr!("写入 crontab 失败：{value}", value = err.trim())));
         }
         Ok(())
     };
@@ -509,7 +511,7 @@ fn write_crontab(env: &Env, program: &str, dir: &str, old: &[u8], next: &[u8]) -
     let now = usable(env, program)?;
     if trimmed(&now) != trimmed(next) {
         let _ = install(old);
-        return Err(CommandError::other(format!("写入后读到的 crontab 和预期不一致，已尝试写回原内容；原内容保存在 {dir}")));
+        return Err(CommandError::other(tr!("写入后读到的 crontab 和预期不一致，已尝试写回原内容；原内容保存在 {dir}", dir)));
     }
     Ok(())
 }
@@ -522,7 +524,7 @@ pub(super) fn write_private(env: &Env, file: &str, content: &[u8]) -> NodeResult
     let args = ["-c".into(), script.into(), "sh".into(), file.into()];
     let out = env.node.run(Path::new("/bin/sh"), &args, Some(content), super::node::RUN_TIMEOUT, &mut |_| {})?;
     if !out.success() || env.node.read(Path::new(file))? != content {
-        return Err(CommandError::other(format!("无法完整写入 {file}：{}", out.failure_text())));
+        return Err(CommandError::other(tr!("无法完整写入 {file}：{error}", file, error = out.failure_text())));
     }
     Ok(())
 }
@@ -588,10 +590,10 @@ fn prepare(env: &Env, program: &str, plan: &Plan) -> NodeResult<Prepared> {
     let dir = state_dir(env)?;
     let root = root_of(env);
     if root.contains(['\n', '\r']) {
-        return Err(CommandError::other("仓库根目录无效"));
+        return Err(CommandError::other(tr!("仓库根目录无效")));
     }
     if !env.node.is_dir(Path::new(&root)) {
-        return Err(CommandError::other(format!("服务器上没有仓库根目录：{root}")));
+        return Err(CommandError::other(tr!("服务器上没有仓库根目录：{root}", root)));
     }
     let svnadmin = tools::require(env.node.as_ref(), "svnadmin")?.path;
     let svnlook = tools::require(env.node.as_ref(), "svnlook")?.path;
@@ -706,7 +708,7 @@ fn parse_clock(text: &str) -> Option<Clock> {
 
 fn clock(env: &Env) -> NodeResult<Clock> {
     let (_, out, err) = sh_bytes(env, "date '+%s %z %Z'", &[])?;
-    parse_clock(&String::from_utf8_lossy(&out)).ok_or_else(|| CommandError::other(format!("读不到服务器时间：{}", err.trim())))
+    parse_clock(&String::from_utf8_lossy(&out)).ok_or_else(|| CommandError::other(tr!("读不到服务器时间：{value}", value = err.trim())))
 }
 
 /// The next start and the latest one that should have happened (seconds since 1970).
@@ -757,7 +759,7 @@ pub struct Status {
     pub installed: bool,
     /// The installed files no longer match the node's settings: save again.
     pub stale: bool,
-    pub stale_reasons: Vec<&'static str>,
+    pub stale_reasons: Vec<String>,
     pub time: Option<String>,
     pub weekdays: Vec<u8>,
     pub keep: Option<u32>,
@@ -795,8 +797,43 @@ fn running(env: &Env, dir: &str) -> NodeResult<Option<String>> {
     Ok((status == 0).then(|| String::from_utf8_lossy(&out).trim().to_string()))
 }
 
+/// The script stays as it is, so its reasons are Chinese. The sentences it writes into result files
+/// are shown in the current language; anything else (svnadmin's own words) comes back unchanged.
+pub(super) fn shown_reason(text: String) -> String {
+    known_reason(&text).unwrap_or(text)
+}
+
+/// Every sentence of `SCRIPT_BODY` that reaches a result file (a test checks that).
+pub(super) fn known_reason(text: &str) -> Option<String> {
+    // i18n-ignore-start: the sentences the script writes
+    let detail = |start: &str| text.strip_prefix(start);
+    Some(match text {
+        "备份被取消或中断" => tr!("备份被取消或中断"),
+        "备份被中断" => tr!("备份被中断"),
+        "OpenSvn 正在恢复、删除或导入这个仓库，这次跳过" => tr!("OpenSvn 正在恢复、删除或导入这个仓库，这次跳过"),
+        "无法保存备份记录（磁盘可能满了）" => tr!("无法保存备份记录（磁盘可能满了）"),
+        _ => {
+            if let Some(output) = detail("无法创建备份目录：") {
+                tr!("无法创建备份目录：{output}", output)
+            } else if let Some(status) = detail("svnadmin hotcopy 退出码 ") {
+                tr!("svnadmin hotcopy 退出码 {status}", status)
+            } else {
+                let root = detail("仓库根目录不存在或读不到：")?;
+                tr!("仓库根目录不存在或读不到：{root}", root)
+            }
+        }
+    })
+    // i18n-ignore-end
+}
+
 fn read_last_run(env: &Env, dir: &str) -> Option<LastRun> {
-    env.read_text(Path::new(&format!("{dir}/last-run.json"))).ok().and_then(|t| serde_json::from_str(&t).ok())
+    let text = env.read_text(Path::new(&format!("{dir}/last-run.json"))).ok()?;
+    let mut run: LastRun = serde_json::from_str(&text).ok()?;
+    run.error = run.error.map(shown_reason);
+    for repo in &mut run.repos {
+        repo.error = repo.error.take().map(shown_reason);
+    }
+    Some(run)
 }
 
 pub fn get(env: &Env, program: &str) -> NodeResult<Status> {
@@ -813,7 +850,7 @@ pub fn get(env: &Env, program: &str) -> NodeResult<Status> {
         }
     }
     if cron.reason.is_none() && cron.daemon == "stopped" {
-        cron.reason = Some("cron 服务没有在运行，定时任务不会执行；需要管理员启动它".into());
+        cron.reason = Some(tr!("cron 服务没有在运行，定时任务不会执行；需要管理员启动它"));
     }
     let dir = block
         .as_ref()
@@ -848,21 +885,21 @@ pub fn get(env: &Env, program: &str) -> NodeResult<Status> {
     let script = env.read_text(Path::new(&format!("{dir}/backup.sh"))).ok();
     let reasons = &mut status.stale_reasons;
     if dir != own_dir {
-        reasons.push("备份目录变了");
+        reasons.push(tr!("备份目录变了"));
     }
     if block.root != root_of(env) {
-        reasons.push("仓库根目录变了");
+        reasons.push(tr!("仓库根目录变了"));
     }
     if conf.is_none() || script.is_none() {
-        reasons.push("服务器上的脚本或配置不见了");
+        reasons.push(tr!("服务器上的脚本或配置不见了"));
     }
     if script.is_some_and(|s| s != script_text()) {
-        reasons.push("脚本有新版本或被改过");
+        reasons.push(tr!("脚本有新版本或被改过"));
     }
     if let Some(conf) = &conf {
         let tool = |name: &str| tools::find(env.node.as_ref(), name, false).map(|t| t.path);
         if tool("svnadmin").as_ref() != Some(&conf.svnadmin) || tool("svnlook").as_ref() != Some(&conf.svnlook) {
-            reasons.push("svnadmin / svnlook 的位置变了");
+            reasons.push(tr!("svnadmin / svnlook 的位置变了"));
         }
         status.keep = Some(conf.keep);
     }
@@ -956,7 +993,7 @@ pub fn idle() -> bool {
 /// Run the installed script once, now.
 pub fn run_now(env: &Env, program: &str, progress: &mut dyn FnMut(RunProgress)) -> NodeResult<Option<LastRun>> {
     let block = installed(env, &usable(env, program)?)?
-        .ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, "服务器上还没有安装定时备份，先保存设置"))?;
+        .ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, tr!("服务器上还没有安装定时备份，先保存设置")))?;
     let dir = block.script.trim_end_matches("/backup.sh").to_string();
     let id = env.cfg.id.clone();
     let cancel = {
@@ -966,7 +1003,7 @@ pub fn run_now(env: &Env, program: &str, progress: &mut dyn FnMut(RunProgress)) 
         }
         let map = runs.get_or_insert_with(HashMap::new);
         if map.contains_key(&id) {
-            return Err(CommandError::with_kind(ErrorKind::ServerBusy, "备份正在进行"));
+            return Err(CommandError::with_kind(ErrorKind::ServerBusy, tr!("备份正在进行")));
         }
         let flag = Arc::new(AtomicBool::new(false));
         map.insert(id.clone(), flag.clone());
@@ -989,14 +1026,14 @@ pub fn run_now(env: &Env, program: &str, progress: &mut dyn FnMut(RunProgress)) 
             _ => return,
         };
         let repo = words.next();
-        progress(event(phase, repo, words.next().unwrap_or("")));
+        progress(event(phase, repo, &shown_reason(words.next().unwrap_or("").to_string())));
     });
     progress(event("done", None, ""));
     let out = out?;
     match out.status {
         0 | 1 => Ok(read_last_run(env, &dir)),
-        3 => Err(CommandError::with_kind(ErrorKind::ServerBusy, "服务器上另一个备份正在进行")),
-        _ => Err(CommandError::other(format!("备份脚本没有正常结束：{}", out.failure_text()))),
+        3 => Err(CommandError::with_kind(ErrorKind::ServerBusy, tr!("服务器上另一个备份正在进行"))),
+        _ => Err(CommandError::other(tr!("备份脚本没有正常结束：{error}", error = out.failure_text()))),
     }
 }
 
@@ -1040,7 +1077,7 @@ pub fn hold(env: &Env, repo: &str, verb: &str) -> NodeResult<Hold> {
         if running(env, dir)?.as_deref() == Some(repo) {
             return Err(CommandError::with_kind(
                 ErrorKind::ServerBusy,
-                format!("服务器上的定时备份正在备份仓库 {repo}，不能{verb}。请等它完成后再试。"),
+                tr!("服务器上的定时备份正在备份仓库 {repo}，不能{verb}。请等它完成后再试。", repo, verb),
             ));
         }
     }

@@ -15,8 +15,12 @@ use super::svnserve::{base_url, ServerStatus};
 use super::tools;
 use crate::svn::error::{CommandError, ErrorKind, Fingerprint};
 
-pub const NOT_MANAGED: &str = "远程 svnserve 由服务器自己管理，OpenSvn 不在这里启动或停止它。";
-pub const SUDO_NOTE: &str = "安装要用 sudo，OpenSvn 不会替你执行。";
+pub fn not_managed() -> String {
+    tr!("远程 svnserve 由服务器自己管理，OpenSvn 不在这里启动或停止它。")
+}
+pub fn sudo_note() -> String {
+    tr!("安装要用 sudo，OpenSvn 不会替你执行。")
+}
 /// Where repositories usually live when nothing says otherwise.
 pub const ROOT_CANDIDATES: [&str; 4] = ["/srv/svn", "/var/svn", "/var/lib/svn", "/home/svn"];
 
@@ -26,7 +30,7 @@ pub fn node_sh(node: &dyn Node, script: &str) -> NodeResult<RunOutput> {
 }
 
 pub fn remote_managed() -> CommandError {
-    CommandError::with_kind(ErrorKind::RemoteManaged, NOT_MANAGED)
+    CommandError::with_kind(ErrorKind::RemoteManaged, not_managed())
 }
 
 // ------------------------------------------------------------------ install hint
@@ -63,12 +67,12 @@ pub fn missing_tool_error(node: &dyn Node, name: &str) -> CommandError {
     let release = node_sh(node, "cat /etc/os-release 2>/dev/null").map(|o| o.stdout).unwrap_or_default();
     let command = install_command(&release);
     let message = match &command {
-        Some(_) => format!("服务器上找不到 {name}。需要安装带服务端工具的 subversion。"),
-        None => format!("服务器上找不到 {name}。用系统的包管理器安装 subversion。"),
+        Some(_) => tr!("服务器上找不到 {name}。需要安装带服务端工具的 subversion。", name),
+        None => tr!("服务器上找不到 {name}。用系统的包管理器安装 subversion。", name),
     };
     CommandError::with_kind(ErrorKind::ToolMissing, message).with_remote(|r| {
         r.fix_command = command;
-        r.fix_note = Some(SUDO_NOTE.into());
+        r.fix_note = Some(sudo_note());
     })
 }
 
@@ -275,11 +279,11 @@ fn probe_remote(node: &SshNode, root: Option<&str>, search: &RootSearch, result:
     // 3. a Unix machine with the Subversion server tools.
     let uname = node.sh("uname -s").map(|o| o.stdout.trim().to_string()).unwrap_or_default();
     if !unix_kernel(&uname) {
-        let shown = if uname.is_empty() { "无法判断".to_string() } else { uname.clone() };
+        let shown = if uname.is_empty() { tr!("无法判断") } else { uname.clone() };
         result.steps.push(ProbeStep {
             key: "tools",
             ok: false,
-            message: Some(format!("远程节点只支持 Linux 和其他 Unix 服务器（检测到：{shown}）")),
+            message: Some(tr!("远程节点只支持 Linux 和其他 Unix 服务器（检测到：{shown}）", shown)),
             ..Default::default()
         });
         return;
@@ -291,13 +295,13 @@ fn probe_remote(node: &SshNode, root: Option<&str>, search: &RootSearch, result:
         match tools::find(node, name, true) {
             Some(info) => lines.push(format!("{name}  {}  {}", info.version, info.path)),
             None if tools::REQUIRED.contains(name) => missing.push(name),
-            None => lines.push(format!("{name}  没有找到（可选）")),
+            None => lines.push(tr!("{name}  没有找到（可选）", name)),
         }
     }
     if !missing.is_empty() {
         let error = missing_tool_error(node, missing[0]);
         let mut step = ProbeStep::failed("tools", &error);
-        step.message = Some(format!("服务器上找不到 {}", missing.join("、")));
+        step.message = Some(tr!("服务器上找不到 {names}", names = crate::i18n::list(&missing)));
         step.missing = missing.iter().map(|n| n.to_string()).collect();
         step.output = Some(lines.join("\n"));
         result.steps.push(step);
@@ -315,7 +319,7 @@ fn probe_remote(node: &SshNode, root: Option<&str>, search: &RootSearch, result:
                 result.steps.push(ProbeStep {
                     key: "root",
                     ok: false,
-                    message: Some(format!("{r} 不存在，或这个账号读不了")),
+                    message: Some(tr!("{r} 不存在，或这个账号读不了", r)),
                     ..Default::default()
                 });
                 return;
@@ -333,7 +337,7 @@ fn probe_remote(node: &SshNode, root: Option<&str>, search: &RootSearch, result:
         None => result.steps.push(ProbeStep {
             key: "root",
             ok: false,
-            message: Some("没有找到仓库根目录，请手动填写服务器上存放仓库的目录".into()),
+            message: Some(tr!("没有找到仓库根目录，请手动填写服务器上存放仓库的目录")),
             ..Default::default()
         }),
     }
@@ -412,7 +416,7 @@ pub fn remove_node(config_dir: &Path, id: &str) -> Result<(), CommandError> {
 pub fn set_node(config_dir: &Path, id: &str, patch: &config::NodePatch, secret: Option<&str>) -> Result<NodeConfig, CommandError> {
     let current = config::get(config_dir, id)?;
     if secret.is_some() && !current.is_ssh() {
-        return Err(CommandError::other("本机节点没有 SSH 密码或口令"));
+        return Err(CommandError::other(tr!("本机节点没有 SSH 密码或口令")));
     }
     let next = config::set(config_dir, id, patch)?;
     if let Some(secret) = secret {
@@ -496,9 +500,9 @@ pub fn status(env: &Env) -> ServerStatus {
                 status.state = "running".into();
                 status.pid = pid;
                 status.uptime_secs = pid.and_then(|p| uptime_of(node, p));
-                status.message = Some("运行中（由 systemd 管理）".into());
+                status.message = Some(tr!("运行中（由 systemd 管理）"));
             } else {
-                status.message = Some(format!("已停止（systemd 状态：{}）", if active.is_empty() { "未知" } else { &active }));
+                status.message = Some(tr!("已停止（systemd 状态：{value}）", value = if active.is_empty() { tr!("未知") } else { active.clone() }));
             }
             return status;
         }
@@ -511,9 +515,9 @@ pub fn status(env: &Env) -> ServerStatus {
             status.state = "running".into();
             status.pid = Some(pid);
             status.uptime_secs = uptime_of(node, pid);
-            status.message = Some(format!("运行中（进程 svnserve，pid {pid}）"));
+            status.message = Some(tr!("运行中（进程 svnserve，pid {pid}）", pid));
         }
-        None => status.message = Some("没有检测到 svnserve 进程".into()),
+        None => status.message = Some(tr!("没有检测到 svnserve 进程")),
     }
     status
 }
@@ -551,9 +555,9 @@ pub fn svnserve_serves(env: &Env, repo_path: &Path) -> bool {
 
 /// The refusal a restore gets while svnserve may be serving the repository.
 pub fn busy_error() -> CommandError {
-    CommandError::with_kind(ErrorKind::ServerBusy, "恢复期间请先在服务器上停掉 svnserve").with_remote(|r| {
+    CommandError::with_kind(ErrorKind::ServerBusy, tr!("恢复期间请先在服务器上停掉 svnserve")).with_remote(|r| {
         r.fix_command = Some("sudo systemctl stop svnserve".into());
-        r.fix_note = Some("OpenSvn 不会替你执行 sudo；用别的方式启动的 svnserve 也要自己停掉。".into());
+        r.fix_note = Some(tr!("OpenSvn 不会替你执行 sudo；用别的方式启动的 svnserve 也要自己停掉。"));
     })
 }
 

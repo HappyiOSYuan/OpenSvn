@@ -25,7 +25,7 @@ use crate::svn::rev_ops::{
 };
 
 fn label(revisions: &[u64]) -> String {
-    revisions.iter().map(|r| format!("r{r}")).collect::<Vec<_>>().join("、")
+    crate::i18n::list(&revisions.iter().map(|r| format!("r{r}")).collect::<Vec<_>>())
 }
 
 #[derive(Debug, Clone)]
@@ -62,7 +62,7 @@ pub async fn revert_commits(
         incomplete,
         targets: Vec::new(),
     };
-    let cap = capture::begin(env, wc, "revert_commit", format!("撤销 {} 前", label(&revs)), Vec::new()).await?;
+    let cap = capture::begin(env, wc, "revert_commit", tr!("撤销 {name} 前", name = label(&revs)), Vec::new()).await?;
     match revert_merge(wc, &before.url, &revs, false, net, cancel, on_line).await {
         Ok(parsed) => {
             let id = capture::finish(env, wc, cap, |m| {
@@ -76,7 +76,7 @@ pub async fn revert_commits(
                 || ops::status(wc).await.map(|e| e.iter().any(|s| s.status_code != "unversioned")).unwrap_or(true);
             if touched {
                 let id = capture::finish(env, wc, cap, |m| {
-                    m.title = format!("撤销 {} 前（没有完成）", label(&revs));
+                    m.title = tr!("撤销 {name} 前（没有完成）", name = label(&revs));
                     m.merge = Some(info(true));
                     true
                 });
@@ -132,7 +132,7 @@ pub async fn restore_to_revision(
         RestoreAction::Export { .. } if Path::new(wc).join(&dest).is_file() => capture::plan_current(wc, std::slice::from_ref(&dest)).await?,
         _ => Vec::new(),
     };
-    let title = format!("恢复 {} 到 r{revision} 前", short_name(&dest));
+    let title = tr!("恢复 {name} 到 r{revision} 前", name = short_name(&dest), revision);
     let cap = capture::begin(env, wc, "restore_rev", title.clone(), planned).await?;
     let info = |incomplete: bool| MergeInfo {
         source_url: match &action {
@@ -163,7 +163,7 @@ pub async fn restore_to_revision(
                     .unwrap_or(true);
             if touched {
                 let id = capture::finish(env, wc, cap, |m| {
-                    m.title = format!("{title}（没有完成）");
+                    m.title = tr!("{title}（没有完成）", title);
                     m.merge = Some(info(true));
                     true
                 });
@@ -198,14 +198,14 @@ fn inside(path: &str, target: &str) -> bool {
 pub async fn restore_undo(env: &Env, wc: &str, id: &str) -> Result<RestoreUndoResult, SvnError> {
     let (dir, mut manifest) = load(&env.config_dir, wc, id)?;
     let Some(info) = manifest.merge.clone().filter(|_| manifest.kind == "restore_rev") else {
-        return Err(SvnError::Refused("这不是一条恢复到旧版本的快照".into()));
+        return Err(SvnError::Refused(tr!("这不是一条恢复到旧版本的快照")));
     };
     if manifest.undone {
-        return Err(SvnError::Refused("这次恢复已经退回过了".into()));
+        return Err(SvnError::Refused(tr!("这次恢复已经退回过了")));
     }
     let targets: Vec<String> = info.targets.iter().map(|t| norm(t)).collect();
     if targets.is_empty() {
-        return Err(SvnError::Refused("这条快照没有记录恢复了哪些路径".into()));
+        return Err(SvnError::Refused(tr!("这条快照没有记录恢复了哪些路径")));
     }
     // What is there now, in case something was changed after the restore.
     let planned: Vec<_> = capture::plan_all_changes(wc)
@@ -216,7 +216,7 @@ pub async fn restore_undo(env: &Env, wc: &str, id: &str) -> Result<RestoreUndoRe
     let new_snapshot_id = if planned.is_empty() {
         None
     } else {
-        let cap = capture::begin(env, wc, "restore", "退回恢复前的当前内容".to_string(), planned).await?;
+        let cap = capture::begin(env, wc, "restore", tr!("退回恢复前的当前内容"), planned).await?;
         capture::finish(env, wc, cap, |_| true)
     };
     let mut reverted = Vec::new();
@@ -224,7 +224,7 @@ pub async fn restore_undo(env: &Env, wc: &str, id: &str) -> Result<RestoreUndoRe
     for target in &targets {
         match execute_svn(&["revert", "-R", "--", target.as_str()], Some(wc)).await {
             Ok(_) => reverted.push(target.clone()),
-            Err(e) => failed.push(format!("{target}：{e}")),
+            Err(e) => failed.push(tr!("{target}：{e}", target, e)),
         }
     }
     let known: HashSet<String> = info.status_before.iter().cloned().collect();
@@ -242,7 +242,7 @@ pub async fn restore_undo(env: &Env, wc: &str, id: &str) -> Result<RestoreUndoRe
         let outcome = if full.is_dir() { std::fs::remove_dir_all(&full) } else { std::fs::remove_file(&full) };
         match outcome {
             Ok(()) => removed.push(path),
-            Err(e) => failed.push(format!("{path}：{e}")),
+            Err(e) => failed.push(tr!("{path}：{e}", path, e)),
         }
     }
     let files = apply(wc, &dir, manifest.files.clone(), &HashMap::new(), None).await;

@@ -47,14 +47,14 @@ pub fn normalize_server(input: &str) -> Result<String, CommandError> {
     let text = input.trim();
     let rest = match text.split_once("://") {
         Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => rest,
-        Some(_) => return Err(invalid("客户端证书只用于 https 地址")),
+        Some(_) => return Err(invalid(tr!("客户端证书只用于 https 地址"))),
         None => text,
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let authority = authority.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
     let (host, port) = split_host_port(&authority);
     if host.is_empty() {
-        return Err(invalid("服务器地址不能为空"));
+        return Err(invalid(tr!("服务器地址不能为空")));
     }
     Ok(format!("https://{host}:{}", port.unwrap_or(443)))
 }
@@ -107,7 +107,7 @@ fn colon_hex(bytes: &[u8]) -> String {
 }
 
 fn details_of(der: &[u8]) -> Result<CertDetails, CommandError> {
-    let (_, cert) = x509_parser::parse_x509_certificate(der).map_err(|e| invalid(format!("读不出证书：{e}")))?;
+    let (_, cert) = x509_parser::parse_x509_certificate(der).map_err(|e| invalid(tr!("读不出证书：{e}", e)))?;
     let subject_full = cert.subject().to_string();
     let subject = cert
         .subject()
@@ -139,7 +139,7 @@ fn looks_like_certificate(data: &[u8]) -> bool {
 /// Open the PKCS#12 `file` with `passphrase` and describe its certificate. Errors: `cert_bad_passphrase`,
 /// `cert_no_key` (only a certificate, or no private key inside), `invalid_value` (not a certificate file).
 pub fn inspect(file: &str, passphrase: &str) -> Result<CertDetails, CommandError> {
-    let data = std::fs::read(file).map_err(|e| invalid(format!("读不了证书文件：{e}")))?;
+    let data = std::fs::read(file).map_err(|e| invalid(tr!("读不了证书文件：{e}", e)))?;
     inspect_bytes(&data, passphrase)
 }
 
@@ -149,7 +149,7 @@ pub fn inspect_bytes(data: &[u8], passphrase: &str) -> Result<CertDetails, Comma
         Err(error) => return Err(open_failure(data, &error)),
     };
     if archive.keys.is_empty() {
-        return Err(CommandError::with_kind(ErrorKind::CertNoKey, "这个文件里只有证书、没有私钥。要用带私钥的 .p12 或 .pfx"));
+        return Err(CommandError::with_kind(ErrorKind::CertNoKey, tr!("这个文件里只有证书、没有私钥。要用带私钥的 .p12 或 .pfx")));
     }
     // The certificate that belongs to the key (same local key id), else the first one.
     let leaf = archive
@@ -160,7 +160,7 @@ pub fn inspect_bytes(data: &[u8], passphrase: &str) -> Result<CertDetails, Comma
             archive.certs.iter().find(|c| c.local_key_id.as_deref() == Some(id.as_ref()))
         })
         .or_else(|| archive.certs.first())
-        .ok_or_else(|| CommandError::with_kind(ErrorKind::CertNoKey, "这个文件里有私钥但没有证书"))?;
+        .ok_or_else(|| CommandError::with_kind(ErrorKind::CertNoKey, tr!("这个文件里有私钥但没有证书")))?;
     details_of(leaf.cert.as_der())
 }
 
@@ -168,12 +168,12 @@ fn open_failure(data: &[u8], error: &P12Error) -> CommandError {
     match error {
         // A wrong passphrase shows as a failed MAC or as garbage when decrypting.
         P12Error::MacError(_) | P12Error::UnpadError | P12Error::Pkcs5Error(_) | P12Error::InvalidPrivateKey | P12Error::InvalidLength => {
-            CommandError::with_kind(ErrorKind::CertBadPassphrase, "口令不对，打不开这个证书")
+            CommandError::with_kind(ErrorKind::CertBadPassphrase, tr!("口令不对，打不开这个证书"))
         }
         _ if looks_like_certificate(data) => {
-            CommandError::with_kind(ErrorKind::CertNoKey, "这个文件里只有证书、没有私钥。要用带私钥的 .p12 或 .pfx，.cer 和 .crt 不行")
+            CommandError::with_kind(ErrorKind::CertNoKey, tr!("这个文件里只有证书、没有私钥。要用带私钥的 .p12 或 .pfx，.cer 和 .crt 不行"))
         }
-        other => invalid(format!("不是 .p12 或 .pfx 证书文件：{other}")),
+        other => invalid(tr!("不是 .p12 或 .pfx 证书文件：{other}", other)),
     }
 }
 
@@ -231,11 +231,11 @@ fn load(dir: &Path) -> Vec<StoredCert> {
 }
 
 fn save(dir: &Path, list: &[StoredCert]) -> Result<(), CommandError> {
-    std::fs::create_dir_all(dir).map_err(|e| CommandError::other(format!("无法创建配置目录：{e}")))?;
+    std::fs::create_dir_all(dir).map_err(|e| CommandError::other(tr!("无法创建配置目录：{e}", e)))?;
     let text = serde_json::to_string_pretty(list).map_err(|e| CommandError::other(e.to_string()))?;
     let tmp = dir.join(format!("{STORE_FILE}.tmp"));
-    std::fs::write(&tmp, text).map_err(|e| CommandError::other(format!("无法写入 {STORE_FILE}：{e}")))?;
-    std::fs::rename(&tmp, dir.join(STORE_FILE)).map_err(|e| CommandError::other(format!("无法写入 {STORE_FILE}：{e}")))
+    std::fs::write(&tmp, text).map_err(|e| CommandError::other(tr!("无法写入 {STORE_FILE}：{e}", STORE_FILE, e)))?;
+    std::fs::rename(&tmp, dir.join(STORE_FILE)).map_err(|e| CommandError::other(tr!("无法写入 {STORE_FILE}：{e}", STORE_FILE, e)))
 }
 
 fn entry_of(cert: StoredCert) -> ClientCertEntry {
@@ -284,7 +284,7 @@ pub fn list(dir: &Path) -> Vec<ClientCertEntry> {
 pub fn set(dir: &Path, server: &str, file: &str, passphrase: &str, remember: bool) -> Result<ClientCertEntry, CommandError> {
     let server = normalize_server(server)?;
     if passphrase.contains(['\n', '\r']) {
-        return Err(invalid("口令里不能有换行"));
+        return Err(invalid(tr!("口令里不能有换行")));
     }
     let details = inspect(file, passphrase)?;
     let account = secret_account(&server);
@@ -332,7 +332,7 @@ pub fn remove(dir: &Path, server: &str) -> Result<(), CommandError> {
 /// Give the passphrase of a certificate that is not remembered, for this run.
 pub fn unlock(dir: &Path, server: &str, passphrase: &str) -> Result<ClientCertEntry, CommandError> {
     let server = normalize_server(server)?;
-    let stored = load(dir).into_iter().find(|c| c.server == server).ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, "没有保存这个服务器的证书"))?;
+    let stored = load(dir).into_iter().find(|c| c.server == server).ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, tr!("没有保存这个服务器的证书")))?;
     inspect(&stored.file, passphrase)?;
     memory_set(&server, Some(passphrase));
     Ok(entry_of(stored))

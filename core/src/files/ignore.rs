@@ -30,7 +30,7 @@ impl Mode {
             "file" => Ok(Mode::File),
             "pattern" => Ok(Mode::Pattern),
             "dir" => Ok(Mode::Dir),
-            other => Err(SvnError::InvalidArguments(format!("未知的忽略方式：{other}"))),
+            other => Err(SvnError::InvalidArguments(tr!("未知的忽略方式：{other}", other))),
         }
     }
 }
@@ -125,7 +125,7 @@ async fn status_item(wc: &str, rel: &str) -> Option<String> {
 
 async fn plan(wc: &str, targets: &[String], mode: Mode) -> Result<Plan, SvnError> {
     if targets.is_empty() {
-        return Err(SvnError::InvalidArguments("没有选中任何文件".into()));
+        return Err(SvnError::InvalidArguments(tr!("没有选中任何文件")));
     }
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     for target in targets {
@@ -135,19 +135,19 @@ async fn plan(wc: &str, targets: &[String], mode: Mode) -> Result<Plan, SvnError
         let entry = match mode {
             Mode::File | Mode::Dir => {
                 if has_glob(&name) {
-                    return Err(SvnError::Refused(format!("{name} 的名字含通配符，不能原样写进忽略列表")));
+                    return Err(SvnError::Refused(tr!("{name} 的名字含通配符，不能原样写进忽略列表", name)));
                 }
                 if mode == Mode::Dir && !full.is_dir() {
-                    return Err(SvnError::Refused(format!("{name} 不是文件夹")));
+                    return Err(SvnError::Refused(tr!("{name} 不是文件夹", name)));
                 }
                 // Ignoring only hides what svn does not track.
                 match status_item(wc, &rel).await.as_deref() {
                     Some("unversioned") | Some("ignored") => {}
-                    Some(_) => return Err(SvnError::Refused(format!("{name} 已经纳入版本管理，忽略对它不起作用"))),
+                    Some(_) => return Err(SvnError::Refused(tr!("{name} 已经纳入版本管理，忽略对它不起作用", name))),
                     None if full.symlink_metadata().is_err() => {
-                        return Err(SvnError::PathNotFound(format!("找不到 {rel}")))
+                        return Err(SvnError::PathNotFound(tr!("找不到 {rel}", rel)))
                     }
-                    None => return Err(SvnError::Refused(format!("{name} 已经纳入版本管理，忽略对它不起作用"))),
+                    None => return Err(SvnError::Refused(tr!("{name} 已经纳入版本管理，忽略对它不起作用", name))),
                 }
                 name.clone()
             }
@@ -155,7 +155,7 @@ async fn plan(wc: &str, targets: &[String], mode: Mode) -> Result<Plan, SvnError
                 let ext = Path::new(&name).extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty());
                 match ext {
                     Some(ext) if !has_glob(ext) => format!("*.{ext}"),
-                    _ => return Err(SvnError::Refused(format!("{name} 没有扩展名，不能按类型忽略"))),
+                    _ => return Err(SvnError::Refused(tr!("{name} 没有扩展名，不能按类型忽略", name))),
                 }
             }
         };
@@ -170,7 +170,7 @@ async fn plan(wc: &str, targets: &[String], mode: Mode) -> Result<Plan, SvnError
         if dir != "." {
             let t = normalize_diff_target(dir);
             if execute_svn(&["info", "--xml", "--", t.as_str()], Some(wc)).await.is_err() {
-                return Err(SvnError::Refused(format!("上级目录 {dir} 还没有纳入版本管理，不能设置忽略规则")));
+                return Err(SvnError::Refused(tr!("上级目录 {dir} 还没有纳入版本管理，不能设置忽略规则", dir)));
             }
         }
     }
@@ -243,7 +243,7 @@ async fn apply(wc: &str, changes: &[IgnoreChange]) -> Result<(), SvnError> {
 
 fn title(changes: &[IgnoreChange], verb: &str) -> String {
     let n: usize = changes.iter().map(|c| c.added.len() + c.removed.len()).sum();
-    format!("{verb} {n} 条忽略规则")
+    tr!("{verb} {n} 条忽略规则", verb, n)
 }
 
 /// Add the targets to the svn:ignore of their parent directories.
@@ -255,7 +255,7 @@ pub async fn ignore(env: &Env, wc: &str, targets: &[String], mode: Mode) -> Resu
     }
     let dirs: Vec<String> = changes.iter().filter(|c| !c.added.is_empty()).map(|c| c.dir.clone()).collect();
     let (_, snapshot_id) =
-        run_protected(env, wc, "ignore", title(&changes, "添加"), planned_dirs(&dirs), false, apply(wc, &changes), |_, _| true)
+        run_protected(env, wc, "ignore", title(&changes, &tr!("添加")), planned_dirs(&dirs), false, apply(wc, &changes), |_, _| true)
             .await?;
     Ok(IgnoreResult { changes, snapshot_id })
 }
@@ -272,11 +272,11 @@ pub async fn unignore(env: &Env, wc: &str, target: &str) -> Result<IgnoreResult,
     if !lines.contains(&name) {
         let patterns: Vec<String> = lines.iter().filter(|l| glob_match(l, &name)).cloned().collect();
         if patterns.is_empty() {
-            return Err(SvnError::Refused(format!("{name} 不在 {dir} 的忽略列表里")));
+            return Err(SvnError::Refused(tr!("{name} 不在 {dir} 的忽略列表里", name, dir)));
         }
         let error = CommandError::with_kind(
             ErrorKind::PatternMatch,
-            format!("{name} 是被通配规则 {} 忽略的，没有单独的一行可以取消", patterns.join("、")),
+            tr!("{name} 是被通配规则 {names} 忽略的，没有单独的一行可以取消", name, names = crate::i18n::list(&patterns)),
         )
         .with_file(|f| {
             f.target = Some(rel.clone());
@@ -297,7 +297,7 @@ pub async fn unignore(env: &Env, wc: &str, target: &str) -> Result<IgnoreResult,
         env,
         wc,
         "ignore",
-        title(&changes, "取消"),
+        title(&changes, &tr!("取消##ignore")),
         planned_dirs(std::slice::from_ref(&dir)),
         false,
         apply(wc, &changes),

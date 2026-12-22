@@ -38,14 +38,14 @@ fn invalid(message: impl Into<String>) -> CommandError {
 }
 
 fn db_error(e: rusqlite::Error) -> CommandError {
-    other(format!("历史缓存出错：{e}"))
+    other(tr!("历史缓存出错：{e}", e))
 }
 
 // ---- the file --------------------------------------------------------------------------------
 
 fn safe_uuid(uuid: &str) -> Result<&str, CommandError> {
     if uuid.is_empty() || !uuid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err(other("仓库没有可用的 UUID"));
+        return Err(other(tr!("仓库没有可用的 UUID")));
     }
     Ok(uuid)
 }
@@ -60,7 +60,7 @@ fn lower(text: &str) -> String {
 
 fn open(file: &Path) -> Result<Connection, CommandError> {
     if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| other(format!("无法创建缓存目录：{e}")))?;
+        std::fs::create_dir_all(dir).map_err(|e| other(tr!("无法创建缓存目录：{e}", e)))?;
     }
     let conn = Connection::open(file).map_err(db_error)?;
     conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_error)?;
@@ -148,10 +148,10 @@ struct BuildGuard(String);
 
 impl BuildGuard {
     fn take(uuid: &str) -> Result<Self, CommandError> {
-        let mut guard = BUILDING.lock().map_err(|_| other("缓存状态出错"))?;
+        let mut guard = BUILDING.lock().map_err(|_| other(tr!("缓存状态出错")))?;
         let set = guard.get_or_insert_with(HashSet::new);
         if !set.insert(uuid.to_string()) {
-            return Err(other("正在缓存这个仓库的历史"));
+            return Err(other(tr!("正在缓存这个仓库的历史")));
         }
         Ok(BuildGuard(uuid.to_string()))
     }
@@ -223,7 +223,7 @@ pub fn clear(config_dir: &Path, uuid: Option<&str>) -> Result<u32, CommandError>
             }
         } else if let Some(u) = uuid {
             if is_building(u) {
-                return Err(other("正在缓存这个仓库的历史，先暂停再清除"));
+                return Err(other(tr!("正在缓存这个仓库的历史，先暂停再清除")));
             }
         }
         let mut gone = false;
@@ -389,11 +389,11 @@ impl Range {
         let mut low = self.since_days.map(|d| now_secs() - i64::from(d) * 86_400);
         let mut high = None;
         if let Some(d) = &self.from_date {
-            let ts = parse_utc(&format!("{d}T00:00:00Z")).ok_or_else(|| invalid(format!("日期不对：{d}")))?;
+            let ts = parse_utc(&format!("{d}T00:00:00Z")).ok_or_else(|| invalid(tr!("日期不对：{d}", d)))?;
             low = Some(low.map_or(ts, |l| l.max(ts)));
         }
         if let Some(d) = &self.to_date {
-            high = Some(parse_utc(&format!("{d}T00:00:00Z")).ok_or_else(|| invalid(format!("日期不对：{d}")))? + 86_400 - 1);
+            high = Some(parse_utc(&format!("{d}T00:00:00Z")).ok_or_else(|| invalid(tr!("日期不对：{d}", d)))? + 86_400 - 1);
         }
         Ok((low, high))
     }
@@ -419,7 +419,7 @@ impl Fields {
                 "author" => f.author = true,
                 "path" => f.path = true,
                 "revision" => f.revision = true,
-                other => return Err(invalid(format!("不认识的搜索范围：{other}"))),
+                other => return Err(invalid(tr!("不认识的搜索范围：{other}", other))),
             }
         }
         Ok(f)
@@ -495,7 +495,7 @@ pub struct SearchSpec {
 pub fn check_query(query: &str) -> Result<String, CommandError> {
     let q = query.trim();
     if q.is_empty() {
-        return Err(invalid("要输入搜索的内容"));
+        return Err(invalid(tr!("要输入搜索的内容")));
     }
     Ok(q.to_string())
 }
@@ -548,7 +548,7 @@ fn where_clause(spec: &SearchSpec, rev_query: Option<u64>, with_range: bool) -> 
         }
     }
     if any.is_empty() {
-        return Err(invalid("没有可搜索的范围"));
+        return Err(invalid(tr!("没有可搜索的范围")));
     }
     let mut parts = vec![format!("({})", any.join(" OR "))];
     if let Some(scope) = spec.scope.as_deref().map(|s| s.trim_end_matches('/')).filter(|s| !s.is_empty()) {
@@ -587,7 +587,7 @@ fn where_clause(spec: &SearchSpec, rev_query: Option<u64>, with_range: bool) -> 
 pub fn search_cache(config_dir: &Path, uuid: &str, spec: &SearchSpec) -> Result<CacheSearch, CommandError> {
     let file = cache_file(config_dir, uuid)?;
     if !file.is_file() {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, "还没有这个仓库的历史缓存"));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("还没有这个仓库的历史缓存")));
     }
     let conn = open(&file)?;
     let rev_query = revision_query(&spec.query);
@@ -632,7 +632,7 @@ impl EntrySplitter {
         self.buffer.push('\n');
         if trimmed == "</logentry>" {
             let xml = format!("<log>{}</log>", std::mem::take(&mut self.buffer));
-            return Some(parse_log_xml(&xml).and_then(|mut v| v.pop().ok_or_else(|| SvnError::ParseError("空的日志条目".into()))));
+            return Some(parse_log_xml(&xml).and_then(|mut v| v.pop().ok_or_else(|| SvnError::ParseError(tr!("空的日志条目")))));
         }
         None
     }

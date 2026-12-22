@@ -191,10 +191,10 @@ impl WatchHub {
                 let _ = cb_tx.send(Msg::Fs(event, Instant::now()));
             }
         })
-        .map_err(|e| format!("无法监听文件变化：{e}"))?;
+        .map_err(|e| tr!("无法监听文件变化：{e}", e))?;
         watcher
             .watch(Path::new(&key), RecursiveMode::Recursive)
-            .map_err(|e| format!("无法监听文件变化：{e}"))?;
+            .map_err(|e| tr!("无法监听文件变化：{e}", e))?;
         // Events carry real paths (macOS /var is /private/var), so match both spellings.
         let mut roots = vec![PathBuf::from(&key)];
         if let Ok(real) = std::fs::canonicalize(&key) {
