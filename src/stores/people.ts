@@ -7,6 +7,7 @@ import { toCommandError } from "../api/svn";
 import type { CommandError, NoteKind, Notes, UserAccess } from "../api/types";
 import { usePodStore } from "./pod";
 import { useServerStore } from "./server";
+import { t } from "../i18n";
 
 const EMPTY: Notes = { users: {}, repos: {}, warning: null };
 
@@ -72,7 +73,7 @@ export const usePeopleStore = defineStore("people", () => {
     }
     await sv.loadUsers();
     if (selected.value === name) await loadAccess(name);
-    pod.result({ id: "srv-user-state", wcPath: null, title: disabled ? `已停用账号 ${name}` : `已恢复账号 ${name}`, sub: "conf/passwd 已先备份" });
+    pod.result({ id: "srv-user-state", wcPath: null, title: disabled ? t("已停用账号 {name}", { name }) : t("已恢复账号 {name}", { name }), sub: t("conf/passwd 已先备份") });
   }
 
   // ---- jump to a repository's permission table with the account picked ----

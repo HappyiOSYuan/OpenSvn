@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { CircleAlert, RotateCcw, X } from "lucide-vue-next";
 import Btn from "../ui/Btn.vue";
 
@@ -15,9 +16,9 @@ defineEmits<{ retry: []; reopen: []; close: [] }>();
         <b>{{ title }}</b>
         <pre class="cf-err-raw">{{ raw }}</pre>
       </div>
-      <Btn v-if="stale" variant="red-soft" size="sm" @click="$emit('reopen')"><RotateCcw class="ic" />重新打开</Btn>
-      <Btn v-else-if="canRetry" variant="red-soft" size="sm" @click="$emit('retry')"><RotateCcw class="ic" />重试</Btn>
-      <Btn variant="ghost" size="sm" icon aria-label="关闭" @click="$emit('close')"><X /></Btn>
+      <Btn v-if="stale" variant="red-soft" size="sm" @click="$emit('reopen')"><RotateCcw class="ic" />{{ t('重新打开') }}</Btn>
+      <Btn v-else-if="canRetry" variant="red-soft" size="sm" @click="$emit('retry')"><RotateCcw class="ic" />{{ t('重试') }}</Btn>
+      <Btn variant="ghost" size="sm" icon :aria-label="t('关闭')" @click="$emit('close')"><X /></Btn>
     </div>
   </Transition>
 </template>

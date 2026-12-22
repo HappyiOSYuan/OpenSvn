@@ -23,7 +23,7 @@ const NOTES_BACKUP_PREFIX: &str = "opensvn-notes.json.bak-";
 struct Record {
     line: usize,
     cells: Vec<String>,
-    error: Option<&'static str>,
+    error: Option<String>,
 }
 
 /// A tab (pasted from Excel) or a comma: whichever comes first outside quotes.
@@ -75,13 +75,13 @@ fn records(text: &str) -> Vec<Record> {
                 quoted = true;
             } else {
                 if closed {
-                    record.error = Some("引号后面还有别的内容");
+                    record.error = Some(tr!("引号后面还有别的内容"));
                 }
                 cell.push(c);
             }
         }
         if quoted {
-            record.error = Some("引号没有配对");
+            record.error = Some(tr!("引号没有配对"));
         }
         record.cells.push(cell);
         if record.error.is_some() || record.cells.iter().any(|c| !c.trim().is_empty()) {
@@ -99,6 +99,7 @@ enum Column {
     Note,
 }
 
+// i18n-ignore-start: column titles accepted in the imported file
 fn column_of(title: &str) -> Option<Column> {
     Some(match title.trim().to_lowercase().as_str() {
         "用户名" | "用户" | "账号" | "帐号" | "账户" | "登录名" | "登录账号" | "username" | "user" | "name" | "account"
@@ -109,6 +110,7 @@ fn column_of(title: &str) -> Option<Column> {
         _ => return None,
     })
 }
+// i18n-ignore-end
 
 /// A first line that names a user-name column. `user` or `name` could also be an account, so an
 /// English title needs a second known title beside it (or nothing else on the line).
@@ -148,7 +150,7 @@ fn too_big(message: String) -> CommandError {
 
 fn parse_file(text: &str) -> NodeResult<File> {
     if text.len() > MAX_BYTES {
-        return Err(too_big(format!("内容太大：最多 {} KB，请分几次导入", MAX_BYTES / 1024)));
+        return Err(too_big(tr!("内容太大：最多 {value} KB，请分几次导入", value = MAX_BYTES / 1024)));
     }
     let mut records = records(text.trim_start_matches('\u{feff}'));
     let header = records.first().filter(|r| r.error.is_none()).and_then(|r| header_of(&r.cells));
@@ -164,7 +166,7 @@ fn parse_file(text: &str) -> NodeResult<File> {
             .collect();
     }
     if records.len() > MAX_ROWS {
-        return Err(too_big(format!("行数太多：一次最多 {MAX_ROWS} 个用户，这里有 {} 行", records.len())));
+        return Err(too_big(tr!("行数太多：一次最多 {MAX_ROWS} 个用户，这里有 {n} 行", MAX_ROWS, n = records.len())));
     }
     let columns = header.unwrap_or_else(|| [Column::Name, Column::Password, Column::Groups, Column::Note].map(Some).to_vec());
     Ok(File { rows: records.into_iter().map(|r| row_of(r, &columns)).collect(), has_header, ignored_columns })
@@ -178,6 +180,7 @@ fn row_of(record: Record, columns: &[Option<Column>]) -> Row {
     // Not trimmed: spaces at either end are part of what was asked for, and passwd cannot keep them.
     let password = Some(cell(Column::Password)).filter(|p| !p.trim().is_empty()).map(str::to_string);
     let mut groups: Vec<String> = Vec::new();
+    // i18n-ignore: separators accepted in the imported file
     for g in cell(Column::Groups).split(|c: char| c == ';' || c == '；' || c.is_whitespace()).filter(|g| !g.is_empty()) {
         if !groups.iter().any(|x| x == g) {
             groups.push(g.to_string());
@@ -185,17 +188,17 @@ fn row_of(record: Record, columns: &[Option<Column>]) -> Row {
     }
     let note = notes::clean(cell(Column::Note));
     let error = if let Some(e) = record.error {
-        Some(e.to_string())
+        Some(e)
     } else if record.cells.iter().skip(columns.len()).any(|c| !c.trim().is_empty()) {
-        Some("列数太多（密码里有分隔符时要用英文双引号括起来）".to_string())
+        Some(tr!("列数太多（密码里有分隔符时要用英文双引号括起来）"))
     } else if name.is_empty() {
-        Some("没有用户名".to_string())
+        Some(tr!("没有用户名"))
     } else if !users::valid_user_name(&name) {
-        Some("用户名只能用字母、数字和 . _ @ -，并以字母或数字开头".to_string())
+        Some(tr!("用户名只能用字母、数字和 . _ @ -，并以字母或数字开头"))
     } else if let Some(i) = groups.iter().position(|g| !users::valid_group_name(g)) {
-        Some(format!("第 {} 个组名无效：只能用字母、数字和 . _ -，并以字母或数字开头", i + 1))
+        Some(tr!("第 {value} 个组名无效：只能用字母、数字和 . _ -，并以字母或数字开头", value = i + 1))
     } else if note.chars().count() > notes::NOTE_MAX_CHARS {
-        Some(format!("备注最多 {} 个字", notes::NOTE_MAX_CHARS))
+        Some(tr!("备注最多 {value} 个字", value = notes::NOTE_MAX_CHARS))
     } else {
         None
     };
@@ -309,6 +312,7 @@ fn judge(file: &File, state: &State) -> Vec<PreviewRow> {
             if let Some(reason) = error {
                 // Something like `name;password` in the name cell must not come back.
                 let unsafe_name =
+                    // i18n-ignore: separators that are not allowed in names
                     row.name.len() > 64 || row.name.contains(|c: char| c.is_whitespace() || ";:=,|，；".contains(c));
                 out.name = if unsafe_name { String::new() } else { row.name.clone() };
                 out.reason = Some(reason);
@@ -319,7 +323,7 @@ fn judge(file: &File, state: &State) -> Vec<PreviewRow> {
             out.note = row.note.clone();
             if !seen.insert(key) {
                 out.status = Status::Duplicate;
-                out.reason = Some("文件里前面已经有这个用户名，这一行不导入".into());
+                out.reason = Some(tr!("文件里前面已经有这个用户名，这一行不导入"));
                 return out;
             }
             match existing {
@@ -468,7 +472,7 @@ impl Original {
         if self.is_unchanged(env) {
             Ok(())
         } else {
-            Err(CommandError::other("写回后内容仍然不一致"))
+            Err(CommandError::other(tr!("写回后内容仍然不一致")))
         }
     }
 }
@@ -480,29 +484,29 @@ fn rolled_back(env: &Env, cause: CommandError, files: &[&Original]) -> CommandEr
         .filter_map(|f| {
             let e = f.restore(env).err()?;
             let backup = match &f.backup {
-                Some(name) => format!("，导入前的内容在备份 conf/{name}"),
-                None if f.bytes.is_some() => "，导入前的内容在 conf 目录最新的备份里".to_string(),
-                None => "，导入前没有这个文件".to_string(),
+                Some(name) => tr!("，导入前的内容在备份 conf/{name}", name),
+                None if f.bytes.is_some() => tr!("，导入前的内容在 conf 目录最新的备份里"),
+                None => tr!("，导入前没有这个文件"),
             };
-            Some(format!("conf/{} 没能恢复（{}）{backup}", f.label, e.message))
+            Some(tr!("conf/{label} 没能恢复（{message}）{backup}", label = f.label, message = e.message, backup))
         })
         .collect();
     let state = if failed.is_empty() {
-        "所有文件已恢复到导入前的状态，没有创建任何账号。".to_string()
+        tr!("所有文件已恢复到导入前的状态，没有创建任何账号。")
     } else {
-        format!("回滚也失败了，这些文件可能停在导入一半的状态，请手动检查：\n{}", failed.join("\n"))
+        tr!("回滚也失败了，这些文件可能停在导入一半的状态，请手动检查：\n{names}", names = failed.join("\n"))
     };
-    CommandError::with_kind(cause.kind, format!("导入失败：{}\n{state}", cause.message))
+    CommandError::with_kind(cause.kind, tr!("导入失败：{message}\n{state}", message = cause.message, state))
 }
 
 fn changed() -> CommandError {
-    CommandError::with_kind(ErrorKind::AuthzChanged, "账号或权限文件在预览之后被改过了。请重新预览，再导入。")
+    CommandError::with_kind(ErrorKind::AuthzChanged, tr!("账号或权限文件在预览之后被改过了。请重新预览，再导入。"))
 }
 
 pub fn apply(env: &Env, params: &ApplyParams) -> NodeResult<ImportResult> {
     let file = parse_file(&params.text)?;
     let settings = access::repo_settings(env)?;
-    let guard = CONF_LOCK.lock().map_err(|_| CommandError::other("passwd 锁已损坏"))?;
+    let guard = CONF_LOCK.lock().map_err(|_| CommandError::other(tr!("passwd 锁已损坏")))?;
     let state = state_of(env)?;
     if authz::sha_of(&state.passwd) != params.passwd_sha256 || authz::sha_of(&state.authz) != params.authz_sha256 {
         return Err(changed());
@@ -513,12 +517,11 @@ pub fn apply(env: &Env, params: &ApplyParams) -> NodeResult<ImportResult> {
         let shown: Vec<String> = invalid.iter().take(10).map(usize::to_string).collect();
         return Err(CommandError::with_kind(
             ErrorKind::InvalidValue,
-            format!(
-                "有 {} 行无效（第 {} 行{}），没有导入任何账号",
-                invalid.len(),
-                shown.join("、"),
-                if invalid.len() > 10 { "等" } else { "" }
-            ),
+            if invalid.len() > 10 {
+                tr!("有 {n} 行无效（第 {names} 行等），没有导入任何账号", n = invalid.len(), names = crate::i18n::list(&shown))
+            } else {
+                tr!("有 {n} 行无效（第 {names} 行），没有导入任何账号", n = invalid.len(), names = crate::i18n::list(&shown))
+            },
         ));
     }
 
@@ -589,7 +592,7 @@ pub fn apply(env: &Env, params: &ApplyParams) -> NodeResult<ImportResult> {
         None
     } else {
         if !state.parsed.errors.is_empty() {
-            return Err(CommandError::with_kind(ErrorKind::AuthzInvalid, "权限文件 conf/authz 有错误，修好后才能把账号加进组"));
+            return Err(CommandError::with_kind(ErrorKind::AuthzInvalid, tr!("权限文件 conf/authz 有错误，修好后才能把账号加进组")));
         }
         let mut text = base.to_string();
         for (group, names) in &members {

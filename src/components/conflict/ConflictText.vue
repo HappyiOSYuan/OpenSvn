@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, clauses } from "../../i18n";
 import { Check, ChevronDown, ChevronUp, CircleAlert, CircleCheck, Pencil, RotateCcw, SquareArrowOutUpRight } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ResolveAccept } from "../../api/types";
@@ -50,18 +51,18 @@ function extConfirmed() {
   void dp.startMerge(props.path, props.file, { left: left.value ?? null, right: right.value ?? null }, t);
 }
 const extNo = computed(() => dp.mergeId !== "none" && !dp.mergeCanDo);
-const extNoName = computed(() => (dp.mergeId === "custom" ? "自定义命令" : (dp.toolById(dp.mergeId)?.name ?? "这个工具")));
-const extMenuLabel = computed(() => (dp.mergeName ? `用 ${dp.mergeName} 解决…` : "用外部工具解决…"));
+const extNoName = computed(() => (dp.mergeId === "custom" ? t("自定义命令") : (dp.toolById(dp.mergeId)?.name ?? t("这个工具"))));
+const extMenuLabel = computed(() => (dp.mergeName ? t("用 {mergeName} 解决…", { mergeName: dp.mergeName }) : t("用外部工具解决…")));
 
 const theirsWho = computed(() => {
   const r = right.value;
   const who = server.value?.author;
-  return r == null ? "" : who ? `r${r}，${who}` : `r${r}`;
+  return r == null ? "" : who ? clauses([`r${r}`, who]) : `r${r}`;
 });
 /** "第 42 行" / "第 57 至 58 行" / "第 42 行之前"。 */
 function loc(start: number, count: number): string {
-  if (count <= 0) return `第 ${start} 行之前`;
-  return count === 1 ? `第 ${start} 行` : `第 ${start} 至 ${start + count - 1} 行`;
+  if (count <= 0) return t("第 {start} 行之前", { start });
+  return count === 1 ? t("第 {start} 行", { start }) : t("第 {start} 至 {n} 行", { start, n: start + count - 1 });
 }
 const blockLoc = (i: number) => loc(startOf(i, "mine"), Math.max(blocks.value[i].mine.length, blocks.value[i].theirs.length));
 
@@ -69,13 +70,13 @@ function modeTitle(mode: BlockMode, lines: number, start: number): string {
   const range = loc(start, lines);
   switch (mode) {
     case "mine":
-      return `用我的（${range}）`;
+      return t("用我的（{range}）", { range });
     case "theirs":
-      return `用服务器的（${theirsWho.value ? `${theirsWho.value}，` : ""}${range}）`;
+      return theirsWho.value ? t("用服务器的（{who}，{range}）", { who: theirsWho.value, range }) : t("用服务器的（{range}）", { range });
     case "both":
-      return `两边都留（我的在前，${range}）`;
+      return t("两边都留（我的在前，{range}）", { range });
     default:
-      return `手动编辑（${range}）`;
+      return t("手动编辑（{range}）", { range });
   }
 }
 
@@ -178,12 +179,12 @@ interface MenuItem {
   group?: string;
 }
 const menuItems = computed<MenuItem[]>(() => [
-  { id: "ext", title: extMenuLabel.value, sub: extNo.value ? `${extNoName.value} 不支持三方合并` : "三方合并，改完回来标记已解决" },
-  { id: "mine-conflict", title: "冲突块全用我的", sub: "块外 svn 已自动合并的改动保留", group: "只动冲突块" },
-  { id: "theirs-conflict", title: "冲突块全用服务器的", sub: "块外 svn 已自动合并的改动保留" },
-  { id: "mine-full", title: "整个文件用我的", sub: "需确认", danger: true, group: "整个文件替换" },
-  { id: "theirs-full", title: "整个文件用服务器的", sub: "需确认", danger: true },
-  ...(left.value != null ? [{ id: "base", title: `回到基础版本 r${left.value}`, sub: "需确认", danger: true } as MenuItem] : []),
+  { id: "ext", title: extMenuLabel.value, sub: extNo.value ? t("{n} 不支持三方合并", { n: extNoName.value }) : t("三方合并，改完回来标记已解决") },
+  { id: "mine-conflict", title: t("冲突块全用我的"), sub: t("块外 svn 已自动合并的改动保留"), group: t("只动冲突块") },
+  { id: "theirs-conflict", title: t("冲突块全用服务器的"), sub: t("块外 svn 已自动合并的改动保留") },
+  { id: "mine-full", title: t("整个文件用我的"), sub: t("需确认"), danger: true, group: t("整个文件替换") },
+  { id: "theirs-full", title: t("整个文件用服务器的"), sub: t("需确认"), danger: true },
+  ...(left.value != null ? [{ id: "base", title: t("回到基础版本 r{n}", { n: left.value }), sub: t("需确认"), danger: true } as MenuItem] : []),
 ]);
 const menuDisabled = computed(() => saving.value || !!editing.value);
 function toggleMenu() {
@@ -249,47 +250,49 @@ function confirmOverwrite() {
   overwrite.value = null;
 }
 
-const staged = computed(() => {
+/** `inBlocks`: the wording for the dialog that replaces the file with mine. */
+const stagedText = (inBlocks: boolean) => {
   const idx = st.value.sel.map((s, i) => (s.mode !== "pending" ? i + 1 : 0)).filter(Boolean);
   if (!idx.length) return "";
-  return idx.length === 1 ? `你刚才暂存的第 ${idx[0]} 处选择结果` : `你刚才暂存的 ${idx.length} 处选择结果`;
-});
+  const what = inBlocks ? t("在冲突块里手动调整或暂存的") : t("暂存的");
+  return idx.length === 1 ? t("你刚才{what}第 {n} 处选择结果", { what, n: idx[0] }) : t("你刚才{what} {n} 处选择结果", { what, n: idx.length });
+};
 const wholeText = computed(() => {
-  const r = right.value != null ? `r${right.value}` : "服务器版本";
-  const b = left.value != null ? `r${left.value}` : "基础版本";
-  const where = n.value ? `该文件 ${n.value} 处冲突块里` : "该文件冲突块里";
-  const extra = staged.value;
+  const r = right.value != null ? `r${right.value}` : t("服务器版本");
+  const b = left.value != null ? `r${left.value}` : t("基础版本");
+  const where = n.value ? t("该文件 {n} 处冲突块里", { n: n.value }) : t("该文件冲突块里");
+  const extra = stagedText(whole.value === "mine-full");
   switch (whole.value) {
     case "theirs-full":
       return {
-        title: "用服务器版本覆盖整个文件？",
-        desc: `「整个文件用服务器的」会直接以服务器 ${r} 覆盖本地文件并标记已解决：`,
-        lossTitle: plat("以下本地改动将被覆盖（你的版本会先移到回收站，可从中找回）"),
-        loss: [`${where}你的全部本地修改`, "冲突块外已被 svn 自动合并的本地改动（如有）", ...(extra ? [extra] : [])],
-        tip: "如想保留冲突块之外的本地修改，请点「取消」，改用「冲突块全用服务器的」。",
-        label: "确认覆盖整个文件",
+        title: t("用服务器版本覆盖整个文件？"),
+        desc: t("「整个文件用服务器的」会直接以服务器 {r} 覆盖本地文件并标记已解决：", { r }),
+        lossTitle: plat(t("以下本地改动将被覆盖（你的版本会先移到回收站，可从中找回）")),
+        loss: [t("{where}你的全部本地修改", { where }), t("冲突块外已被 svn 自动合并的本地改动（如有）"), ...(extra ? [extra] : [])],
+        tip: t("如想保留冲突块之外的本地修改，请点「取消」，改用「冲突块全用服务器的」。"),
+        label: t("确认覆盖整个文件"),
       };
     case "mine-full":
       return {
-        title: "用我的版本覆盖整个文件？",
-        desc: "「整个文件用我的」会直接以你的本地文件覆盖工作副本并标记已解决：",
-        lossTitle: `以下服务器改动将被本次丢弃（仍保留在服务器历史 ${r} 中，之后可再取回）`,
-        loss: [`${where}服务器 ${r} 的全部修改`, "冲突块外原本已被 svn 自动合并的服务器本次改动", ...(extra ? [extra.replace("暂存的", "在冲突块里手动调整或暂存的")] : [])],
-        tip: "如想保留冲突块之外服务器已自动合并的改动，请点「取消」，改用「冲突块全用我的」。",
-        label: "确认用我的覆盖整个文件",
+        title: t("用我的版本覆盖整个文件？"),
+        desc: t("「整个文件用我的」会直接以你的本地文件覆盖工作副本并标记已解决："),
+        lossTitle: t("以下服务器改动将被本次丢弃（仍保留在服务器历史 {r} 中，之后可再取回）", { r }),
+        loss: [t("{where}服务器 {r} 的全部修改", { where, r }), t("冲突块外原本已被 svn 自动合并的服务器本次改动"), ...(extra ? [extra] : [])],
+        tip: t("如想保留冲突块之外服务器已自动合并的改动，请点「取消」，改用「冲突块全用我的」。"),
+        label: t("确认用我的覆盖整个文件"),
       };
     default:
       return {
-        title: `放弃两边改动并回到基础版本 ${b}？`,
-        desc: `「回到基础版本」会把整个文件恢复为更新前的共同版本 ${b} 并标记已解决：`,
-        lossTitle: plat(`以下两边改动都将被放弃（你的版本会先移到回收站，服务器改动仍保留在 ${r} 历史中）`),
-        loss: ["你在这个文件里的全部本地改动（包括冲突块内与冲突块外）", `服务器在 ${r} 对这个文件的全部改动`, ...(extra ? ["你刚才暂存的选择与手动编辑内容"] : [])],
-        tip: "如果只想保留其中一方的改动，请点「取消」，逐块选择或使用其他处理方式。",
-        label: "确认回到基础版本",
+        title: t("放弃两边改动并回到基础版本 {b}？", { b }),
+        desc: t("「回到基础版本」会把整个文件恢复为更新前的共同版本 {b} 并标记已解决：", { b }),
+        lossTitle: plat(t("以下两边改动都将被放弃（你的版本会先移到回收站，服务器改动仍保留在 {r} 历史中）", { r })),
+        loss: [t("你在这个文件里的全部本地改动（包括冲突块内与冲突块外）"), t("服务器在 {r} 对这个文件的全部改动", { r }), ...(extra ? [t("你刚才暂存的选择与手动编辑内容")] : [])],
+        tip: t("如果只想保留其中一方的改动，请点「取消」，逐块选择或使用其他处理方式。"),
+        label: t("确认回到基础版本"),
       };
   }
 });
-const WHOLE_NOTE = "覆盖前也会把你的版本存为快照，之后可以在工作区顶栏「时光机」里恢复。";
+const WHOLE_NOTE = computed(() => t("覆盖前也会把你的版本存为快照，之后可以在工作区顶栏「时光机」里恢复。"));
 async function confirmWhole(skip = false) {
   const accept = whole.value;
   if (!accept) return;
@@ -359,7 +362,7 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => document.addEventListener("keydown", onKey));
 onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 
-const dirShort = computed(() => (props.dir ? `\u200E${segEllipsis(props.dir, 48)}\u200E` : "工作副本根目录"));
+const dirShort = computed(() => (props.dir ? `\u200E${segEllipsis(props.dir, 48)}\u200E` : t("工作副本根目录")));
 
 /** Context lines shown around a block. */
 const ctxBefore = (i: number, k: number) => blocks.value[i].before.slice(-k);
@@ -371,26 +374,26 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
 <template>
   <div ref="root" class="cf-fill cf-text">
     <div class="cf-dh">
-      <span class="badge C" aria-label="冲突">C</span>
+      <span class="badge C" :aria-label="t('冲突')">C</span>
       <div class="cf-dt">
         <div class="fn trunc">{{ name }}</div>
         <div class="fp trunc" :title="file">{{ dirShort }}</div>
       </div>
       <div v-if="n > 1" class="cf-hnav">
-        <Btn variant="ghost" size="xs" icon aria-label="上一处冲突" title="上一处（K）" :disabled="st.current <= 0 || !!editing" @click="go(-1)"><ChevronUp /></Btn>
-        <span class="mono">第 {{ st.current + 1 }} / {{ n }} 处</span>
-        <Btn variant="ghost" size="xs" icon aria-label="下一处冲突" title="下一处（J）" :disabled="st.current >= n - 1 || !!editing" @click="go(1)"><ChevronDown /></Btn>
+        <Btn variant="ghost" size="xs" icon :aria-label="t('上一处冲突')" :title="t('上一处（K）')" :disabled="st.current <= 0 || !!editing" @click="go(-1)"><ChevronUp /></Btn>
+        <span class="mono">{{ t('第 {n} / {n2} 处', { n: st.current + 1, n2: n }) }}</span>
+        <Btn variant="ghost" size="xs" icon :aria-label="t('下一处冲突')" :title="t('下一处（J）')" :disabled="st.current >= n - 1 || !!editing" @click="go(1)"><ChevronDown /></Btn>
       </div>
-      <span v-else-if="n === 1" class="tag neu">共 1 处冲突</span>
+      <span v-else-if="n === 1" class="tag neu">{{ t('共 1 处冲突') }}</span>
       <div v-if="n > 0" class="cf-prog-w">
-        <span>已选 <b>{{ chosen }} / {{ n }}</b></span>
+        <span>{{ t('已选', { ctx: 'count' }) }} <b>{{ chosen }} / {{ n }}</b></span>
         <div class="cf-prog"><i :style="{ width: `${(chosen / n) * 100}%` }" /></div>
       </div>
       <MergeToolButton :disabled="saving || !!editing || !!merge" @start="extStart" />
-      <Btn class="cf-reset" variant="out" size="sm" title="重置选择" :disabled="saving || !!editing || chosen === 0" @click="cf.resetAll(st)"><RotateCcw class="ic" /><span class="lbl">重置选择</span></Btn>
+      <Btn class="cf-reset" variant="out" size="sm" :title="t('重置选择')" :disabled="saving || !!editing || chosen === 0" @click="cf.resetAll(st)"><RotateCcw class="ic" /><span class="lbl">{{ t('重置选择') }}</span></Btn>
       <div class="cf-menu-wrap">
         <Btn class="cf-menu-btn" variant="out" size="sm" :on="menuOpen" :disabled="menuDisabled" aria-haspopup="menu" :aria-expanded="menuOpen" @click="toggleMenu">
-          整文件处理<component :is="menuOpen ? ChevronUp : ChevronDown" class="ic" />
+          {{ t('整文件处理') }}<component :is="menuOpen ? ChevronUp : ChevronDown" class="ic" />
         </Btn>
         <Transition name="pop">
           <div v-if="menuOpen" ref="menuEl" class="menu-pop" role="menu" tabindex="-1" @keydown="onMenuKey">
@@ -408,7 +411,7 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
 
     <CfFail
       v-if="failed"
-      :title="st.stale ? '文件在外部被修改过，你的选择无法写回' : `标记已解决失败，文件仍处于冲突状态，${n ? `下方 ${n} 处选择已完整保留` : '请重试'}`"
+      :title="st.stale ? t('文件在外部被修改过，你的选择无法写回') : n ? t('标记已解决失败，文件仍处于冲突状态，下方 {n} 处选择已完整保留', { n }) : t('标记已解决失败，文件仍处于冲突状态，请重试')"
       :raw="st.saveError"
       :stale="st.stale"
       :can-retry="ready"
@@ -419,11 +422,11 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
 
     <ExtMergeCard v-if="merge" :wc-path="path" :file="file" @again="dp.startMerge(path, file, { left: left ?? null, right: right ?? null })" @leave="dp.leaveMerge(path, file)" />
     <div v-else ref="bodyEl" :class="['cf-chunks', { locked: saving }]">
-      <div v-if="hasProp" class="cf-note"><CircleAlert class="ic" /><span>这个文件同时有属性冲突，保存并标记已解决时会一并标记，并保留你本地的属性值。</span></div>
+      <div v-if="hasProp" class="cf-note"><CircleAlert class="ic" /><span>{{ t('这个文件同时有属性冲突，保存并标记已解决时会一并标记，并保留你本地的属性值。') }}</span></div>
       <div v-if="!detail.editable" class="state-box compact">
         <div class="state-ic warn"><CircleAlert class="ic" /></div>
-        <h3 class="state-title">这个文件不能逐块处理</h3>
-        <p class="state-desc">文件不是 UTF-8 文本，或冲突标记已被改动。请使用右上角「整文件处理」选择一种处理方式。</p>
+        <h3 class="state-title">{{ t('这个文件不能逐块处理') }}</h3>
+        <p class="state-desc">{{ t('文件不是 UTF-8 文本，或冲突标记已被改动。请使用右上角「整文件处理」选择一种处理方式。') }}</p>
       </div>
       <template v-for="(b, i) in blocks" :key="`${b.index}:${st.sel[i].mode}:${editing?.index === i}`">
         <div :data-blk="i" @mousedown="st.current = i">
@@ -431,40 +434,40 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
           <div v-if="st.sel[i].mode !== 'pending' && editing?.index !== i" class="ck done">
             <div class="ck-h">
               <CircleCheck class="ic okc" />
-              <b>第 {{ i + 1 }} 处已选：{{ modeTitle(st.sel[i].mode, resOf(i).length, startOf(i, "mine")) }}</b>
+              <b>{{ t('第 {n} 处已选：{n2}', { n: i + 1, n2: modeTitle(st.sel[i].mode, resOf(i).length, startOf(i, "mine")) }) }}</b>
               <span class="res">
-                <Btn size="xs" :disabled="saving || !!editing" @click="cf.reselect(st, i)">重新选择</Btn>
-                <Btn size="xs" :disabled="saving || !!editing" @click="startEdit(i)"><Pencil class="ic" />{{ st.sel[i].mode === "manual" ? "继续编辑" : "微调" }}</Btn>
+                <Btn size="xs" :disabled="saving || !!editing" @click="cf.reselect(st, i)">{{ t('重新选择') }}</Btn>
+                <Btn size="xs" :disabled="saving || !!editing" @click="startEdit(i)"><Pencil class="ic" />{{ st.sel[i].mode === "manual" ? t("继续编辑") : t("微调") }}</Btn>
               </span>
             </div>
             <div class="ck-res">
-              <CfLines :lines="resOf(i).slice(0, RES_MAX)" :start="startOf(i, 'mine')" :file="file" empty="（这一处没有内容，保存后会删除这些行）" />
-              <div v-if="resOf(i).length > RES_MAX" class="more-r">还有 {{ resOf(i).length - RES_MAX }} 行</div>
+              <CfLines :lines="resOf(i).slice(0, RES_MAX)" :start="startOf(i, 'mine')" :file="file" :empty="t('（这一处没有内容，保存后会删除这些行）')" />
+              <div v-if="resOf(i).length > RES_MAX" class="more-r">{{ t('还有 {RES_MAX} 行', { RES_MAX: resOf(i).length - RES_MAX }) }}</div>
             </div>
           </div>
 
           <!-- 原位手动编辑 -->
           <div v-else-if="editing?.index === i" class="ck editing">
             <div class="ck-h">
-              <b>第 {{ i + 1 }} 处冲突，手动编辑中</b><span class="loc">{{ blockLoc(i) }}</span>
+              <b>{{ t('第 {n} 处冲突，手动编辑中', { n: i + 1 }) }}</b><span class="loc">{{ blockLoc(i) }}</span>
               <span class="res">
-                <Btn variant="out" size="xs" @click="cf.fillEdit(st, 'mine')">填入我的</Btn>
-                <Btn variant="out" size="xs" @click="cf.fillEdit(st, 'theirs')">填入服务器</Btn>
-                <Btn size="xs" @click="cf.cancelEdit(st)">取消</Btn>
-                <Btn variant="primary" size="xs" title="完成编辑（Cmd/Ctrl + Enter）" @click="cf.finishEdit(st)"><Check class="ic" />完成编辑</Btn>
+                <Btn variant="out" size="xs" @click="cf.fillEdit(st, 'mine')">{{ t('填入我的') }}</Btn>
+                <Btn variant="out" size="xs" @click="cf.fillEdit(st, 'theirs')">{{ t('填入服务器') }}</Btn>
+                <Btn size="xs" @click="cf.cancelEdit(st)">{{ t('取消') }}</Btn>
+                <Btn variant="primary" size="xs" :title="t('完成编辑（Cmd/Ctrl + Enter）')" @click="cf.finishEdit(st)"><Check class="ic" />{{ t('完成编辑') }}</Btn>
               </span>
             </div>
             <div class="ck-ref">
               <div>
-                <div class="lab">参考：我的修改（.mine）</div>
-                <CfLines :lines="b.mine" :start="startOf(i, 'mine')" :file="file" empty="（没有内容）" />
+                <div class="lab">{{ t('参考：我的修改（.mine）') }}</div>
+                <CfLines :lines="b.mine" :start="startOf(i, 'mine')" :file="file" :empty="t('（没有内容）')" />
               </div>
               <div>
-                <div class="lab">参考：服务器版本（.r{{ right }}）</div>
-                <CfLines :lines="b.theirs" :start="startOf(i, 'theirs')" :file="file" empty="（没有内容）" />
+                <div class="lab">{{ t('参考：服务器版本（.r{right}）', { right: right ?? "" }) }}</div>
+                <CfLines :lines="b.theirs" :start="startOf(i, 'theirs')" :file="file" :empty="t('（没有内容）')" />
               </div>
             </div>
-            <div class="ck-hint"><span>编辑最终合并代码（仅修改此冲突块，块外代码不受影响）</span><span class="muted">按 Esc 取消编辑</span></div>
+            <div class="ck-hint"><span>{{ t('编辑最终合并代码（仅修改此冲突块，块外代码不受影响）') }}</span><span class="muted">{{ t('按 Esc 取消编辑') }}</span></div>
             <div class="ck-ed">
               <CfLines :lines="ctxBefore(i, 1)" :start="startOf(i, 'mine') - 1" :file="file" lock />
               <div class="ck-ed-in">
@@ -476,7 +479,7 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
                   :rows="editLines"
                   wrap="off"
                   spellcheck="false"
-                  aria-label="最终合并代码"
+                  :aria-label="t('最终合并代码')"
                   @input="onEditorInput"
                   @keydown="onEditorKey"
                 />
@@ -487,9 +490,9 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
           <!-- 待选择 -->
           <div v-else :class="['ck', { cur: st.current === i, collapsing: collapsing?.i === i }, collapsing?.i === i && `pick-${collapsing.mode}`]">
             <div class="ck-h">
-              <b>第 {{ i + 1 }} 处冲突，待选择</b><span class="loc">{{ blockLoc(i) }}</span>
+              <b>{{ t('第 {n} 处冲突，待选择', { n: i + 1 }) }}</b><span class="loc">{{ blockLoc(i) }}</span>
               <span v-if="b.base && left != null" class="res">
-                <Btn size="xs" :variant="st.sel[i].baseOpen ? 'ton' : 'default'" :disabled="saving" title="展开或收起基础版本（B）" @click="cf.toggleBase(st, i)">{{ st.sel[i].baseOpen ? "收起" : "展开" }}基准 r{{ left }}</Btn>
+                <Btn size="xs" :variant="st.sel[i].baseOpen ? 'ton' : 'default'" :disabled="saving" :title="t('展开或收起基础版本（B）')" @click="cf.toggleBase(st, i)">{{ st.sel[i].baseOpen ? t("收起基准 r{left}", { left }) : t("展开基准 r{left}", { left }) }}</Btn>
               </span>
             </div>
             <div v-if="b.before.length" class="ck-ctx"><CfLines :lines="ctxBefore(i, 1)" :start="startOf(i, 'mine') - 1" :file="file" dim /></div>
@@ -497,27 +500,27 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
               <div v-if="st.sel[i].baseOpen && b.base" class="ck-fold">
                 <div>
                   <div class="ck-side base full">
-                    <div class="lab">基础版本<span class="who">（.r{{ left }}，更新前共同版本）</span></div>
-                    <CfLines :lines="b.base" :start="startOf(i, 'base')" :file="file" empty="（基础版本里没有这几行）" />
+                    <div class="lab">{{ t('基础版本') }}<span class="who">{{ t('（.r{left}，更新前共同版本）', { left: left ?? "" }) }}</span></div>
+                    <CfLines :lines="b.base" :start="startOf(i, 'base')" :file="file" :empty="t('（基础版本里没有这几行）')" />
                   </div>
                 </div>
               </div>
             </Transition>
             <div class="ck-sides">
               <div class="ck-side mine">
-                <div class="lab">我的修改<span class="who">.mine</span></div>
-                <CfLines :lines="b.mine" :start="startOf(i, 'mine')" :file="file" empty="（这一侧没有内容）" />
+                <div class="lab">{{ t('我的修改') }}<span class="who">.mine</span></div>
+                <CfLines :lines="b.mine" :start="startOf(i, 'mine')" :file="file" :empty="t('（这一侧没有内容）')" />
               </div>
               <div class="ck-side theirs">
-                <div class="lab">服务器版本<span class="who">{{ theirsWho ? `.${theirsWho}` : "" }}</span></div>
-                <CfLines :lines="b.theirs" :start="startOf(i, 'theirs')" :file="file" empty="（这一侧没有内容）" />
+                <div class="lab">{{ t('服务器版本') }}<span class="who">{{ theirsWho ? `.${theirsWho}` : "" }}</span></div>
+                <CfLines :lines="b.theirs" :start="startOf(i, 'theirs')" :file="file" :empty="t('（这一侧没有内容）')" />
               </div>
             </div>
             <div class="ck-acts">
-              <Btn variant="ton" size="sm" title="用我的（1）" :disabled="saving || !!editing" @click="pick(i, 'mine')">用我的</Btn>
-              <Btn variant="ton" size="sm" title="用服务器的（2）" :disabled="saving || !!editing" @click="pick(i, 'theirs')">用服务器的</Btn>
-              <Btn variant="out" size="sm" title="两边都留（3）" :disabled="saving || !!editing" @click="pick(i, 'both')">两边都留</Btn>
-              <Btn variant="out" size="sm" title="手动编辑（E）" :disabled="saving || !!editing" @click="startEdit(i)"><Pencil class="ic" />手动编辑</Btn>
+              <Btn variant="ton" size="sm" :title="t('用我的（1）')" :disabled="saving || !!editing" @click="pick(i, 'mine')">{{ t('用我的') }}</Btn>
+              <Btn variant="ton" size="sm" :title="t('用服务器的（2）')" :disabled="saving || !!editing" @click="pick(i, 'theirs')">{{ t('用服务器的') }}</Btn>
+              <Btn variant="out" size="sm" :title="t('两边都留（3）')" :disabled="saving || !!editing" @click="pick(i, 'both')">{{ t('两边都留') }}</Btn>
+              <Btn variant="out" size="sm" :title="t('手动编辑（E）')" :disabled="saving || !!editing" @click="startEdit(i)"><Pencil class="ic" />{{ t('手动编辑') }}</Btn>
             </div>
           </div>
         </div>
@@ -537,26 +540,26 @@ const resOf = (i: number) => resultLines(blocks.value[i], st.value.sel[i].mode, 
       :tip="wholeText.tip"
       :snap-note="WHOLE_NOTE"
       :snap-err="st?.snapFail"
-      skip-label="不存快照，仍要覆盖"
+      :skip-label="t('不存快照，仍要覆盖')"
       @confirm="confirmWhole(false)"
       @skip="confirmWhole(true)"
       @close="whole = null"
     />
     <ConfirmDialog
       :open="askExt !== undefined"
-      title="先把已选的写进文件吗？"
-      :desc="`已选的 ${chosen} 处还没写进文件，在外部工具里会从冲突原样开始。`"
+      :title="t('先把已选的写进文件吗？')"
+      :desc="t('已选的 {chosen} 处还没写进文件，在外部工具里会从冲突原样开始。', { chosen })"
       :icon="SquareArrowOutUpRight"
-      confirm-label="仍然用外部工具"
+      :confirm-label="t('仍然用外部工具')"
       @confirm="extConfirmed"
       @close="askExt = undefined"
     />
     <ConfirmDialog
       :open="overwrite !== null"
-      title="覆盖当前暂存的选择？"
-      desc="当前文件有未保存的手动编辑或选择，继续将覆盖当前暂存选择。"
+      :title="t('覆盖当前暂存的选择？')"
+      :desc="t('当前文件有未保存的手动编辑或选择，继续将覆盖当前暂存选择。')"
       :icon="CircleAlert"
-      :confirm-label="overwrite === 'mine' ? '全部用我的' : '全部用服务器的'"
+      :confirm-label="overwrite === 'mine' ? t('全部用我的') : t('全部用服务器的')"
       @confirm="confirmOverwrite"
       @close="overwrite = null"
     />

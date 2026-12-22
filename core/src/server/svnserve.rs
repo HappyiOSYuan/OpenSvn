@@ -62,8 +62,8 @@ fn port_holder(port: u16) -> Option<String> {
             .ok()?;
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         let pid = text.lines().find_map(|l| l.strip_prefix('p'))?.to_string();
-        let name = text.lines().find_map(|l| l.strip_prefix('c')).unwrap_or("未知程序");
-        Some(format!("{name}（pid {pid}）"))
+        let name = text.lines().find_map(|l| l.strip_prefix('c')).map_or_else(|| tr!("未知程序"), str::to_string);
+        Some(tr!("{name}（pid {pid}）", name, pid))
     }
     #[cfg(not(unix))]
     {
@@ -90,6 +90,7 @@ pub fn parse_ipconfig(text: &str) -> Vec<String> {
     for line in text.lines() {
         if line.contains("IPv4") {
             if let Some((_, value)) = line.rsplit_once(':') {
+                // i18n-ignore: ipconfig output of a Chinese Windows
                 let value = value.trim().trim_end_matches("(Preferred)").trim_end_matches("(首选)").trim();
                 if let Ok(ip) = value.parse::<Ipv4Addr>() {
                     push_lan(&mut out, ip);
@@ -268,14 +269,14 @@ impl Manager {
             PortState::Svnserve => {
                 return Err(CommandError::with_kind(
                     ErrorKind::ExternalSvnserve,
-                    format!("端口 {port} 上已经有 svnserve 在运行（不是 OpenSvn 启动的），OpenSvn 不会停止它。"),
+                    tr!("端口 {port} 上已经有 svnserve 在运行（不是 OpenSvn 启动的），OpenSvn 不会停止它。", port),
                 ))
             }
             PortState::Other => {
-                let holder = port_holder(port).map(|h| format!("占用者：{h}。")).unwrap_or_default();
+                let holder = port_holder(port).map(|h| tr!("占用者：{h}。", h)).unwrap_or_default();
                 return Err(CommandError::with_kind(
                     ErrorKind::PortInUse,
-                    format!("端口 {port} 已被其他程序占用。{holder}可以改用别的端口。"),
+                    tr!("端口 {port} 已被其他程序占用。{holder}可以改用别的端口。", port, holder),
                 ));
             }
         }
@@ -297,7 +298,7 @@ impl Manager {
         }
         let mut child = cmd
             .spawn()
-            .map_err(|e| CommandError::other(format!("无法启动 svnserve：{e}")))?;
+            .map_err(|e| CommandError::other(tr!("无法启动 svnserve：{e}", e)))?;
         let errors = Arc::new(Mutex::new(String::new()));
         if let Some(mut stderr) = child.stderr.take() {
             let sink = errors.clone();
@@ -321,7 +322,7 @@ impl Manager {
             if let Ok(Some(_)) = child.try_wait() {
                 std::thread::sleep(Duration::from_millis(100));
                 let text = errors.lock().map(|t| t.trim().to_string()).unwrap_or_default();
-                return Err(CommandError::other(format!("svnserve 启动后马上退出了：{text}")));
+                return Err(CommandError::other(tr!("svnserve 启动后马上退出了：{text}", text)));
             }
             let addr = SocketAddr::from(([127, 0, 0, 1], port));
             if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
@@ -330,25 +331,25 @@ impl Manager {
             if started.elapsed() > Duration::from_secs(5) {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(CommandError::other("svnserve 没有在 5 秒内开始监听端口"));
+                return Err(CommandError::other(tr!("svnserve 没有在 5 秒内开始监听端口")));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        *self.inner.lock().map_err(|_| CommandError::other("svnserve 状态锁已损坏"))? =
+        *self.inner.lock().map_err(|_| CommandError::other(tr!("svnserve 状态锁已损坏")))? =
             Some(Running { child, port, root: env.cfg.root.clone(), started: unix_now() });
         Ok(self.status(env))
     }
 
     /// Stop the svnserve OpenSvn started. Stopping one it did not start is refused.
     pub fn stop(&self, env: &Env) -> NodeResult<ServerStatus> {
-        let taken = self.inner.lock().map_err(|_| CommandError::other("svnserve 状态锁已损坏"))?.take();
+        let taken = self.inner.lock().map_err(|_| CommandError::other(tr!("svnserve 状态锁已损坏")))?.take();
         match taken {
             Some(running) => drop(running),
             None => {
                 if probe_port(env.cfg.port) == PortState::Svnserve {
                     return Err(CommandError::with_kind(
                         ErrorKind::ExternalSvnserve,
-                        "正在运行的 svnserve 不是 OpenSvn 启动的，OpenSvn 不会停止它。",
+                        tr!("正在运行的 svnserve 不是 OpenSvn 启动的，OpenSvn 不会停止它。"),
                     ));
                 }
             }

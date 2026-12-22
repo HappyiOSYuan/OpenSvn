@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { T } from "../../i18n/T";
+import { t, clauses } from "../../i18n";
 import { FileInput, FileX, Info, TriangleAlert } from "lucide-vue-next";
 import { computed } from "vue";
 import { useNarrow } from "../../composables/useNarrow";
@@ -32,27 +34,28 @@ const topDir = computed(() => {
   const parts = f.split("/");
   return parts.slice(0, goodStrip.value?.strip ?? 1).join("/") + "/";
 });
-const STRIPS = [{ n: 0, t: "不去掉" }, { n: 1, t: "1 层" }, { n: 2, t: "2 层" }];
+const STRIPS = [{ n: 0, get t() { return t("不去掉"); } }, { n: 1, get t() { return t("1 层"); } }, { n: 2, get t() { return t("2 层"); } }];
 const showStrips = computed(() => !!pv.value && (pv.value.strips.filter((s) => s.found > 0).length > 0 && (pv.value.auto_strip || pv.value.strip > 0 || allMissing.value)));
-const doneLabel = computed(() => (a.reverse ? "撤掉补丁" : (pv.value?.rejected_hunks ?? 0) > 0 ? `应用，跳过打不上的 ${pv.value!.rejected_hunks} 处` : "应用补丁"));
+const doneLabel = computed(() => (a.reverse ? t("撤掉补丁") : (pv.value?.rejected_hunks ?? 0) > 0 ? t("应用，跳过打不上的 {rejected_hunks} 处", { rejected_hunks: pv.value!.rejected_hunks }) : t("应用补丁")));
 const cmd = computed(() => pv.value?.command ?? "");
 function noteOf(f: NonNullable<typeof pv.value>["files"][number]): string {
-  if (f.missing) return "找不到";
-  if (f.kind === "add") return a.reverse ? `删除（补丁新增的），${f.added_lines} 行` : `新增文件，${f.added_lines} 行`;
+  if (f.missing) return t("找不到");
+  if (f.kind === "add") return a.reverse ? t("删除（补丁新增的），{added_lines} 行", { added_lines: f.added_lines }) : t("新增文件，{added_lines} 行", { added_lines: f.added_lines });
   if (f.rejected) return "";
-  const parts = [`${f.hunks} 处`];
-  if (f.offsets.length) parts.push(`其中 ${f.offsets.length} 处偏移了 ${f.offsets[0].offset ?? 0} 行`);
-  else if (f.fuzzy.length) parts.push(`其中 ${f.fuzzy.length} 处是模糊匹配`);
-  return parts.length > 1 ? `${parts[0]}，${parts[1]}` : parts[0];
+  const parts = [t("{hunks} 处", { hunks: f.hunks })];
+  if (f.offsets.length) parts.push(t("其中 {n} 处偏移了 {n2} 行", { n: f.offsets.length, n2: f.offsets[0].offset ?? 0 }));
+  else if (f.fuzzy.length) parts.push(t("其中 {n} 处是模糊匹配", { n: f.fuzzy.length }));
+  return clauses(parts);
 }
 const badge = (f: NonNullable<typeof pv.value>["files"][number]) => (f.missing ? "!" : f.kind === "add" ? "A" : f.kind === "delete" ? "D" : "M");
+const sub = computed(() => `${name.value}　${where.value}`); // i18n-ignore: a wide space between two names
 </script>
 
 <template>
   <PrecommitModal
     :open="a.open && a.phase !== 'bad'"
-    :title="a.reverse ? '撤掉这个补丁' : '应用补丁'"
-    :sub="`${name}　${where}`"
+    :title="a.reverse ? t('撤掉这个补丁') : t('应用补丁')"
+    :sub="sub"
     tone="info"
     :width="narrow ? 540 : 600"
     :narrow="narrow"
@@ -64,67 +67,67 @@ const badge = (f: NonNullable<typeof pv.value>["files"][number]) => (f.missing ?
     <template #icon><FileInput class="ic" /></template>
     <div class="mgs-b ap-b">
       <template v-if="checking && !pv">
-        <div class="dry-sum"><span class="muted ap-l">正在检查能不能打上…</span><span class="mono ap-c">svn patch --dry-run</span></div>
+        <div class="dry-sum"><span class="muted ap-l">{{ t('正在检查能不能打上…') }}</span><span class="mono ap-c">svn patch --dry-run</span></div>
         <div class="dry" aria-hidden="true"><div v-for="i in 4" :key="i" class="fr"><Skeleton shape="sq" /><Skeleton :w="`${[60, 72, 52, 66][i - 1]}%`" /><Skeleton class="soft mg-sk-r" :w="36" :h="10" /></div></div>
       </template>
-      <div v-else-if="a.phase === 'error'" class="note red" role="alert"><TriangleAlert class="ic" /><span>没能检查这个补丁。<span class="mono selectable ap-raw">{{ a.error }}</span></span></div>
+      <div v-else-if="a.phase === 'error'" class="note red" role="alert"><TriangleAlert class="ic" /><span>{{ t('没能检查这个补丁。') }}<span class="mono selectable ap-raw">{{ a.error }}</span></span></div>
       <template v-else-if="pv">
         <div v-if="pv.auto_strip" class="note info ap-strip" role="status">
-          <Info class="ic" /><span><b>已自动去掉路径开头的 {{ pv.strip }} 层（{{ topDir }}）。</b>补丁像是在上一层目录导出的，去掉以后 {{ pv.files.length }} 个文件都对上了。</span>
+          <Info class="ic" /><span><b>{{ t('已自动去掉路径开头的 {strip} 层（{topDir}）。', { strip: pv.strip, topDir }) }}</b>{{ t('补丁像是在上一层目录导出的，去掉以后 {n} 个文件都对上了。', { n: pv.files.length }) }}</span>
         </div>
         <div :key="`${a.strip}:${a.reverse}`" class="ap-body">
           <div class="dry-sum">
-            <span v-if="allMissing" class="tag conf">找不到 {{ pv.missing }} 个文件</span>
+            <span v-if="allMissing" class="tag conf">{{ t('找不到 {missing} 个文件', { missing: pv.missing }) }}</span>
             <template v-else>
-              <span class="tag neu">能打上 {{ pv.applicable }} 个文件</span>
-              <span v-if="pv.rejected_hunks" class="tag conf">{{ pv.rejected_hunks }} 处打不上</span>
+              <span class="tag neu">{{ t('能打上 {applicable} 个文件', { applicable: pv.applicable }) }}</span>
+              <span v-if="pv.rejected_hunks" class="tag conf">{{ t('{rejected_hunks} 处打不上', { rejected_hunks: pv.rejected_hunks }) }}</span>
             </template>
-            <span class="muted">svn patch --dry-run 的结果，工作副本没有变化</span>
+            <span class="muted">{{ t('svn patch --dry-run 的结果，工作副本没有变化') }}</span>
           </div>
-          <div v-if="showStrips" class="ap-lv"><span>路径开头去掉</span>
-            <span class="ap-seg" role="radiogroup" aria-label="路径开头去掉几层"><button v-for="s in STRIPS" :key="s.n" type="button" role="radio" :aria-checked="a.strip === s.n" :class="{ on: a.strip === s.n }" @click="pt.setStrip(s.n)">{{ s.t }}</button></span>
+          <div v-if="showStrips" class="ap-lv"><span>{{ t('路径开头去掉') }}</span>
+            <span class="ap-seg" role="radiogroup" :aria-label="t('路径开头去掉几层')"><button v-for="s in STRIPS" :key="s.n" type="button" role="radio" :aria-checked="a.strip === s.n" :class="{ on: a.strip === s.n }" @click="pt.setStrip(s.n)">{{ s.t }}</button></span>
           </div>
           <div class="dry ap-files">
             <div v-for="f in pv.files" :key="f.patch_path" :class="['fr', { cf: f.rejected > 0 || f.missing }]">
               <span :class="['badge', f.missing ? 'C' : f.kind === 'add' ? 'A' : f.kind === 'delete' ? 'D' : 'M']">{{ badge(f) }}</span>
               <span class="ell mono">{{ f.missing ? f.patch_path : splitPath(f.path).name }}</span>
               <span v-if="!f.missing" class="rv-dir ell mono">&lrm;{{ splitPath(f.path).dir }}&lrm;</span>
-              <span v-if="f.local_changes" class="tag mod sm" title="这个文件有本地改动，补丁会打在改动之上">本地改动</span>
-              <span v-if="f.rejected" class="tag conf sm ap-r">{{ f.rejected }} 处打不上</span>
+              <span v-if="f.local_changes" class="tag mod sm" :title="t('这个文件有本地改动，补丁会打在改动之上')">{{ t('本地改动') }}</span>
+              <span v-if="f.rejected" class="tag conf sm ap-r">{{ t('{rejected} 处打不上', { rejected: f.rejected }) }}</span>
               <span v-else class="why2">{{ noteOf(f) }}</span>
             </div>
           </div>
           <div v-if="allMissing" class="note warn" role="alert">
             <TriangleAlert class="ic" />
-            <span v-if="goodStrip"><b>补丁里的路径多了一层。</b>路径都以 <span class="mono">{{ topDir }}</span> 开头，工作副本里没有这一层。去掉开头 {{ goodStrip.strip }} 层后 {{ goodStrip.found }} 个文件都能对上。</span>
-            <span v-else><b>补丁里的文件在这个工作副本里都找不到。</b>可能是给别的项目的。</span>
+            <span v-if="goodStrip"><b>{{ t('补丁里的路径多了一层。') }}</b><T k="路径都以 {dir} 开头，工作副本里没有这一层。去掉开头 {strip} 层后 {found} 个文件都能对上。" :params="{ strip: goodStrip.strip, found: goodStrip.found }"><template #dir><span class="mono">{{ topDir }}</span></template></T></span>
+            <span v-else><b>{{ t('补丁里的文件在这个工作副本里都找不到。') }}</b>{{ t('可能是给别的项目的。') }}</span>
           </div>
           <div v-else-if="rejFile" class="note warn" role="alert">
             <TriangleAlert class="ic" />
-            <span><b>{{ splitPath(rejFile.path).name }} 第 {{ rejFile.rejected_hunks[0]?.old_start }} 行打不上。</b>和本地内容对不上。其余改动照常打上；这一处会存成 <span class="mono">{{ splitPath(rejFile.path).name }}.svnpatch.rej</span>，对照着手动改。</span>
+            <span><b>{{ t('{name} 第 {old_start} 行打不上。', { name: splitPath(rejFile.path).name, old_start: rejFile.rejected_hunks[0]?.old_start }) }}</b><T k="和本地内容对不上。其余改动照常打上；这一处会存成 {file}，对照着手动改。"><template #file><span class="mono">{{ splitPath(rejFile.path).name }}.svnpatch.rej</span></template></T></span>
           </div>
-          <Checkbox :model-value="a.reverse" @update:model-value="pt.setReverse($event)"><span class="ap-rv"><b>反过来打</b><span>撤掉这个补丁带来的改动（--reverse-diff）</span></span></Checkbox>
-          <div class="mg-cmd"><span>将执行</span><span class="mono">{{ cmd.replace("--dry-run ", "") }}</span></div>
-          <div v-if="!allMissing" class="note info"><Info class="ic" /><span>应用前时光机会先存一份这 {{ pv.files.filter((f) => !f.missing).length }} 个文件，打错了可以退回到操作之前。</span></div>
+          <Checkbox :model-value="a.reverse" @update:model-value="pt.setReverse($event)"><span class="ap-rv"><b>{{ t('反过来打') }}</b><span>{{ t('撤掉这个补丁带来的改动（--reverse-diff）') }}</span></span></Checkbox>
+          <div class="mg-cmd"><span>{{ t('将执行') }}</span><span class="mono">{{ cmd.replace("--dry-run ", "") }}</span></div>
+          <div v-if="!allMissing" class="note info"><Info class="ic" /><span>{{ t('应用前时光机会先存一份这 {n} 个文件，打错了可以退回到操作之前。', { n: pv.files.filter((f) => !f.missing).length }) }}</span></div>
         </div>
       </template>
     </div>
     <template #footer>
-      <Btn variant="ghost" :disabled="a.running" @click="pt.chooseOther()">换一个文件…</Btn>
+      <Btn variant="ghost" :disabled="a.running" @click="pt.chooseOther()">{{ t('换一个文件…') }}</Btn>
       <span class="pk-acts">
-        <Btn variant="out" data-autofocus @click="pt.closeApply()">取消</Btn>
-        <Btn variant="primary" :disabled="!pt.canApply" :title="allMissing ? '补丁里的文件在这个工作副本里都找不到，可能是给别的项目的' : undefined" @click="pt.runApply()"><FileInput class="ic" />{{ doneLabel }}</Btn>
+        <Btn variant="out" data-autofocus @click="pt.closeApply()">{{ t('取消') }}</Btn>
+        <Btn variant="primary" :disabled="!pt.canApply" :title="allMissing ? t('补丁里的文件在这个工作副本里都找不到，可能是给别的项目的') : undefined" @click="pt.runApply()"><FileInput class="ic" />{{ doneLabel }}</Btn>
       </span>
     </template>
   </PrecommitModal>
 
   <!-- 不是补丁文件 -->
-  <Dialog :open="a.open && a.phase === 'bad'" title="这个文件不是补丁" size="sm" danger :icon="FileX" @close="pt.closeApply()">
-    <p class="dlg-desc" style="margin: 0"><b>{{ name }}</b> 里没有找到差异内容。补丁是 svn diff 或 git diff 的输出，一般以 .patch 或 .diff 结尾。</p>
+  <Dialog :open="a.open && a.phase === 'bad'" :title="t('这个文件不是补丁')" size="sm" danger :icon="FileX" @close="pt.closeApply()">
+    <p class="dlg-desc" style="margin: 0"><T k="{name} 里没有找到差异内容。补丁是 svn diff 或 git diff 的输出，一般以 .patch 或 .diff 结尾。"><template #name><b>{{ name }}</b></template></T></p>
     <pre v-if="pv?.raw" class="state-code selectable">{{ pv.raw }}</pre>
     <template #footer>
-      <Btn variant="out" @click="pt.chooseOther()">换一个文件…</Btn>
-      <Btn variant="primary" @click="pt.closeApply()">关闭</Btn>
+      <Btn variant="out" @click="pt.chooseOther()">{{ t('换一个文件…') }}</Btn>
+      <Btn variant="primary" @click="pt.closeApply()">{{ t('关闭') }}</Btn>
     </template>
   </Dialog>
 </template>

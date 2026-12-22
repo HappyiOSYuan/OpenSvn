@@ -1,4 +1,5 @@
 // What the buttons and menus of the "all files" view do. One place, so the table, the inspector and the changes list agree.
+import { t } from "../../i18n";
 import { useRouter } from "vue-router";
 import { revealInFolder } from "../../api/bridge";
 import type { DirItem, IgnoreMode, RenameCandidate } from "../../api/types";
@@ -26,11 +27,11 @@ export function useFileActions(wcPath: () => string) {
     reveal: (rel: string) => void revealInFolder(abs(rel)),
     async copyPath(paths: string[]) {
       await copyText(paths.map(abs).join("\n"));
-      pod.result({ wcPath: wcPath(), title: paths.length > 1 ? `已复制 ${paths.length} 个路径` : "已复制路径", ttl: 2200 });
+      pod.result({ wcPath: wcPath(), title: paths.length > 1 ? t("已复制 {n} 个路径", { n: paths.length }) : t("已复制路径"), ttl: 2200 });
     },
     async copyText(text: string, what: string) {
       await copyText(text);
-      pod.result({ wcPath: wcPath(), title: `已复制${what}`, ttl: 2200 });
+      pod.result({ wcPath: wcPath(), title: what, ttl: 2200 });
     },
     revert: (paths: string[]) => {
       if (paths.length) view.confirm = { kind: "revert", files: [...paths], busy: false };

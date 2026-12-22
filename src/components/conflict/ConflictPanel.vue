@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { RefreshCw } from "lucide-vue-next";
 import { computed, watch } from "vue";
 import { useConflictStore } from "../../stores/conflict";
@@ -33,8 +34,8 @@ watch(
     <template v-if="!st || st.phase === 'loading'">
       <ConflictSkeleton />
     </template>
-    <ErrorState v-else-if="st.phase === 'error'" title="读取冲突内容失败" desc="没能读出这个文件的冲突内容，工作副本没有变化。" :detail="st.error?.message">
-      <Btn @click="cf.load(path, file, true)"><RefreshCw class="ic" />重试</Btn>
+    <ErrorState v-else-if="st.phase === 'error'" :title="t('读取冲突内容失败')" :desc="t('没能读出这个文件的冲突内容，工作副本没有变化。')" :detail="st.error?.message">
+      <Btn @click="cf.load(path, file, true)"><RefreshCw class="ic" />{{ t('重试') }}</Btn>
     </ErrorState>
     <ConflictTree v-else-if="st.detail?.kind === 'tree'" :path="path" :file="file" :name="name" :dir="dir" :stat="stat" :stamp="stamp" />
     <ConflictProp v-else-if="st.detail?.kind === 'property'" :path="path" :file="file" :name="name" :dir="dir" :is-dir="st.detail.is_dir" />

@@ -284,7 +284,7 @@ fn prop_changes(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>) 
 /// `current` (the current file against the snapshot's content: what a restore would change).
 pub async fn preview(env: &Env, wc: &str, id: &str, file: &str, mode: &str) -> Result<DiffFile, SvnError> {
     if !matches!(mode, "then" | "current") {
-        return Err(SvnError::InvalidArguments(format!("未知的预览方式：{mode}")));
+        return Err(SvnError::InvalidArguments(tr!("未知的预览方式：{mode}", mode)));
     }
     let (dir, manifest) = load(&env.config_dir, wc, id)?;
     let wanted = super::capture::norm(file);
@@ -292,13 +292,13 @@ pub async fn preview(env: &Env, wc: &str, id: &str, file: &str, mode: &str) -> R
         .files
         .iter()
         .find(|e| e.path == wanted)
-        .ok_or_else(|| SvnError::Refused(format!("快照里没有 {file}")))?;
+        .ok_or_else(|| SvnError::Refused(tr!("快照里没有 {file}", file)))?;
     if !entry.stored {
-        return Err(SvnError::Refused("这个文件没有存快照".into()));
+        return Err(SvnError::Refused(tr!("这个文件没有存快照")));
     }
     let snapshot: Vec<u8> = match entry.index {
         Some(i) => std::fs::read(dir.join("files").join(i.to_string()))
-            .map_err(|e| SvnError::CommandFailed(format!("无法读取快照内容：{e}")))?,
+            .map_err(|e| SvnError::CommandFailed(tr!("无法读取快照内容：{e}", e)))?,
         None => Vec::new(),
     };
     let full = Path::new(wc).join(&entry.path);

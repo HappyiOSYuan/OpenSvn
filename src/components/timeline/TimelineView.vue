@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { T } from "../../i18n/T";
+import { t, clauses, monthDay, getLang } from "../../i18n";
 import {
   ChevronLeft, ChevronRight, FileCode, FileDiff, FileX, Files, Folder, GitCompareArrows, GitFork, Info, List, PencilLine, Plus, Search, X, ZoomIn, ZoomOut, Check,
 } from "lucide-vue-next";
@@ -54,7 +56,15 @@ interface Lane {
   anim: "" | "in" | "out";
 }
 const KIND: Record<TimelinePoint["action"], Kind> = { add: "add", modify: "mod", replace: "mod", rename: "move", copy: "copy", delete: "del" };
-const KLAB: Record<Kind, string> = { add: "新增", mod: "修改", move: "改名 / 搬家", copy: "从别处复制", del: "删除", local: "本地改动" };
+const KLAB: Record<Kind, string> = { get add() { return t("新增"); }, get mod() { return t("修改", { ctx: "status" }); }, get move() { return t("改名 / 搬家"); }, get copy() { return t("从别处复制"); }, get del() { return t("删除", { ctx: "status" }); }, get local() { return t("本地改动"); } };
+const LEGEND = computed(() => [
+  ["add", t("新增"), t("这个路径第一次出现")],
+  ["mod", t("修改", { ctx: "status" }), t("改了内容或属性")],
+  ["move", t("改名 / 搬家"), t("svn move，泳道上之前的一段标出旧位置")],
+  ["copy", t("分支点"), t("从别的路径复制出来（建分支、建标签），来源在时间线上时画一条连线")],
+  ["del", t("删除", { ctx: "status" }), t("泳道到这里结束")],
+  ["local", t("本地改动"), t("工作副本里还没提交的")],
+]);
 const HUES = [258, 150, 25, 205, 320, 80, 180, 350];
 const lanes = ref<Lane[]>([]);
 const open = ref<Set<string>>(new Set());
@@ -80,7 +90,7 @@ function localPoint(spec: LaneSpec, isDir: boolean): Pt | null {
   const rel = spec.wcPath === "." ? "" : (spec.wcPath ?? "");
   const hit = items.filter((i) => i.status !== "unversioned" && i.status !== "ignored" && (isDir ? rel === "" || i.path === rel || i.path.startsWith(rel + "/") : i.path === rel));
   if (!hit.length) return null;
-  return { key: "local", rev: 0, t: Date.now(), author: "", msg: `${hit.length} 个文件有本地改动，还没提交`, k: "local", path: rel, old: null, from: null };
+  return { key: "local", rev: 0, t: Date.now(), author: "", msg: t("{n} 个文件有本地改动，还没提交", { n: hit.length }), k: "local", path: rel, old: null, from: null };
 }
 
 function mkLane(spec: LaneSpec, parent?: string): Lane {
@@ -96,7 +106,7 @@ async function fetchLane(l: Lane, more = false) {
   try {
     const r = await runWithAuth((c) => timeline(props.path, [target], { limit: PAGE_LIMIT, beforeRev: more ? (d?.next_before ?? undefined) : undefined, credentials: c }));
     const got = r.lanes[0];
-    if (!got) throw new Error("没有读到这条泳道");
+    if (!got) throw new Error(t("没有读到这条泳道"));
     const add = got.points.map(ptOf);
     const base = more && l.data ? l.pts.filter((p) => p.k !== "local") : [];
     const merged = [...base, ...add];
@@ -198,16 +208,18 @@ const range = computed<[number, number]>(() => {
   return [lo - span * 0.04, n + span * 0.075];
 });
 const xOf = (t: number) => ((t - range.value[0]) / (range.value[1] - range.value[0])) * 100;
-const dayTxt = (t: number) => {
-  const d = new Date(t);
+const dayTxt = (ms: number) => {
+  const d = new Date(ms);
   const n = new Date();
   const k = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((k(n) - k(d)) / DAY);
-  if (diff === 0) return "今天";
-  if (diff === 1) return "昨天";
-  return `${d.getFullYear() === n.getFullYear() ? "" : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日`;
+  if (diff === 0) return t("今天");
+  if (diff === 1) return t("昨天");
+  return monthDay(d, n);
 };
 const hm = (t: number) => `${String(new Date(t).getHours()).padStart(2, "0")}:${String(new Date(t).getMinutes()).padStart(2, "0")}`;
+/** 3月 / Mar on the time axis. */
+const monthTick = (d: Date) => (getLang() === "en" ? d.toLocaleString("en-US", { month: "short" }) : t("{n}月", { n: d.getMonth() + 1 }));
 const ticks = computed(() => {
   const [lo, hi] = range.value;
   const span = (hi - lo) / DAY;
@@ -215,26 +227,26 @@ const ticks = computed(() => {
   const d0 = new Date(lo);
   if (span > 400) {
     for (let y = d0.getFullYear(); y <= new Date(hi).getFullYear(); y++) for (const m of [0, 3, 6, 9]) {
-      const t = new Date(y, m, 1).getTime();
-      if (t > lo && t < hi) out.push({ t, l: m === 0 ? `${y}年` : `${m + 1}月`, maj: m === 0 });
+      const ms = new Date(y, m, 1).getTime();
+      if (ms > lo && ms < hi) out.push({ t: ms, l: m === 0 ? t("{y}年", { y }) : monthTick(new Date(y, m, 1)), maj: m === 0 });
     }
   } else if (span > 50) {
     const c = new Date(d0.getFullYear(), d0.getMonth() + 1, 1);
     while (c.getTime() < hi) {
-      out.push({ t: c.getTime(), l: `${c.getMonth() + 1}月`, maj: true });
+      out.push({ t: c.getTime(), l: monthTick(c), maj: true });
       c.setMonth(c.getMonth() + 1);
     }
   } else if (span > 6) {
     const c = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate());
     c.setDate(c.getDate() + ((8 - c.getDay()) % 7 || 7));
     while (c.getTime() < hi) {
-      out.push({ t: c.getTime(), l: `${c.getMonth() + 1}月${c.getDate()}日`, maj: c.getDate() <= 7 });
+      out.push({ t: c.getTime(), l: monthDay(c), maj: c.getDate() <= 7 });
       c.setDate(c.getDate() + 7);
     }
   } else {
     const c = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 1);
     while (c.getTime() < hi) {
-      out.push({ t: c.getTime(), l: `${c.getMonth() + 1}月${c.getDate()}日`, maj: false });
+      out.push({ t: c.getTime(), l: monthDay(c), maj: false });
       c.setDate(c.getDate() + 1);
     }
   }
@@ -280,11 +292,11 @@ const lineOf = (l: Lane) => {
 const isGone = (l: Lane) => l.pts.find((p) => p.k !== "local")?.k === "del";
 const folder = (path: string) => splitPath(path).dir.replace(/\/$/, "").split("/").pop() ?? "";
 const chipOf = (p: Pt): string => {
-  if (p.k === "add") return "新增";
-  if (p.k === "del") return "删除";
-  if (p.k === "local") return "本地改动";
-  if (p.k === "move") return p.old ? `从 ${folder(p.old)}/ 搬进 ${folder(p.path)}/` : "改名";
-  if (p.k === "copy") return p.from ? `从 ${p.from.path.split("/").filter(Boolean)[0] ?? ""}${small.value ? "" : `@r${p.from.rev}`} 复制` : "复制";
+  if (p.k === "add") return t("新增");
+  if (p.k === "del") return t("删除", { ctx: "status" });
+  if (p.k === "local") return t("本地改动");
+  if (p.k === "move") return p.old ? t("从 {n}/ 搬进 {n2}/", { n: folder(p.old), n2: folder(p.path) }) : t("改名");
+  if (p.k === "copy") return p.from ? t("从 {dir} 复制", { dir: `${p.from.path.split("/").filter(Boolean)[0] ?? ""}${small.value ? "" : `@r${p.from.rev}`}` }) : t("复制");
   return "";
 };
 const linkedTo = (l: Lane, p: Pt) => p.k === "copy" && !!sourceOf(l, p);
@@ -538,20 +550,20 @@ const goWork = () => void router.push("/workspace");
 </script>
 
 <template>
-  <section class="paper tl" :class="{ loading: loadingFirst }" aria-label="时间线">
+  <section class="paper tl" :class="{ loading: loadingFirst }" :aria-label="t('时间线')">
     <div class="tl-top">
       <div class="tl-labs">
         <div class="tl-lh">
-          {{ laneCount > 1 ? `${laneCount} 条泳道` : "泳道" }}<span class="sp"></span>
+          {{ laneCount > 1 ? t("{laneCount} 条泳道", { laneCount }) : t("泳道") }}<span class="sp"></span>
           <span class="tl-lgwrap menu-btn">
-            <button type="button" class="tl-legend-btn" title="图例" aria-label="图例" @click="legendOpen = !legendOpen; addOpen = false"><Info class="ic" /></button>
+            <button type="button" class="tl-legend-btn" :title="t('图例')" :aria-label="t('图例')" @click="legendOpen = !legendOpen; addOpen = false"><Info class="ic" /></button>
             <Transition name="pop">
               <div v-if="legendOpen" class="menu-pop left tl-lgd" style="width: 360px">
-                <div class="m-h">图例</div>
-                <div v-for="r in [['add', '新增', '这个路径第一次出现'], ['mod', '修改', '改了内容或属性'], ['move', '改名 / 搬家', 'svn move，泳道上之前的一段标出旧位置'], ['copy', '分支点', '从别的路径复制出来（建分支、建标签），来源在时间线上时画一条连线'], ['del', '删除', '泳道到这里结束'], ['local', '本地改动', '工作副本里还没提交的']]" :key="r[0]" class="r">
+                <div class="m-h">{{ t('图例') }}</div>
+                <div v-for="r in LEGEND" :key="r[0]" class="r">
                   <span :class="['tl-pt', `k-${r[0]}`, 'demo']" style="--lh: 258"><i></i></span><b>{{ r[1] }}</b><span>{{ r[2] }}</span>
                 </div>
-                <div class="r"><span class="tl-cl demo" style="--lh: 258">5</span><b>挤在一起的提交</b><span>点一下放大</span></div>
+                <div class="r"><span class="tl-cl demo" style="--lh: 258">5</span><b>{{ t('挤在一起的提交') }}</b><span>{{ t('点一下放大') }}</span></div>
               </div>
             </Transition>
           </span>
@@ -562,36 +574,36 @@ const goWork = () => void router.push("/workspace");
           </template>
           <div v-for="l in visible" :key="l.spec.key" :class="['tl-lab', { kid: !!l.parent, in: l.anim === 'in', out: l.anim === 'out' }]" :style="hueStyle(l)">
             <template v-if="!l.parent">
-              <button v-if="l.isDir && hasWcPath(l.spec)" type="button" :class="['tl-tw', { open: open.has(l.spec.key) }]" :title="open.has(l.spec.key) ? '收起' : '展开里面的文件'" :aria-expanded="open.has(l.spec.key)" @click="expand(l.spec.key)"><ChevronRight class="ic" /></button>
+              <button v-if="l.isDir && hasWcPath(l.spec)" type="button" :class="['tl-tw', { open: open.has(l.spec.key) }]" :title="open.has(l.spec.key) ? t('收起') : t('展开里面的文件')" :aria-expanded="open.has(l.spec.key)" @click="expand(l.spec.key)"><ChevronRight class="ic" /></button>
               <span v-else class="tl-tw none"></span>
             </template>
             <span class="tl-ti"><component :is="l.isDir ? Folder : FileCode" class="ic" /></span>
             <div class="t">
-              <div class="n"><span>{{ l.data?.name ?? l.spec.key.replace(/^(wc|url):/, "").split("/").pop() }}</span><span v-if="isGone(l)" class="tag neu sm">已删除</span></div>
+              <div class="n"><span>{{ l.data?.name ?? l.spec.key.replace(/^(wc|url):/, "").split("/").pop() }}</span><span v-if="isGone(l)" class="tag neu sm">{{ t('已删除') }}</span></div>
               <div class="p mono" :title="l.data?.repo_path">&lrm;{{ l.data ? l.data.repo_path.replace(/\/[^/]*$/, "") || "/" : "" }}&lrm;</div>
             </div>
             <span class="tl-n">{{ l.pts.filter((p) => p.k !== "local").length }}{{ l.more ? "+" : "" }}</span>
-            <Btn v-if="!l.parent && laneCount > 1" size="xs" variant="ghost" icon class="tl-rm" title="从时间线里拿掉" aria-label="从时间线里拿掉" @click="removeLane(l.spec.key)"><X class="ic" /></Btn>
+            <Btn v-if="!l.parent && laneCount > 1" size="xs" variant="ghost" icon class="tl-rm" :title="t('从时间线里拿掉')" :aria-label="t('从时间线里拿掉')" @click="removeLane(l.spec.key)"><X class="ic" /></Btn>
           </div>
         </div>
         <span class="tl-addwrap menu-btn" style="align-self: flex-start">
-          <Btn size="xs" variant="out" class="tl-add" @click="openAdd"><Plus class="ic sm" />添加文件或目录</Btn>
+          <Btn size="xs" variant="out" class="tl-add" @click="openAdd"><Plus class="ic sm" />{{ t('添加文件或目录') }}</Btn>
           <Transition name="pop">
-            <div v-if="addOpen" class="menu-pop left tl-addm" role="dialog" aria-label="添加到时间线">
-              <label class="field-in filled"><Search class="ic" /><input v-model="addQ" placeholder="文件或目录的路径，也可以是仓库地址" @keydown.enter.prevent="addTyped" /></label>
+            <div v-if="addOpen" class="menu-pop left tl-addm" role="dialog" :aria-label="t('添加到时间线')">
+              <label class="field-in filled"><Search class="ic" /><input v-model="addQ" :placeholder="t('文件或目录的路径，也可以是仓库地址')" @keydown.enter.prevent="addTyped" /></label>
               <div v-if="addErr" class="tl-err">{{ addErr }}</div>
-              <button v-if="addQ.trim()" type="button" class="side-menu-item" :disabled="addBusy" @click="addTyped"><Plus class="ic" /><span class="m-t"><span class="mono">{{ addQ.trim() }}</span><span class="m-s">添加这条路径</span></span></button>
+              <button v-if="addQ.trim()" type="button" class="side-menu-item" :disabled="addBusy" @click="addTyped"><Plus class="ic" /><span class="m-t"><span class="mono">{{ addQ.trim() }}</span><span class="m-s">{{ t('添加这条路径') }}</span></span></button>
               <template v-else>
-                <div class="m-h">这个工作副本里</div>
-                <button type="button" class="side-menu-item" @click="addRel('')"><Folder class="ic" /><span class="m-t"><span class="mono">./</span><span class="m-s">工作副本根目录</span></span><Check v-if="lanes.some((l) => l.spec.key === 'wc:.')" class="ic sm" /></button>
-                <button v-for="d in dirs" :key="d" type="button" class="side-menu-item" @click="addRel(d)"><Folder class="ic" /><span class="m-t"><span class="mono">{{ d }}/</span><span class="m-s">目录，展开能看到里面的文件</span></span><Check v-if="lanes.some((l) => l.spec.key === `wc:${d}`)" class="ic sm" /></button>
+                <div class="m-h">{{ t('这个工作副本里') }}</div>
+                <button type="button" class="side-menu-item" @click="addRel('')"><Folder class="ic" /><span class="m-t"><span class="mono">./</span><span class="m-s">{{ t('工作副本根目录') }}</span></span><Check v-if="lanes.some((l) => l.spec.key === 'wc:.')" class="ic sm" /></button>
+                <button v-for="d in dirs" :key="d" type="button" class="side-menu-item" @click="addRel(d)"><Folder class="ic" /><span class="m-t"><span class="mono">{{ d }}/</span><span class="m-s">{{ t('目录，展开能看到里面的文件') }}</span></span><Check v-if="lanes.some((l) => l.spec.key === `wc:${d}`)" class="ic sm" /></button>
                 <template v-if="changed.length">
                   <div class="m-sep"></div>
-                  <div class="m-h">有改动的文件</div>
+                  <div class="m-h">{{ t('有改动的文件') }}</div>
                   <button v-for="f in changed" :key="f" type="button" class="side-menu-item" @click="addRel(f)"><FileCode class="ic" /><span class="m-t"><span class="mono">{{ splitPath(f).name }}</span><span class="m-s">{{ f }}</span></span><Check v-if="lanes.some((l) => l.spec.key === `wc:${f}`)" class="ic sm" /></button>
                 </template>
               </template>
-              <div class="tl-addf"><Info class="ic" /><span>也可以在工作区或全部文件里多选几个文件，右键「在时间线里比较」。</span></div>
+              <div class="tl-addf"><Info class="ic" /><span>{{ t('也可以在工作区或全部文件里多选几个文件，右键「在时间线里比较」。') }}</span></div>
             </div>
           </Transition>
         </span>
@@ -600,8 +612,8 @@ const goWork = () => void router.push("/workspace");
       <div class="tl-plot" @wheel="onWheel">
         <div class="tl-axis">
           <span v-for="t in ticks" :key="t.t" :class="['tk', { maj: t.maj }]" :style="{ left: xOf(t.t) + '%' }">{{ t.l }}</span>
-          <span v-if="!(flagX !== null && Math.abs(flagX - nowX) < 8) && nowX < 104" class="tk now" :style="{ left: nowX + '%' }">今天</span>
-          <span v-if="selPt && flagX !== null && flagX > -2 && flagX < 102" class="tl-flag" :style="{ left: flagX + '%' }">{{ selPt.rev ? `r${selPt.rev}` : "本地" }}<small>{{ dayTxt(selPt.t) }}</small></span>
+          <span v-if="!(flagX !== null && Math.abs(flagX - nowX) < 8) && nowX < 104" class="tk now" :style="{ left: nowX + '%' }">{{ t('今天') }}</span>
+          <span v-if="selPt && flagX !== null && flagX > -2 && flagX < 102" class="tl-flag" :style="{ left: flagX + '%' }">{{ selPt.rev ? `r${selPt.rev}` : t("本地") }}<small>{{ dayTxt(selPt.t) }}</small></span>
         </div>
         <div class="tl-rows-w">
           <div ref="rowsEl" class="tl-rows">
@@ -619,12 +631,12 @@ const goWork = () => void router.push("/workspace");
                 <template v-if="lineOf(l).mv">
                   <i class="tl-ln old" :style="{ left: lineOf(l).xs + '%', width: Math.max(0, xOf(lineOf(l).mv!.t) - lineOf(l).xs) + '%' }"></i>
                   <i class="tl-ln" :style="{ left: xOf(lineOf(l).mv!.t) + '%', width: Math.max(0, lineOf(l).xe - xOf(lineOf(l).mv!.t)) + '%' }"></i>
-                  <span class="tl-oldp mono" :style="{ left: lineOf(l).xs + 0.6 + '%', maxWidth: Math.max(4, xOf(lineOf(l).mv!.t) - lineOf(l).xs - 2) + '%' }" :title="`r${lineOf(l).mv!.rev} 之前的位置`">{{ lineOf(l).mv!.old }}</span>
+                  <span class="tl-oldp mono" :style="{ left: lineOf(l).xs + 0.6 + '%', maxWidth: Math.max(4, xOf(lineOf(l).mv!.t) - lineOf(l).xs - 2) + '%' }" :title="t('r{rev} 之前的位置', { rev: lineOf(l).mv!.rev })">{{ lineOf(l).mv!.old }}</span>
                 </template>
                 <i v-else class="tl-ln" :style="{ left: lineOf(l).xs + '%', width: Math.max(0, lineOf(l).xe - lineOf(l).xs) + '%' }"></i>
-                <button v-if="earlier(l)" type="button" class="tl-early" title="时间范围外还有更早的提交" @click="zoom('fit'); hs.days = 0"><ChevronLeft class="ic" />更早 {{ earlier(l) }} 次</button>
+                <button v-if="earlier(l)" type="button" class="tl-early" :title="t('时间范围外还有更早的提交')" @click="zoom('fit'); hs.days = 0"><ChevronLeft class="ic" />{{ t('更早 {n} 次', { n: earlier(l) }) }}</button>
                 <template v-for="(g, gi) in groupsOf(l)" :key="gi">
-                  <button v-if="g.pts.length > 2" type="button" class="tl-cl" :style="{ left: g.x + '%' }" :title="`${g.pts.length} 次提交：r${g.pts[g.pts.length - 1].rev} 到 r${g.pts[0].rev}，点一下放大`" @click="zoomCluster(g)">{{ g.pts.length }}</button>
+                  <button v-if="g.pts.length > 2" type="button" class="tl-cl" :style="{ left: g.x + '%' }" :title="t('{n} 次提交：r{rev} 到 r{rev2}，点一下放大', { n: g.pts.length, rev: g.pts[g.pts.length - 1].rev, rev2: g.pts[0].rev })" @click="zoomCluster(g)">{{ g.pts.length }}</button>
                   <button
                     v-for="(p, pi) in g.pts.length > 2 ? [] : g.pts"
                     v-else
@@ -632,7 +644,7 @@ const goWork = () => void router.push("/workspace");
                     type="button"
                     :class="['tl-pt', `k-${p.k}`, { on: isSel(l, p), pk: isPicked(l, p), hv: hover?.lane === l.spec.key && hover.key === p.key, dim: !matches(p) }]"
                     :style="{ left: g.x + '%', '--i': pi }"
-                    :aria-label="`${p.rev ? 'r' + p.rev : '本地改动'}，${KLAB[p.k]}${p.author ? '，' + p.author : ''}`"
+                    :aria-label="clauses([p.rev ? 'r' + p.rev : t('本地改动'), KLAB[p.k], p.author ?? ''].filter(Boolean))"
                     @click="onPoint($event, l, p)"
                     @mouseenter="hover = { lane: l.spec.key, key: p.key }"
                     @mouseleave="hover = null"
@@ -646,24 +658,24 @@ const goWork = () => void router.push("/workspace");
               </template>
               <template v-else-if="l.busy"><i class="tl-ln" style="left: 6%; width: 88%; opacity: 0.4"></i></template>
               <div v-else-if="l.err" class="tl-note" style="margin: 12px 0 0">{{ l.err }}</div>
-              <button v-if="l.more && !l.busy && !l.parent" type="button" class="tl-early" style="left: -16px; top: calc(50% + 12px)" @click="fetchLane(l, true)">读更早的 {{ PAGE_LIMIT }} 次</button>
+              <button v-if="l.more && !l.busy && !l.parent" type="button" class="tl-early" style="left: -16px; top: calc(50% + 12px)" @click="fetchLane(l, true)">{{ t('读更早的 {PAGE_LIMIT} 次', { PAGE_LIMIT }) }}</button>
             </div>
             <div v-if="tipOf" class="tl-tip" :style="{ left: tipOf.x + '%', top: tipOf.top + 'px', '--ax': tipOf.ax }">
-              <div class="h"><span class="mono r">{{ tipOf.p.rev ? `r${tipOf.p.rev}` : "工作副本" }}</span><span :class="['k', `k-${tipOf.p.k}`]">{{ KLAB[tipOf.p.k] }}</span></div>
+              <div class="h"><span class="mono r">{{ tipOf.p.rev ? `r${tipOf.p.rev}` : t("工作副本") }}</span><span :class="['k', `k-${tipOf.p.k}`]">{{ KLAB[tipOf.p.k] }}</span></div>
               <div class="m">{{ tipOf.p.msg }}</div>
               <div v-if="tipOf.p.author" class="w"><span class="tl-av" :style="{ background: `oklch(var(--tl-av-l, 0.58) 0.12 ${authHue(tipOf.p.author)})` }">{{ tipOf.p.author[0] }}</span>{{ tipOf.p.author }}<span>{{ dayTxt(tipOf.p.t) }} {{ hm(tipOf.p.t) }}</span></div>
-              <div v-if="tipOf.p.k === 'move' && tipOf.p.old" class="x mono"><PencilLine class="ic" /><span>从 {{ tipOf.p.old }}</span></div>
-              <div v-else-if="tipOf.p.k === 'copy' && tipOf.p.from" class="x mono"><GitFork class="ic" /><span>从 {{ tipOf.p.from.path }}@{{ tipOf.p.from.rev }}</span></div>
+              <div v-if="tipOf.p.k === 'move' && tipOf.p.old" class="x mono"><PencilLine class="ic" /><span>{{ t('从 {old}', { old: tipOf.p.old }) }}</span></div>
+              <div v-else-if="tipOf.p.k === 'copy' && tipOf.p.from" class="x mono"><GitFork class="ic" /><span>{{ t('从 {path}@{rev}', { path: tipOf.p.from.path, rev: tipOf.p.from.rev }) }}</span></div>
             </div>
           </div>
         </div>
         <div class="tl-ctl">
-          <span class="tl-key"><i class="k-add"></i>新增<i class="k-mod"></i>修改<i class="k-move"></i>改名<i class="k-copy"></i>分支点<i class="k-del"></i>删除</span>
+          <span class="tl-key"><i class="k-add"></i>{{ t('新增') }}<i class="k-mod"></i>{{ t('修改', { ctx: 'status' }) }}<i class="k-move"></i>{{ t('改名') }}<i class="k-copy"></i>{{ t('分支点') }}<i class="k-del"></i>{{ t('删除', { ctx: 'status' }) }}</span>
           <span class="sp"></span>
-          <div class="ix-zoom" role="group" aria-label="缩放">
-            <Btn size="xs" variant="ghost" icon :title="`缩小（${mod} 滚轮）`" aria-label="缩小" @click="zoom('out')"><ZoomOut class="ic" /></Btn>
-            <button type="button" class="ix-zv" title="能看到全部提交" @click="zoom('fit')">{{ zoomRange ? "放大中" : "适合" }}</button>
-            <Btn size="xs" variant="ghost" icon title="放大" aria-label="放大" @click="zoom('in')"><ZoomIn class="ic" /></Btn>
+          <div class="ix-zoom" role="group" :aria-label="t('缩放')">
+            <Btn size="xs" variant="ghost" icon :title="t('缩小（{mod} 滚轮）', { mod })" :aria-label="t('缩小')" @click="zoom('out')"><ZoomOut class="ic" /></Btn>
+            <button type="button" class="ix-zv" :title="t('能看到全部提交')" @click="zoom('fit')">{{ zoomRange ? t("放大中") : t("适合") }}</button>
+            <Btn size="xs" variant="ghost" icon :title="t('放大')" :aria-label="t('放大')" @click="zoom('in')"><ZoomIn class="ic" /></Btn>
           </div>
         </div>
       </div>
@@ -671,29 +683,29 @@ const goWork = () => void router.push("/workspace");
 
     <!-- 下面：选中的一次提交 -->
     <div v-if="loadingFirst" class="tl-det"><div class="det-h"><Skeleton :w="60" :h="16" /><Skeleton w="60%" :h="12" style="margin-top: 10px; display: block" /></div></div>
-    <div v-else-if="empty" class="tl-empty"><div><h4>这些路径没有提交</h4><p>路径可能还没提交过，或者不在版本库里。可以在左边添加别的文件或目录。</p></div></div>
+    <div v-else-if="empty" class="tl-empty"><div><h4>{{ t('这些路径没有提交') }}</h4><p>{{ t('路径可能还没提交过，或者不在版本库里。可以在左边添加别的文件或目录。') }}</p></div></div>
     <div v-else-if="bothPick" class="tl-det pickd">
       <div class="ctx-bar tl-pk">
-        <span>已选 <b class="mono">r{{ bothPick.lo.rev }}</b> 和 <b class="mono">r{{ bothPick.hi.rev }}</b>，中间隔了 {{ Math.max(0, bothPick.between.length - 2) }} 次提交</span>
+        <span><T k="已选 {a} 和 {b}，中间隔了 {n} 次提交" :params="{ n: Math.max(0, bothPick.between.length - 2) }"><template #a><b class="mono">r{{ bothPick.lo.rev }}</b></template><template #b><b class="mono">r{{ bothPick.hi.rev }}</b></template></T></span>
         <span class="grow"></span>
-        <Btn size="xs" @click="doCompare"><GitCompareArrows class="ic sm" />比较这两个版本</Btn>
-        <Btn size="xs" variant="ghost" icon title="取消选择" aria-label="取消选择" @click="pick = []"><X class="ic" /></Btn>
+        <Btn size="xs" @click="doCompare"><GitCompareArrows class="ic sm" />{{ t('比较这两个版本') }}</Btn>
+        <Btn size="xs" variant="ghost" icon :title="t('取消选择')" :aria-label="t('取消选择')" @click="pick = []"><X class="ic" /></Btn>
       </div>
       <div class="tl-pkl">
-        <div class="tl-pkh">这条泳道上，两点之间的提交</div>
+        <div class="tl-pkh">{{ t('这条泳道上，两点之间的提交') }}</div>
         <div v-for="p in bothPick.between" :key="p.key" :class="['tl-pkr', { end: p.rev === bothPick.lo.rev || p.rev === bothPick.hi.rev }]"><span :class="['k-dot', `k-${p.k}`]"></span><span class="r">r{{ p.rev }}</span><span class="m">{{ p.msg }}</span><span class="w">{{ p.author }}</span><span class="d">{{ dayTxt(p.t) }}</span></div>
-        <p class="tl-pkf"><Info class="ic" />比较会打开现有的比较页，范围是 r{{ bothPick.lo.rev }}:{{ bothPick.hi.rev }}。按住 {{ mod }} 点第三个点会替换较早选的那个。</p>
+        <p class="tl-pkf"><Info class="ic" />{{ t('比较会打开现有的比较页，范围是 r{rev}:{rev2}。按住 {mod} 点第三个点会替换较早选的那个。', { rev: bothPick.lo.rev, rev2: bothPick.hi.rev, mod }) }}</p>
       </div>
     </div>
     <div v-else-if="selPt" :key="swapN" class="tl-det swap">
       <div class="det-h">
         <div class="tl-dh">
-          <span class="r">{{ selPt.rev ? `r${selPt.rev}` : "本地改动" }}</span><span :class="['k', `k-${selPt.k}`]">{{ KLAB[selPt.k] }}</span>
+          <span class="r">{{ selPt.rev ? `r${selPt.rev}` : t("本地改动") }}</span><span :class="['k', `k-${selPt.k}`]">{{ KLAB[selPt.k] }}</span>
           <template v-if="selPt.author"><span class="tl-av" :style="{ background: `oklch(var(--tl-av-l, 0.58) 0.12 ${authHue(selPt.author)})` }">{{ selPt.author[0] }}</span><span class="w">{{ selPt.author }}</span></template>
           <span class="muted">{{ dayTxt(selPt.t) }} {{ hm(selPt.t) }}</span>
           <span style="flex: 1"></span>
-          <Btn v-if="selPt.rev" size="sm" variant="out" title="在列表视图里看这次提交" @click="toList"><List class="ic sm" />在列表里看</Btn>
-          <Btn v-else size="sm" variant="out" @click="goWork"><Files class="ic sm" />去工作区</Btn>
+          <Btn v-if="selPt.rev" size="sm" variant="out" :title="t('在列表视图里看这次提交')" @click="toList"><List class="ic sm" />{{ t('在列表里看') }}</Btn>
+          <Btn v-else size="sm" variant="out" @click="goWork"><Files class="ic sm" />{{ t('去工作区') }}</Btn>
         </div>
         <div class="msgt">{{ selPt.msg }}</div>
       </div>
@@ -703,9 +715,9 @@ const goWork = () => void router.push("/workspace");
           <button v-for="(f, i) in files" :key="f.path" type="button" :class="['tl-tr', { sel: i === Math.min(fileIdx, files.length - 1) }]" @click="fileIdx = i"><span :class="['badge', badge(f.action)]">{{ f.action }}</span><span class="p">&lrm;{{ f.path }}&lrm;</span></button>
         </div>
         <div class="tl-dd">
-          <div v-if="selPt.k === 'copy'" class="tl-ph"><GitFork class="ic" /><h4>从 {{ selPt.from?.path }}@r{{ selPt.from?.rev }} 复制</h4><p>这次提交把它复制到了新的位置，内容和来源那一版一样。之后两边各改各的。</p><Btn v-if="selPt.from && !lanes.some((x) => x.spec.key.startsWith('url:') && x.spec.key.endsWith(selPt!.from!.path))" size="sm" variant="out" @click="addSource"><Plus class="ic sm" />把来源也放进时间线</Btn></div>
-          <div v-else-if="selPt.k === 'del'" class="tl-ph"><FileX class="ic" /><h4>这次提交删除了它</h4><p>要拿回来，在 r{{ selPt.rev - 1 }} 的修订详情里对它用「恢复」。</p></div>
-          <div v-else-if="selPt.k === 'move' && !curFile" class="tl-ph"><PencilLine class="ic" /><h4>改名 / 搬家</h4><p v-if="selPt.old">来源 <span class="mono">{{ selPt.old }}</span></p></div>
+          <div v-if="selPt.k === 'copy'" class="tl-ph"><GitFork class="ic" /><h4>{{ t('从 {path}@r{rev} 复制', { path: selPt.from?.path ?? '', rev: selPt.from?.rev ?? "" }) }}</h4><p>{{ t('这次提交把它复制到了新的位置，内容和来源那一版一样。之后两边各改各的。') }}</p><Btn v-if="selPt.from && !lanes.some((x) => x.spec.key.startsWith('url:') && x.spec.key.endsWith(selPt!.from!.path))" size="sm" variant="out" @click="addSource"><Plus class="ic sm" />{{ t('把来源也放进时间线') }}</Btn></div>
+          <div v-else-if="selPt.k === 'del'" class="tl-ph"><FileX class="ic" /><h4>{{ t('这次提交删除了它') }}</h4><p>{{ t('要拿回来，在 r{n} 的修订详情里对它用「恢复」。', { n: selPt.rev - 1 }) }}</p></div>
+          <div v-else-if="selPt.k === 'move' && !curFile" class="tl-ph"><PencilLine class="ic" /><h4>{{ t('改名 / 搬家') }}</h4><p v-if="selPt.old">{{ t('来源') }} <span class="mono">{{ selPt.old }}</span></p></div>
           <DiffPanel
             v-else-if="curFile && diffWc"
             :key="`w:${curFile.path}`"
@@ -724,10 +736,10 @@ const goWork = () => void router.push("/workspace");
             mode="inline"
             compact
           />
-          <div v-else class="tl-ph"><FileDiff class="ic" /><h4>没有可显示的文件</h4><Btn v-if="selPt.rev" size="sm" variant="out" @click="toList"><List class="ic sm" />在列表里打开 r{{ selPt.rev }}</Btn></div>
+          <div v-else class="tl-ph"><FileDiff class="ic" /><h4>{{ t('没有可显示的文件') }}</h4><Btn v-if="selPt.rev" size="sm" variant="out" @click="toList"><List class="ic sm" />{{ t('在列表里打开 r{rev}', { rev: selPt.rev }) }}</Btn></div>
         </div>
       </div>
     </div>
-    <div v-else class="tl-empty"><div><h4>点一个点看这次提交</h4><p>按住 {{ mod }} 再点另一个点，可以比较两个版本。</p></div></div>
+    <div v-else class="tl-empty"><div><h4>{{ t('点一个点看这次提交') }}</h4><p>{{ t('按住 {mod} 再点另一个点，可以比较两个版本。', { mod }) }}</p></div></div>
   </section>
 </template>

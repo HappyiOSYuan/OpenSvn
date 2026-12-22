@@ -489,7 +489,8 @@ html.rm .env-b .env-r { transform: none; }
 .rej-lk { display: flex; align-items: center; }
 .rej-lk .raw-lk { margin-left: auto; }
 .ws-row.ql-on { position: relative; box-shadow: inset 0 0 0 2px var(--pri); }
-.ws-row.ql-on::after, .fr.ql-on::after, .rb-r.ql-on::after { content: "正在快速查看"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); height: 20px; padding: 0 8px; border-radius: 10px; font: 600 11px/20px var(--ui); color: var(--on-pri-c); background: var(--pri-c); pointer-events: none; }
+.ws-row.ql-on::after, .fr.ql-on::after, .rb-r.ql-on::after { content: "正在快速查看"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); height: 20px; padding: 0 8px; border-radius: 10px; font: 600 11px/20px var(--ui); color: var(--on-pri-c); background: var(--pri-c); pointer-events: none; } /* i18n-ignore: the next rule is the English one */
+html[lang="en"] :is(.ws-row, .fr, .rb-r).ql-on::after { content: "Quick Look"; }
 .ws-diff .ix-stage { padding-bottom: 72px; }
 
 .cl-cmd > span, .cl-cmd > b, .clc > span, .clc > b { margin-right: 0.6ch; }

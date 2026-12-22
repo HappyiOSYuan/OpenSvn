@@ -43,7 +43,7 @@ fn save_local(config_dir: &Path, wc: &str, empty: &[String]) -> Result<(), SvnEr
         let _ = std::fs::remove_file(&file);
         return Ok(());
     }
-    let fail = |e: &dyn std::fmt::Display| SvnError::CommandFailed(format!("无法保存空分组：{e}"));
+    let fail = |e: &dyn std::fmt::Display| SvnError::CommandFailed(tr!("无法保存空分组：{e}", e));
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| fail(&e))?;
     }
@@ -58,19 +58,19 @@ fn save_local(config_dir: &Path, wc: &str, empty: &[String]) -> Result<(), SvnEr
 pub fn validate_name(raw: &str) -> Result<String, SvnError> {
     let name = raw.trim().to_string();
     if name.is_empty() {
-        return Err(SvnError::InvalidArguments("分组名不能为空".into()));
+        return Err(SvnError::InvalidArguments(tr!("分组名不能为空")));
     }
     if name.chars().count() > MAX_NAME_CHARS {
-        return Err(SvnError::InvalidArguments(format!("分组名不能超过 {MAX_NAME_CHARS} 个字符")));
+        return Err(SvnError::InvalidArguments(tr!("分组名不能超过 {MAX_NAME_CHARS} 个字符", MAX_NAME_CHARS)));
     }
     if name.chars().any(char::is_control) {
-        return Err(SvnError::InvalidArguments("分组名不能包含换行或控制字符".into()));
+        return Err(SvnError::InvalidArguments(tr!("分组名不能包含换行或控制字符")));
     }
     Ok(name)
 }
 
 fn duplicate(name: &str) -> SvnError {
-    SvnError::DuplicateName(format!("已经有叫「{name}」的分组"))
+    SvnError::DuplicateName(tr!("已经有叫「{name}」的分组", name))
 }
 
 /// Every item of the working copy that is in a changelist, unchanged members included.
@@ -332,7 +332,7 @@ pub async fn rename(config_dir: &Path, wc: &str, old: &str, new: &str) -> Result
     let mut local = load_local(config_dir, wc);
     let exists_old = all.iter().any(|e| e.changelist.as_deref() == Some(old.as_str())) || local.contains(&old);
     if !exists_old {
-        return Err(SvnError::Refused(format!("找不到分组「{old}」")));
+        return Err(SvnError::Refused(tr!("找不到分组「{old}」", old)));
     }
     if new == old {
         return Ok(RenameResult { name: new, moved: 0 });
@@ -364,7 +364,7 @@ pub async fn delete(config_dir: &Path, wc: &str, name: &str) -> Result<DeleteRes
     let mut local = load_local(config_dir, wc);
     let paths: Vec<String> = group_of(&all, &name).iter().map(|e| norm(&e.path)).collect();
     if paths.is_empty() && !local.contains(&name) {
-        return Err(SvnError::Refused(format!("找不到分组「{name}」")));
+        return Err(SvnError::Refused(tr!("找不到分组「{name}」", name)));
     }
     if !paths.is_empty() {
         run_changelist(wc, None, &paths).await?;

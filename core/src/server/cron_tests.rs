@@ -159,14 +159,14 @@ fn changed_settings_make_the_installed_schedule_stale() {
     cfg.backup_dir = f.dir.path().join("moved").to_string_lossy().into_owned();
     let moved = Env::new(f.env.node.clone(), cfg);
     let status = cron::get(&moved, &f.crontab).unwrap();
-    assert!(status.installed && status.stale && status.stale_reasons.contains(&"备份目录变了"), "{status:?}");
+    assert!(status.installed && status.stale && status.stale_reasons.contains(&"备份目录变了".to_string()), "{status:?}");
     let mut cfg = f.env.cfg.clone();
     cfg.root = f.dir.path().join("new-root").to_string_lossy().into_owned();
     let rerooted = Env::new(f.env.node.clone(), cfg);
     let status = cron::get(&rerooted, &f.crontab).unwrap();
-    assert!(status.installed && status.stale_reasons.contains(&"仓库根目录变了"), "{status:?}");
+    assert!(status.installed && status.stale_reasons.contains(&"仓库根目录变了".to_string()), "{status:?}");
     std::fs::write(f.state().join("backup.sh"), "#!/bin/sh\n# old\n").unwrap();
-    assert!(cron::get(&f.env, &f.crontab).unwrap().stale_reasons.contains(&"脚本有新版本或被改过"));
+    assert!(cron::get(&f.env, &f.crontab).unwrap().stale_reasons.contains(&"脚本有新版本或被改过".to_string()));
     // A commented out line is not an installed schedule.
     let text = String::from_utf8(f.table().unwrap()).unwrap().replace("30 3 ", "#30 3 ");
     f.set_table(text.as_bytes());
@@ -333,4 +333,26 @@ fn next_and_missed_runs_are_counted_in_server_time() {
     assert_eq!(cron::occurrences_for_test(&weekly, at(21, 2, 0), offset), (Some(at(21, 3, 0)), Some(at(14, 3, 0))));
     assert_eq!(cron::occurrences_for_test(&weekly, at(21, 3, 5), offset), (Some(at(28, 3, 0)), Some(at(14, 3, 0))));
     assert_eq!(cron::occurrences_for_test(&weekly, at(21, 3, 11), offset).1, Some(at(21, 3, 0)));
+}
+
+/// Every reason the script puts into a result file has to be in the table of `known_reason`.
+#[test]
+fn every_reason_of_the_script_is_known() {
+    let script = cron::script_text();
+    let han = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+    let mut reasons = Vec::new();
+    for line in script.lines().map(str::trim) {
+        // The calls that write a reason: `failed`, `record`, `json_str` and the `REASON` they pass on.
+        let writes = ["failed ", "record ", "if ! record ", "FATAL=$(json_str ", "[ -n \"$REASON\" ] || REASON="];
+        if !writes.iter().any(|w| line.starts_with(w)) {
+            continue;
+        }
+        reasons.extend(line.split('"').filter(|part| han(part)).map(str::to_string));
+    }
+    assert!(reasons.len() >= 7, "{reasons:?}");
+    for reason in reasons {
+        let written = ["$OUT", "$ST", "$ROOT"].iter().fold(reason.clone(), |s, v| s.replace(v, "x"));
+        assert_eq!(cron::known_reason(&written).as_deref(), Some(written.as_str()), "{reason}");
+    }
+    assert_eq!(cron::known_reason("svnadmin: E000013: Can't open file"), None);
 }

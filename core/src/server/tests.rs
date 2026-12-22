@@ -113,7 +113,7 @@ fn create_repo_start_svnserve_and_list_with_a_passwd_user() {
     assert_eq!(made.youngest, Some(1));
     assert!(made.uuid.as_deref().map(|u| u.len() == 36).unwrap_or(false));
     assert!(made.last_date.as_deref().unwrap().ends_with('Z'));
-    assert_eq!(made.last_message.as_deref(), Some(repos::LAYOUT_MESSAGE));
+    assert_eq!(made.last_message.as_deref(), Some(repos::layout_message().as_str()));
     assert!(made.size_bytes > 0);
     let conf = f.env.read_text(&f.env.repo_path("team-docs").join("conf/svnserve.conf")).unwrap();
     assert!(conf.contains("anon-access = none") && conf.contains("auth-access = write"));
@@ -760,7 +760,7 @@ fn protect_preset_text() {
     let mut bad = params;
     bad.writable = vec!["../etc".into()];
     assert!(authz::protect_text(base, &bad).is_err());
-    assert_eq!(authz::PROTECT_SIDE_EFFECTS.len(), 3);
+    assert_eq!(authz::protect_side_effects().len(), 3);
 }
 
 #[allow(non_snake_case)]
@@ -1706,4 +1706,15 @@ async fn account_note_and_verify_rpcs() {
         saw |= v["event"] == "verify-progress" && v["payload"]["repo"] == "demo" && v["payload"]["total"] == 1;
     }
     assert!(saw);
+}
+
+/// The default name of the local node is saved with the settings, in the language of that moment.
+#[test]
+fn saved_default_node_name_follows_the_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut node = config::default_local();
+    node.name = "This computer".into();
+    let text = serde_json::json!({ "nodes": [node] }).to_string();
+    std::fs::write(dir.path().join(config::NODES_FILE), text).unwrap();
+    assert_eq!(config::load(dir.path())[0].name, "这台电脑");
 }

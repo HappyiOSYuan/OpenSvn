@@ -6,7 +6,7 @@ import { useIncomingStore } from "../../stores/incoming";
 import { usePodStore } from "../../stores/pod";
 import { useSettingsStore } from "../../stores/settings";
 import { useWorkspaceStore } from "../../stores/workspace";
-import { relativeDateTime } from "../../utils/format";
+import { relativeDateTime, t } from "../../i18n";
 import Btn from "../ui/Btn.vue";
 import "../../styles/notify.css";
 
@@ -36,8 +36,8 @@ function iconOf(i: IncomingItem) {
   return b?.startsWith("tags") ? Tag : b?.startsWith("branches") ? GitBranch : FolderGit2;
 }
 const fileName = (p: string) => p.split("/").pop() ?? p;
-const overlapText = (i: IncomingItem) => (i.overlap.length > 1 ? `涉及你改过的 ${fileName(i.overlap[0])} 等 ${i.overlap.length} 个文件` : `涉及你改过的 ${fileName(i.overlap[0])}`);
-const line = (i: IncomingItem) => (i.message.trim() ? `${i.author}：${i.message.trim()}` : `${i.author} 提交了 r${i.revision}（无提交说明）`);
+const overlapText = (i: IncomingItem) => (i.overlap.length > 1 ? t("涉及你改过的 {file} 等 {n} 个文件", { file: fileName(i.overlap[0]), n: i.overlap.length }) : t("涉及你改过的 {file}", { file: fileName(i.overlap[0]) }));
+const line = (i: IncomingItem) => (i.message.trim() ? t("{author}：{message}", { author: i.author, message: i.message.trim() }) : t("{author} 提交了 r{revision}（无提交说明）", { author: i.author, revision: i.revision }));
 
 // ---- 8 秒后收起 ----
 const hovered = ref(false);
@@ -65,8 +65,8 @@ onBeforeUnmount(() => window.clearTimeout(timer));
         <div class="nc-top">
           <span class="nc-tile" :style="tile(i)"><component :is="iconOf(i)" /></span>
           <span class="nc-repo" :title="nameOf(i)">{{ nameOf(i) }}</span>
-          <span class="nc-cnt"><ArrowDownToLine />{{ i.count }} 个新提交</span>
-          <Btn variant="ghost" size="xs" icon title="忽略" aria-label="忽略提醒" @click="nc.dismiss(i.key)"><X /></Btn>
+          <span class="nc-cnt"><ArrowDownToLine />{{ t("{n} 个新提交", { n: i.count }) }}</span>
+          <Btn variant="ghost" size="xs" icon :title="t('忽略')" :aria-label="t('忽略提醒')" @click="nc.dismiss(i.key)"><X /></Btn>
         </div>
         <div class="nc-body">
           <div class="nc-who">
@@ -74,36 +74,36 @@ onBeforeUnmount(() => window.clearTimeout(timer));
             <span class="nc-rev">r{{ i.revision }}</span>
             <span class="nc-time">{{ relativeDateTime(i.date) }}</span>
           </div>
-          <p :class="['nc-msg', { empty: !i.message.trim() }]" :title="i.message.trim() || '无提交说明'">{{ i.message.trim() || "无提交说明" }}</p>
+          <p :class="['nc-msg', { empty: !i.message.trim() }]" :title="i.message.trim() || t('无提交说明')">{{ i.message.trim() || t("无提交说明") }}</p>
           <div v-if="i.overlap.length" class="nc-overlap" :title="i.overlap.join('\n')"><TriangleAlert /><span>{{ overlapText(i) }}</span></div>
         </div>
         <div class="nc-foot">
-          <span v-if="i.count > 1" class="nc-hint">显示最新一条</span>
-          <Btn variant="out" size="sm" @click="nc.view(i.path, i.revision)"><Eye />查看</Btn>
-          <Btn variant="primary" size="sm" @click="nc.update(i)"><ArrowDownToLine />更新</Btn>
+          <span v-if="i.count > 1" class="nc-hint">{{ t("显示最新一条") }}</span>
+          <Btn variant="out" size="sm" @click="nc.view(i.path, i.revision)"><Eye />{{ t("查看") }}</Btn>
+          <Btn variant="primary" size="sm" @click="nc.update(i)"><ArrowDownToLine />{{ t("更新") }}</Btn>
         </div>
       </div>
       <div v-if="folded" key="fold" class="nc-fold">
         <div class="nc-fold-bar">
           <span class="nc-dots"><i v-for="r in rest.slice(0, 4)" :key="r.key" :style="tile(r)" /></span>
-          <span class="nc-fold-t" :title="`另外 ${rest.length} 个工作副本，共 ${total(rest)} 个新提交`">另外 {{ rest.length }} 个工作副本，共 {{ total(rest) }} 个新提交</span>
-          <Btn variant="link" size="sm" :aria-expanded="unfolded" @click="unfolded = !unfolded">{{ unfolded ? "收起" : "展开" }}<ChevronUp v-if="unfolded" /><ChevronDown v-else /></Btn>
+          <span class="nc-fold-t" :title="t('另外 {copies} 个工作副本，共 {n} 个新提交', { copies: rest.length, n: total(rest) })">{{ t("另外 {copies} 个工作副本，共 {n} 个新提交", { copies: rest.length, n: total(rest) }) }}</span>
+          <Btn variant="link" size="sm" :aria-expanded="unfolded" @click="unfolded = !unfolded">{{ unfolded ? t("收起") : t("展开") }}<ChevronUp v-if="unfolded" /><ChevronDown v-else /></Btn>
         </div>
         <template v-if="unfolded">
           <div class="nc-fold-list">
             <div v-for="r in rest" :key="r.key" class="nc-fold-item">
               <span class="nc-tile" :style="tile(r)"><component :is="iconOf(r)" /></span>
               <div class="nc-fold-info">
-                <div class="nc-fold-top"><span class="nc-fold-name" :title="nameOf(r)">{{ nameOf(r) }}</span><span class="nc-cnt">{{ r.count }} 条</span></div>
+                <div class="nc-fold-top"><span class="nc-fold-name" :title="nameOf(r)">{{ nameOf(r) }}</span><span class="nc-cnt">{{ t("{n} 条", { n: r.count }) }}</span></div>
                 <div class="nc-fold-sub" :title="line(r)">{{ line(r) }}</div>
               </div>
-              <Btn variant="out" size="xs" @click="nc.view(r.path, r.revision)">查看</Btn>
-              <Btn variant="primary" size="xs" @click="nc.update(r)">更新</Btn>
+              <Btn variant="out" size="xs" @click="nc.view(r.path, r.revision)">{{ t("查看") }}</Btn>
+              <Btn variant="primary" size="xs" @click="nc.update(r)">{{ t("更新") }}</Btn>
             </div>
           </div>
           <div class="nc-fold-foot">
-            <span>共 {{ nc.items.length }} 个工作副本，{{ total(nc.items) }} 个新提交</span>
-            <Btn variant="link" size="xs" @click="nc.clear()">全部忽略</Btn>
+            <span>{{ t("共 {copies} 个工作副本，{n} 个新提交", { copies: nc.items.length, n: total(nc.items) }) }}</span>
+            <Btn variant="link" size="xs" @click="nc.clear()">{{ t("全部忽略") }}</Btn>
           </div>
         </template>
       </div>

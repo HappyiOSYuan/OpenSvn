@@ -1,5 +1,6 @@
 // Preload: the only bridge between the sandboxed page and the main process.
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { LangState } from "../src/api/langTypes";
 import type { IncomingItem, NotifyOpen, NotifyPrefs, NotifySnapshot } from "../src/api/notifyTypes";
 import type { UpdatePrefs, UpdateSnapshot } from "../src/api/updateTypes";
 
@@ -25,6 +26,12 @@ contextBridge.exposeInMainWorld("opensvn", {
     return () => {
       ipcRenderer.removeListener(channel, listener);
     };
+  },
+  lang: {
+    // Asked synchronously, so that the first frame is in the right language.
+    initial: ipcRenderer.sendSync("lang:get") as LangState,
+    set: (setting: string) => ipcRenderer.invoke("lang:set", setting),
+    onState: (cb: (state: LangState) => void) => follow("lang:state", cb),
   },
   appVersion: (): Promise<string> => ipcRenderer.invoke("app:version"),
   revealInFolder: (target: string) => ipcRenderer.invoke("shell:reveal", target),

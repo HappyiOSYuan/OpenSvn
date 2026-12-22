@@ -77,7 +77,7 @@ struct Request {
 }
 
 fn bad_params(e: serde_json::Error) -> CommandError {
-    CommandError::other(format!("参数无效：{e}"))
+    CommandError::other(tr!("参数无效：{detail}", detail = e))
 }
 
 fn decode<T: DeserializeOwned>(params: Value) -> Result<T, CommandError> {
@@ -102,6 +102,11 @@ macro_rules! args {
 
 pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
     match method {
+        "set_lang" => {
+            let a = args!(p, { lang: String });
+            crate::i18n::set_lang(&a.lang);
+            Ok(Value::Null)
+        }
         "svn_detect" => encode(commands::svn_detect(ctx).await),
         "svn_set_custom_path" => {
             let a = args!(p, { path: String });
@@ -808,14 +813,15 @@ fn write_target(method: &str, params: &Value) -> Option<String> {
         .flatten()
 }
 
-fn parse_config_dir() -> Option<PathBuf> {
+/// The value of `--name value` or `--name=value`.
+fn parse_arg(name: &str) -> Option<String> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        if arg == "--config-dir" {
-            return args.next().map(PathBuf::from);
+        if arg == name {
+            return args.next();
         }
-        if let Some(value) = arg.strip_prefix("--config-dir=") {
-            return Some(PathBuf::from(value));
+        if let Some(value) = arg.strip_prefix(name).and_then(|rest| rest.strip_prefix('=')) {
+            return Some(value.to_string());
         }
     }
     None
@@ -823,10 +829,11 @@ fn parse_config_dir() -> Option<PathBuf> {
 
 /// Serve requests until standard input closes. Returns the process exit code.
 pub async fn run() -> i32 {
-    let Some(config_dir) = parse_config_dir() else {
+    let Some(config_dir) = parse_arg("--config-dir").map(PathBuf::from) else {
         eprintln!("usage: opensvn-core --config-dir <dir>");
         return 2;
     };
+    crate::i18n::set_lang(&parse_arg("--lang").unwrap_or_default());
     let (tx, mut rx) = unbounded_channel::<String>();
     let ctx = Ctx { config_dir, out: tx, watch: Arc::new(WatchHub::default()) };
 

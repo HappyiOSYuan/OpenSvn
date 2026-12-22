@@ -538,7 +538,7 @@ async fn tree_description(path: &str, file: &str) -> String {
 // ---- svn_conflict_detail -----------------------------------------------------
 
 fn no_conflict(file: &str) -> SvnError {
-    SvnError::Refused(format!("{file} 没有冲突"))
+    SvnError::Refused(tr!("{file} 没有冲突", file))
 }
 
 pub async fn conflict_detail(path: &str, file: &str) -> Result<ConflictDetail, SvnError> {
@@ -577,7 +577,7 @@ pub async fn conflict_detail(path: &str, file: &str) -> Result<ConflictDetail, S
     }
     if info.text {
         let data = std::fs::read(Path::new(path).join(file))
-            .map_err(|e| SvnError::CommandFailed(format!("无法读取 {file}：{e}")))?;
+            .map_err(|e| SvnError::CommandFailed(tr!("无法读取 {file}：{e}", file, e)))?;
         detail.fingerprint = sha256_hex(&data);
         let full = Path::new(path).join(file);
         let sized = |suffix: String| {
@@ -630,11 +630,11 @@ fn default_prej(path: &str, file: &str) -> String {
 // ---- svn_resolve_blocks ------------------------------------------------------
 
 fn changed_outside() -> SvnError {
-    SvnError::Refused("文件在外部被修改过，请重新打开".into())
+    SvnError::Structured(Box::new(crate::svn::error::CommandError::stale_diff(tr!("文件在外部被修改过，请重新打开"))))
 }
 
 fn choices_incomplete() -> SvnError {
-    SvnError::Refused("需要为每个冲突块都做出选择".into())
+    SvnError::Refused(tr!("需要为每个冲突块都做出选择"))
 }
 
 /// The text a block turns into, with the file's own line endings.
@@ -655,7 +655,7 @@ fn replacement(block: &RawBlock, choice: &ResolveChoice, crlf: bool) -> Result<V
             let text = choice
                 .text
                 .as_deref()
-                .ok_or_else(|| SvnError::Refused("手动编辑的冲突块缺少内容".into()))?;
+                .ok_or_else(|| SvnError::Refused(tr!("手动编辑的冲突块缺少内容")))?;
             let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
             if text.is_empty() {
                 return Ok(Vec::new());
@@ -671,7 +671,7 @@ fn replacement(block: &RawBlock, choice: &ResolveChoice, crlf: bool) -> Result<V
             let text = if crlf { text.replace('\n', "\r\n") } else { text };
             Ok(text.into_bytes())
         }
-        other => Err(SvnError::Refused(format!("未知的处理方式：{other}"))),
+        other => Err(SvnError::Refused(tr!("未知的处理方式：{other}", other))),
     }
 }
 
@@ -679,13 +679,13 @@ fn replacement(block: &RawBlock, choice: &ResolveChoice, crlf: bool) -> Result<V
 /// blocks changes.
 fn build_resolved(data: &[u8], choices: &[ResolveChoice]) -> Result<Vec<u8>, SvnError> {
     if std::str::from_utf8(data).is_err() {
-        return Err(SvnError::Refused("文件不是 UTF-8 文本，不能逐块处理".into()));
+        return Err(SvnError::Refused(tr!("文件不是 UTF-8 文本，不能逐块处理")));
     }
     let lines = split_lines_raw(data);
     let blocks = parse_blocks(data, &lines)
-        .ok_or_else(|| SvnError::Refused("冲突标记不完整，不能逐块处理".into()))?;
+        .ok_or_else(|| SvnError::Refused(tr!("冲突标记不完整，不能逐块处理")))?;
     if blocks.is_empty() {
-        return Err(SvnError::Refused("文件里没有冲突标记".into()));
+        return Err(SvnError::Refused(tr!("文件里没有冲突标记")));
     }
     let mut chosen: Vec<Option<&ResolveChoice>> = vec![None; blocks.len()];
     for choice in choices {
@@ -709,14 +709,14 @@ fn build_resolved(data: &[u8], choices: &[ResolveChoice]) -> Result<Vec<u8>, Svn
 
 /// Write to a temporary file next to `target`, then rename over it.
 fn write_atomic(target: &Path, data: &[u8]) -> Result<(), SvnError> {
-    let fail = |what: &str, e: &dyn std::fmt::Display| SvnError::CommandFailed(format!("{what}：{e}"));
+    let fail = |what: &str, e: &dyn std::fmt::Display| SvnError::CommandFailed(tr!("{what}：{e}", what, e));
     let dir = target.parent().unwrap_or_else(|| Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| fail("无法创建临时文件", &e))?;
-    temp.write_all(data).and_then(|_| temp.flush()).map_err(|e| fail("无法写入临时文件", &e))?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| fail(&tr!("无法创建临时文件"), &e))?;
+    temp.write_all(data).and_then(|_| temp.flush()).map_err(|e| fail(&tr!("无法写入临时文件"), &e))?;
     if let Ok(meta) = std::fs::metadata(target) {
         let _ = std::fs::set_permissions(temp.path(), meta.permissions());
     }
-    temp.persist(target).map_err(|e| fail("无法写回文件", &e.error))?;
+    temp.persist(target).map_err(|e| fail(&tr!("无法写回文件"), &e.error))?;
     Ok(())
 }
 
@@ -728,7 +728,7 @@ pub async fn resolve_blocks(
 ) -> Result<(), SvnError> {
     check_targets(&[file.to_string()])?;
     let full = Path::new(path).join(file);
-    let data = std::fs::read(&full).map_err(|e| SvnError::CommandFailed(format!("无法读取 {file}：{e}")))?;
+    let data = std::fs::read(&full).map_err(|e| SvnError::CommandFailed(tr!("无法读取 {file}：{e}", file, e)))?;
     if sha256_hex(&data) != fingerprint {
         return Err(changed_outside());
     }
@@ -749,7 +749,7 @@ async fn run_resolve(path: &str, accept: &str, files: &[String]) -> Result<(), S
     match execute_svn(&args, Some(path)).await {
         Ok(_) => Ok(()),
         Err(SvnError::CommandFailed(text)) if text.contains("W195024") => {
-            Err(SvnError::Refused("这个冲突不支持该处理方式".into()))
+            Err(SvnError::Refused(tr!("这个冲突不支持该处理方式")))
         }
         Err(e) => Err(e),
     }
@@ -802,7 +802,7 @@ fn trash_keep(keep: &Keep, trash: &impl Fn(&Path) -> Result<(), String>) -> Resu
     match keep {
         Keep::Copy { name, from } => trash_copy_as(from, name, trash).map(|_| ()),
         Keep::Text { name, content } => {
-            let fail = |e: String| SvnError::CommandFailed(format!("无法把本地副本移到回收站：{e}"));
+            let fail = |e: String| SvnError::CommandFailed(tr!("无法把本地副本移到回收站：{e}", e));
             let scratch = tempfile::tempdir().map_err(|e| fail(e.to_string()))?;
             let file = scratch.path().join(name);
             std::fs::write(&file, content).map_err(|e| fail(e.to_string()))?;
@@ -821,7 +821,7 @@ pub async fn resolve_with(
 ) -> Result<ResolveResult, SvnError> {
     check_targets(files)?;
     if !ACCEPT_OPTIONS.contains(&accept) {
-        return Err(SvnError::InvalidArguments(format!("未知的处理方式：{accept}")));
+        return Err(SvnError::InvalidArguments(tr!("未知的处理方式：{accept}", accept)));
     }
     let mut trashed = false;
     if matches!(accept, "theirs-full" | "base") {
@@ -847,13 +847,13 @@ pub async fn resolve(path: &str, files: &[String], accept: &str) -> Result<Resol
 pub async fn resolve_prop(path: &str, target: &str, name: &str, value: &str) -> Result<(), SvnError> {
     check_targets(&[target.to_string()])?;
     if name.is_empty() || name.starts_with('-') || name.contains(char::is_whitespace) {
-        return Err(SvnError::InvalidArguments(format!("无效的属性名：{name}")));
+        return Err(SvnError::InvalidArguments(tr!("无效的属性名：{name}", name)));
     }
     let mut temp = tempfile::NamedTempFile::new()
-        .map_err(|e| SvnError::CommandFailed(format!("无法创建临时文件：{e}")))?;
+        .map_err(|e| SvnError::CommandFailed(tr!("无法创建临时文件：{e}", e)))?;
     temp.write_all(value.as_bytes())
         .and_then(|_| temp.flush())
-        .map_err(|e| SvnError::CommandFailed(format!("无法写入临时文件：{e}")))?;
+        .map_err(|e| SvnError::CommandFailed(tr!("无法写入临时文件：{e}", e)))?;
     let tmp = temp.path().to_string_lossy().into_owned();
     let t = normalize_diff_target(target);
     execute_svn(&["propset", name, "-F", tmp.as_str(), "--", t.as_str()], Some(path)).await?;
@@ -890,9 +890,9 @@ fn trash_copy_as(src: &Path, name: &str, trash: &impl Fn(&Path) -> Result<(), St
     if std::fs::symlink_metadata(src).is_err() {
         return Ok(false);
     }
-    let fail = |e: String| SvnError::CommandFailed(format!("无法把本地副本移到回收站：{e}"));
+    let fail = |e: String| SvnError::CommandFailed(tr!("无法把本地副本移到回收站：{e}", e));
     if name.is_empty() {
-        return Err(fail("路径没有文件名".into()));
+        return Err(fail(tr!("路径没有文件名")));
     }
     let scratch = tempfile::tempdir().map_err(|e| fail(e.to_string()))?;
     let copy = scratch.path().join(name);
@@ -913,11 +913,11 @@ pub async fn resolve_tree_with(
 ) -> Result<TreeResolveResult, SvnError> {
     check_targets(&[file.to_string()])?;
     if !matches!(choice, "keep" | "accept_delete" | "restore" | "use_theirs") {
-        return Err(SvnError::InvalidArguments(format!("未知的处理方式：{choice}")));
+        return Err(SvnError::InvalidArguments(tr!("未知的处理方式：{choice}", choice)));
     }
     let info = conflict_info(path, file).await?;
     let Some(tree) = info.tree else {
-        return Err(SvnError::Refused(format!("{file} 没有树冲突")));
+        return Err(SvnError::Refused(tr!("{file} 没有树冲突", file)));
     };
     let target = normalize_diff_target(file);
     let both_added = tree.action == "add" && matches!(tree.reason.as_str(), "add" | "unversioned" | "obstruction");
@@ -936,11 +936,11 @@ pub async fn resolve_tree_with(
     };
     if !allowed {
         let what = match choice {
-            "accept_delete" => "接受删除",
-            "restore" => "恢复服务器修改后的文件",
-            _ => "改用服务器新增的文件",
+            "accept_delete" => tr!("接受删除"),
+            "restore" => tr!("恢复服务器修改后的文件"),
+            _ => tr!("改用服务器新增的文件"),
         };
-        return Err(SvnError::Refused(format!("这个树冲突不能用「{what}」处理")));
+        return Err(SvnError::Refused(tr!("这个树冲突不能用「{what}」处理", what)));
     }
     // Only these two drop something of the user's.
     let trashed = if choice == "restore" { false } else { trash_copy(&Path::new(path).join(file), &trash)? };

@@ -183,3 +183,7 @@ html.rm .ws-row.back-fade { transition: none; }
 .tm-sk-use { vertical-align: middle; margin: 0 2px; }
 .dr-sub { display: flex; align-items: center; gap: 6px; margin: -2px 14px 8px; font-size: 12px; color: var(--ink-3); flex: none; }
 .dr-sub .ic { width: 13px; height: 13px; flex: none; color: var(--ink-3); }
+/* English is longer: the preview bar and a collision row wrap instead of squeezing their buttons. */
+html[lang="en"] .pv-bar, html[lang="en"] .rf-row { flex-wrap: wrap; }
+.pv-bar > .btn { flex-shrink: 0; }
+html[lang="en"] .snap-f .wide { display: none; }

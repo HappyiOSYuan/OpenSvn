@@ -1,3 +1,4 @@
+import { t } from "../i18n/core.ts";
 // The pixel comparison of the image diff view: both pictures are drawn into canvases of the same size,
 // compared channel by channel, and the result is one picture: the new image dimmed and gray, with the
 // pixels that differ painted in one color. Done in the renderer, nothing is sent anywhere.
@@ -26,7 +27,7 @@ export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("图片无法解码"));
+    img.onerror = () => reject(new Error(t("图片无法解码")));
     img.src = src;
   });
 }
@@ -73,7 +74,7 @@ export async function computeDiff(a: DiffSide, b: DiffSide, align: Align, thresh
     c.width = cw;
     c.height = ch;
     const g = c.getContext("2d", { willReadFrequently: true });
-    if (!g) throw new Error("没有画布");
+    if (!g) throw new Error(t("没有画布"));
     const p = place(s, cw, ch, k, align);
     g.imageSmoothingEnabled = true;
     g.drawImage(s.img, p.x, p.y, p.w, p.h);
@@ -85,7 +86,7 @@ export async function computeDiff(a: DiffSide, b: DiffSide, align: Align, thresh
   out.width = cw;
   out.height = ch;
   const og = out.getContext("2d");
-  if (!og) throw new Error("没有画布");
+  if (!og) throw new Error(t("没有画布"));
   const O = og.createImageData(cw, ch);
   const da = A.data;
   const db = B.data;

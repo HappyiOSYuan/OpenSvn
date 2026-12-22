@@ -283,7 +283,7 @@ export function exMock(cmd: string, a: Record<string, any>, env: ExEnv): unknown
     case "terminal_list":
       return exPlatform(env.scenario) === "windows" ? TERMS_WIN : TERMS_MAC;
     case "open_terminal":
-      if (sc === "ex-term-miss") throw env.err("tool_not_found", "没有找到 iTerm", { candidates: ["terminal"] });
+      if (sc === "ex-term-miss") throw env.err("tool_not_found", "没有找到 iTerm", { candidates: ["terminal"], tool: "iTerm" });
       return { app: terminalApp ?? "terminal", name: terminalApp === "iterm" ? "iTerm" : "终端", dir: a.dir };
     case "quick_look":
       return { count: (a.paths ?? []).length };

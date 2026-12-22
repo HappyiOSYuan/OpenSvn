@@ -280,3 +280,7 @@ html.rm .progress-bar.indet { animation: none; }
 .st-untracked, .st-missing { background: var(--c-unv-bg); color: var(--c-unv); }
 .st-deleted { background: var(--d-del); color: var(--c-conf); }
 .st-prop { background: var(--pri-c); color: var(--on-pri-c); }
+
+/* English is longer and fonts differ between systems: rows of buttons wrap instead of cutting one off. */
+html[lang="en"] .dlg-f { flex-wrap: wrap; }
+html[lang="en"] .side-menu-item:has(.m-s) { height: auto; white-space: normal; }

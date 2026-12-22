@@ -1208,6 +1208,8 @@ export interface SshProbeStep {
   key: "connect" | "auth" | "tools" | "root";
   ok: boolean;
   message?: string;
+  /** The `tools` step: the required tools that are not there. */
+  missing?: string[];
   /** What the step found (tools with versions, the root) or printed. */
   output?: string;
   fix_command?: string;
@@ -2376,6 +2378,8 @@ export interface AppSettings {
 export interface CommandError {
   /** tool_not_found of the terminal: the terminals that can be used instead (ids). */
   candidates?: string[];
+  /** tool_not_found of the terminal: the name of the one that is missing. */
+  tool?: string;
 }
 
 export interface AppSettings {

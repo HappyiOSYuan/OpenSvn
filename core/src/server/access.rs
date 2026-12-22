@@ -182,7 +182,7 @@ pub fn user_access(env: &Env, name: &str) -> NodeResult<UserAccess> {
         if !parsed.errors.is_empty() {
             return Err(CommandError::with_kind(
                 crate::svn::error::ErrorKind::AuthzInvalid,
-                "权限文件 conf/authz 有错误，修好后才能查看个人权限",
+                tr!("权限文件 conf/authz 有错误，修好后才能查看个人权限"),
             ));
         }
         parsed

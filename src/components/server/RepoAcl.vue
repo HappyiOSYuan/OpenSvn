@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { sentences } from "./sentences";
+import { T } from "../../i18n/T";
 import { CircleAlert, CopyPlus, Database, Ellipsis, File, Folder, Globe, History, Info, Key, KeyRound, Plus, ShieldCheck, Trash2, User, UserPlus, Users, X, Download } from "lucide-vue-next";
 import { computed, nextTick, ref, watch } from "vue";
 import { avHue, avTxt } from "../../utils/avatar";
@@ -11,25 +13,26 @@ import Seg from "../ui/Seg.vue";
 import AclCell from "./AclCell.vue";
 import SvSkeleton from "./SvSkeleton.vue";
 import PopMenu, { type PopItem } from "./PopMenu.vue";
+import { listText, t } from "../../i18n";
 
 const sv = useServerStore();
 const copyPerms = useCopyPermsStore();
 const u = computed(() => sv.users);
 const VIEWS = computed(() => [
-  { value: "users" as const, label: u.value ? `用户 ${u.value.users.length}` : "用户" },
-  { value: "groups" as const, label: u.value ? `组 ${u.value.groups.length}` : "组" },
+  { value: "users" as const, label: u.value ? t("用户 {n}", { n: u.value.users.length }) : t("用户") },
+  { value: "groups" as const, label: u.value ? t("组 {n}", { n: u.value.groups.length }) : t("组") },
 ]);
 // 账号和密码在 passwd，组在 authz 的 [groups]：按两个文件实际的共用情况分别说；权限规则跟右侧的范围走。
 const sharedNote = computed(() => {
   const groupsIn = (sv.snapshot?.shared_by?.length ? sv.snapshot.shared_by : u.value?.authz.used_by) ?? [];
   const accountsIn = u.value?.passwd.used_by ?? [];
-  const say = (what: string, names: string[]) => `${what}由这 ${names.length} 个仓库共用：${names.join("、")}。`;
-  const scoped = "权限规则按右侧选的范围生效。";
+  const say = (what: string, names: string[]) => t("{what}由这 {n} 个仓库共用：{list}。", { what, n: names.length, list: listText(names) });
+  const scoped = t("权限规则按右侧选的范围生效。");
   const g = groupsIn.length > 1;
   const a = accountsIn.length > 1;
-  if (g && a && [...groupsIn].sort().join("/") === [...accountsIn].sort().join("/")) return `${say("账号、密码和组", accountsIn)}改它们会影响全部；${scoped}`;
-  const parts = [a ? say("账号和密码", accountsIn) : "", g ? say("组", groupsIn) : ""].filter(Boolean);
-  return parts.length ? `${parts.join("")}改它们会影响共用的仓库${g ? `；${scoped}` : "。"}` : "";
+  if (g && a && [...groupsIn].sort().join("/") === [...accountsIn].sort().join("/")) return sentences(say(t("账号、密码和组"), accountsIn), t("改它们会影响全部；"), scoped);
+  const parts = [a ? say(t("账号和密码"), accountsIn) : "", g ? say(t("组"), groupsIn) : ""].filter(Boolean);
+  return parts.length ? sentences(...parts, g ? sentences(t("改它们会影响共用的仓库；"), scoped) : t("改它们会影响共用的仓库。")) : "";
 });
 
 async function guard(fn: () => Promise<unknown>, title: string) {
@@ -39,28 +42,28 @@ async function guard(fn: () => Promise<unknown>, title: string) {
     sv.failPod("srv-err", title, e);
   }
 }
-const leave = (user: string, g: string) => guard(() => sv.setMembers(g, (u.value?.groups.find((x) => x.name === g)?.members ?? []).filter((m) => m !== user)), "没能移出组");
+const leave = (user: string, g: string) => guard(() => sv.setMembers(g, (u.value?.groups.find((x) => x.name === g)?.members ?? []).filter((m) => m !== user)), t("没能移出组"));
 const joinItems = (user: string): PopItem[] => (u.value?.groups ?? []).filter((g) => !g.members.includes(user)).map((g) => ({ key: g.name, label: `@${g.name}`, icon: Users }));
-const join = (user: string, g: string) => guard(() => sv.setMembers(g, [...(u.value?.groups.find((x) => x.name === g)?.members ?? []), user]), "没能加入组");
+const join = (user: string, g: string) => guard(() => sv.setMembers(g, [...(u.value?.groups.find((x) => x.name === g)?.members ?? []), user]), t("没能加入组"));
 const addMemberItems = (g: string): PopItem[] => (u.value?.users ?? []).filter((x) => !(u.value?.groups.find((y) => y.name === g)?.members ?? []).includes(x.name)).map((x) => ({ key: x.name, label: x.name, icon: User }));
-const dropMember = (g: string, m: string) => guard(() => sv.setMembers(g, (u.value?.groups.find((x) => x.name === g)?.members ?? []).filter((x) => x !== m)), "没能移出成员");
-const delGroup = (g: string) => guard(() => sv.removeGroup(g), "没能删除组");
+const dropMember = (g: string, m: string) => guard(() => sv.setMembers(g, (u.value?.groups.find((x) => x.name === g)?.members ?? []).filter((x) => x !== m)), t("没能移出成员"));
+const delGroup = (g: string) => guard(() => sv.removeGroup(g), t("没能删除组"));
 
 // ---- 权限表 ----
 const selUser = computed(() => (sv.selPerson && !sv.selPerson.startsWith("@") && u.value?.users.some((x) => x.name === sv.selPerson) ? sv.selPerson : null));
 const rows = computed(() => sv.paths.map((p) => ({ p, depth: p === "/" ? 0 : p.split("/").length - 2 })));
 const readOnlyColumn = (c: string) => c.startsWith("&") || c.startsWith("~");
 const colSub = (c: string) => {
-  if (c === "*") return "所有人";
-  if (c.startsWith("@")) return `${u.value?.groups.find((g) => `@${g.name}` === c)?.members.length ?? 0} 人`;
-  if (readOnlyColumn(c)) return "在原文里改";
-  if (c === "$authenticated") return "登录的账号";
-  if (c === "$anonymous") return "匿名访问";
-  return "个人";
+  if (c === "*") return t("所有人");
+  if (c.startsWith("@")) return t("{n} 人", { n: u.value?.groups.find((g) => `@${g.name}` === c)?.members.length ?? 0 });
+  if (readOnlyColumn(c)) return t("在原文里改");
+  if (c === "$authenticated") return t("登录的账号");
+  if (c === "$anonymous") return t("匿名访问");
+  return t("个人");
 };
 const scopeOpts = computed(() => [
-  { value: "repo" as const, label: `仅 ${sv.curRepo ?? ""}` },
-  { value: "all" as const, label: "所有仓库" },
+  { value: "repo" as const, label: t("仅 {repo}", { repo: sv.curRepo ?? "" }) },
+  { value: "all" as const, label: t("所有仓库") },
 ]);
 function setScope(v: string) {
   sv.scope = v === "all" ? "all" : "repo";
@@ -71,8 +74,8 @@ const usedBy = computed(() => {
   return used.length ? used : sv.repos.map((r) => r.name);
 });
 const hasGlobal = (p: string) => p !== "/" && !!sv.workParsed?.sections.some((s) => s.repo === null && s.path === p && s.rules.length);
-const rowItems = computed<PopItem[]>(() => [{ key: "move", label: `改成只对 ${sv.curRepo} 生效`, sub: "其他仓库不再用这一段的规则" }]);
-const moveRow = (p: string) => guard(() => sv.moveToRepo(p), "没能改成只对这个仓库生效");
+const rowItems = computed<PopItem[]>(() => [{ key: "move", label: t("改成只对 {repo} 生效", { repo: sv.curRepo ?? "" }), sub: t("其他仓库不再用这一段的规则") }]);
+const moveRow = (p: string) => guard(() => sv.moveToRepo(p), t("没能改成只对这个仓库生效"));
 const tableEl = ref<HTMLElement | null>(null);
 async function ownColumn(name: string) {
   sv.addPrincipal(name);
@@ -85,24 +88,24 @@ function cellItems(p: string, c: string): PopItem[] {
   const up = parentOf(p) ? sv.cellOf(parentOf(p) as string, c) : null;
   const own = sv.ownRule(p, c);
   const ITEMS: [string, string, string, string][] = [
-    ["rw", "读写", "可以检出、提交", "1"],
-    ["r", "只读", "可以检出、看历史，不能提交", "2"],
-    ["no", "无权限", "看不到这个目录", "3"],
+    ["rw", t("读写"), t("可以检出、提交"), "1"],
+    ["r", t("只读"), t("可以检出、看历史，不能提交"), "2"],
+    ["no", t("无权限"), t("看不到这个目录"), "3"],
   ];
-  const out: PopItem[] = [{ type: "head", label: `${c} 在 ${p}` }];
+  const out: PopItem[] = [{ type: "head", label: t("{who} 在 {path}", { who: c, path: p }) }];
   for (const [k, l, s, h] of ITEMS) out.push({ key: k, label: l, sub: s, hint: h, on: own && (k === "no" ? cur.v === "" : cur.v === k) });
   // What applies once this view's own rule is gone: in one repository, a global rule at the same path comes first.
   const global = sv.scope === "repo" ? sv.workParsed?.sections.find((s) => s.repo === null && s.path === p)?.rules.find((r) => r.principal === c) : undefined;
-  const NAMES: Record<string, string> = { rw: "读写", r: "只读", "": "无权限" };
+  const NAMES: Record<string, string> = { rw: t("读写"), r: t("只读"), "": t("无权限") };
   if (global) {
-    if (own) out.push({ type: "sep" }, { key: "inh", label: "去掉本仓库的规则", sub: `改按所有仓库的规则：${NAMES[global.access]}`, hint: "0" });
-  } else if (p !== "/") out.push({ type: "sep" }, { key: "inh", label: "跟随上级目录", sub: `${up?.from ?? "/"} 上是${up ? NAMES[up.v] : "无权限"}，删除这一条`, hint: "0", on: !own });
+    if (own) out.push({ type: "sep" }, { key: "inh", label: t("去掉本仓库的规则"), sub: t("改按所有仓库的规则：{access}", { access: NAMES[global.access] }), hint: "0" });
+  } else if (p !== "/") out.push({ type: "sep" }, { key: "inh", label: t("跟随上级目录"), sub: t("{path} 上是{access}，删除这一条", { path: up?.from ?? "/", access: up ? NAMES[up.v] : t("无权限") }), hint: "0", on: !own });
   return out;
 }
 async function pickCell(p: string, c: string, k: string) {
   morph.value = `${p}\u0000${c}`;
   window.setTimeout(() => (morph.value = ""), 400);
-  await guard(() => sv.setCell(p, c, k === "inh" ? null : k === "no" ? "" : (k as "rw" | "r")), "没能改这一格");
+  await guard(() => sv.setCell(p, c, k === "inh" ? null : k === "no" ? "" : (k as "rw" | "r")), t("没能改这一格"));
 }
 const effCell = (p: string): Cell => sv.effective[p] ?? { v: "", inh: true, from: null };
 
@@ -161,16 +164,16 @@ function applyFix() {
   if (f) void sv.setWorkText(sv.workText.replace(new RegExp(`@${f.from}\\b`, "g"), `@${f.to}`));
 }
 const viewOpts = computed(() => [
-  { value: "table" as const, label: "表格", disabled: sv.rawErrors.length > 0 },
-  { value: "raw" as const, label: "原文" },
+  { value: "table" as const, label: t("表格"), disabled: sv.rawErrors.length > 0 },
+  { value: "raw" as const, label: t("原文") },
 ]);
 
 const bakItems = computed<PopItem[]>(() => [
-  { type: "head", label: "authz 的备份" },
+  { type: "head", label: t("authz 的备份") },
   ...(sv.backupsAuthz.length ? sv.backupsAuthz.slice(0, 3) : []).map((b) => ({ key: b.id, label: b.time ? relativeDateTime(new Date(b.time * 1000).toISOString()) : b.id, sub: b.id, icon: History })),
-  ...(sv.backupsAuthz.length ? [] : [{ label: "还没有备份", disabled: true } as PopItem]),
+  ...(sv.backupsAuthz.length ? [] : [{ label: t("还没有备份"), disabled: true } as PopItem]),
   { type: "sep" },
-  { label: "备份都在 conf/.opensvn-backup/", sub: "每个文件保留最近 20 份", disabled: true },
+  { label: t("备份都在 conf/.opensvn-backup/"), sub: t("每个文件保留最近 20 份"), disabled: true },
 ]);
 const pickBak = (id: string) => void sv.openReview({ id, time: sv.backupsAuthz.find((b) => b.id === id)?.time ?? null });
 watch(() => sv.selPerson, () => void sv.loadEffective());
@@ -201,7 +204,7 @@ watch(
     <div class="ph">
       <Seg v-model="sv.peopleView" :options="VIEWS" />
       <span class="sp" />
-      <Btn variant="out" size="sm" icon :title="sv.peopleView === 'users' ? '新建用户' : '新建组'" :aria-label="sv.peopleView === 'users' ? '新建用户' : '新建组'" @click="sv.dlg = { kind: sv.peopleView === 'users' ? 'userAdd' : 'groupAdd' }">
+      <Btn variant="out" size="sm" icon :title="sv.peopleView === 'users' ? t('新建用户') : t('新建组')" :aria-label="sv.peopleView === 'users' ? t('新建用户') : t('新建组')" @click="sv.dlg = { kind: sv.peopleView === 'users' ? 'userAdd' : 'groupAdd' }">
         <UserPlus v-if="sv.peopleView === 'users'" class="ic" /><Plus v-else class="ic" />
       </Btn>
     </div>
@@ -211,86 +214,86 @@ watch(
         <div v-for="x in u?.users ?? []" :key="x.name" :class="['pu', { cur: sv.selPerson === x.name, disabled: x.disabled }]">
           <div class="pu-r" role="button" tabindex="0" @click="sv.selectPerson(x.name)" @keydown.enter="sv.selectPerson(x.name)">
             <span class="sv-av" :style="{ '--ah': avHue(x.name) }">{{ avTxt(x.name) }}</span>
-            <span class="pu-t"><b>{{ x.name }}</b><span>{{ x.groups.length ? x.groups.map((g) => `@${g}`).join("、") : "不在任何组里" }}</span></span>
-            <span v-if="x.disabled" class="tag sm neu">已停用</span>
+            <span class="pu-t"><b>{{ x.name }}</b><span>{{ x.groups.length ? listText(x.groups.map((g) => `@${g}`)) : t("不在任何组里") }}</span></span>
+            <span v-if="x.disabled" class="tag sm neu">{{ t("已停用") }}</span>
           </div>
           <div class="pu-x"><div><div class="pu-xi">
             <div class="pu-g">
-              <span v-for="g in x.groups" :key="g" class="gchip">@{{ g }}<span class="x" role="button" :title="`移出 @${g}`" @click="leave(x.name, g)"><X /></span></span>
+              <span v-for="g in x.groups" :key="g" class="gchip">@{{ g }}<span class="x" role="button" :title="t('移出 @{group}', { group: g })" @click="leave(x.name, g)"><X /></span></span>
               <PopMenu v-if="joinItems(x.name).length" :items="joinItems(x.name)" :width="200" @pick="(g) => join(x.name, g)">
-                <template #default="{ toggle }"><button type="button" class="gchip add" @click="toggle"><Plus />加入组</button></template>
+                <template #default="{ toggle }"><button type="button" class="gchip add" @click="toggle"><Plus />{{ t("加入组") }}</button></template>
               </PopMenu>
             </div>
             <div class="pu-acts">
-              <Btn variant="out" size="xs" @click="sv.dlg = { kind: 'userReset', user: x.name }"><KeyRound class="ic" />重置密码</Btn>
-              <Btn variant="out" size="xs" @click="sv.dlg = { kind: 'connect', user: x.name }"><Download class="ic" />连接客户端</Btn>
-              <Btn variant="ghost" size="xs" class="red-t" @click="sv.dlg = { kind: 'userDel', user: x.name }"><Trash2 class="ic" />删除</Btn>
+              <Btn variant="out" size="xs" @click="sv.dlg = { kind: 'userReset', user: x.name }"><KeyRound class="ic" />{{ t("重置密码") }}</Btn>
+              <Btn variant="out" size="xs" @click="sv.dlg = { kind: 'connect', user: x.name }"><Download class="ic" />{{ t("连接客户端") }}</Btn>
+              <Btn variant="ghost" size="xs" class="red-t" @click="sv.dlg = { kind: 'userDel', user: x.name }"><Trash2 class="ic" />{{ t("删除") }}</Btn>
             </div>
           </div></div></div>
         </div>
-        <div v-if="!u?.users.length" class="li"><span class="t"><span>还没有用户。点右上角的按钮新建第一个。</span></span></div>
+        <div v-if="!u?.users.length" class="li"><span class="t"><span>{{ t("还没有用户。点右上角的按钮新建第一个。") }}</span></span></div>
       </template>
       <template v-else>
         <div v-for="g in u?.groups ?? []" :key="g.name" :class="['pu', { cur: sv.selPerson === `@${g.name}` }]">
           <div class="pu-r" role="button" tabindex="0" @click="sv.selectPerson(`@${g.name}`)" @keydown.enter="sv.selectPerson(`@${g.name}`)">
             <span class="sv-av g"><Users /></span>
-            <span class="pu-t"><b>@{{ g.name }}</b><span>{{ g.members.length }} 位成员</span></span>
+            <span class="pu-t"><b>@{{ g.name }}</b><span>{{ t("{n} 位成员", { n: g.members.length }) }}</span></span>
           </div>
           <div class="pu-x"><div><div class="pu-xi">
             <div class="pu-g">
-              <span v-for="m in g.members" :key="m" class="gchip">{{ m }}<span class="x" role="button" title="移出" @click="dropMember(g.name, m)"><X /></span></span>
-              <PopMenu v-if="addMemberItems(g.name).length" :items="addMemberItems(g.name)" :width="200" @pick="(m) => guard(() => sv.setMembers(g.name, [...g.members, m]), '没能添加成员')">
-                <template #default="{ toggle }"><button type="button" class="gchip add" @click="toggle"><Plus />添加成员</button></template>
+              <span v-for="m in g.members" :key="m" class="gchip">{{ m }}<span class="x" role="button" :title="t('移出')" @click="dropMember(g.name, m)"><X /></span></span>
+              <PopMenu v-if="addMemberItems(g.name).length" :items="addMemberItems(g.name)" :width="200" @pick="(m) => guard(() => sv.setMembers(g.name, [...g.members, m]), t('没能添加成员'))">
+                <template #default="{ toggle }"><button type="button" class="gchip add" @click="toggle"><Plus />{{ t("添加成员") }}</button></template>
               </PopMenu>
             </div>
-            <div class="pu-acts"><Btn variant="ghost" size="xs" class="red-t" @click="delGroup(g.name)"><Trash2 class="ic" />删除组</Btn></div>
+            <div class="pu-acts"><Btn variant="ghost" size="xs" class="red-t" @click="delGroup(g.name)"><Trash2 class="ic" />{{ t("删除组") }}</Btn></div>
           </div></div></div>
         </div>
       </template>
     </div>
     <div v-if="sharedNote" class="note shared"><Info class="ic" /><span>{{ sharedNote }}</span></div>
     <div v-if="sv.peopleView === 'users' && u?.plain_text_passwords" class="plain">
-      <div class="note"><Key class="ic" /><span><b>密码以明文保存</b>passwd 里的密码按原样存放，能读这个文件的人都看得到。</span></div>
+      <div class="note"><Key class="ic" /><span><b>{{ t("密码以明文保存") }}</b>{{ t("passwd 里的密码按原样存放，能读这个文件的人都看得到。") }}</span></div>
     </div>
   </div>
 
   <!-- 权限栏 -->
   <div :class="['paper acl', { locked: sv.saving !== null }]" style="flex: 1; min-width: 0">
     <div class="ph">
-      <h3>权限</h3>
+      <h3>{{ t("权限") }}</h3>
       <Seg :model-value="sv.rawMode ? 'raw' : 'table'" :options="viewOpts" @update:model-value="(v) => sv.setRaw(v === 'raw')" />
       <span class="sp" />
-      <Btn variant="out" size="sm" :disabled="!sv.snapshot || !u" @click="copyPerms.start()"><CopyPlus class="ic sm" />复制到其他仓库…</Btn>
-      <Btn variant="out" size="sm" @click="sv.dlg = { kind: 'protect' }"><ShieldCheck class="ic sm" />保护分支…</Btn>
+      <Btn variant="out" size="sm" :disabled="!sv.snapshot || !u" @click="copyPerms.start()"><CopyPlus class="ic sm" />{{ t("复制到其他仓库…") }}</Btn>
+      <Btn variant="out" size="sm" @click="sv.dlg = { kind: 'protect' }"><ShieldCheck class="ic sm" />{{ t("保护分支…") }}</Btn>
       <PopMenu :items="bakItems" align="right" :width="300" @open="sv.openBackups()" @pick="pickBak">
-        <template #default="{ toggle }"><Btn variant="out" size="sm" icon title="备份与回滚" aria-label="备份与回滚" data-acl-baks @click="toggle"><History class="ic" /></Btn></template>
+        <template #default="{ toggle }"><Btn variant="out" size="sm" icon :title="t('备份与回滚')" :aria-label="t('备份与回滚')" data-acl-baks @click="toggle"><History class="ic" /></Btn></template>
       </PopMenu>
     </div>
 
     <template v-if="sv.rawMode">
       <div v-if="firstErr" class="ed-err">
         <CircleAlert />
-        <span><b>第 {{ firstErr.line }} 行有错</b><span class="mono">{{ firstErr.message }}</span><span style="display: block; margin-top: 3px; color: var(--ink-2)">改对之前不能保存，也不能切回表格。</span></span>
-        <Btn v-if="guessFix" variant="out" size="xs" @click="applyFix">改成 @{{ guessFix.to }}</Btn>
+        <span><b>{{ t("第 {line} 行有错", { line: firstErr.line }) }}</b><span class="mono">{{ firstErr.message }}</span><span style="display: block; margin-top: 3px; color: var(--ink-2)">{{ t("改对之前不能保存，也不能切回表格。") }}</span></span>
+        <Btn v-if="guessFix" variant="out" size="xs" @click="applyFix">{{ t("改成 @{name}", { name: guessFix.to }) }}</Btn>
       </div>
-      <div v-else class="mx-leg top"><Info />直接编辑原文，保存前同样会预览差异、校验语法；切回表格时按原文重新解析。</div>
+      <div v-else class="mx-leg top"><Info />{{ t("直接编辑原文，保存前同样会预览差异、校验语法；切回表格时按原文重新解析。") }}</div>
       <div class="ed-wrap">
         <div ref="gut" class="ed-gut" aria-hidden="true"><div v-for="(_, i) in lines" :key="i" :class="{ bad: errLines.has(i + 1) }">{{ i + 1 }}</div></div>
         <div ref="hlEl" class="ed-hl mono" aria-hidden="true"><div v-for="(toks, i) in hlLines" :key="i" class="ed-hl-l"><span v-for="(k, j) in toks" :key="j" :class="k.c ? `tk-${k.c}` : undefined">{{ k.t }}</span>{{ toks.length ? "" : " " }}</div></div>
-        <textarea v-model="rawText" class="ed-ta" spellcheck="false" autocapitalize="off" aria-label="authz 原文" @scroll="onScroll" />
+        <textarea v-model="rawText" class="ed-ta" spellcheck="false" autocapitalize="off" :aria-label="t('authz 原文')" @scroll="onScroll" />
       </div>
     </template>
 
     <template v-else>
       <div class="me-strip acl-scope">
         <Seg :model-value="sv.scope" :options="scopeOpts" @update:model-value="(v) => setScope(String(v))" />
-        <span v-if="sv.scope === 'repo'">改动只写进 <span class="mono">[{{ sv.curRepo }}:/路径]</span>，带 <Globe class="ic xs" /> 的格子是所有仓库共用的规则。</span>
-        <span v-else>改动写进 <span class="mono">[/路径]</span>，对 {{ usedBy.length }} 个仓库生效：{{ usedBy.join("、") }}。</span>
+        <span v-if="sv.scope === 'repo'"><T k="改动只写进 {section}，带 {icon} 的格子是所有仓库共用的规则。"><template #section><span class="mono">[{{ sv.curRepo }}:/{{ t("路径", { ctx: "placeholder" }) }}]</span></template><template #icon><Globe class="ic xs" /></template></T></span>
+        <span v-else><T k="改动写进 {section}，对 {n} 个仓库生效：{list}。" :params="{ n: usedBy.length, list: listText(usedBy) }"><template #section><span class="mono">{{ t("[/路径]") }}</span></template></T></span>
       </div>
       <div v-if="selUser" class="me-strip">
-        <User class="ic sm" /><span>右侧一列是 <b>{{ selUser }}</b> 在 {{ sv.curRepo }} 的实际权限：{{ sv.groupsOf(selUser).map((g) => `@${g}`).join("、") || "不在任何组里" }}，同一路径的多条规则取最大，越具体的路径越优先。</span>
+        <User class="ic sm" /><span><T k="右侧一列是 {user} 在 {repo} 的实际权限：{groups}，同一路径的多条规则取最大，越具体的路径越优先。" :params="{ repo: sv.curRepo ?? '', groups: listText(sv.groupsOf(selUser).map((g) => `@${g}`)) || t('不在任何组里') }"><template #user><b>{{ selUser }}</b></template></T></span>
         <span class="sp" />
-        <Btn v-if="!sv.columns.includes(selUser)" variant="out" size="xs" @click="ownColumn(selUser)"><UserPlus class="ic sm" />单独给 TA 设权限</Btn>
+        <Btn v-if="!sv.columns.includes(selUser)" variant="out" size="xs" @click="ownColumn(selUser)"><UserPlus class="ic sm" />{{ t("单独给 TA 设权限") }}</Btn>
         <span class="cmd-hint hide-min">svnauthz accessof</span>
       </div>
       <SvSkeleton v-if="!sv.snapshot" kind="matrix" />
@@ -298,9 +301,9 @@ watch(
         <table class="mx">
           <thead>
             <tr>
-              <th>路径</th>
+              <th>{{ t("路径") }}</th>
               <th v-for="c in sv.columns" :key="c" :data-col="c"><div class="who-h"><b :title="c">{{ c }}</b><span>{{ colSub(c) }}</span></div></th>
-              <th v-if="selUser" class="me"><div class="who-h"><b :title="selUser">{{ selUser }}</b><span>实际权限</span></div></th>
+              <th v-if="selUser" class="me"><div class="who-h"><b :title="selUser">{{ selUser }}</b><span>{{ t("实际权限") }}</span></div></th>
             </tr>
           </thead>
           <tbody>
@@ -309,7 +312,7 @@ watch(
                 <div class="path-c">
                   <span class="path" :title="r.p" :style="{ paddingLeft: `${Math.min(r.depth, 4) * 16}px` }"><Database v-if="r.p === '/'" /><File v-else-if="/\.\w+$/.test(r.p)" /><Folder v-else /><span class="ell">{{ r.p === "/" ? "/" : r.p.slice(r.p.lastIndexOf("/")) }}</span></span>
                   <PopMenu v-if="hasGlobal(r.p)" :items="rowItems" :width="270" @pick="moveRow(r.p)">
-                    <template #default="{ toggle }"><Btn variant="ghost" size="xs" icon :title="`${r.p} 有所有仓库共用的规则`" :aria-label="`${r.p} 的更多操作`" @click="toggle"><Ellipsis class="ic sm" /></Btn></template>
+                    <template #default="{ toggle }"><Btn variant="ghost" size="xs" icon :title="t('{path} 有所有仓库共用的规则', { path: r.p })" :aria-label="t('{path} 的更多操作', { path: r.p })" @click="toggle"><Ellipsis class="ic sm" /></Btn></template>
                   </PopMenu>
                 </div>
               </td>
@@ -323,12 +326,12 @@ watch(
             </tr>
           </tbody>
         </table>
-        <div style="padding: 8px 10px"><Btn variant="link" size="xs" @click="sv.dlg = { kind: 'addPath' }"><Plus class="ic sm" />添加路径</Btn></div>
+        <div style="padding: 8px 10px"><Btn variant="link" size="xs" @click="sv.dlg = { kind: 'addPath' }"><Plus class="ic sm" />{{ t("添加路径") }}</Btn></div>
         <div class="mx-leg">
-          <span class="l"><AclCell :cell="{ v: 'rw', inh: false, from: null }" ro /><AclCell :cell="{ v: 'r', inh: false, from: null }" ro /><AclCell :cell="{ v: '', inh: false, from: null }" ro />写明的规则</span>
-          <span class="l"><AclCell :cell="{ v: 'r', inh: true, from: '/' }" ro />跟随上级目录</span>
-          <span v-if="sv.scope === 'repo'" class="l"><Globe class="ic xs" />来自所有仓库的规则</span>
-          <span class="l"><i class="dot" style="background: var(--c-mod)" />改过，还没保存</span>
+          <span class="l"><AclCell :cell="{ v: 'rw', inh: false, from: null }" ro /><AclCell :cell="{ v: 'r', inh: false, from: null }" ro /><AclCell :cell="{ v: '', inh: false, from: null }" ro />{{ t("写明的规则") }}</span>
+          <span class="l"><AclCell :cell="{ v: 'r', inh: true, from: '/' }" ro />{{ t("跟随上级目录") }}</span>
+          <span v-if="sv.scope === 'repo'" class="l"><Globe class="ic xs" />{{ t("来自所有仓库的规则") }}</span>
+          <span class="l"><i class="dot" style="background: var(--c-mod)" />{{ t("改过，还没保存") }}</span>
         </div>
       </div>
     </template>

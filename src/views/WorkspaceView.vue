@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, listText } from "../i18n";
 import { useMoreBelow } from "../composables/useMoreBelow";
 import {
   ExternalLink,
@@ -62,6 +63,7 @@ import WcFormatCard from "../components/access/WcFormatCard.vue";
 import { useAccessStore } from "../stores/access";
 import FileStat from "../components/ui/FileStat.vue";
 import Seg from "../components/ui/Seg.vue";
+import { useSegSizes } from "../composables/useSegSizes";
 import Skeleton from "../components/ui/Skeleton.vue";
 import { useNarrow } from "../composables/useNarrow";
 import { useVirtualRows } from "../composables/useVirtualRows";
@@ -232,30 +234,30 @@ function rowView(item: Item) {
   const d = st?.detail;
   const isDir = !!d?.is_dir && d.kind === "property";
   const from = item.s.moved_from;
-  const fromText = from ? (splitPath(from).dir === item.dir ? `改名自 ${splitPath(from).name}` : `移动自 ${from}`) : "";
-  const dirText = isDir ? d!.props.map((p) => p.name).join("、") : fromText ? fromText : item.s.path === "." || item.s.path === "" ? "根目录" : segEllipsis(item.dir, 64);
+  const fromText = from ? (splitPath(from).dir === item.dir ? t("改名自 {name}", { name: splitPath(from).name }) : t("移动自 {path}", { path: from })) : "";
+  const dirText = isDir ? listText(d!.props.map((p) => p.name)) : fromText ? fromText : item.s.path === "." || item.s.path === "" ? t("根目录") : segEllipsis(item.dir, 64);
   const resolved = cf.resolvedTags[`${path.value}\u0000${item.s.path}`];
   let tag: { text: string; cls: string; check?: boolean } | null = null;
   const mark = tm.marks[item.s.path];
   const rejN = pt.rejectOf(path.value, item.s.path)?.hunks.length;
   if (mark) tag = { text: mark.label, cls: "ok", check: true };
-  else if (rejN) tag = { text: `${rejN} 处没打上`, cls: "mod" };
+  else if (rejN) tag = { text: t("{n} 处没打上", { n: rejN }), cls: "mod" };
   else if (item.cat === "conflict") {
     const t = conflictTag(d ?? null, item.s.conflict_kinds ?? (item.s.conflict_kind ? [item.s.conflict_kind] : []), cf.chosenCount(st), st?.save ?? "idle");
     tag = { text: t.text, cls: ({ err: "conf", warn: "mod", ok: "ok", mine: "pri", neutral: "neu" } as const)[t.tone] };
   } else if (resolved) tag = { text: resolved, cls: "ok", check: true };
-  else if ((item.cat === "missing" || item.cat === "untracked") && pairByPath.value.get(item.s.path)) tag = { text: "可能改名", cls: "mod" };
-  else if (item.cat === "added" && item.s.history) tag = { text: "新增（带历史）", cls: "pri" };
-  else if (item.cat === "missing") tag = { text: "磁盘上没有", cls: "neu" };
-  else if (item.cat === "modified" && item.s.status_code === "normal" && item.s.prop_status !== "none") tag = { text: "属性", cls: "neu" };
+  else if ((item.cat === "missing" || item.cat === "untracked") && pairByPath.value.get(item.s.path)) tag = { text: t("可能改名"), cls: "mod" };
+  else if (item.cat === "added" && item.s.history) tag = { text: t("新增（带历史）"), cls: "pri" };
+  else if (item.cat === "missing") tag = { text: t("磁盘上没有"), cls: "neu" };
+  else if (item.cat === "modified" && item.s.status_code === "normal" && item.s.prop_status !== "none") tag = { text: t("属性"), cls: "neu" };
   if (!tag && !isDir && isImageName(item.s.path) && item.cat !== "missing" && item.cat !== "conflict") {
-    tag = extras.imgChanged[`${path.value}\u0000${item.s.path}`] ? { text: "尺寸、格式变了", cls: "mod" } : { text: "图片", cls: "neu" };
+    tag = extras.imgChanged[`${path.value}\u0000${item.s.path}`] ? { text: t("尺寸、格式变了"), cls: "mod" } : { text: t("图片"), cls: "neu" };
   }
   return { isDir, name: isDir ? item.s.path : item.name, dir: dirText, tag };
 }
 const BADGE = { conflict: "C", prop: "C", modified: "M", added: "A", untracked: "U", missing: "X", deleted: "D" } as const;
 const BADGE_CH = { conflict: "C", prop: "C", modified: "M", added: "A", untracked: "?", missing: "!", deleted: "D" } as const;
-const BADGE_LABEL = { conflict: "冲突", prop: "属性冲突", modified: "已修改", added: "新增", untracked: "未跟踪", missing: "缺失", deleted: "删除" } as const;
+const BADGE_LABEL = { get conflict() { return t("冲突"); }, get prop() { return t("属性冲突"); }, get modified() { return t("已修改"); }, get added() { return t("新增"); }, get untracked() { return t("未跟踪"); }, get missing() { return t("缺失"); }, get deleted() { return t("删除"); } } as const;
 const bk = (s: SvnStatus) => badgeKind(s);
 
 // ---- virtual list ----
@@ -381,14 +383,14 @@ const showSeg = computed(
   () => !!focusItem.value && !["untracked", "missing", "conflict"].includes(focusItem.value.cat) && !!curDiff.value && !curDiff.value.binary && curDiff.value.too_large == null,
 );
 const focusStat = computed(() => (focusItem.value ? snap.value?.stats[focusItem.value.s.path] ?? null : null));
-const baseLabel = computed(() => (snap.value?.revision != null ? `基准 r${snap.value.revision}` : "基准"));
+const baseLabel = computed(() => (snap.value?.revision != null ? t("基准 r{rev}", { rev: snap.value.revision }) : t("基准")));
 const focusRow = computed(() => (focusItem.value ? rowView(focusItem.value) : null));
 const conflictCard = computed(() => {
   if (focusItem.value?.cat !== "conflict") return null;
   const k = focusItem.value.s.conflict_kind ?? focusItem.value.s.conflict_kinds?.[0] ?? "text";
   const d = cf.get(path.value, focusItem.value.s.path)?.detail;
   const kind = d?.kind ?? k;
-  return { title: kind === "tree" ? "树冲突：服务器和本地对这个路径的改动互相冲突" : kind === "property" ? "属性冲突" : kind === "binary" ? "二进制冲突" : "文本冲突" };
+  return { title: kind === "tree" ? t("树冲突：服务器和本地对这个路径的改动互相冲突") : kind === "property" ? t("属性冲突") : kind === "binary" ? t("二进制冲突") : t("文本冲突") };
 });
 // A live-refresh delta reloads the open diff only when it touched that file; any other change reloads it.
 watch(snap, (s) => {
@@ -396,7 +398,7 @@ watch(snap, (s) => {
   view.stamp++;
 });
 watch(() => view.focus, () => (curDiff.value = null));
-const dirLabel = (d: string) => (d ? `\u200E${d}\u200E` : "工作副本根目录");
+const dirLabel = (d: string) => (d ? `\u200E${d}\u200E` : t("工作副本根目录"));
 
 function goConflict(file: string) {
   view.focus = file;
@@ -473,10 +475,10 @@ async function confirmRun(skipSnapshot = false) {
   working.value = c.kind;
   snapErr.value = "";
   const spec = {
-    revert: { task: `正在还原 ${n} 个文件`, side: "正在还原…", ok: `已还原 ${n} 个文件`, fail: "还原失败" },
-    delete: { task: `正在删除 ${n} 个文件`, side: "正在删除…", ok: plat(`已将 ${n} 个文件移到回收站`), fail: "删除失败" },
-    add: { task: `正在加入 ${n} 个文件`, side: "正在加入…", ok: `已加入 ${n} 个文件`, fail: "加入失败" },
-    cleanup: { task: "正在清理工作副本", side: "正在清理…", ok: "清理完成", fail: "清理失败" },
+    revert: { task: t("正在还原 {n} 个文件", { n }), side: t("正在还原…"), ok: t("已还原 {n} 个文件", { n }), fail: t("还原失败") },
+    delete: { task: t("正在删除 {n} 个文件", { n }), side: t("正在删除…"), ok: t("已将 {n} 个文件移到{trash}", { n, trash: trashName() }), fail: t("删除失败") },
+    add: { task: t("正在加入 {n} 个文件", { n }), side: t("正在加入…"), ok: t("已加入 {n} 个文件", { n }), fail: t("加入失败") },
+    cleanup: { task: t("正在清理工作副本"), side: t("正在清理…"), ok: t("清理完成"), fail: t("清理失败") },
   }[c.kind];
   const id = `ws-${c.kind}:${wcPath}`;
   pod.task({ id, wcPath, title: spec.task, sub: c.kind === "cleanup" ? "svn cleanup" : undefined, sideText: spec.side });
@@ -506,9 +508,9 @@ async function confirmRun(skipSnapshot = false) {
     let offered = false;
     if (kept && snapshotId) {
       const unsaved = c.kind === "delete" ? await tm.unsavedOf(wcPath, snapshotId) : 0;
-      offered = tm.offerUndo(wcPath, snapshotId, spec.ok, unsaved ? `${unsaved} 个超过 50 MB，没有存快照` : undefined);
+      offered = tm.offerUndo(wcPath, snapshotId, spec.ok, unsaved ? t("{n} 个超过 50 MB，没有存快照", { n: unsaved }) : undefined);
     }
-    if (!offered) pod.result({ wcPath, tone: "ok", title: spec.ok, sub: c.kind === "add" ? "提交时会一起上传" : c.kind === "cleanup" ? "工作副本的锁已解除" : undefined });
+    if (!offered) pod.result({ wcPath, tone: "ok", title: spec.ok, sub: c.kind === "add" ? t("提交时会一起上传") : c.kind === "cleanup" ? t("工作副本的锁已解除") : undefined });
     if (kept) {
       await foldAway(c.files);
       view.selected = [];
@@ -524,12 +526,12 @@ async function confirmRun(skipSnapshot = false) {
 const confirmItems = computed(() => (view.confirm?.files ?? []).map((p) => itemByPath.value.get(p)).filter((i): i is Item => !!i));
 const confirmTitle = computed(() => {
   const n = view.confirm?.files.length ?? 0;
-  return view.confirm?.kind === "delete" ? `删除 ${n} 个未跟踪文件` : `还原 ${n} 个文件`;
+  return view.confirm?.kind === "delete" ? t("删除 {n} 个未跟踪文件", { n }) : t("还原 {n} 个文件", { n });
 });
 const confirmDesc = computed(() =>
   view.confirm?.kind === "delete"
-    ? plat("以下文件尚未加入版本控制，删除后会移到回收站，可以从回收站找回。")
-    : `还原后将丢弃以下文件的本地修改并恢复到基准版本${snap.value?.revision != null ? ` r${snap.value.revision}` : ""}，未提交的改动将会丢失。`,
+    ? plat(t("以下文件尚未加入版本控制，删除后会移到回收站，可以从回收站找回。"))
+    : snap.value?.revision != null ? t("还原后将丢弃以下文件的本地修改并恢复到基准版本 r{rev}，未提交的改动将会丢失。", { rev: snap.value.revision }) : t("还原后将丢弃以下文件的本地修改并恢复到基准版本，未提交的改动将会丢失。"),
 );
 /** svn status 不带文件大小；mock 和以后的后端会在条目上带 size（字节），超过 50 MB 的文件不存快照。 */
 const sizeOf = (i: Item) => (i.s as SvnStatus & { size?: number | null }).size ?? 0;
@@ -538,16 +540,16 @@ const snapNote = computed<{ kind: "info" | "warn"; text: string } | null>(() => 
   const c = view.confirm;
   if (!c || (c.kind !== "revert" && c.kind !== "delete")) return null;
   const n = c.files.length;
-  if (c.kind === "revert") return { kind: "info", text: `还原前会把${n === 1 ? "这个文件" : `这 ${n} 个文件`}的当前内容存为快照，之后可以在工作区顶栏「时光机」里恢复。` };
+  if (c.kind === "revert") return { kind: "info", text: n === 1 ? t("还原前会把这个文件的当前内容存为快照，之后可以在工作区顶栏「时光机」里恢复。") : t("还原前会把这 {n} 个文件的当前内容存为快照，之后可以在工作区顶栏「时光机」里恢复。", { n }) };
   const big = bigItems.value;
-  if (!big.length) return { kind: "info", text: `删除前会把${n === 1 ? "这个文件" : `这 ${n} 个文件`}存为快照，之后可以在工作区顶栏「时光机」里恢复。` };
+  if (!big.length) return { kind: "info", text: n === 1 ? t("删除前会把这个文件存为快照，之后可以在工作区顶栏「时光机」里恢复。") : t("删除前会把这 {n} 个文件存为快照，之后可以在工作区顶栏「时光机」里恢复。", { n }) };
   const rest = n - big.length;
-  const where = plat("只移到回收站");
-  if (rest === 0) return { kind: "warn", text: `${n === 1 ? `${big[0].name} 有 ${formatSize(sizeOf(big[0]))}，` : "这些文件都"}超过单个文件 50 MB 的上限，不存快照，${where}。` };
-  const head = big.length === 1 ? `${big[0].name} 有 ${formatSize(sizeOf(big[0]))}，超过单个文件 50 MB 的上限` : `有 ${big.length} 个文件超过单个文件 50 MB 的上限`;
-  return { kind: "warn", text: `${head}，不存快照，${where}。其余 ${rest} 个文件会先存快照。` };
+  const where = plat(t("只移到回收站"));
+  if (rest === 0) return { kind: "warn", text: n === 1 ? t("{name} 有 {size}，超过单个文件 50 MB 的上限，不存快照，{where}。", { name: big[0].name, size: formatSize(sizeOf(big[0])), where }) : t("这些文件都超过单个文件 50 MB 的上限，不存快照，{where}。", { where }) };
+  const head = big.length === 1 ? t("{name} 有 {size}，超过单个文件 50 MB 的上限", { name: big[0].name, size: formatSize(sizeOf(big[0])) }) : t("有 {n} 个文件超过单个文件 50 MB 的上限", { n: big.length });
+  return { kind: "warn", text: t("{head}，不存快照，{where}。其余 {n} 个文件会先存快照。", { head, where, n: rest }) };
 });
-const skipLabel = computed(() => (snapErr.value ? (view.confirm?.kind === "delete" ? "不存快照，仍要删除" : "不存快照，仍要还原") : undefined));
+const skipLabel = computed(() => (snapErr.value ? (view.confirm?.kind === "delete" ? t("不存快照，仍要删除") : t("不存快照，仍要还原")) : undefined));
 const dangerOpen = computed(() => view.confirm?.kind === "revert" || view.confirm?.kind === "delete");
 
 // ---- 时光机预览：当前文件小列表 ----
@@ -628,7 +630,7 @@ function absPath(rel: string): string {
   const tail = rel === "." || rel === "" ? "" : sep + rel.split(/[/\\]/).join(sep);
   return root + tail;
 }
-const revealItem = (rel: string): MenuItem => ({ label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(absPath(rel)) });
+const revealItem = (rel: string): MenuItem => ({ label: t("在{app}中显示", { app: fileManagerName() }), icon: FolderOpen, run: () => void revealInFolder(absPath(rel)) });
 
 /** 快速查看（空格）：列表里的文件依次排开，↑ ↓ 换文件。 */
 function qlList(): { items: QlItem[]; index: number } {
@@ -637,7 +639,7 @@ function qlList(): { items: QlItem[]; index: number } {
   for (const p of fileOrder.value) {
     const it = byPath.get(p);
     if (!it || it.s.kind === "dir") continue;
-    items.push({ id: p, name: it.name, local: absPath(p), source: it.cat === "untracked" || it.cat === "added" ? "工作副本，还没入库" : "工作副本" });
+    items.push({ id: p, name: it.name, local: absPath(p), source: it.cat === "untracked" || it.cat === "added" ? t("工作副本，还没入库") : t("工作副本") });
   }
   const at = items.findIndex((x) => x.id === view.focus);
   return { items, index: Math.max(0, at) };
@@ -650,7 +652,7 @@ function quickLook(item?: Item) {
   }
   void extras.quickLookOpen(items, index);
 }
-const quickLookItem = (item: Item): MenuItem => ({ label: "快速查看", sub: "空格", icon: Eye, disabled: item.s.kind === "dir", run: () => quickLook(item) });
+const quickLookItem = (item: Item): MenuItem => ({ label: t("快速查看"), sub: t("空格"), icon: Eye, disabled: item.s.kind === "dir", run: () => quickLook(item) });
 const openStore = useOpenFileStore();
 /** "用默认程序打开": none for folders; disabled, with the reason, for a file that is not on disk. */
 function openEntries(list: Item[]): MenuItem[] {
@@ -658,12 +660,12 @@ function openEntries(list: Item[]): MenuItem[] {
   if (!files.length) return [];
   const gone = (i: Item) => i.cat === "missing" || i.s.status_code === "missing" || i.s.status_code === "deleted";
   const there = files.filter((i) => !gone(i));
-  const why = files[0].s.status_code === "deleted" ? "这个文件已经删除" : "磁盘上没有它";
-  const label = list.length > 1 ? `用默认程序打开 ${there.length || files.length} 个文件` : "用默认程序打开";
+  const why = files[0].s.status_code === "deleted" ? t("这个文件已经删除") : t("磁盘上没有它");
+  const label = list.length > 1 ? t("用默认程序打开 {n} 个文件", { n: there.length || files.length }) : t("用默认程序打开");
   const run = () => void openStore.open(there.map((i) => ({ name: i.name, local: absPath(i.s.path) })));
   return [{ label, icon: ExternalLink, disabled: !there.length, sub: there.length ? undefined : why, run }];
 }
-const terminalItem = (rel: string): MenuItem => ({ label: "在终端中打开所在目录", icon: Terminal, run: () => void extras.openInTerminal(absPath(rel), path.value) });
+const terminalItem = (rel: string): MenuItem => ({ label: t("在终端中打开所在目录"), icon: Terminal, run: () => void extras.openInTerminal(absPath(rel), path.value) });
 
 const SEP: MenuItem = { label: "", sep: true };
 /** 「贮藏…」：文件右键菜单里第一个分隔之后的一组（分组改到提交页管理）。 */
@@ -672,7 +674,7 @@ function groupMenuItems(items: Item[]): MenuItem[] {
   const stashable = items.filter((i) => i.cat === "modified" || i.cat === "added");
   if (stashable.length) {
     out.push({
-      label: items.length > 1 ? `贮藏 ${stashable.length} 个文件…` : "贮藏…",
+      label: items.length > 1 ? t("贮藏 {n} 个文件…", { n: stashable.length }) : t("贮藏…"),
       icon: Package,
       run: () => st.openDialog({ scope: "sel", ids: stashable.map((i) => i.s.path) }),
     });
@@ -685,27 +687,27 @@ function menuFor(item: Item): MenuItem[] {
     const out: MenuItem[] = [];
     const rev = sel.filter((i) => i.cat !== "untracked");
     const unt = sel.filter((i) => i.cat === "untracked");
-    if (rev.length) out.push({ label: `还原 ${rev.length} 个文件`, icon: Undo2, run: () => askRevert(rev.map((i) => i.s.path)) });
+    if (rev.length) out.push({ label: t("还原 {n} 个文件", { n: rev.length }), icon: Undo2, run: () => askRevert(rev.map((i) => i.s.path)) });
     if (unt.length) {
-      out.push({ label: `加入 ${unt.length} 个文件`, icon: Plus, run: () => askAdd(unt.map((i) => i.s.path)) });
-      out.push({ label: `删除 ${unt.length} 个（移到${trashName()}）`, icon: Trash2, danger: true, run: () => askDelete(unt.map((i) => i.s.path)) });
+      out.push({ label: t("加入 {n} 个文件", { n: unt.length }), icon: Plus, run: () => askAdd(unt.map((i) => i.s.path)) });
+      out.push({ label: t("删除 {n} 个（移到{trash}）", { n: unt.length, trash: trashName() }), icon: Trash2, danger: true, run: () => askDelete(unt.map((i) => i.s.path)) });
     }
     const tracked = sel.filter((i) => i.cat !== "untracked" && i.cat !== "added");
-    if (tracked.length >= 2) out.push(SEP, { label: "在时间线里比较", sub: `${tracked.length} 个文件的历史放在一起看`, icon: GitCompareArrows, run: () => tls.compare(path.value, tracked.map((i) => i.s.path)) });
+    if (tracked.length >= 2) out.push(SEP, { label: t("在时间线里比较"), sub: t("{n} 个文件的历史放在一起看", { n: tracked.length }), icon: GitCompareArrows, run: () => tls.compare(path.value, tracked.map((i) => i.s.path)) });
     const openers = openEntries(sel);
     return [...out, ...(openers.length ? [SEP, ...openers] : []), SEP, ...groupMenuItems(sel)];
   }
   const p = item.s.path;
   const grp = groupMenuItems([item]);
   const pair = pairByPath.value.get(p);
-  const showAll: MenuItem = { label: "在全部文件中显示", icon: FolderOpen, run: () => void files.showInAll(path.value, p) };
-  const fix: MenuItem[] = pair ? [{ label: "按改名修复（svn move）", icon: FilePenLine, run: () => void files.fixRename(path.value, pair.missing, pair.untracked) }, SEP] : [];
+  const showAll: MenuItem = { label: t("在全部文件中显示"), icon: FolderOpen, run: () => void files.showInAll(path.value, p) };
+  const fix: MenuItem[] = pair ? [{ label: t("按改名修复（svn move）"), icon: FilePenLine, run: () => void files.fixRename(path.value, pair.missing, pair.untracked) }, SEP] : [];
   if (item.cat === "untracked") {
     return [
       ...fix,
       showAll,
-      { label: "加入", icon: Plus, run: () => askAdd([p]) },
-      { label: `删除（移到${trashName()}）`, icon: Trash2, danger: true, run: () => askDelete([p]) },
+      { label: t("加入"), icon: Plus, run: () => askAdd([p]) },
+      { label: t("删除（移到{trash}）", { trash: trashName() }), icon: Trash2, danger: true, run: () => askDelete([p]) },
       SEP,
       ...grp,
       SEP,
@@ -718,11 +720,11 @@ function menuFor(item: Item): MenuItem[] {
   if (item.cat === "conflict") {
     return [
       showAll,
-      { label: "解决冲突", icon: GitMerge, run: () => goConflict(p) },
+      { label: t("解决冲突"), icon: GitMerge, run: () => goConflict(p) },
       SEP,
       ...grp,
       SEP,
-      { label: "查看此文件的历史", icon: History, run: () => goHistory(p) },
+      { label: t("查看此文件的历史"), icon: History, run: () => goHistory(p) },
       ...openEntries([item]),
       quickLookItem(item),
       revealItem(p),
@@ -732,13 +734,13 @@ function menuFor(item: Item): MenuItem[] {
   return [
     ...fix,
     showAll,
-    { label: "还原", icon: Undo2, run: () => askRevert([p]) },
-    ...(item.cat === "modified" || item.cat === "added" ? [{ label: "保存为补丁…", icon: FileDown, run: () => savePatchOf([p]) } as MenuItem] : []),
+    { label: t("还原"), icon: Undo2, run: () => askRevert([p]) },
+    ...(item.cat === "modified" || item.cat === "added" ? [{ label: t("保存为补丁…"), icon: FileDown, run: () => savePatchOf([p]) } as MenuItem] : []),
     SEP,
     ...grp,
     SEP,
-    { label: "查看此文件的历史", icon: History, disabled: item.cat === "added", run: () => goHistory(p) },
-    { label: "逐行追溯", icon: FileSearch, disabled: item.cat === "added", run: () => goHistory(p, true) },
+    { label: t("查看此文件的历史"), icon: History, disabled: item.cat === "added", run: () => goHistory(p) },
+    { label: t("逐行追溯"), icon: FileSearch, disabled: item.cat === "added", run: () => goHistory(p, true) },
     SEP,
     ...openEntries([item]),
     quickLookItem(item),
@@ -763,15 +765,15 @@ function onRowMenu(e: MouseEvent, item: Item) {
   }
   openRowMenu(item, e.clientX, e.clientY);
 }
-const wsName = computed(() => ws.current?.name ?? "工作副本");
+const wsName = computed(() => ws.current?.name ?? t("工作副本"));
 function savePatchOf(files: string[]) {
   const rev = snap.value?.revision;
   const one = files.length === 1 ? files[0].split("/").pop() : "";
   void pt.openSave({
     kind: "wc",
     source: files.length ? { targets: files } : {},
-    desc: "把这些文件的本地改动写成一个补丁文件，可以发给别人，或者以后用「应用补丁」打回来。工作副本不会有变化。",
-    defaultName: one ? `${one}-本地改动.patch` : `${wsName.value}${rev != null ? `-r${rev}` : ""}-本地改动.patch`,
+    desc: t("把这些文件的本地改动写成一个补丁文件，可以发给别人，或者以后用「应用补丁」打回来。工作副本不会有变化。"),
+    defaultName: `${one || `${wsName.value}${rev != null ? `-r${rev}` : ""}`}-${t("本地改动")}.patch`,
   });
 }
 async function browseInRepo() {
@@ -787,23 +789,23 @@ function openMore(e: MouseEvent) {
     y: r.bottom + 6,
     right: true,
     items: [
-      { label: "在仓库里浏览", sub: `打开 ${ws.list.find((x) => x.path === path.value)?.name ?? ""}，停在 ${br.cur.name}`, icon: FolderTree, run: () => void browseInRepo() },
+      { label: t("在仓库里浏览"), sub: t("打开 {wc}，停在 {branch}", { wc: ws.list.find((x) => x.path === path.value)?.name ?? "", branch: br.cur.name }), icon: FolderTree, run: () => void browseInRepo() },
       SEP,
-      { label: "切换分支或标签…", sub: "⌘B", icon: GitBranch, run: () => br.openMenu(anchor) },
-      { label: "新建分支或标签…", icon: GitBranchPlus, run: () => br.openNew("branch") },
-      { label: `合并到 ${br.cur.name}…`, icon: Merge, run: () => void mg.openPanel() },
+      { label: t("切换分支或标签…"), sub: "⌘B", icon: GitBranch, run: () => br.openMenu(anchor) },
+      { label: t("新建分支或标签…"), icon: GitBranchPlus, run: () => br.openNew("branch") },
+      { label: t("合并到 {branch}…", { branch: br.cur.name }), icon: Merge, run: () => void mg.openPanel() },
       SEP,
-      { label: "贮藏改动…", sub: "先放一放，工作副本回到干净的样子", icon: Package, run: () => st.openDialog() },
+      { label: t("贮藏改动…"), sub: t("先放一放，工作副本回到干净的样子"), icon: Package, run: () => st.openDialog() },
       SEP,
-      { label: "应用补丁…", sub: "先预览再打，也能把文件拖进窗口", icon: FileInput, run: () => void pt.openApply() },
-      { label: "把本地改动保存为补丁…", sub: "svn diff，写成 .patch 文件", icon: FileDown, disabled: allItems.value.filter((i) => i.cat === "modified" || i.cat === "added").length === 0, run: () => savePatchOf([]) },
+      { label: t("应用补丁…"), sub: t("先预览再打，也能把文件拖进窗口"), icon: FileInput, run: () => void pt.openApply() },
+      { label: t("把本地改动保存为补丁…"), sub: t("svn diff，写成 .patch 文件"), icon: FileDown, disabled: allItems.value.filter((i) => i.cat === "modified" || i.cat === "added").length === 0, run: () => savePatchOf([]) },
       SEP,
-      { label: "清理（cleanup）", sub: "解除中断留下的锁", icon: RotateCcw, run: askCleanup },
-      { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(path.value) },
-      { label: "在终端中打开", icon: Terminal, run: () => void extras.openInTerminal(path.value, path.value) },
-      { label: "命令记录", sub: "这个工作副本运行过的 svn 命令", icon: ScrollText, run: () => (cmdlog.openFor({ wc: path.value }), void router.push("/log")) },
-      { label: "服务器地址变了…", sub: "服务器换了域名、协议或端口", icon: Server, run: () => rl.open() },
-      { label: "复制工作副本路径", icon: Copy, run: () => void copyText(path.value) },
+      { label: t("清理（cleanup）"), sub: t("解除中断留下的锁"), icon: RotateCcw, run: askCleanup },
+      { label: t("在{app}中显示", { app: fileManagerName() }), icon: FolderOpen, run: () => void revealInFolder(path.value) },
+      { label: t("在终端中打开"), icon: Terminal, run: () => void extras.openInTerminal(path.value, path.value) },
+      { label: t("命令记录"), sub: t("这个工作副本运行过的 svn 命令"), icon: ScrollText, run: () => (cmdlog.openFor({ wc: path.value }), void router.push("/log")) },
+      { label: t("服务器地址变了…"), sub: t("服务器换了域名、协议或端口"), icon: Server, run: () => rl.open() },
+      { label: t("复制工作副本路径"), icon: Copy, run: () => void copyText(path.value) },
     ],
   };
 }
@@ -837,7 +839,7 @@ watch(
   [firstLoad, path],
   ([first, p], [, oldP]) => {
     if (oldP) pod.clear(`ws-status:${oldP}`);
-    if (first && p) pod.task({ id: `ws-status:${p}`, wcPath: p, title: "正在读取工作副本状态", sub: "svn status" });
+    if (first && p) pod.task({ id: `ws-status:${p}`, wcPath: p, title: t("正在读取工作副本状态"), sub: "svn status" });
     else if (p) pod.clear(`ws-status:${p}`);
   },
   { immediate: true },
@@ -876,6 +878,7 @@ function placeKnob() {
 }
 watch([tab, changedN, path, narrow], () => void nextTick(placeKnob), { flush: "post" });
 onMounted(() => void nextTick(placeKnob));
+useSegSizes(vsegEl, placeKnob);
 /** 干净状态的「查看全部文件」：「只看有改动」开着的话先关掉，否则那边还是空的。 */
 function viewAllFiles() {
   files.setPref(path.value, "onlyChanged", false);
@@ -888,25 +891,25 @@ async function fixAllPairs() {
 
 <template>
   <header class="ws-bar">
-    <h1>工作区</h1>
-    <div v-if="path && !fmtIssue" ref="vsegEl" :class="['vseg', { ready: vsegReady }]" role="tablist" aria-label="视图">
+    <h1>{{ t("工作区") }}</h1>
+    <div v-if="path && !fmtIssue" ref="vsegEl" :class="['vseg', { ready: vsegReady }]" role="tablist" :aria-label="t('视图')">
       <span class="knob" :style="knobStyle" />
-      <button type="button" role="tab" :aria-selected="!allTab" :class="{ on: !allTab }" @click="setTabView('changes')">改动<span :class="['n', { tick: ticking }]"><Skeleton v-if="firstLoad" :w="14" :h="9" /><span v-else :key="changedN">{{ changedN }}</span></span></button>
-      <button type="button" role="tab" :aria-selected="allTab" :class="{ on: allTab }" @click="setTabView('all')">全部文件</button>
+      <button type="button" role="tab" :aria-selected="!allTab" :class="{ on: !allTab }" @click="setTabView('changes')">{{ t("改动") }}<span :class="['n', { tick: ticking }]"><Skeleton v-if="firstLoad" :w="14" :h="9" /><span v-else :key="changedN">{{ changedN }}</span></span></button>
+      <button type="button" role="tab" :aria-selected="allTab" :class="{ on: allTab }" @click="setTabView('all')">{{ t("全部文件") }}</button>
     </div>
     <span v-if="!narrow || fmtIssue" class="ws-sub trunc" :title="path">{{ path }}</span>
     <span class="ws-sp" />
     <label v-if="!fmtIssue" :class="['field-in', 'ws-search', { filled: searchModel }]">
       <Search class="ic sm" aria-hidden="true" />
-      <input v-model="searchModel" type="text" :placeholder="allTab ? '按文件名查找' : '搜索文件名或路径'" :disabled="!allTab && (firstLoad || hasError)" />
-      <button v-if="searchModel" type="button" class="ws-clr" aria-label="清除搜索" @click="searchModel = ''"><X class="ic xs" /></button>
+      <input v-model="searchModel" type="text" :placeholder="allTab ? t('按文件名查找') : t('搜索文件名或路径')" :disabled="!allTab && (firstLoad || hasError)" />
+      <button v-if="searchModel" type="button" class="ws-clr" :aria-label="t('清除搜索')" @click="searchModel = ''"><X class="ic xs" /></button>
     </label>
-    <Btn v-if="!fmtIssue" id="st-btn" variant="glass" :icon="narrow && !st.count" :on="tm.open && tm.tab === 'stash'" title="贮藏" :disabled="firstLoad || hasError" :aria-label="st.count ? `贮藏，${st.count} 条` : '贮藏'" :aria-pressed="tm.open && tm.tab === 'stash'" @click="st.toggleTab('stash')"><Package class="ic" /><template v-if="!narrow">贮藏</template><span v-if="st.count" class="bn">{{ st.count }}</span></Btn>
-    <Btn v-if="!fmtIssue" variant="glass" :icon="narrow" :on="tm.open && tm.tab === 'tm'" data-tm-button :title="narrow ? '时光机' : undefined" :disabled="tm.busy === 'undo'" :aria-pressed="tm.open && tm.tab === 'tm'" @click="st.toggleTab('tm')"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
-    <Btn v-if="!fmtIssue" variant="glass" :loading="refreshing" :disabled="!canRefresh" :title="refreshing ? '刷新中' : '刷新'" @click="refresh">
-      <RefreshCw v-if="!refreshing" class="ic" /><template v-if="refreshing && !narrow">刷新中</template>
+    <Btn v-if="!fmtIssue" id="st-btn" variant="glass" :icon="narrow && !st.count" :on="tm.open && tm.tab === 'stash'" :title="t('贮藏')" :disabled="firstLoad || hasError" :aria-label="st.count ? t('贮藏，{n} 条', { n: st.count }) : t('贮藏')" :aria-pressed="tm.open && tm.tab === 'stash'" @click="st.toggleTab('stash')"><Package class="ic" /><template v-if="!narrow">{{ t("贮藏") }}</template><span v-if="st.count" class="bn">{{ st.count }}</span></Btn>
+    <Btn v-if="!fmtIssue" variant="glass" :icon="narrow" :on="tm.open && tm.tab === 'tm'" data-tm-button :title="narrow ? t('时光机') : undefined" :disabled="tm.busy === 'undo'" :aria-pressed="tm.open && tm.tab === 'tm'" @click="st.toggleTab('tm')"><ArchiveRestore class="ic" /><template v-if="!narrow">{{ t("时光机") }}</template></Btn>
+    <Btn v-if="!fmtIssue" variant="glass" :loading="refreshing" :disabled="!canRefresh" :title="refreshing ? t('刷新中') : t('刷新')" @click="refresh">
+      <RefreshCw v-if="!refreshing" class="ic" /><template v-if="refreshing && !narrow">{{ t("刷新中") }}</template>
     </Btn>
-    <Btn v-if="!fmtIssue" variant="glass" icon title="更多" :on="!!menu && menu.right" :disabled="firstLoad" @click="openMore"><Ellipsis /></Btn>
+    <Btn v-if="!fmtIssue" variant="glass" icon :title="t('更多')" :on="!!menu && menu.right" :disabled="firstLoad" @click="openMore"><Ellipsis /></Btn>
   </header>
 
   <div :class="['ws-canvas', viewAnim]" :key="undefined">
@@ -948,34 +951,33 @@ async function fixAllPairs() {
     <section v-else-if="error" class="paper ws-full">
       <ErrorState
         v-if="error.kind === 'empty_output'"
-        title="未获取到 SVN 输出"
-        desc="svn 命令已成功退出，但没有任何输出。这可能是终端加密或防泄漏软件拦截导致，请联系管理员把 OpenSvn 加入白名单后重试。"
-        detail="执行命令：svn status --xml --non-interactive
-退出码：0，标准输出为空（0 字节）"
-        detail-label="诊断信息"
+        :title="t('未获取到 SVN 输出')"
+        :desc="t('svn 命令已成功退出，但没有任何输出。这可能是终端加密或防泄漏软件拦截导致，请联系管理员把 OpenSvn 加入白名单后重试。')"
+        :detail="t('执行命令：svn status --xml --non-interactive\n退出码：0，标准输出为空（0 字节）')"
+        :detail-label="t('诊断信息')"
         tone="warn"
       >
         <template #icon><TriangleAlert /></template>
-        <Btn variant="out" :loading="phase !== 'idle'" @click="refresh">重试</Btn>
+        <Btn variant="out" :loading="phase !== 'idle'" @click="refresh">{{ t("重试") }}</Btn>
       </ErrorState>
       <ErrorState
         v-else
-        title="读取工作副本状态失败"
-        :desc="error.kind === 'locked' ? '工作副本当前处于锁定状态，可能是上次操作被中断导致。先执行清理再重试。' : error.kind === 'not_working_copy' ? '这个目录不是有效的工作副本。' : ''"
+        :title="t('读取工作副本状态失败')"
+        :desc="error.kind === 'locked' ? t('工作副本当前处于锁定状态，可能是上次操作被中断导致。先执行清理再重试。') : error.kind === 'not_working_copy' ? t('这个目录不是有效的工作副本。') : ''"
         :detail="error.message"
       >
-        <Btn v-if="error.kind === 'locked'" variant="primary" @click="askCleanup"><RotateCcw class="ic sm" />清理（cleanup）</Btn>
-        <Btn variant="out" :loading="phase !== 'idle'" @click="refresh">重试</Btn>
+        <Btn v-if="error.kind === 'locked'" variant="primary" @click="askCleanup"><RotateCcw class="ic sm" />{{ t("清理（cleanup）") }}</Btn>
+        <Btn variant="out" :loading="phase !== 'idle'" @click="refresh">{{ t("重试") }}</Btn>
       </ErrorState>
     </section>
 
     <!-- 干净 -->
     <section v-else-if="allItems.length === 0" class="paper ws-full">
-      <EmptyState title="工作副本是干净的" desc="没有未提交的修改、新增或冲突文件。这里只显示改动过的文件。" tone="ok">
+      <EmptyState :title="t('工作副本是干净的')" :desc="t('没有未提交的修改、新增或冲突文件。这里只显示改动过的文件。')" tone="ok">
         <template #icon><CircleCheck /></template>
-        <template v-if="snap?.revision != null" #meta><span class="tag neu mono">当前版本 r{{ snap.revision }}</span></template>
-        <Btn variant="out" @click="viewAllFiles"><FolderOpen class="ic sm" />查看全部文件</Btn>
-        <Btn variant="out" @click="router.push('/history')"><History class="ic sm" />查看历史</Btn>
+        <template v-if="snap?.revision != null" #meta><span class="tag neu mono">{{ t("当前版本 r{rev}", { rev: snap.revision }) }}</span></template>
+        <Btn variant="out" @click="viewAllFiles"><FolderOpen class="ic sm" />{{ t("查看全部文件") }}</Btn>
+        <Btn variant="out" @click="router.push('/history')"><History class="ic sm" />{{ t("查看历史") }}</Btn>
       </EmptyState>
     </section>
 
@@ -985,43 +987,43 @@ async function fixAllPairs() {
         <MergeRibbon />
         <div class="ws-lh">
           <div v-if="multi" class="ws-ctx">
-            <span>已选 {{ view.selected.length }} 个</span><span class="ws-sp" />
-            <Btn v-if="selectedItems.some((i) => i.cat === 'modified' || i.cat === 'added')" size="xs" title="贮藏" :disabled="locked" @click="st.openDialog({ scope: 'sel', ids: [...view.selected] })"><Package /><span class="wide">贮藏</span></Btn>
-            <Btn v-if="selectedItems.some((i) => i.cat === 'modified' || i.cat === 'added')" size="xs" title="保存为补丁" :disabled="locked" @click="savePatchOf(selectedItems.filter((i) => i.cat === 'modified' || i.cat === 'added').map((i) => i.s.path))"><FileDown /><span class="wide">补丁</span></Btn>
-            <Btn v-if="revertable.length" size="xs" title="还原" :disabled="locked" @click="askRevert(revertable.map((i) => i.s.path))"><Undo2 /><span class="wide">还原</span></Btn>
+            <span>{{ t("已选 {n} 个", { n: view.selected.length }) }}</span><span class="ws-sp" />
+            <Btn v-if="selectedItems.some((i) => i.cat === 'modified' || i.cat === 'added')" size="xs" :title="t('贮藏')" :disabled="locked" @click="st.openDialog({ scope: 'sel', ids: [...view.selected] })"><Package /><span class="wide">{{ t("贮藏") }}</span></Btn>
+            <Btn v-if="selectedItems.some((i) => i.cat === 'modified' || i.cat === 'added')" size="xs" :title="t('保存为补丁')" :disabled="locked" @click="savePatchOf(selectedItems.filter((i) => i.cat === 'modified' || i.cat === 'added').map((i) => i.s.path))"><FileDown /><span class="wide">{{ t("补丁") }}</span></Btn>
+            <Btn v-if="revertable.length" size="xs" :title="t('还原')" :disabled="locked" @click="askRevert(revertable.map((i) => i.s.path))"><Undo2 /><span class="wide">{{ t("还原") }}</span></Btn>
             <template v-if="untrackedSel.length">
-              <Btn size="xs" :disabled="locked" @click="askAdd(untrackedSel.map((i) => i.s.path))"><Plus />加入</Btn>
-              <Btn size="xs" :disabled="locked" @click="askDelete(untrackedSel.map((i) => i.s.path))"><Trash2 />删除</Btn>
+              <Btn size="xs" :disabled="locked" @click="askAdd(untrackedSel.map((i) => i.s.path))"><Plus />{{ t("加入") }}</Btn>
+              <Btn size="xs" :disabled="locked" @click="askDelete(untrackedSel.map((i) => i.s.path))"><Trash2 />{{ t("删除") }}</Btn>
             </template>
-            <Btn size="xs" icon title="取消选择" @click="clearMulti"><X /></Btn>
+            <Btn size="xs" icon :title="t('取消选择')" @click="clearMulti"><X /></Btn>
           </div>
           <template v-else>
             <div class="ws-chips">
-              <Chip :active="view.filter === 'all'" :count="searched.length" @click="view.filter = 'all'">全部</Chip>
+              <Chip :active="view.filter === 'all'" :count="searched.length" @click="view.filter = 'all'">{{ t("全部") }}</Chip>
               <Chip v-for="c in chipCats" :key="c" :active="view.filter === c" :tone="c === 'conflict' ? 'conflict' : undefined" :count="counts[c]" @click="view.filter = view.filter === c ? 'all' : c">{{ CAT_LABEL[c] }}</Chip>
             </div>
           </template>
         </div>
         <div v-if="pairList.length" class="pairban">
           <FilePenLine class="ic" />
-          <div class="pb-t"><b>{{ pairList.length }} 处可能是在{{ fileManagerName() }}里改的名</b>
+          <div class="pb-t"><b>{{ t("{n} 处可能是在{app}里改的名", { n: pairList.length, app: fileManagerName() }) }}</b>
             <span v-for="c in pairList.slice(0, 2)" :key="c.missing" class="mono pb-r">{{ splitPath(c.missing).name }} → {{ splitPath(c.untracked).name }}</span>
-            <span v-if="pairList.length > 2" class="pb-r">等</span>
+            <span v-if="pairList.length > 2" class="pb-r">{{ t("等") }}</span>
           </div>
-          <Btn variant="ton" size="xs" :disabled="locked" @click="fixAllPairs">按改名修复</Btn>
+          <Btn variant="ton" size="xs" :disabled="locked" @click="fixAllPairs">{{ t("按改名修复") }}</Btn>
         </div>
         <div v-if="refreshing" class="ws-thin"><i /></div>
-        <div ref="listEl" class="ws-scroll" tabindex="0" role="listbox" aria-label="改动的文件" aria-multiselectable="true" @scroll.passive="onListScroll" @keydown="onKey">
+        <div ref="listEl" class="ws-scroll" tabindex="0" role="listbox" :aria-label="t('改动的文件')" aria-multiselectable="true" @scroll.passive="onListScroll" @keydown="onKey">
           <div v-if="shown.length === 0" class="ws-none">
             <template v-if="view.search.trim()">
               <div class="state-ic"><SearchX class="ic" /></div>
-              <h3 class="state-title">没有匹配「{{ view.search.trim() }}」的文件</h3>
-              <p class="state-desc">只搜当前工作副本的改动，按文件名和路径匹配。</p>
-              <Btn variant="out" size="sm" @click="view.search = ''">清除搜索</Btn>
+              <h3 class="state-title">{{ t("没有匹配「{q}」的文件", { q: view.search.trim() }) }}</h3>
+              <p class="state-desc">{{ t("只搜当前工作副本的改动，按文件名和路径匹配。") }}</p>
+              <Btn variant="out" size="sm" @click="view.search = ''">{{ t("清除搜索") }}</Btn>
             </template>
             <template v-else>
-              <p class="state-desc">没有符合条件的文件</p>
-              <Btn variant="out" size="sm" @click="view.filter = 'all'">清除筛选</Btn>
+              <p class="state-desc">{{ t("没有符合条件的文件") }}</p>
+              <Btn variant="out" size="sm" @click="view.filter = 'all'">{{ t("清除筛选") }}</Btn>
             </template>
           </div>
           <template v-else>
@@ -1030,8 +1032,8 @@ async function fixAllPairs() {
                 <template v-for="(r, i) in visibleRows" :key="range.start + i + (r.t === 'group' ? r.cat : r.item.s.path)">
                   <div v-if="r.t === 'group'" :class="['ws-grp', { fold: r.folded }]" role="button" tabindex="-1" :aria-expanded="!r.folded" @click="view.fold = { ...view.fold, [r.cat]: !r.folded }">
                     <ChevronDown class="ic chev" />{{ CAT_LABEL[r.cat] }}<span class="ct">{{ r.n }}</span>
-                    <span v-if="r.cat === 'conflict'" class="act" @click.stop="goConflict(allItems.find((x) => x.cat === 'conflict')!.s.path)">去解决</span>
-                    <span v-else-if="r.cat === 'untracked'" class="act" @click.stop="askDelete(shown.filter((x) => x.cat === 'untracked').map((x) => x.s.path))">删除全部</span>
+                    <span v-if="r.cat === 'conflict'" class="act" @click.stop="goConflict(allItems.find((x) => x.cat === 'conflict')!.s.path)">{{ t("去解决") }}</span>
+                    <span v-else-if="r.cat === 'untracked'" class="act" @click.stop="askDelete(shown.filter((x) => x.cat === 'untracked').map((x) => x.s.path))">{{ t("删除全部") }}</span>
                   </div>
                   <FileRow
                     v-else
@@ -1052,7 +1054,7 @@ async function fixAllPairs() {
                 </template>
               </div>
             </div>
-            <div v-if="moreN > 0" class="ws-more">还有 {{ moreN }} 个，向下滚动继续加载</div>
+            <div v-if="moreN > 0" class="ws-more">{{ t("还有 {n} 个，向下滚动继续加载", { n: moreN }) }}</div>
             <div v-else class="ws-pad" />
           </template>
         </div>
@@ -1069,23 +1071,23 @@ async function fixAllPairs() {
             <FileStat v-if="focusItem.cat !== 'untracked' && focusItem.cat !== 'conflict'" :stat="focusStat" />
             <Seg
               v-if="showSeg"
-              :options="[{ value: 'split', label: '并排', disabled: narrow, title: narrow ? '窗口太窄，960 宽时只用行内' : '' }, { value: 'inline', label: '行内' }]"
+              :options="[{ value: 'split', label: t('并排'), disabled: narrow, title: narrow ? t('窗口太窄，960 宽时只用行内') : '' }, { value: 'inline', label: t('行内') }]"
               :model-value="mode"
               @update:model-value="view.diffMode = $event"
             />
             <DiffTools v-if="showSeg" :ext="focusItem.cat === 'modified' ? { wcPath: path, file: focusItem.s.path } : null" />
             <template v-if="focusItem.cat === 'conflict'">
-              <Btn variant="ton" size="sm" @click="goConflict(focusItem.s.path)"><GitMerge class="ic sm" />解决冲突</Btn>
+              <Btn variant="ton" size="sm" @click="goConflict(focusItem.s.path)"><GitMerge class="ic sm" />{{ t("解决冲突") }}</Btn>
             </template>
             <template v-else-if="focusItem.cat === 'untracked'">
-              <Btn variant="out" size="sm" :disabled="locked" @click="askAdd([focusItem.s.path])"><Plus class="ic sm" />加入</Btn>
-              <Btn variant="out" size="sm" class="red-t" :disabled="locked" @click="askDelete([focusItem.s.path])"><Trash2 class="ic sm" />删除</Btn>
+              <Btn variant="out" size="sm" :disabled="locked" @click="askAdd([focusItem.s.path])"><Plus class="ic sm" />{{ t("加入") }}</Btn>
+              <Btn variant="out" size="sm" class="red-t" :disabled="locked" @click="askDelete([focusItem.s.path])"><Trash2 class="ic sm" />{{ t("删除") }}</Btn>
             </template>
-            <Btn v-else variant="out" size="sm" :disabled="locked" @click="askRevert([focusItem.s.path])"><Undo2 class="ic sm" />还原</Btn>
-            <Btn variant="out" size="sm" icon :disabled="focusItem.cat === 'untracked' || focusItem.cat === 'added'" title="查看此文件的历史" @click="goHistory(focusItem.s.path)"><History /></Btn>
+            <Btn v-else variant="out" size="sm" :disabled="locked" @click="askRevert([focusItem.s.path])"><Undo2 class="ic sm" />{{ t("还原") }}</Btn>
+            <Btn variant="out" size="sm" icon :disabled="focusItem.cat === 'untracked' || focusItem.cat === 'added'" :title="t('查看此文件的历史')" @click="goHistory(focusItem.s.path)"><History /></Btn>
           </div>
           <div v-if="mg.recordOf(path) && (focusItem.s.path === '.' || focusItem.s.path === '')" class="mi-note">
-            <Info class="ic" /><span>这是 svn 记录合并历史用的属性（svn:mergeinfo），下次合并时 svn 靠它知道哪些版本已经合并过。它会随这次合并一起提交，一般不用动。</span>
+            <Info class="ic" /><span>{{ t("这是 svn 记录合并历史用的属性（svn:mergeinfo），下次合并时 svn 靠它知道哪些版本已经合并过。它会随这次合并一起提交，一般不用动。") }}</span>
           </div>
           <PatchRejNote v-if="pt.rejectOf(path, focusItem.s.path)" :wc-path="path" :file="focusItem.s.path" />
           <DiffPanel
@@ -1103,7 +1105,7 @@ async function fixAllPairs() {
             @resolve="goConflict(focusItem.s.path)"
           />
         </template>
-        <div v-else class="state-box compact"><p class="state-desc">选择一个文件查看差异</p></div>
+        <div v-else class="state-box compact"><p class="state-desc">{{ t("选择一个文件查看差异") }}</p></div>
       </section>
     </template>
 
@@ -1134,7 +1136,7 @@ async function fixAllPairs() {
     :title="confirmTitle"
     :desc="confirmDesc"
     :icon="view.confirm?.kind === 'delete' ? Trash2 : Undo2"
-    :confirm-label="snapErr ? '重试' : view.confirm?.kind === 'delete' ? plat('移到回收站') : '还原'"
+    :confirm-label="snapErr ? t('重试') : view.confirm?.kind === 'delete' ? plat(t('移到回收站')) : t('还原')"
     :busy="view.confirm?.busy"
     :skip-label="skipLabel"
     @confirm="confirmRun(false)"
@@ -1143,52 +1145,58 @@ async function fixAllPairs() {
   >
     <div v-for="i in confirmItems" :key="i.s.path" class="mfile">
       <span :class="['badge', BADGE[bk(i.s)]]">{{ BADGE_CH[bk(i.s)] }}</span>
-      <div class="mfile-info"><span class="mfile-name trunc">{{ i.name }}</span><span class="mfile-dir mono trunc">{{ i.dir || "工作副本根目录" }}</span></div>
-      <span v-if="sizeOf(i) > MB50" class="tag mod sm">{{ formatSize(sizeOf(i)) }}，不存快照</span>
+      <div class="mfile-info"><span class="mfile-name trunc">{{ i.name }}</span><span class="mfile-dir mono trunc">{{ i.dir || t('工作副本根目录') }}</span></div>
+      <span v-if="sizeOf(i) > MB50" class="tag mod sm">{{ t("{size}，不存快照", { size: formatSize(sizeOf(i)) }) }}</span>
       <FileStat v-else :stat="snap?.stats[i.s.path]" />
     </div>
     <template #note>
-      <SnapNote v-if="snapErr" kind="red"><b>快照没有存好，这次操作没有执行。</b><span class="mono tm-err-raw">{{ snapErr }}</span></SnapNote>
+      <SnapNote v-if="snapErr" kind="red"><b>{{ t("快照没有存好，这次操作没有执行。") }}</b><span class="mono tm-err-raw">{{ snapErr }}</span></SnapNote>
       <SnapNote v-else-if="snapNote" :kind="snapNote.kind">{{ snapNote.text }}</SnapNote>
     </template>
   </ConfirmDialog>
 
   <!-- 更新失败：原因 -->
-  <Dialog :open="!!wc.updateFail?.open && wc.updateFail.path === path" title="更新失败" :icon="TriangleAlert" danger :split="unreach" @close="wc.updateFail!.open = false">
-    <p class="dlg-desc" style="margin: 0">没有更新成功，下面是 svn 的输出。</p>
+  <Dialog :open="!!wc.updateFail?.open && wc.updateFail.path === path" :title="t('更新失败')" :icon="TriangleAlert" danger :split="unreach" @close="wc.updateFail!.open = false">
+    <p class="dlg-desc" style="margin: 0">{{ t("没有更新成功，下面是 svn 的输出。") }}</p>
     <pre class="state-code selectable">{{ wc.updateFail?.message }}</pre>
-    <div v-if="unreach" class="note info"><Info class="ic" /><span>如果服务器换了地址（比如域名或端口变了），可以把工作副本改成新地址，不用重新检出。</span></div>
+    <div v-if="unreach" class="note info"><Info class="ic" /><span>{{ t("如果服务器换了地址（比如域名或端口变了），可以把工作副本改成新地址，不用重新检出。") }}</span></div>
     <template #footer>
-      <Btn v-if="unreach" variant="ghost" @click="wc.updateFail!.open = false; rl.open()">服务器地址变了…</Btn>
-      <Btn variant="out" @click="wc.updateFail!.open = false">关闭</Btn>
-      <Btn variant="primary" @click="wc.updateFail!.open = false; wc.runUpdate(path)">重试</Btn>
+      <Btn v-if="unreach" variant="ghost" @click="wc.updateFail!.open = false; rl.open()">{{ t("服务器地址变了…") }}</Btn>
+      <Btn variant="out" @click="wc.updateFail!.open = false">{{ t("关闭") }}</Btn>
+      <Btn variant="primary" @click="wc.updateFail!.open = false; wc.runUpdate(path)">{{ t("重试") }}</Btn>
     </template>
   </Dialog>
 
   <!-- 加入：确认 -->
-  <Dialog :open="view.confirm?.kind === 'add'" :title="`加入 ${view.confirm?.files.length ?? 0} 个文件`" size="sm" :icon="Plus" :closable="!view.confirm?.busy" @close="view.confirm = null">
-    <p class="dlg-desc" style="margin: 0">加入版本控制后，它们会出现在提交里，提交时一起上传到服务器。</p>
+  <Dialog :open="view.confirm?.kind === 'add'" :title="t('加入 {n} 个文件', { n: view.confirm?.files.length ?? 0 })" size="sm" :icon="Plus" :closable="!view.confirm?.busy" @close="view.confirm = null">
+    <p class="dlg-desc" style="margin: 0">{{ t("加入版本控制后，它们会出现在提交里，提交时一起上传到服务器。") }}</p>
     <div class="dlg-files" style="margin: 0">
       <div v-for="i in confirmItems" :key="i.s.path" class="mfile">
         <span :class="['badge', BADGE[bk(i.s)]]">{{ BADGE_CH[bk(i.s)] }}</span>
-        <div class="mfile-info"><span class="mfile-name trunc">{{ i.name }}</span><span class="mfile-dir mono trunc">{{ i.dir || "工作副本根目录" }}</span></div>
+        <div class="mfile-info"><span class="mfile-name trunc">{{ i.name }}</span><span class="mfile-dir mono trunc">{{ i.dir || t('工作副本根目录') }}</span></div>
       </div>
     </div>
-    <div class="note" style="margin: 0"><span>加入不会改动文件内容，也不会立即上传。不想要了可以在工作区里还原。</span></div>
+    <div class="note" style="margin: 0"><span>{{ t("加入不会改动文件内容，也不会立即上传。不想要了可以在工作区里还原。") }}</span></div>
     <template #footer>
-      <Btn variant="out" :disabled="view.confirm?.busy" @click="view.confirm = null">取消</Btn>
-      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun(false)">加入</Btn>
+      <Btn variant="out" :disabled="view.confirm?.busy" @click="view.confirm = null">{{ t("取消") }}</Btn>
+      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun(false)">{{ t("加入") }}</Btn>
     </template>
   </Dialog>
 
   <!-- 清理：确认 -->
-  <Dialog :open="view.confirm?.kind === 'cleanup'" title="清理工作副本" size="sm" :icon="RotateCcw" :closable="!view.confirm?.busy" @close="view.confirm = null">
-    <p class="dlg-desc" style="margin: 0">运行 svn cleanup：解除上次中断留下的锁，修复工作副本的内部记录。</p>
+  <Dialog :open="view.confirm?.kind === 'cleanup'" :title="t('清理工作副本')" size="sm" :icon="RotateCcw" :closable="!view.confirm?.busy" @close="view.confirm = null">
+    <p class="dlg-desc" style="margin: 0">{{ t("运行 svn cleanup：解除上次中断留下的锁，修复工作副本的内部记录。") }}</p>
     <div class="ws-pathbox mono selectable">{{ path }}</div>
-    <div class="note" style="margin: 0"><span>不会改动你的文件内容，也不会删除未跟踪的文件。工作副本较大时可能需要几十秒。</span></div>
+    <div class="note" style="margin: 0"><span>{{ t("不会改动你的文件内容，也不会删除未跟踪的文件。工作副本较大时可能需要几十秒。") }}</span></div>
     <template #footer>
-      <Btn variant="out" :disabled="view.confirm?.busy" @click="view.confirm = null">取消</Btn>
-      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun(false)">清理</Btn>
+      <Btn variant="out" :disabled="view.confirm?.busy" @click="view.confirm = null">{{ t("取消") }}</Btn>
+      <Btn variant="primary" :loading="view.confirm?.busy" @click="confirmRun(false)">{{ t("清理") }}</Btn>
     </template>
   </Dialog>
 </template>
+
+<style>
+/* English is longer than Chinese: these rules only apply to it. */
+html[lang="en"] .ws-bar .btn.gbtn { flex: none; }
+html[lang="en"] .pairban .pb-t b { display: block; }
+</style>

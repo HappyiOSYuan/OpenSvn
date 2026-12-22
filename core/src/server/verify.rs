@@ -140,10 +140,10 @@ pub fn guard_change(env: &Env, repo: &str, id: Option<&str>, verb: &str) -> Node
     let id = id.map(str::to_string);
     let mut state = state();
     if state.running.iter().any(|r| r.key == key && r.check.id == id) {
-        let what = if id.is_some() { "这份备份" } else { "这个仓库" };
+        let what = if id.is_some() { tr!("这份备份") } else { tr!("这个仓库") };
         return Err(CommandError::with_kind(
             ErrorKind::ServerBusy,
-            format!("{what}正在检查，不能{verb}。请等检查完成或先取消。"),
+            tr!("{what}正在检查，不能{verb}。请等检查完成或先取消。", what, verb),
         ));
     }
     state.changing.push((key.clone(), id.clone()));
@@ -158,10 +158,10 @@ impl RunningGuard {
         let id = id.map(str::to_string);
         let mut state = state();
         if state.running.iter().any(|r| r.key == key) {
-            return Err(CommandError::with_kind(ErrorKind::ServerBusy, format!("仓库 {repo} 正在检查，请等它完成")));
+            return Err(CommandError::with_kind(ErrorKind::ServerBusy, tr!("仓库 {repo} 正在检查，请等它完成", repo)));
         }
         if state.changing.iter().any(|(k, i)| *k == key && *i == id) {
-            return Err(CommandError::with_kind(ErrorKind::ServerBusy, format!("仓库 {repo} 正在删除或恢复，请等它完成")));
+            return Err(CommandError::with_kind(ErrorKind::ServerBusy, tr!("仓库 {repo} 正在删除或恢复，请等它完成", repo)));
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let check = RunningCheck { repo: repo.into(), id, revision: 0, total: 0, started: unix_now(), cancelling: false };
@@ -279,12 +279,12 @@ pub fn repository(env: &Env, repo: &str, progress: ProgressFn) -> NodeResult<Ver
 
 pub fn backup(env: &Env, repo: &str, id: &str, progress: ProgressFn) -> NodeResult<VerifyReport> {
     if !valid_repo_name(repo) || !backup::valid_backup_id(id) {
-        return Err(CommandError::with_kind(ErrorKind::InvalidName, "备份名无效"));
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("备份名无效")));
     }
     let guard = RunningGuard::take(env, repo, Some(id))?;
     let path = env.backup_root().join(repo).join(id);
     if !env.node.exists(&path.join("format")) {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, "没有这份备份，或它没有完成"));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有这份备份，或它没有完成")));
     }
     check(env, guard, repo, Some(id), &path, progress)
 }
@@ -326,7 +326,7 @@ fn check(env: &Env, guard: RunningGuard, repo: &str, id: Option<&str>, path: &Pa
     let out = out?;
     // Killed, or the connection ended without an exit status: that says nothing about the data.
     if out.status < 0 {
-        return Err(CommandError::other("检查进程被中断，没有得出结果"));
+        return Err(CommandError::other(tr!("检查进程被中断，没有得出结果")));
     }
     let ok = out.success();
     let result = VerifyResult {

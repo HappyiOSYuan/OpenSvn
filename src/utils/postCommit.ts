@@ -1,4 +1,5 @@
 import { copyText } from "./clipboard";
+import { t } from "../i18n/core.ts";
 
 /** What a commit result says about the server's post-commit hook. */
 export interface PostCommitInfo {
@@ -21,16 +22,16 @@ export function postCommitPod<B extends { label: string; kind?: "primary" | "sec
   if (res.post_commit_warning) {
     const text = res.post_commit_warning;
     return {
-      title: `提交已经成功，但服务器的提交后钩子报错了`,
-      line2: `${title}。${oneLine(warningText(text))}`,
+      title: t("提交已经成功，但服务器的提交后钩子报错了"),
+      line2: t("{title}。{detail}", { title, detail: oneLine(warningText(text)) }),
       tone: "warn" as const,
       persistent: true,
-      buttons: [{ label: "复制原文", kind: "secondary" as const, run: () => void copyText(text) }, ...buttons],
+      buttons: [{ label: t("复制原文"), kind: "secondary" as const, run: () => void copyText(text) }, ...buttons],
     };
   }
   if (res.server_message) {
     const text = res.server_message;
-    return { title, line2: oneLine(text), ttl: 12000, closable: true, buttons: [{ label: "复制提示", kind: "secondary" as const, run: () => void copyText(text) }, ...buttons] };
+    return { title, line2: oneLine(text), ttl: 12000, closable: true, buttons: [{ label: t("复制提示"), kind: "secondary" as const, run: () => void copyText(text) }, ...buttons] };
   }
   return {};
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock, DatabaseBackup, LoaderCircle, Play, RefreshCw, Search, ShieldAlert, ShieldCheck, Square } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -48,10 +49,10 @@ const rows = computed(() =>
   }),
 );
 const CARDS: { value: State; label: string; icon: unknown; cls: string }[] = [
-  { value: "error", label: "有问题", icon: ShieldAlert, cls: "red" },
-  { value: "running", label: "检查进行中", icon: LoaderCircle, cls: "pri" },
-  { value: "ok", label: "完好", icon: CircleCheck, cls: "ok" },
-  { value: "never", label: "从没检查过", icon: Clock, cls: "" },
+  { value: "error", get label() { return t("有问题"); }, icon: ShieldAlert, cls: "red" },
+  { value: "running", get label() { return t("检查进行中"); }, icon: LoaderCircle, cls: "pri" },
+  { value: "ok", get label() { return t("完好"); }, icon: CircleCheck, cls: "ok" },
+  { value: "never", get label() { return t("从没检查过"); }, icon: Clock, cls: "" },
 ];
 const count = (s: State) => rows.value.filter((r) => r.state === s).length;
 const filter = ref<State | null>(null);
@@ -76,22 +77,22 @@ const goRepo = (name: string, tab: "info" | "bak") => {
 
 <template>
   <div class="bar">
-    <span class="crumb" @click="router.push(`/server/${encodeURIComponent(sv.nodeId)}`)">{{ sv.node?.name ?? "这台电脑" }}</span><span class="crumb-sep">/</span>
+    <span class="crumb" @click="router.push(`/server/${encodeURIComponent(sv.nodeId)}`)">{{ sv.node?.name ?? t('这台电脑') }}</span><span class="crumb-sep">/</span>
     <span class="tile-s"><ShieldCheck /></span>
-    <h1 style="font-size: 16px">仓库检查</h1>
-    <span class="sub ell hide-min">使用 svnadmin verify 逐版本校验数据完整性</span>
+    <h1 style="font-size: 16px">{{ t("仓库检查") }}</h1>
+    <span class="sub ell hide-min">{{ t("使用 svnadmin verify 逐版本校验数据完整性") }}</span>
     <span class="sp" />
-    <Btn v-if="queueSize" variant="glass" size="sm" @click="verify.stopQueue(node)"><Square class="ic sm" />停止排队（还有 {{ queueSize }} 个）</Btn>
-    <Btn variant="primary" size="sm" :disabled="!unchecked.length || queueSize > 0 || loadedNode !== node" :title="unchecked.length ? '从没检查过的仓库逐个排队检查' : '没有从未检查过的仓库'" @click="verify.checkAll(node, unchecked)"><Play class="ic sm inv" />检查未校验仓库</Btn>
+    <Btn v-if="queueSize" variant="glass" size="sm" @click="verify.stopQueue(node)"><Square class="ic sm" />{{ t("停止排队（还有 {n} 个）", { n: queueSize }) }}</Btn>
+    <Btn variant="primary" size="sm" :disabled="!unchecked.length || queueSize > 0 || loadedNode !== node" :title="unchecked.length ? t('从没检查过的仓库逐个排队检查') : t('没有从未检查过的仓库')" @click="verify.checkAll(node, unchecked)"><Play class="ic sm inv" />{{ t("检查未校验仓库") }}</Btn>
   </div>
 
   <NodeDown v-if="sv.isRemote && sv.loaded && sv.nodeConn === 'down'" />
   <div v-else-if="loadError" class="sv-scroll">
-    <ErrorState title="没能读取检查记录" :detail="loadError.message"><Btn variant="primary" @click="load(node)"><RefreshCw class="ic sm inv" />重新读取</Btn></ErrorState>
+    <ErrorState :title="t('没能读取检查记录')" :detail="loadError.message"><Btn variant="primary" @click="load(node)"><RefreshCw class="ic sm inv" />{{ t("重新读取") }}</Btn></ErrorState>
   </div>
   <div v-else class="sv-tab vf-page">
     <div class="v-summary">
-      <button v-for="card in CARDS" :key="card.value" type="button" :class="['v-stat', { on: filter === card.value }]" :aria-pressed="filter === card.value" :title="`按「${card.label}」筛选，再次点击显示全部`" @click="filter = filter === card.value ? null : card.value">
+      <button v-for="card in CARDS" :key="card.value" type="button" :class="['v-stat', { on: filter === card.value }]" :aria-pressed="filter === card.value" :title="t('按「{label}」筛选，再次点击显示全部', { label: card.label })" @click="filter = filter === card.value ? null : card.value">
         <span :class="['li-ic', card.cls]"><component :is="card.icon" :class="['ic', { spin: card.value === 'running' && count('running') > 0 }]" /></span>
         <span><b>{{ loadedNode === node ? count(card.value) : "" }}</b><span class="v-stat-lbl">{{ card.label }}</span></span>
       </button>
@@ -99,56 +100,56 @@ const goRepo = (name: string, tab: "info" | "bak") => {
 
     <div class="paper vf-paper">
       <div class="ph">
-        <h3>{{ filter ? `${CARDS.find((c) => c.value === filter)?.label}的仓库` : "所有仓库检查" }}</h3>
-        <span v-if="loadedNode === node" class="ct">{{ filter || query ? `显示 ${shown.length} / ${rows.length} 个仓库` : `共 ${rows.length} 个仓库` }}</span>
-        <Btn v-if="filter" variant="link" size="xs" @click="filter = null">显示全部</Btn>
+        <h3>{{ filter ? t('{label}的仓库', { label: CARDS.find((c) => c.value === filter)?.label ?? '' }) : t('所有仓库检查') }}</h3>
+        <span v-if="loadedNode === node" class="ct">{{ filter || query ? t('显示 {shown} / {n} 个仓库', { shown: shown.length, n: rows.length }) : t('共 {n} 个仓库', { n: rows.length }) }}</span>
+        <Btn v-if="filter" variant="link" size="xs" @click="filter = null">{{ t("显示全部") }}</Btn>
         <span class="sp" />
-        <label class="search-box vf-q"><Search class="ic" /><input v-model="query" class="input" type="text" spellcheck="false" placeholder="搜索仓库或备注" aria-label="搜索仓库或备注" /></label>
+        <label class="search-box vf-q"><Search class="ic" /><input v-model="query" class="input" type="text" spellcheck="false" :placeholder="t('搜索仓库或备注')" :aria-label="t('搜索仓库或备注')" /></label>
       </div>
       <div class="pp-scroll">
         <div v-if="loadedNode !== node" class="pp-sk" aria-busy="true"><Skeleton v-for="i in 8" :key="i" class="soft" :w="`${50 + (i % 4) * 11}%`" :h="14" /></div>
         <table v-else class="tbl vf-tbl">
-          <thead><tr><th>仓库与备注</th><th class="r hide-min">最新</th><th>检查状态与进度</th><th class="hide-min">上次检查</th><th class="r">操作</th></tr></thead>
+          <thead><tr><th>{{ t("仓库与备注") }}</th><th class="r hide-min">{{ t("最新") }}</th><th>{{ t("检查状态与进度") }}</th><th class="hide-min">{{ t("上次检查") }}</th><th class="r">{{ t("操作") }}</th></tr></thead>
           <tbody>
             <template v-for="row in shown" :key="row.repo.name">
               <tr :class="{ run: row.run }" :data-repo="row.repo.name">
                 <td>
                   <div class="vf-name">
                     <span :class="['li-ic', row.state === 'error' ? 'red' : row.state === 'ok' ? 'ok' : row.state === 'running' ? 'pri' : '']"><LoaderCircle v-if="row.run" class="ic spin" /><ShieldAlert v-else-if="row.state === 'error'" class="ic" /><ShieldCheck v-else class="ic" /></span>
-                    <div><b class="mono ell" :title="row.repo.name">{{ row.repo.name }}</b><span class="ell" :title="row.note">{{ row.note || "无备注" }}</span></div>
+                    <div><b class="mono ell" :title="row.repo.name">{{ row.repo.name }}</b><span class="ell" :title="row.note">{{ row.note || t('无备注') }}</span></div>
                   </div>
                 </td>
                 <td class="r mono hide-min">{{ row.repo.youngest != null ? `r${row.repo.youngest}` : "" }}</td>
                 <td>
                   <div v-if="row.run" class="prog-wrap">
-                    <div class="prog-meta"><span>{{ row.run.cancelling ? "正在取消" : `正在检查 ${checkText(row.run)}` }}</span><span v-if="checkPct(row.run) !== null">{{ checkPct(row.run) }}%</span></div>
-                    <div :class="['prog-track', { ind: checkPct(row.run) === null }]" role="progressbar" :aria-label="`${row.repo.name} 的检查进度`" :aria-valuenow="checkPct(row.run) ?? undefined"><div class="prog-fill" :style="{ width: `${checkPct(row.run) ?? 30}%` }" /></div>
+                    <div class="prog-meta"><span>{{ row.run.cancelling ? t('正在取消') : t('正在检查 {what}', { what: checkText(row.run) }) }}</span><span v-if="checkPct(row.run) !== null">{{ checkPct(row.run) }}%</span></div>
+                    <div :class="['prog-track', { ind: checkPct(row.run) === null }]" role="progressbar" :aria-label="t('{name} 的检查进度', { name: row.repo.name })" :aria-valuenow="checkPct(row.run) ?? undefined"><div class="prog-fill" :style="{ width: `${checkPct(row.run) ?? 30}%` }" /></div>
                   </div>
-                  <span v-else-if="row.queued" class="vf-muted">排队中</span>
+                  <span v-else-if="row.queued" class="vf-muted">{{ t("排队中") }}</span>
                   <button v-else-if="row.state === 'error' && row.result" type="button" class="vf-bad" :aria-expanded="open.has(row.repo.name)" @click="toggle(row.repo.name)">
-                    <CircleAlert class="ic" /><span>发现问题（{{ failedText(row.result) }}）</span><ChevronDown v-if="open.has(row.repo.name)" class="ic" /><ChevronRight v-else class="ic" />
+                    <CircleAlert class="ic" /><span>{{ t("发现问题（{what}）", { what: failedText(row.result) }) }}</span><ChevronDown v-if="open.has(row.repo.name)" class="ic" /><ChevronRight v-else class="ic" />
                   </button>
-                  <span v-else-if="row.state === 'ok' && row.result" class="st-ok"><CircleCheck class="ic" />完好（r0 至 r{{ row.result.revisions }}）</span>
-                  <span v-else class="vf-muted">从没检查过</span>
+                  <span v-else-if="row.state === 'ok' && row.result" class="st-ok"><CircleCheck class="ic" />{{ t("完好（r0 至 r{rev}）", { rev: row.result.revisions }) }}</span>
+                  <span v-else class="vf-muted">{{ t("从没检查过") }}</span>
                 </td>
-                <td class="vf-muted hide-min">{{ row.result ? checkedAt(row.result) : "未记录" }}</td>
+                <td class="vf-muted hide-min">{{ row.result ? checkedAt(row.result) : t('未记录') }}</td>
                 <td class="r">
                   <span class="vf-acts">
-                    <Btn v-if="row.run" variant="red-soft" size="xs" :disabled="row.run.cancelling" @click="verify.cancel(node, row.repo.name)"><Square class="ic" />取消</Btn>
-                    <Btn v-else-if="row.queued" variant="out" size="xs" @click="verify.unqueue(node, row.repo.name)">移出队列</Btn>
+                    <Btn v-if="row.run" variant="red-soft" size="xs" :disabled="row.run.cancelling" @click="verify.cancel(node, row.repo.name)"><Square class="ic" />{{ t("取消") }}</Btn>
+                    <Btn v-else-if="row.queued" variant="out" size="xs" @click="verify.unqueue(node, row.repo.name)">{{ t("移出队列") }}</Btn>
                     <span v-else :title="row.why">
                       <Btn :variant="row.state === 'never' ? 'primary' : 'out'" size="xs" :disabled="!!row.why" @click="verify.start(node, row.repo.name)">
-                        <Play v-if="row.state === 'never'" class="ic inv" /><RefreshCw v-else class="ic" />{{ row.state === "never" ? "开始检查" : "重新检查" }}
+                        <Play v-if="row.state === 'never'" class="ic inv" /><RefreshCw v-else class="ic" />{{ row.state === "never" ? t('开始检查') : t('重新检查') }}
                       </Btn>
                     </span>
-                    <Btn variant="ghost" size="xs" class="hide-min" @click="goRepo(row.repo.name, 'info')">概况</Btn>
+                    <Btn variant="ghost" size="xs" class="hide-min" @click="goRepo(row.repo.name, 'info')">{{ t("概况") }}</Btn>
                   </span>
                 </td>
               </tr>
               <tr v-if="row.state === 'error' && row.result && open.has(row.repo.name)" class="vf-detail">
                 <td colspan="5">
-                  <VerifyError :title="`${row.repo.name} 校验出错（svnadmin verify 原文）`" :result="row.result">
-                    <Btn variant="out" size="xs" @click="goRepo(row.repo.name, 'bak')"><DatabaseBackup class="ic" />查看备份</Btn>
+                  <VerifyError :title="t('{name} 校验出错（svnadmin verify 原文）', { name: row.repo.name })" :result="row.result">
+                    <Btn variant="out" size="xs" @click="goRepo(row.repo.name, 'bak')"><DatabaseBackup class="ic" />{{ t("查看备份") }}</Btn>
                   </VerifyError>
                 </td>
               </tr>
@@ -156,10 +157,18 @@ const goRepo = (name: string, tab: "info" | "bak") => {
           </tbody>
         </table>
         <div v-if="loadedNode === node && !shown.length" class="empty-box">
-          <h4>{{ rows.length ? "没有符合条件的仓库" : "这个节点还没有仓库" }}</h4>
-          <Btn v-if="rows.length" variant="out" size="sm" @click="((filter = null), (query = ''))">显示全部</Btn>
+          <h4>{{ rows.length ? t('没有符合条件的仓库') : t('这个节点还没有仓库') }}</h4>
+          <Btn v-if="rows.length" variant="out" size="sm" @click="((filter = null), (query = ''))">{{ t("显示全部") }}</Btn>
         </div>
       </div>
     </div>
   </div>
 </template>
+
+<style>
+/* English is longer than Chinese: these rules only apply to it. */
+html[lang="en"] .vf-tbl .vf-name > div { max-width: 180px; }
+html[lang="en"] .app.small .vf-tbl .vf-name > div { max-width: 150px; }
+html[lang="en"] .vf-tbl :is(th, td) { white-space: normal; }
+html[lang="en"] .vf-tbl .vf-acts { flex-wrap: wrap; justify-content: flex-end; }
+</style>

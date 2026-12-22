@@ -11,14 +11,14 @@ use crate::svn::error::CommandError;
 
 pub const KNOWN: [&str; 5] = ["terminal", "iterm", "windows_terminal", "powershell", "cmd"];
 
-pub fn label(app: &str) -> &'static str {
+pub fn label(app: &str) -> String {
     match app {
-        "terminal" => "终端",
-        "iterm" => "iTerm",
-        "windows_terminal" => "Windows Terminal",
-        "powershell" => "PowerShell",
-        "cmd" => "命令提示符",
-        _ => "终端",
+        "terminal" => tr!("终端"),
+        "iterm" => "iTerm".into(),
+        "windows_terminal" => "Windows Terminal".into(),
+        "powershell" => "PowerShell".into(),
+        "cmd" => tr!("命令提示符"),
+        _ => tr!("终端"),
     }
 }
 
@@ -56,7 +56,7 @@ pub fn plan(app: &str, platform: &str, dir: &str) -> Result<Plan, CommandError> 
         // `cmd /K cd /d "<dir>"` needs quoting that Windows argument passing cannot express safely:
         // cmd starts in the folder instead.
         ("windows", "cmd") => Ok(make("cmd", vec!["/K".into()], Some(dir.to_string()))),
-        _ => Err(CommandError::tool_not_found(format!("这个系统上没有 {} 可用", label(app)))),
+        _ => Err(CommandError::tool_not_found(tr!("这个系统上没有 {name} 可用", name = label(app)))),
     }
 }
 
@@ -75,9 +75,12 @@ pub fn choose(setting: Option<&str>, platform: &str, exists: &dyn Fn(&str) -> bo
         let hint = if others.is_empty() {
             String::new()
         } else {
-            format!("可以改用：{}", available.iter().map(|a| label(a)).collect::<Vec<_>>().join("、"))
+            tr!("可以改用：{names}", names = crate::i18n::list(&available.iter().map(|a| label(a)).collect::<Vec<_>>()))
         };
-        CommandError::tool_not_found(format!("没有找到 {}。{hint}", label(name))).with_file(|f| f.candidates = others)
+        CommandError::tool_not_found(tr!("没有找到 {name}。{hint}", name = label(name), hint)).with_file(|f| {
+            f.tool = Some(label(name));
+            f.candidates = others;
+        })
     };
     match setting.filter(|s| !s.is_empty()) {
         Some(app) => match known_for(platform).iter().find(|a| **a == app) {
@@ -137,7 +140,7 @@ pub fn list() -> TerminalList {
     let plat = platform();
     let terminals = known_for(plat)
         .iter()
-        .map(|a| TerminalInfo { id: a.to_string(), name: label(a).to_string(), available: exists_here(a) })
+        .map(|a| TerminalInfo { id: a.to_string(), name: label(a), available: exists_here(a) })
         .collect();
     TerminalList { terminals, default: choose(None, plat, &exists_here).ok().map(str::to_string) }
 }
@@ -155,9 +158,9 @@ pub fn folder_of(path: &str) -> Result<String, CommandError> {
     let dir = if p.is_dir() {
         p.to_path_buf()
     } else if p.is_file() {
-        p.parent().map(Path::to_path_buf).ok_or_else(|| CommandError::other(format!("找不到所在目录：{path}")))?
+        p.parent().map(Path::to_path_buf).ok_or_else(|| CommandError::other(tr!("找不到所在目录：{path}", path)))?
     } else {
-        return Err(CommandError::with_kind(crate::svn::error::ErrorKind::NotFound, format!("目录不存在：{path}")));
+        return Err(CommandError::with_kind(crate::svn::error::ErrorKind::NotFound, tr!("目录不存在：{path}", path)));
     };
     Ok(dir.to_string_lossy().into_owned())
 }
@@ -170,7 +173,7 @@ pub async fn open(setting: Option<String>, dir: String) -> Result<Opened, Comman
     let plan = plan(app, plat, &folder)?;
     let spawned = tokio::task::spawn_blocking(move || launch(&plan)).await.map_err(|e| CommandError::other(e.to_string()))?;
     spawned?;
-    Ok(Opened { app: app.to_string(), name: label(app).to_string(), dir: folder })
+    Ok(Opened { app: app.to_string(), name: label(app), dir: folder })
 }
 
 fn launch(plan: &Plan) -> Result<(), CommandError> {
@@ -189,16 +192,16 @@ fn launch(plan: &Plan) -> Result<(), CommandError> {
     }
     let fail = |e: std::io::Error| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            CommandError::tool_not_found(format!("没有找到 {}", label(&plan.app)))
+            CommandError::tool_not_found(tr!("没有找到 {name}", name = label(&plan.app))).with_file(|f| f.tool = Some(label(&plan.app)))
         } else {
-            CommandError::other(format!("没能打开 {}：{e}", label(&plan.app)))
+            CommandError::other(tr!("没能打开 {name}：{error}", name = label(&plan.app), error = e))
         }
     };
     if plan.program == "open" {
         // `open` returns at once; a failing exit code means the application is not there.
         let status = cmd.status().map_err(fail)?;
         if !status.success() {
-            return Err(CommandError::tool_not_found(format!("没有找到 {}", label(&plan.app))));
+            return Err(CommandError::tool_not_found(tr!("没有找到 {name}", name = label(&plan.app))).with_file(|f| f.tool = Some(label(&plan.app))));
         }
         return Ok(());
     }

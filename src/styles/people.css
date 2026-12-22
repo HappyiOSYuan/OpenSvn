@@ -179,3 +179,5 @@ html.has-vpod .main-wrap .c-inspector.drawer { bottom: 64px; }
 .nv-dot.run { background: var(--background-brand-bold); }
 .nv-dot.bad { background: var(--text-danger); }
 .app.side-rail .nv-dot { position: absolute; right: 9px; top: 6px; }
+html[lang="en"] .insp-acts { flex-wrap: wrap; }
+html[lang="en"] .insp-acts > .btn { flex: 1 0 auto; }

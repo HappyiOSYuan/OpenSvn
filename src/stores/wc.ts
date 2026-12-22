@@ -27,6 +27,7 @@ import { useSettingsStore } from "./settings";
 import { useToastStore } from "./toast";
 import { useTransferStore } from "./transfer";
 import { summarize, useWorkspaceStore } from "./workspace";
+import { t } from "../i18n";
 
 export interface WcSnapshot {
   items: SvnStatus[];
@@ -263,7 +264,7 @@ export const useWcStore = defineStore("wc", () => {
     const tf = useTransferStore();
     const wsd = useWorkspaceStore();
     const meta = wsd.list.find((w) => w.path === path);
-    const xid = tf.begin({ op: "update", wcPath: path, wcName: meta?.name ?? "工作副本", branch: (meta?.branch ?? "").split("/").pop() ?? "", podId: `update:${path}`, fromRev: snap(path)?.revision ?? null, toRev: opts.revision ?? null });
+    const xid = tf.begin({ op: "update", wcPath: path, wcName: meta?.name ?? t("工作副本"), branch: (meta?.branch ?? "").split("/").pop() ?? "", podId: `update:${path}`, fromRev: snap(path)?.revision ?? null, toRev: opts.revision ?? null });
     updateResult.value = null;
     updateFail.value = null;
     usePodStore().clear(`update-fail:${path}`);
@@ -274,7 +275,7 @@ export const useWcStore = defineStore("wc", () => {
           updating.value = { path, filesDone: p.files_done ?? updating.value.filesDone, target: updating.value.target };
         }
       });
-      const action = { action: `更新 ${useWorkspaceStore().list.find((w) => w.path === path)?.name ?? "工作副本"}` };
+      const action = { action: t("更新 {name}", { name: useWorkspaceStore().list.find((w) => w.path === path)?.name ?? t("工作副本") }) };
       let result: UpdateResult;
       let raw: UpdateChoicesResult | undefined;
       if (opts.choices && opts.revision) {
@@ -301,11 +302,11 @@ export const useWcStore = defineStore("wc", () => {
           wcPath: path,
           tone: "err",
           persistent: true,
-          title: "更新没有执行：快照没存好",
+          title: t("更新没有执行：快照没存好"),
           sub: err.message.split("\n")[0],
           buttons: [
-            { label: "不存快照，仍要更新", kind: "secondary", run: () => { usePodStore().clear(id); void runUpdate(path, true, opts); } },
-            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
+            { label: t("不存快照，仍要更新"), kind: "secondary", run: () => { usePodStore().clear(id); void runUpdate(path, true, opts); } },
+            { label: t("重试"), kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
           ],
         });
         return null;
@@ -318,11 +319,11 @@ export const useWcStore = defineStore("wc", () => {
           wcPath: path,
           tone: "err",
           persistent: true,
-          title: `更新失败：${sshShort(err)}`,
-          sub: "工作副本没有变化",
+          title: t("更新失败：{error}", { error: sshShort(err) }),
+          sub: t("工作副本没有变化"),
           buttons: [
-            { label: "看原因", kind: "link", run: () => useAccessStore().showSsh(err, () => { usePodStore().clear(id); void runUpdate(path, skipSnapshot, opts); }) },
-            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
+            { label: t("看原因"), kind: "link", run: () => useAccessStore().showSsh(err, () => { usePodStore().clear(id); void runUpdate(path, skipSnapshot, opts); }) },
+            { label: t("重试"), kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
           ],
         });
         return null;
@@ -336,11 +337,11 @@ export const useWcStore = defineStore("wc", () => {
           wcPath: path,
           tone: "err",
           persistent: true,
-          title: net ? "更新失败：没能连接服务器" : "更新失败",
-          sub: net ? "工作副本没有变化" : "查看原因了解详情",
+          title: net ? t("更新失败：没能连接服务器") : t("更新失败"),
+          sub: net ? t("工作副本没有变化") : t("查看原因了解详情"),
           buttons: [
-            { label: "查看原因", kind: "link", run: () => { if (updateFail.value) updateFail.value.open = true; } },
-            { label: "重试", kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
+            { label: t("查看原因"), kind: "link", run: () => { if (updateFail.value) updateFail.value.open = true; } },
+            { label: t("重试"), kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
           ],
         });
       }

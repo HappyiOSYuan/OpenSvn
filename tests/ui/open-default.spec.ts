@@ -136,7 +136,7 @@ test("UI-122 仓库浏览器：打开文件的临时副本，同一文件两次�
 
 test("UI-123 系统里没有能打开它的程序时说明原因", async ({ openScenario }) => {
   const page = await openScenario("workspace");
-  await page.evaluate(() => void ((window as unknown as Win).opensvn.openPath = async () => "Failed to open path"));
+  await page.evaluate(() => void ((window as unknown as Win).opensvn.openPath = async () => "系统里可能没有能打开它的程序（Failed to open path）"));
   await page.locator(".ws-row").filter({ hasText: "RefundQuotaValidator.java" }).click({ button: "right" });
   await item(page).click();
   await expect(page.getByText("没能打开 RefundQuotaValidator.java")).toBeVisible();

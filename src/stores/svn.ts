@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import { onInstallLog, svnDetect, svnInstallBrew, toCommandError, type SvnDetection } from "../api/svn";
 import type { InstallLogLine } from "../api/types";
+import { t } from "../i18n";
 
 export const useSvnStore = defineStore("svn", () => {
   const detection = ref<SvnDetection | null>(null);
@@ -43,7 +44,7 @@ export const useSvnStore = defineStore("svn", () => {
       installExit.value = code;
       if (code === 0) installPhase.value = "idle";
       else {
-        installLog.value.push({ stream: "stderr", line: `进程退出码：${code ?? "未知"}` });
+        installLog.value.push({ stream: "stderr", line: t("进程退出码：{code}", { code: code ?? t("未知") }) });
         installPhase.value = "failed";
       }
       return code;

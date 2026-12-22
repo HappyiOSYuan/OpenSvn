@@ -147,6 +147,9 @@ pub struct ForceItem {
 /// flattened into the error object.
 #[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
 pub struct FileExtra {
+    /// `tool_not_found` of the terminal: the name of the one that is missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
     /// `locked_by_other`: who holds the lock.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,

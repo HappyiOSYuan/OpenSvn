@@ -9,6 +9,7 @@ import { useSettingsStore } from "./settings";
 import { useTmStore } from "./timemachine";
 import { useWcStore } from "./wc";
 import { useWsViewStore } from "./wsView";
+import { t } from "../i18n";
 
 const nameOf = (f: string) => f.split("/").pop() || f;
 
@@ -41,9 +42,9 @@ export const useDpStore = defineStore("diffplus", () => {
       const r = await svnRevertHunk(wcPath, file, place, fingerprint);
       const line = place.new_count > 0 || place.new_start > 0 ? place.new_start : place.old_start;
       const id = r.snapshot_id;
-      const base = o.rev != null ? `r${o.rev}` : "基准版本";
-      const title = o.last ? `${name} 已经没有改动了` : "已还原这一处改动";
-      const sub = o.last ? `最后一处改回了 ${base} 的样子，从列表里移走了` : `${name} 第 ${line} 行`;
+      const base = o.rev != null ? `r${o.rev}` : t("基准版本");
+      const title = o.last ? t("{name} 已经没有改动了", { name }) : t("已还原这一处改动");
+      const sub = o.last ? t("最后一处改回了 {base} 的样子，从列表里移走了", { base }) : t("{name} 第 {line} 行", { name, line });
       if (id) {
         pod.undo({
           wcPath,
@@ -51,7 +52,7 @@ export const useDpStore = defineStore("diffplus", () => {
           sub,
           onUndo: () => void undoHunk(wcPath, file, id),
           onView: () => void tm.openDrawer({ snapId: id }),
-          viewLabel: "在时光机里看",
+          viewLabel: t("在时光机里看"),
         });
       } else pod.result({ wcPath, tone: "ok", title, sub });
       await wc.refresh(wcPath);
@@ -62,8 +63,8 @@ export const useDpStore = defineStore("diffplus", () => {
       pod.result({
         wcPath,
         tone: "warn",
-        title: "没能还原这一处",
-        sub: err.kind === "stale_diff" || err.kind === "patch_failed" ? `${name} 在显示差异之后又改过，差异已刷新，再点一次` : err.message,
+        title: t("没能还原这一处"),
+        sub: err.kind === "stale_diff" || err.kind === "patch_failed" ? t("{name} 在显示差异之后又改过，差异已刷新，再点一次", { name }) : err.message,
         persistent: true,
       });
       view.stamp++;
@@ -76,10 +77,10 @@ export const useDpStore = defineStore("diffplus", () => {
     try {
       const r = await snapshotRestore(wcPath, snapshotId, [file], {});
       if (r.files[0]?.status === "kept") {
-        pod.result({ wcPath, tone: "warn", title: "没有退回", sub: `${nameOf(file)} 在还原之后又改过，到时光机里选择怎么处理`, persistent: true });
-      } else pod.result({ wcPath, tone: "ok", title: "已退回到还原之前", sub: "这一处改动回来了", ttl: 3000 });
+        pod.result({ wcPath, tone: "warn", title: t("没有退回"), sub: t("{name} 在还原之后又改过，到时光机里选择怎么处理", { name: nameOf(file) }), persistent: true });
+      } else pod.result({ wcPath, tone: "ok", title: t("已退回到还原之前"), sub: t("这一处改动回来了"), ttl: 3000 });
     } catch (e) {
-      pod.result({ wcPath, tone: "err", title: "没能退回", sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath, tone: "err", title: t("没能退回"), sub: toCommandError(e).message, persistent: true });
     }
     await wc.refresh(wcPath);
     useWsViewStore().stamp++;
@@ -100,28 +101,28 @@ export const useDpStore = defineStore("diffplus", () => {
     }
   }
   const tools = computed<ExtTool[]>(() => report.value?.tools ?? []);
-  const found = computed(() => tools.value.filter((t) => t.found));
-  const toolById = (id: string) => tools.value.find((t) => t.id === id) ?? null;
+  const found = computed(() => tools.value.filter((item) => item.found));
+  const toolById = (id: string) => tools.value.find((item) => item.id === id) ?? null;
   /** The tool the compare button uses: a name, or null when none is chosen. */
   const diffName = computed(() => {
-    const t = settings.extTools.diff_tool;
-    if (t === "none") return null;
-    if (t === "custom") return "自定义命令";
-    return toolById(t)?.name ?? null;
+    const item = settings.extTools.diff_tool;
+    if (item === "none") return null;
+    if (item === "custom") return t("自定义命令");
+    return toolById(item)?.name ?? null;
   });
   /** Resolve conflicts: "same" follows the compare tool. */
   const mergeId = computed(() => (settings.extTools.merge_tool === "same" ? settings.extTools.diff_tool : settings.extTools.merge_tool));
   const mergeName = computed(() => {
-    const t = mergeId.value;
-    if (t === "none") return null;
-    if (t === "custom") return settings.extTools.custom_merge.trim() ? "自定义命令" : null;
-    return toolById(t)?.name ?? null;
+    const item = mergeId.value;
+    if (item === "none") return null;
+    if (item === "custom") return settings.extTools.custom_merge.trim() ? t("自定义命令") : null;
+    return toolById(item)?.name ?? null;
   });
   const mergeCanDo = computed(() => {
-    const t = mergeId.value;
-    if (t === "none") return false;
-    if (t === "custom") return !!settings.extTools.custom_merge.trim();
-    return !!toolById(t)?.can_merge;
+    const item = mergeId.value;
+    if (item === "none") return false;
+    if (item === "custom") return !!settings.extTools.custom_merge.trim();
+    return !!toolById(item)?.can_merge;
   });
 
   const watching = ref<{ ctx: ExtContext; tool: string; stat: string } | null>(null);
@@ -130,8 +131,8 @@ export const useDpStore = defineStore("diffplus", () => {
   /** Open the file's diff in a tool (`tool` given: remember nothing, just use it). Returns false when it did not open. */
   async function openDiff(ctx: ExtContext, tool?: string | null): Promise<boolean> {
     await detect();
-    const t = tool ?? (settings.extTools.diff_tool === "none" ? null : settings.extTools.diff_tool);
-    const name = t === "custom" ? "自定义命令" : t ? (toolById(t)?.name ?? t) : "外部工具";
+    const item = tool ?? (settings.extTools.diff_tool === "none" ? null : settings.extTools.diff_tool);
+    const name = item === "custom" ? t("自定义命令") : item ? (toolById(item)?.name ?? item) : t("外部工具");
     try {
       await extToolDiff(ctx.wcPath, ctx.file, { rev: ctx.rev, revA: ctx.revA, revB: ctx.revB, tool: tool ?? null });
     } catch (e) {
@@ -139,10 +140,10 @@ export const useDpStore = defineStore("diffplus", () => {
       pod.result({
         wcPath: ctx.wcPath,
         tone: "err",
-        title: `没能打开 ${name}`,
+        title: t("没能打开 {name}", { name }),
         sub: err.message,
         persistent: true,
-        buttons: [{ label: "去设置", kind: "secondary", run: () => void goSettings() }],
+        buttons: [{ label: t("去设置"), kind: "secondary", run: () => void goSettings() }],
       });
       return false;
     }
@@ -150,8 +151,8 @@ export const useDpStore = defineStore("diffplus", () => {
     pod.result({
       wcPath: ctx.wcPath,
       tone: "ok",
-      title: `已在 ${name} 打开 ${nameOf(ctx.file)}`,
-      sub: inWc ? `右边就是工作副本里的文件，在 ${name} 里改了会直接保存` : "两边都是只读的临时文件，标题里有修订号",
+      title: t("已在 {name} 打开 {name2}", { name, name2: nameOf(ctx.file) }),
+      sub: inWc ? t("右边就是工作副本里的文件，在 {name} 里改了会直接保存", { name }) : t("两边都是只读的临时文件，标题里有修订号"),
       ttl: 6000,
     });
     if (inWc) {
@@ -173,7 +174,7 @@ export const useDpStore = defineStore("diffplus", () => {
       const d = await svnDiff(w.ctx.wcPath, w.ctx.file);
       if (statOf(d) === w.stat) return;
       watching.value = { ...w, stat: statOf(d) };
-      pod.result({ wcPath: w.ctx.wcPath, tone: "ok", title: `${nameOf(w.ctx.file)} 在 ${w.tool} 里改过`, sub: "差异已刷新", ttl: 4000 });
+      pod.result({ wcPath: w.ctx.wcPath, tone: "ok", title: t("{name} 在 {tool} 里改过", { name: nameOf(w.ctx.file), tool: w.tool }), sub: t("差异已刷新"), ttl: 4000 });
       await wc.refresh(w.ctx.wcPath);
       useWsViewStore().stamp++;
     } catch {
@@ -209,10 +210,10 @@ export const useDpStore = defineStore("diffplus", () => {
   async function startMerge(wcPath: string, file: string, revs: { left: number | null; right: number | null }, tool?: string | null): Promise<void> {
     await detect();
     const id = tool ?? mergeId.value;
-    const name = id === "custom" ? "自定义命令" : (toolById(id)?.name ?? "外部工具");
+    const name = id === "custom" ? t("自定义命令") : (toolById(id)?.name ?? t("外部工具"));
     const k = mergeKey(wcPath, file);
     merges[k] = { phase: "waiting", tool: name, wcPath, file, left: revs.left, right: revs.right, remaining: 0, markers: [], changed: false };
-    pod.conflict({ id: POD(file), tone: "spin", title: `等 ${name} 关闭`, sub: "改好后保存并关闭，回到这里标记已解决", progress: null });
+    pod.conflict({ id: POD(file), tone: "spin", title: t("等 {name} 关闭", { name }), sub: t("改好后保存并关闭，回到这里标记已解决"), progress: null });
     try {
       const r = await extToolMerge(wcPath, file, tool ?? null);
       pod.clear(POD(file));
@@ -221,7 +222,7 @@ export const useDpStore = defineStore("diffplus", () => {
       pod.clear(POD(file));
       delete merges[k];
       const err = toCommandError(e);
-      pod.result({ wcPath, tone: "err", title: `没能打开 ${name}`, sub: err.message, persistent: true, buttons: [{ label: "去设置", kind: "secondary", run: () => void goSettings() }] });
+      pod.result({ wcPath, tone: "err", title: t("没能打开 {name}", { name }), sub: err.message, persistent: true, buttons: [{ label: t("去设置"), kind: "secondary", run: () => void goSettings() }] });
     }
   }
   /** "回到 OpenSvn 里解决": the card goes away, the conflict starts from the file as svn left it. */
@@ -234,13 +235,13 @@ export const useDpStore = defineStore("diffplus", () => {
     try {
       await svnResolveWorking(wcPath, [file]);
     } catch (e) {
-      pod.result({ wcPath, tone: "err", title: "没能标记已解决", sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath, tone: "err", title: t("没能标记已解决"), sub: toCommandError(e).message, persistent: true });
       return;
     }
     pod.clear(POD(file));
     delete merges[mergeKey(wcPath, file)];
-    pod.result({ wcPath, tone: "ok", title: `已标记解决 ${nameOf(file)}`, sub: "svn resolve --accept working", ttl: 4000 });
-    await cf.afterResolved(wcPath, file, "已解决");
+    pod.result({ wcPath, tone: "ok", title: t("已标记解决 {name}", { name: nameOf(file) }), sub: "svn resolve --accept working", ttl: 4000 });
+    await cf.afterResolved(wcPath, file, t("已解决"));
   }
 
   const platformKey = computed(() => (/Mac/i.test(navigator.platform) ? "⌘⇧D" : "Ctrl+Shift+D"));

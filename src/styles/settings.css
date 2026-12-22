@@ -11,6 +11,8 @@
 .st-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 10px 16px; }
 .st-row + .st-row, .st-row + .st-subrow { border-top: 1px solid var(--line); }
 .st-row.foot { justify-content: flex-end; gap: 8px; background: var(--paper-2); min-height: 48px; }
+/* A long note wraps; the buttons keep their width. */
+.st-row.foot .btn { flex-shrink: 0; }
 .st-l { font-size: 13px; font-weight: 600; color: var(--ink); }
 .st-v { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); min-width: 0; }
 .st-v.mono { font: 12px var(--mono); }

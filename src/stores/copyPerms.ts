@@ -6,6 +6,7 @@ import { toCommandError } from "../api/svn";
 import type { CommandError, CopyMode, CopyParams, CopyPreview, CopyPrefer } from "../api/types";
 import { usePodStore } from "./pod";
 import { useServerStore } from "./server";
+import { t } from "../i18n";
 
 export const useCopyPermsStore = defineStore("copyPerms", () => {
   const sv = useServerStore();
@@ -103,11 +104,11 @@ export const useCopyPermsStore = defineStore("copyPerms", () => {
     try {
       const r = await api.authzCopyApply({ ...params(), baseSha256: p.base_sha256, confirmClear: confirmClear.value });
       if (mine !== seq) return;
-      const n = r.targets.filter((t) => t.changes.length).length;
+      const n = r.targets.filter((item) => item.changes.length).length;
       saving.value = false;
       close();
       if (sv.nodeId === node.value) await sv.loadAuthz().catch(() => {});
-      usePodStore().result({ id: "srv-copy-perms", wcPath: null, title: `已把 ${p.source} 的权限复制到 ${n} 个仓库`, sub: r.backup ? `保存前的 authz 备份在 ${r.backup}` : "", ttl: 6000 });
+      usePodStore().result({ id: "srv-copy-perms", wcPath: null, title: t("已把 {source} 的权限复制到 {n} 个仓库", { source: p.source, n }), sub: r.backup ? t("保存前的 authz 备份在 {backup}", { backup: r.backup }) : "", ttl: 6000 });
     } catch (e) {
       if (mine !== seq) return;
       saving.value = false;
@@ -115,7 +116,7 @@ export const useCopyPermsStore = defineStore("copyPerms", () => {
       if (err.kind === "authz_changed") {
         if (sv.nodeId === node.value) await sv.loadAuthz().catch(() => {});
         await check();
-        notice.value = "权限文件在预览之后被别人改过了，已按现在的内容重新核对。请看一遍再保存。";
+        notice.value = t("权限文件在预览之后被别人改过了，已按现在的内容重新核对。请看一遍再保存。");
       } else {
         if (err.kind === "authz_locked_out") await check();
         error.value = err;

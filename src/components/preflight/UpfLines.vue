@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { computed } from "vue";
 import type { DiffFile } from "../../api/types";
 
@@ -11,7 +12,7 @@ const rows = computed(() => {
   let n = 0;
   for (const h of props.diff?.hunks ?? []) {
     const end = Math.max(h.new_start, h.new_start + h.new_len - 1);
-    list.push({ t: "hunk", text: h.new_len ? `第 ${h.new_start}${end > h.new_start ? `–${end}` : ""} 行` : `第 ${h.old_start} 行之后` });
+    list.push({ t: "hunk", text: !h.new_len ? t("第 {line} 行之后", { line: h.old_start }) : end > h.new_start ? t("第 {from}–{to} 行", { from: h.new_start, to: end }) : t("第 {line} 行", { line: h.new_start }) });
     for (const l of h.lines) {
       if (n++ >= MAX) return { list, cut: true };
       list.push({ t: "line", kind: l.kind, no: l.kind === "del" ? l.old_no : l.new_no, text: l.text });
@@ -27,7 +28,7 @@ const rows = computed(() => {
       <div v-if="r.t === 'hunk'" class="upf-hk">{{ r.text }}</div>
       <div v-else :class="['upf-ln', r.kind]"><span class="g">{{ r.no ?? "" }}</span><span class="s">{{ r.kind === "add" ? "+" : r.kind === "del" ? "−" : "" }}</span><span class="c">{{ r.text || " " }}</span></div>
     </template>
-    <div v-if="rows.cut" class="upf-hk">只显示前 {{ MAX }} 行</div>
-    <div v-if="!rows.list.length" class="upf-none-d">{{ empty || (diff?.binary ? "二进制文件，没有文字差异" : diff?.too_large ? "文件太大，没有显示差异" : "没有文字上的改动") }}</div>
+    <div v-if="rows.cut" class="upf-hk">{{ t('只显示前 {MAX} 行', { MAX }) }}</div>
+    <div v-if="!rows.list.length" class="upf-none-d">{{ empty || (diff?.binary ? t("二进制文件，没有文字差异") : diff?.too_large ? t("文件太大，没有显示差异") : t("没有文字上的改动")) }}</div>
   </div>
 </template>

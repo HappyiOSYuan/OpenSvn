@@ -1,5 +1,6 @@
 // Small helpers shared by the image comparison, timeline, command log, terminal and quick look.
 import { platformName } from "../platform";
+import { t } from "../i18n/core.ts";
 
 /** File extensions the image comparison takes over from the plain diff. */
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "psd", "ai", "tif", "tiff", "sketch", "heic", "heif", "icns", "xcf"]);
@@ -25,7 +26,7 @@ const FORMAT_NAME: Record<string, string> = { png: "PNG", jpeg: "JPEG", gif: "GI
 export function formatName(format: string, fileName = ""): string {
   if (FORMAT_NAME[format]) return FORMAT_NAME[format];
   const e = extName(fileName);
-  return e ? e.toUpperCase() : "未知格式";
+  return e ? e.toUpperCase() : t("未知格式");
 }
 
 /** The number written as people read sizes: 186 KB, 1.2 MB. */

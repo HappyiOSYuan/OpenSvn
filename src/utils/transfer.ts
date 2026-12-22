@@ -1,3 +1,4 @@
+import { t } from "../i18n/core.ts";
 // Number and text formats of the transfer progress (handoff section 6).
 
 const KB = 1024;
@@ -15,8 +16,8 @@ export function fmtPair(done: number, total: number): string {
   const mb = total >= 1000 * KB;
   const m = (b: number) => (b >= 100 * MB ? Math.round(b / MB).toLocaleString("en-US") : (b / MB).toFixed(1));
   const d = mb ? m(done) : Math.round(done / KB).toLocaleString("en-US");
-  const t = mb ? m(total) : Math.round(total / KB).toLocaleString("en-US");
-  return `${d} / ${t} ${mb ? "MB" : "KB"}`;
+  const item = mb ? m(total) : Math.round(total / KB).toLocaleString("en-US");
+  return `${d} / ${item} ${mb ? "MB" : "KB"}`;
 }
 
 /** The total half of {@link fmtPair}: "6.5 MB". */
@@ -29,17 +30,20 @@ export function fmtSpeed(b: number): string {
 }
 
 /** Time left: "即将完成", "剩余约 4 秒", "剩余约 3 分钟", "剩余约 1 小时 20 分"; null while it cannot be told. */
-export function fmtLeft(sec: number | null): string {
-  if (sec === null || !isFinite(sec) || sec < 0) return "正在估算";
-  if (sec < 1.5) return "即将完成";
-  if (sec < 60) return `剩余约 ${Math.ceil(sec)} 秒`;
-  if (sec < 3600) return `剩余约 ${Math.round(sec / 60)} 分钟`;
-  return `剩余约 ${Math.floor(sec / 3600)} 小时 ${Math.round((sec % 3600) / 60)} 分`;
+export function fmtLeft(sec: number | null, bare = false): string {
+  if (sec === null || !isFinite(sec) || sec < 0) return t("正在估算");
+  if (sec < 1.5) return t("即将完成");
+  // `bare`: for a place that already has a 剩余 label.
+  if (sec < 60) return bare ? t("约 {n} 秒", { n: Math.ceil(sec) }) : t("剩余约 {n} 秒", { n: Math.ceil(sec) });
+  if (sec < 3600) return bare ? t("约 {n} 分钟", { n: Math.round(sec / 60) }) : t("剩余约 {n} 分钟", { n: Math.round(sec / 60) });
+  const h = Math.floor(sec / 3600);
+  const m = Math.round((sec % 3600) / 60);
+  return bare ? t("约 {h} 小时 {m} 分", { h, m }) : t("剩余约 {h} 小时 {m} 分", { h, m });
 }
 
 /** "7 秒", "1 分 12 秒". */
 export function fmtDur(sec: number): string {
-  return sec < 60 ? `${Math.max(1, Math.round(sec))} 秒` : `${Math.floor(sec / 60)} 分 ${Math.round(sec % 60)} 秒`;
+  return sec < 60 ? t("{n} 秒", { n: Math.max(1, Math.round(sec)) }) : t("{m} 分 {s} 秒", { m: Math.floor(sec / 60), s: Math.round(sec % 60) });
 }
 
 /** Middle ellipsis that keeps the start and the extension. */

@@ -61,18 +61,18 @@ pub async fn copy_in_wc(env: &Env, wc: &str, from: &str, to: &str) -> Result<Cop
     check_new_name(name_of(&to))?;
     let root = Path::new(wc);
     if root.join(&from).symlink_metadata().is_err() {
-        return Err(SvnError::PathNotFound(format!("找不到 {from}")));
+        return Err(SvnError::PathNotFound(tr!("找不到 {from}", from)));
     }
     if to.starts_with(&format!("{from}/")) {
-        return Err(SvnError::Refused(format!("不能把 {from} 复制到它自己的里面")));
+        return Err(SvnError::Refused(tr!("不能把 {from} 复制到它自己的里面", from)));
     }
     let parent = parent_of(&to);
     if parent != "." && !root.join(&parent).is_dir() {
-        return Err(SvnError::PathNotFound(format!("目标文件夹不存在：{parent}")));
+        return Err(SvnError::PathNotFound(tr!("目标文件夹不存在：{parent}", parent)));
     }
     let tf = normalize_diff_target(&from);
     if execute_svn(&["info", "--xml", "--", tf.as_str()], Some(wc)).await.is_err() {
-        return Err(SvnError::Refused(format!("{from} 还没有纳入版本管理，不能带着历史复制")));
+        return Err(SvnError::Refused(tr!("{from} 还没有纳入版本管理，不能带着历史复制", from)));
     }
     let is_dir = root.join(&from).is_dir();
     let final_to = free_path(root, &to, is_dir);
@@ -83,7 +83,7 @@ pub async fn copy_in_wc(env: &Env, wc: &str, from: &str, to: &str) -> Result<Cop
         Ok(())
     };
     let record = MoveRecord { from: from.clone(), to: final_to.clone(), tracked: true, fix: false };
-    let (_, snapshot_id) = run_protected(env, wc, "copy", format!("复制 {}", name_of(&from)), Vec::new(), true, op, |_, m| {
+    let (_, snapshot_id) = run_protected(env, wc, "copy", tr!("复制 {name}", name = name_of(&from)), Vec::new(), true, op, |_, m| {
         m.file_op = Some(FileOpInfo {
             op: "copy".into(),
             moves: vec![record.clone()],
@@ -107,10 +107,10 @@ pub async fn undo_copy_with(
 ) -> Result<FileOpUndo, SvnError> {
     let (dir, mut manifest) = load(&env.config_dir, wc, id)?;
     let Some(info) = manifest.file_op.clone().filter(|i| i.op == "copy" && manifest.kind == "copy") else {
-        return Err(SvnError::Refused("这不是一条可撤销的复制快照".into()));
+        return Err(SvnError::Refused(tr!("这不是一条可撤销的复制快照")));
     };
     if manifest.undone {
-        return Err(SvnError::Refused("这次操作已经撤销过了".into()));
+        return Err(SvnError::Refused(tr!("这次操作已经撤销过了")));
     }
     let mut failed: Vec<UndoFailure> = Vec::new();
     for rec in &info.moves {
@@ -124,7 +124,7 @@ pub async fn undo_copy_with(
         if !scheduled {
             failed.push(UndoFailure {
                 path: rec.to.clone(),
-                message: format!("{} 已经提交或已经变了，没法撤销复制", rec.to),
+                message: tr!("{to} 已经提交或已经变了，没法撤销复制", to = rec.to),
             });
             continue;
         }

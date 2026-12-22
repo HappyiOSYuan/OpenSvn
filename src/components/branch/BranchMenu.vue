@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { Archive, Check, ChevronLeft, CircleAlert, FolderGit2, Files, GitBranch, GitBranchPlus, Info, Merge, Search, Tag } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, ref, watch, type Component } from "vue";
 import type { BranchItem } from "../../api/types";
@@ -28,18 +29,18 @@ const style = computed(() => ({
   width: `${m.width}px`,
   ...(m.place === "above" ? { bottom: `${m.bottom}px`, top: "auto" } : { top: `${m.top}px` }),
 }));
-const title = computed(() => (m.mode === "history" ? "查看哪个分支的历史" : ""));
+const title = computed(() => (m.mode === "history" ? t("查看哪个分支的历史") : ""));
 
 // ---- 切换确认 ----
-const t = computed(() => m.target);
-const to = computed(() => (t.value ? refOf(t.value.url) : null));
+const tgt = computed(() => m.target);
+const to = computed(() => (tgt.value ? refOf(tgt.value.url) : null));
 const from = computed(() => br.cur);
-const stepTitle = computed(() => (to.value?.kind === "trunk" ? "切换主干" : to.value?.kind === "tag" ? "切换标签" : "切换分支"));
+const stepTitle = computed(() => (to.value?.kind === "trunk" ? t("切换主干") : to.value?.kind === "tag" ? t("切换标签") : t("切换分支")));
 const revOptions = computed(() => [
-  { value: "head" as const, label: `最新${headRev.value ? ` r${headRev.value}` : ""}` },
-  { value: "rev" as const, label: "指定版本" },
+  { value: "head" as const, label: headRev.value ? t("最新 r{rev}", { rev: headRev.value }) : t("最新") },
+  { value: "rev" as const, label: t("指定版本") },
 ]);
-const headRev = computed(() => br.head ?? t.value?.rev ?? null);
+const headRev = computed(() => br.head ?? tgt.value?.rev ?? null);
 const toRevText = computed(() => (m.revMode === "rev" && m.rev ? `r${m.rev}` : headRev.value ? `r${headRev.value}` : ""));
 const revBad = computed(() => m.revMode === "rev" && !/^\d+$/.test(m.rev));
 const conflicts = computed(() => br.conflictCount);
@@ -127,7 +128,7 @@ function mergeHere() {
   void mg.openPanel();
   br.closeMenu();
 }
-const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改动合并回来" : "从 trunk 同步，或挑几个版本"));
+const mergeSub = computed(() => (from.value.kind === "trunk" ? t("把分支的改动合并回来") : t("从 trunk 同步，或挑几个版本")));
 </script>
 
 <template>
@@ -139,14 +140,14 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
         :class="['menu-pop', 'ctx-menu', 'brp', { up: m.place === 'above' }]"
         :style="style"
         role="dialog"
-        :aria-label="m.step === 'confirm' ? stepTitle : '分支和标签'"
+        :aria-label="m.step === 'confirm' ? stepTitle : t('分支和标签')"
         tabindex="-1"
       >
         <Transition :name="m.dir === 'back' ? 'brp-step-back' : 'brp-step-fwd'">
           <!-- 切换确认 -->
           <div v-if="m.step === 'confirm' && t && to" key="confirm" class="brs">
             <div class="brs-h">
-              <Btn variant="ghost" size="sm" icon aria-label="返回" @click="br.backToList()"><ChevronLeft /></Btn>
+              <Btn variant="ghost" size="sm" icon :aria-label="t('返回')" @click="br.backToList()"><ChevronLeft /></Btn>
               <b>{{ stepTitle }}</b><span class="mono">svn switch</span>
             </div>
             <div class="route">
@@ -155,7 +156,7 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
                 <span class="br-n"><span v-if="from.pre" class="pre">{{ from.pre }}</span>{{ from.name }}</span>
                 <span class="br-rv">r{{ br.curRev ?? "" }}</span>
               </div>
-              <div class="via"><i />切换到</div>
+              <div class="via"><i />{{ t('切换到') }}</div>
               <div class="rt to">
                 <span :class="['br-tile', { tag: to.kind === 'tag' }]"><component :is="ICON[to.kind === 'other' ? 'branch' : to.kind]" /></span>
                 <span class="br-n"><span v-if="to.pre" class="pre">{{ to.pre }}</span>{{ to.name }}</span>
@@ -163,35 +164,35 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
               </div>
             </div>
             <div class="brs-row">
-              <span class="lab">版本</span>
+              <span class="lab">{{ t('版本') }}</span>
               <Seg :options="revOptions" :model-value="m.revMode" @update:model-value="m.revMode = $event" />
-              <label v-if="m.revMode === 'rev'" class="inp-s">r<input :value="m.rev" inputmode="numeric" placeholder="版本号" aria-label="指定版本" @input="setRev" /></label>
+              <label v-if="m.revMode === 'rev'" class="inp-s">r<input :value="m.rev" inputmode="numeric" :placeholder="t('版本号')" :aria-label="t('指定版本')" @input="setRev" /></label>
             </div>
             <div v-if="m.revErr" class="brs-fe" role="alert"><CircleAlert class="ic" />{{ m.revErr }}</div>
             <div v-if="conflicts" class="note red" role="alert">
               <CircleAlert class="ic" />
               <span>
-                有 {{ conflicts }} 个文件处于冲突状态，要先解决才能切换。svn 切换时会跳过冲突的文件，工作副本会停在两个分支之间。
-                <Btn variant="out" size="xs" @click="resolve">去解决</Btn>
+                {{ t('有 {conflicts} 个文件处于冲突状态，要先解决才能切换。svn 切换时会跳过冲突的文件，工作副本会停在两个分支之间。', { conflicts }) }}
+                <Btn variant="out" size="xs" @click="resolve">{{ t('去解决') }}</Btn>
               </span>
             </div>
             <div v-else-if="br.hasLocal" class="note">
               <Files class="ic" />
-              <span>{{ br.localCount }} 个本地改动会带到 {{ to.name }}，仍是未提交的改动。{{ to.name }} 也改过同一处的话，会出现冲突。</span>
+              <span>{{ t('{localCount} 个本地改动会带到 {name}，仍是未提交的改动。{name} 也改过同一处的话，会出现冲突。', { localCount: br.localCount, name: to.name }) }}</span>
             </div>
             <div v-if="to.kind === 'tag'" class="note">
               <Tag class="ic" />
-              <span>标签是发布时留下的快照，切换过去适合查看、打包或复现问题。在标签上提交会改掉这个快照。</span>
+              <span>{{ t('标签是发布时留下的快照，切换过去适合查看、打包或复现问题。在标签上提交会改掉这个快照。') }}</span>
             </div>
             <div v-if="!conflicts" class="note info">
               <Archive class="ic" />
-              <span v-if="br.hasLocal">切换前会把这 {{ br.localCount }} 个文件存为快照，可以在时光机里撤销这次切换。</span>
-              <span v-else>切换前会记下现在的位置（{{ from.name }} r{{ br.curRev ?? "" }}），可以在时光机里撤销这次切换。</span>
+              <span v-if="br.hasLocal">{{ t('切换前会把这 {localCount} 个文件存为快照，可以在时光机里撤销这次切换。', { localCount: br.localCount }) }}</span>
+              <span v-else>{{ t('切换前会记下现在的位置（{name} r{rev}），可以在时光机里撤销这次切换。', { name: from.name, rev: br.curRev ?? "" }) }}</span>
             </div>
             <div class="brs-f">
-              <Btn variant="out" @click="br.backToList()">返回</Btn>
+              <Btn variant="out" @click="br.backToList()">{{ t('返回') }}</Btn>
               <Btn variant="primary" :disabled="!canGo || m.checking" @click="br.confirmSwitch()">
-                <component :is="ICON[to.kind === 'other' ? 'branch' : to.kind]" class="ic" />切换到 {{ to.name }}
+                <component :is="ICON[to.kind === 'other' ? 'branch' : to.kind]" class="ic" />{{ t('切换到 {name}', { name: to.name }) }}
               </Btn>
             </div>
           </div>
@@ -201,10 +202,10 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
             <div v-if="title" class="m-h">{{ title }}</div>
             <label class="field-in">
               <Search class="ic sm" aria-hidden="true" />
-              <input ref="search" v-model="m.q" type="text" placeholder="搜索分支或标签" aria-label="搜索分支或标签" />
+              <input ref="search" v-model="m.q" type="text" :placeholder="t('搜索分支或标签')" :aria-label="t('搜索分支或标签')" />
             </label>
 
-            <div v-if="br.phase === 'loading' || br.phase === 'idle'" class="brp-list" role="status" aria-label="正在读取仓库里的分支">
+            <div v-if="br.phase === 'loading' || br.phase === 'idle'" class="brp-list" role="status" :aria-label="t('正在读取仓库里的分支')">
               <template v-for="(g, gi) in [1, 3, 2]" :key="gi">
                 <div v-if="gi" class="m-h br-sk-h"><Skeleton :w="36" :h="9" /></div>
                 <div v-for="i in g" :key="`${gi}${i}`" class="br-r sk-r" aria-hidden="true">
@@ -217,13 +218,13 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
 
             <div v-else-if="br.phase === 'error'" class="br-err" role="alert">
               <div class="ic-box red"><CircleAlert /></div>
-              <b>没能读取分支列表</b>
-              <p>工作副本没有变化。可以检查网络后重试。</p>
+              <b>{{ t('没能读取分支列表') }}</b>
+              <p>{{ t('工作副本没有变化。可以检查网络后重试。') }}</p>
               <div class="raw">{{ br.loadError }}</div>
-              <Btn variant="out" size="sm" @click="br.loadRepo(true)">重试</Btn>
+              <Btn variant="out" size="sm" @click="br.loadRepo(true)">{{ t('重试') }}</Btn>
             </div>
 
-            <div v-else class="brp-list" role="listbox" aria-label="分支和标签">
+            <div v-else class="brp-list" role="listbox" :aria-label="t('分支和标签')">
               <template v-if="br.flat.length">
                 <button
                   v-for="b in br.groups.trunk"
@@ -239,12 +240,12 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
                   <span class="br-tile"><FolderGit2 /></span>
                   <span class="br-t">
                     <span class="br-n">trunk</span>
-                    <span class="br-m"><template v-if="br.isCurrent(b)">当前工作副本<span class="mono">r{{ br.curRev }}</span></template><template v-else>{{ b.author }}<span>{{ monthDay(b.date) }}</span></template></span>
+                    <span class="br-m"><template v-if="br.isCurrent(b)">{{ t('当前工作副本') }}<span class="mono">r{{ br.curRev }}</span></template><template v-else>{{ b.author }}<span>{{ monthDay(b.date) }}</span></template></span>
                   </span>
                   <Check v-if="br.isCurrent(b) && m.mode === 'switch'" class="m-ck" /><span v-else class="br-rv">r{{ b.rev }}</span>
                 </button>
 
-                <div v-if="br.groups.branches.length" class="m-h">分支<span class="ct">{{ br.groups.branches.length }}</span></div>
+                <div v-if="br.groups.branches.length" class="m-h">{{ t('分支') }}<span class="ct">{{ br.groups.branches.length }}</span></div>
                 <button
                   v-for="b in br.groups.branches"
                   :key="b.url"
@@ -260,14 +261,14 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
                   <span class="br-t">
                     <span class="br-n"><span class="pre">{{ prefix(b) }}</span>{{ b.name }}</span>
                     <span class="br-m">
-                      <template v-if="br.isCurrent(b)">当前工作副本<span class="mono">r{{ br.curRev }}</span></template>
-                      <template v-else>{{ b.author }}<span>{{ monthDay(b.date) }}</span><span v-if="br.otherWcsOf(b).length">另一个工作副本在这里</span></template>
+                      <template v-if="br.isCurrent(b)">{{ t('当前工作副本') }}<span class="mono">r{{ br.curRev }}</span></template>
+                      <template v-else>{{ b.author }}<span>{{ monthDay(b.date) }}</span><span v-if="br.otherWcsOf(b).length">{{ t('另一个工作副本在这里') }}</span></template>
                     </span>
                   </span>
                   <Check v-if="br.isCurrent(b) && m.mode === 'switch'" class="m-ck" /><span v-else class="br-rv">r{{ b.rev }}</span>
                 </button>
 
-                <div v-if="br.groups.tags.length" class="m-h">标签<span class="ct">{{ br.groups.tagTotal }}</span></div>
+                <div v-if="br.groups.tags.length" class="m-h">{{ t('标签') }}<span class="ct">{{ br.groups.tagTotal }}</span></div>
                 <button
                   v-for="b in br.groups.tags"
                   :key="b.url"
@@ -283,20 +284,20 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
                   <span class="br-t">
                     <span class="br-n"><span class="pre">{{ prefix(b) }}</span>{{ b.name }}</span>
                     <span class="br-m">
-                      <template v-if="br.isCurrent(b)">当前工作副本<span class="mono">r{{ br.curRev }}</span></template>
-                      <template v-else>{{ b.author }}<span>{{ monthDay(b.date) }}</span><span v-if="br.otherWcsOf(b).length">另一个工作副本在这里</span></template>
+                      <template v-if="br.isCurrent(b)">{{ t('当前工作副本') }}<span class="mono">r{{ br.curRev }}</span></template>
+                      <template v-else>{{ b.author }}<span>{{ monthDay(b.date) }}</span><span v-if="br.otherWcsOf(b).length">{{ t('另一个工作副本在这里') }}</span></template>
                     </span>
                   </span>
                   <Check v-if="br.isCurrent(b) && m.mode === 'switch'" class="m-ck" /><span v-else class="br-rv">r{{ b.rev }}</span>
                 </button>
-                <button v-if="br.groups.hiddenTags > 0" type="button" class="br-more" @click="m.allTags = true">显示全部 {{ br.groups.tagTotal }} 个标签</button>
+                <button v-if="br.groups.hiddenTags > 0" type="button" class="br-more" @click="m.allTags = true">{{ t('显示全部 {tagTotal} 个标签', { tagTotal: br.groups.tagTotal }) }}</button>
               </template>
-              <div v-else-if="m.q.trim()" class="br-none">没有叫「{{ m.q.trim() }}」的分支或标签</div>
-              <div v-else class="br-none">这个仓库里还没有分支或标签</div>
+              <div v-else-if="m.q.trim()" class="br-none">{{ t('没有叫「{trim}」的分支或标签', { trim: m.q.trim() }) }}</div>
+              <div v-else class="br-none">{{ t('这个仓库里还没有分支或标签') }}</div>
 
               <div v-if="br.repo && !br.repo.has_branches_dir && !m.q.trim()" class="br-note">
                 <Info />
-                <span>这个仓库没有 branches 目录。新建分支时可以选放在哪里。</span>
+                <span>{{ t('这个仓库没有 branches 目录。新建分支时可以选放在哪里。') }}</span>
               </div>
             </div>
 
@@ -304,13 +305,13 @@ const mergeSub = computed(() => (from.value.kind === "trunk" ? "把分支的改�
               <div class="m-sep" />
               <button type="button" class="side-menu-item" role="menuitem" @click="newBranch">
                 <GitBranchPlus class="ic" />
-                <span class="m-t">新建分支或标签…<span class="m-s">从 {{ from.full }} 复制，在服务器上完成</span></span>
+                <span class="m-t">{{ t('新建分支或标签…') }}<span class="m-s">{{ t('从 {full} 复制，在服务器上完成', { full: from.full }) }}</span></span>
               </button>
               <button type="button" class="side-menu-item" role="menuitem" @click="mergeHere">
                 <Merge class="ic" />
-                <span class="m-t">合并到 {{ from.name }}…<span class="m-s">{{ mergeSub }}</span></span>
+                <span class="m-t">{{ t('合并到 {name}…', { name: from.name }) }}<span class="m-s">{{ mergeSub }}</span></span>
               </button>
-              <div class="brp-keys"><span>↑ ↓ 选择</span><span>Enter 切换</span><span>Esc 关闭</span></div>
+              <div class="brp-keys"><span>{{ t('↑ ↓ 选择') }}</span><span>{{ t('Enter 切换') }}</span><span>{{ t('Esc 关闭') }}</span></div>
             </template>
           </div>
         </Transition>

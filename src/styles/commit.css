@@ -121,3 +121,6 @@ html.rm .cm-lock .cm-scroll, html.rm .cm-lock .cm-msg-body { transition-duration
 /* ---------- 其他 ---------- */
 .cm-full .state-box { flex: 1; }
 .cm-rev { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
+html[lang="en"] .cm-sech { flex-wrap: wrap; }
+.cm-chk-h b { flex-shrink: 0; white-space: nowrap; margin-right: 8px; }
+.cm-chk-h .muted { min-width: 0; text-align: right; }

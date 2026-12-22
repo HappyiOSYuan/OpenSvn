@@ -7,6 +7,7 @@ import { usePodStore } from "./pod";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
 import { useUptoStore } from "./upto";
+import { t } from "../i18n";
 
 /** 连不上服务器的错误码（更新、切换、提交、取日志）：这时给「服务器地址变了…」。 */
 export const UNREACH_RE = /E170013|E731001|E670008/;
@@ -103,7 +104,7 @@ export const useRelocateStore = defineStore("relocate", () => {
       }
     })();
     const id = `relocate:${p}`;
-    pod.task({ id, wcPath: p, title: "正在改为新地址", sub: `svn relocate，${n} 个工作副本`, sideText: "正在改地址…", progress: null });
+    pod.task({ id, wcPath: p, title: t("正在改为新地址"), sub: t("svn relocate，{n} 个工作副本", { n }), sideText: t("正在改地址…"), progress: null });
     try {
       const r = await runWithAuth((c) => svnRelocate(p, url, others, c));
       pod.clear(id);
@@ -114,9 +115,9 @@ export const useRelocateStore = defineStore("relocate", () => {
       await wc.refresh(p);
       void useUptoStore().refreshPinned(p);
       if (bad.length) {
-        pod.result({ wcPath: p, tone: "warn", persistent: true, title: `${bad.length} 个工作副本没能改成新地址`, sub: bad[0].error?.message.split("\n")[0] ?? bad[0].path });
+        pod.result({ wcPath: p, tone: "warn", persistent: true, title: t("{n} 个工作副本没能改成新地址", { n: bad.length }), sub: bad[0].error?.message.split("\n")[0] ?? bad[0].path });
       } else {
-        pod.result({ wcPath: p, tone: "ok", ttl: 6000, title: "已改为新地址", sub: `${host}，${n} 个工作副本，文件都没有变`, buttons: [{ label: "现在更新", kind: "link", run: () => void wc.runUpdate(p) }] });
+        pod.result({ wcPath: p, tone: "ok", ttl: 6000, title: t("已改为新地址"), sub: t("{host}，{n} 个工作副本，文件都没有变", { host, n }), buttons: [{ label: t("现在更新"), kind: "link", run: () => void wc.runUpdate(p) }] });
       }
     } catch (e) {
       pod.clear(id);
@@ -128,7 +129,7 @@ export const useRelocateStore = defineStore("relocate", () => {
         return;
       }
       dlg.open = false;
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: "没能改成新地址", sub: err.message.split("\n")[0] });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("没能改成新地址"), sub: err.message.split("\n")[0] });
     }
   }
 

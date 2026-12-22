@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../../i18n";
 import { ChevronRight, Folder, FolderInput, LoaderCircle } from "lucide-vue-next";
 import { computed, onMounted, ref } from "vue";
 import { useFilesStore } from "../../../stores/files";
@@ -17,7 +18,7 @@ const here = computed(() => {
   const parents = [...new Set(props.sources.map(parentOf))];
   return parents.length === 1 ? parents[0] : null;
 });
-const title = computed(() => (props.sources.length === 1 ? `移动 ${nameOf(props.sources[0])}` : `移动 ${props.sources.length} 项`));
+const title = computed(() => (props.sources.length === 1 ? t("移动 {name}", { name: nameOf(props.sources[0]) }) : t("移动 {n} 项", { n: props.sources.length })));
 
 interface PRow {
   path: string;
@@ -35,7 +36,7 @@ const rows = computed<PRow[]>(() => {
     if (p === here.value) return "here";
     return "ok";
   };
-  out.push({ path: "", name: "工作副本根目录", depth: 0, state: stateOf(""), loading: false, expandable: false, isOpen: true });
+  out.push({ path: "", name: t("工作副本根目录"), depth: 0, state: stateOf(""), loading: false, expandable: false, isOpen: true });
   const walk = (dir: string, depth: number) => {
     const ds = fs.value.dirs[dir];
     if (!ds) return;
@@ -70,7 +71,7 @@ async function toggle(r: PRow) {
     await files.loadDir(props.wc, r.path);
   }
 }
-const target = computed(() => (chosen.value === null ? "" : chosen.value === "" ? "（工作副本根目录）" : `${chosen.value}/`));
+const target = computed(() => (chosen.value === null ? "" : chosen.value === "" ? t("（工作副本根目录）") : `${chosen.value}/`));
 async function submit() {
   if (chosen.value === null) return;
   busy.value = true;
@@ -82,21 +83,21 @@ async function submit() {
 
 <template>
   <Dialog :open="true" :title="title" :icon="FolderInput" @close="files.closeDialog()">
-    <p class="dlg-desc" style="margin: 0">用 svn move 移动，保留历史。提交时，原位置的删除和新位置的新增会一起提交。</p>
-    <div class="dpick" role="radiogroup" aria-label="目标目录">
+    <p class="dlg-desc" style="margin: 0">{{ t("用 svn move 移动，保留历史。提交时，原位置的删除和新位置的新增会一起提交。") }}</p>
+    <div class="dpick" role="radiogroup" :aria-label="t('目标目录')">
       <div v-for="r in rows" :key="r.path || '/'" class="dp-wrap" :style="{ paddingLeft: `${r.depth * 16}px` }" style="display: flex; align-items: center">
-        <button v-if="r.expandable" type="button" class="fchev" :class="{ open: r.isOpen }" :aria-label="r.isOpen ? '收起' : '展开'" @click="toggle(r)"><LoaderCircle v-if="r.loading" class="spin" /><ChevronRight v-else /></button>
+        <button v-if="r.expandable" type="button" class="fchev" :class="{ open: r.isOpen }" :aria-label="r.isOpen ? t('收起') : t('展开')" @click="toggle(r)"><LoaderCircle v-if="r.loading" class="spin" /><ChevronRight v-else /></button>
         <span v-else style="width: 16px; flex: none" />
         <button type="button" :class="['dp', { on: chosen === r.path, dis: r.state !== 'ok' }]" role="radio" :aria-checked="chosen === r.path" :disabled="r.state !== 'ok'" @click="chosen = r.path">
           <span :class="['radio', { on: chosen === r.path }]" /><Folder class="ficon dir" /><span class="trunc">{{ r.name }}</span>
-          <span v-if="r.state === 'here'" class="here">现在的位置</span>
+          <span v-if="r.state === 'here'" class="here">{{ t("现在的位置") }}</span>
         </button>
       </div>
     </div>
-    <div v-if="chosen !== null" class="dp-path">移到 {{ target }}</div>
+    <div v-if="chosen !== null" class="dp-path">{{ t("移到 {path}", { path: target }) }}</div>
     <template #footer>
-      <Btn variant="out" @click="files.closeDialog()">取消</Btn>
-      <Btn variant="primary" :loading="busy" :disabled="chosen === null" @click="submit">移动</Btn>
+      <Btn variant="out" @click="files.closeDialog()">{{ t("取消") }}</Btn>
+      <Btn variant="primary" :loading="busy" :disabled="chosen === null" @click="submit">{{ t("移动") }}</Btn>
     </template>
   </Dialog>
 </template>

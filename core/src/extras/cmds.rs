@@ -36,7 +36,7 @@ async fn cat_bytes(net: &NetSession, verb: &[&str], target: &str, cwd: Option<&s
     let args = net.build(verb, &[target]);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     match execute_svn_head(&refs, cwd, net.stdin.as_deref(), MAX_READ).await {
-        Ok((_, true)) => Err(SvnError::Refused("图片太大，无法比较".into())),
+        Ok((_, true)) => Err(SvnError::Refused(tr!("图片太大，无法比较"))),
         Ok((data, false)) => Ok(Some(data)),
         Err(SvnError::CommandFailed(text)) if is_missing(&text) => Ok(None),
         Err(e) => Err(e),
@@ -54,24 +54,24 @@ async fn fetch_side(
     source: &Source,
     credentials: &Option<Credentials>,
 ) -> Result<Option<Vec<u8>>, CommandError> {
-    let need = |what: &str| CommandError::other(format!("需要{what}"));
+    let need = |what: &str| CommandError::other(tr!("需要{what}", what));
     match source {
         Source::Working => {
-            let (wc, target) = (wc.ok_or_else(|| need("工作副本路径"))?, target.ok_or_else(|| need("文件路径"))?);
+            let (wc, target) = (wc.ok_or_else(|| need(&tr!("工作副本路径")))?, target.ok_or_else(|| need(&tr!("文件路径")))?);
             match std::fs::read(Path::new(wc).join(target)) {
                 Ok(data) => Ok(Some(data)),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(CommandError::other(format!("无法读取 {target}：{e}"))),
+                Err(e) => Err(CommandError::other(tr!("无法读取 {target}：{e}", target, e))),
             }
         }
         Source::Base => {
-            let (wc, target) = (wc.ok_or_else(|| need("工作副本路径"))?, target.ok_or_else(|| need("文件路径"))?);
+            let (wc, target) = (wc.ok_or_else(|| need(&tr!("工作副本路径")))?, target.ok_or_else(|| need(&tr!("文件路径")))?);
             let t = normalize_diff_target(target);
             // BASE is local: any failure means the file has no base (a new file).
             Ok(cat_bytes(&NetSession::none(), &["cat", "-r", "BASE"], &t, Some(wc)).await.ok().flatten())
         }
         Source::Revision(rev) => {
-            let (wc, target) = (wc.ok_or_else(|| need("工作副本路径"))?, target.ok_or_else(|| need("文件路径"))?);
+            let (wc, target) = (wc.ok_or_else(|| need(&tr!("工作副本路径")))?, target.ok_or_else(|| need(&tr!("文件路径")))?);
             let info = operations::info(wc).await?;
             let (_, url) = compare_base(&info, target);
             let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), wc, credentials.as_ref()).await;
@@ -126,7 +126,7 @@ pub async fn image_versions(
 fn not_found_lane(error: &SvnError) -> Option<String> {
     match error {
         SvnError::CommandFailed(t) | SvnError::PathNotFound(t) if is_missing(t) || t.contains("path not found") => {
-            Some("这个路径在仓库里不存在".to_string())
+            Some(tr!("这个路径在仓库里不存在"))
         }
         _ => None,
     }
@@ -148,7 +148,7 @@ pub async fn timeline(
         validate_wc_path(wc)?;
     }
     if targets.is_empty() {
-        return Err(CommandError::other("没有要看的文件或目录"));
+        return Err(CommandError::other(tr!("没有要看的文件或目录")));
     }
     let limit = limit.unwrap_or(timeline::DEFAULT_LIMIT).clamp(1, timeline::MAX_LIMIT);
     let config = config_dir_opt(ctx);
@@ -188,7 +188,7 @@ pub async fn timeline(
             (call, root, repo_path, url, uuid)
         } else {
             let (Some(wc), Some(info)) = (wc.as_deref(), wc_info.as_ref()) else {
-                return Err(CommandError::other("需要工作副本路径"));
+                return Err(CommandError::other(tr!("需要工作副本路径")));
             };
             let rel = spec.path.clone().unwrap_or_default();
             if !rel.is_empty() && rel != "." {
@@ -206,7 +206,7 @@ pub async fn timeline(
         let mut lane = timeline::new_lane(&label, &repo_path, &url);
         lane.root = root.clone();
         if root.is_empty() || repo_path.is_empty() {
-            lane.error = Some("无法确定这个路径在仓库里的位置".into());
+            lane.error = Some(tr!("无法确定这个路径在仓库里的位置"));
             lanes.push(lane);
             continue;
         }
@@ -241,14 +241,14 @@ pub fn cmdlog_list(filter: Filter, offset: u64, limit: u64) -> Result<cmdlog::Pa
 }
 
 pub fn cmdlog_get(id: i64) -> Result<cmdlog::Entry, CommandError> {
-    cmdlog::store_or_err()?.get(id).map_err(CommandError::other)?.ok_or_else(|| CommandError::other("这条记录已经被清理"))
+    cmdlog::store_or_err()?.get(id).map_err(CommandError::other)?.ok_or_else(|| CommandError::other(tr!("这条记录已经被清理")))
 }
 
 pub fn cmdlog_note(id: i64, text: String) -> Result<(), CommandError> {
     if cmdlog::store_or_err()?.set_note(id, &text).map_err(CommandError::other)? {
         Ok(())
     } else {
-        Err(CommandError::other("这条记录已经被清理"))
+        Err(CommandError::other(tr!("这条记录已经被清理")))
     }
 }
 
@@ -296,7 +296,7 @@ pub async fn quick_look_export(ctx: &Ctx, url: String, rev: Option<u64>, credent
     let dest = dir.join(&name);
     let _ = ctx.emit(
         "svn-progress",
-        SvnProgress { op: "quick_look", line: format!("正在取 {name}"), files_done: 0, phase: None, files_total: Some(1) },
+        SvnProgress { op: "quick_look", line: tr!("正在取 {name}", name), files_done: 0, phase: None, files_total: Some(1) },
     );
     let target = target_at(&url, rev);
     let dest_text = dest.to_string_lossy().into_owned();
@@ -313,7 +313,7 @@ pub async fn quick_look_export(ctx: &Ctx, url: String, rev: Option<u64>, credent
     let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
     let _ = ctx.emit(
         "svn-progress",
-        SvnProgress { op: "quick_look", line: format!("已取到 {name}"), files_done: 1, phase: None, files_total: Some(1) },
+        SvnProgress { op: "quick_look", line: tr!("已取到 {name}", name), files_done: 1, phase: None, files_total: Some(1) },
     );
     Ok(Exported { path: dest.to_string_lossy().into_owned(), name, size })
 }
@@ -330,7 +330,7 @@ macro_rules! args {
         #[serde(rename_all = "camelCase")]
         struct Args { $($field: $ty),* }
         let params = if $params.is_null() { serde_json::json!({}) } else { $params };
-        serde_json::from_value::<Args>(params).map_err(|e| CommandError::other(format!("参数无效：{e}")))
+        serde_json::from_value::<Args>(params).map_err(|e| CommandError::other(tr!("参数无效：{e}", e)))
     }};
 }
 

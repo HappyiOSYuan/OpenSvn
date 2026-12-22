@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, clauses, getLang } from "../../i18n";
 import { Archive, CircleCheck, FolderOpen, GitMerge, TriangleAlert, Undo2 } from "lucide-vue-next";
 import { computed } from "vue";
 import { useRouter } from "vue-router";
@@ -33,19 +34,19 @@ const rows = computed<Out[]>(() => {
   const same = (a: string, b: string) => a.replace(/\\/g, "/") === b;
   return r.pf.files.map((f) => {
     const c = r.choices[f.path];
-    const v = f.incoming[0] ? `r${f.incoming[0].revision}` : "服务器";
+    const v = f.incoming[0] ? `r${f.incoming[0].revision}` : t("服务器");
     if (r.res.still_conflicted.some((x) => same(x, f.path))) {
       return {
         path: f.path,
         tag: conflictLabel(f),
         tone: "conf" as const,
-        text: c === "local" ? "svn 不能自动采用本地版本，冲突保留，请在冲突页处理" : c === "server" ? "没能换成服务器的版本，请在冲突页处理" : "到冲突页处理",
+        text: c === "local" ? t("svn 不能自动采用本地版本，冲突保留，请在冲突页处理") : c === "server" ? t("没能换成服务器的版本，请在冲突页处理") : t("到冲突页处理"),
         conflict: true,
       };
     }
-    if (r.res.kept_local.some((x) => same(x, f.path))) return { path: f.path, tag: "以本地为准", tone: "mine" as const, text: `保留了你的整个文件，提交时会撤掉 ${v} 的改动`, conflict: false };
-    if (r.res.took_server.some((x) => same(x, f.path))) return { path: f.path, tag: "以服务器为准", tone: "srv" as const, text: f.hint === "property" || f.hint === "local_delete_server_edit" ? `已换成 ${v} 的内容` : `已换成 ${v} 的内容，你的版本在${trashName()}里`, conflict: false, trashed: f.hint !== "property" && f.hint !== "local_delete_server_edit" };
-    return { path: f.path, tag: c === "later" ? "已合并" : CHOICE_LABEL[c], tone: "neu" as const, text: c === "later" ? "照常更新，没有冲突" : "", conflict: false };
+    if (r.res.kept_local.some((x) => same(x, f.path))) return { path: f.path, tag: t("以本地为准"), tone: "mine" as const, text: t("保留了你的整个文件，提交时会撤掉 {v} 的改动", { v }), conflict: false };
+    if (r.res.took_server.some((x) => same(x, f.path))) return { path: f.path, tag: t("以服务器为准"), tone: "srv" as const, text: f.hint === "property" || f.hint === "local_delete_server_edit" ? t("已换成 {v} 的内容", { v }) : t("已换成 {v} 的内容，你的版本在{trashName}里", { v, trashName: trashName() }), conflict: false, trashed: f.hint !== "property" && f.hint !== "local_delete_server_edit" };
+    return { path: f.path, tag: c === "later" ? t("已合并") : CHOICE_LABEL[c], tone: "neu" as const, text: c === "later" ? t("照常更新，没有冲突") : "", conflict: false };
   });
 });
 const sub = computed(() => {
@@ -55,10 +56,12 @@ const sub = computed(() => {
   const n = run0.pf.files.length;
   const c = { local: r.kept_local.length, server: r.took_server.length };
   const parts: string[] = [];
-  if (c.local) parts.push(`以本地为准 ${c.local} 个`);
-  if (c.server) parts.push(`以服务器为准 ${c.server} 个`);
-  const rest = conflicts.value ? `还有 ${conflicts.value} 个冲突` : "没有冲突";
-  return `更新前 r${run0.pf.base}。两边都改过的 ${n} 个文件${parts.length ? `：${parts.join("，")}` : ""}。${rest}。`;
+  if (c.local) parts.push(t("以本地为准 {local} 个", { local: c.local }));
+  if (c.server) parts.push(t("以服务器为准 {server} 个", { server: c.server }));
+  const rest = conflicts.value ? t("还有 {n} 个冲突", { n: conflicts.value }) : t("没有冲突");
+  const p = { base: run0.pf.base, n };
+  const main = parts.length ? t("更新前 r{base}。两边都改过的 {n} 个文件：{parts}。", { ...p, parts: clauses(parts) }) : t("更新前 r{base}。两边都改过的 {n} 个文件。", p);
+  return [main, t("{rest}。", { rest })].join(getLang() === "en" ? " " : "");
 });
 const notes = computed(() => res.value?.notes ?? []);
 
@@ -72,10 +75,10 @@ function goConflicts() {
 /** macOS 的废纸篓是 ~/.Trash，直接打开；Windows 的回收站没有普通路径，不给这个按钮。 */
 const canTrash = computed(() => platformName.value === "macos");
 async function showTrash() {
-  const failed = (sub: string) => pod.result({ wcPath: null, tone: "err", title: `没能打开${trashName()}`, sub, persistent: true });
+  const failed = (sub: string) => pod.result({ wcPath: null, tone: "err", title: t("没能打开{trashName}", { trashName: trashName() }), sub, persistent: true });
   try {
     const home = await appPath("home");
-    const msg = home ? await openPath(`${home}/.Trash`) : "找不到个人文件夹";
+    const msg = home ? await openPath(`${home}/.Trash`) : t("找不到个人文件夹");
     if (msg) failed(msg);
   } catch (e) {
     failed(toCommandError(e).message.split("\n")[0]);
@@ -90,7 +93,7 @@ function undo() {
 </script>
 
 <template>
-  <PrecommitModal :open="upf.result.open && !!run" :title="`已更新到 r${res?.revision ?? ''}`" :sub="sub" :tone="conflicts ? 'warn' : 'info'" :width="narrow ? 680 : 720" :narrow="narrow" card-class="upfr" closable @close="close">
+  <PrecommitModal :open="upf.result.open && !!run" :title="t('已更新到 r{n}', { n: res?.revision ?? '' })" :sub="sub" :tone="conflicts ? 'warn' : 'info'" :width="narrow ? 680 : 720" :narrow="narrow" card-class="upfr" closable @close="close">
     <template #icon><TriangleAlert v-if="conflicts" class="ic" /><CircleCheck v-else class="ic" /></template>
     <div class="upf-rb">
       <div v-for="o in rows" :key="o.path" class="upf-o">
@@ -98,20 +101,20 @@ function undo() {
         <span class="upf-n"><span class="upf-nm" :title="o.path">{{ nameDir(o.path).name }}</span><span class="upf-dir">{{ nameDir(o.path).dir ? `\u200e${nameDir(o.path).dir}\u200e` : "" }}</span></span>
         <span :class="['upf-ot', o.tone]">{{ o.tag }}</span>
         <span class="upf-otx">{{ o.text }}</span>
-        <span class="upf-oa"><Btn v-if="o.conflict" variant="out" size="xs" @click="goConflicts"><GitMerge /><span>去解决</span></Btn><Btn v-else-if="o.trashed && canTrash" variant="ghost" size="xs" @click="showTrash"><FolderOpen /><span>在{{ trashName() }}中显示</span></Btn></span>
+        <span class="upf-oa"><Btn v-if="o.conflict" variant="out" size="xs" @click="goConflicts"><GitMerge /><span>{{ t('去解决') }}</span></Btn><Btn v-else-if="o.trashed && canTrash" variant="ghost" size="xs" @click="showTrash"><FolderOpen /><span>{{ t('在{trashName}中显示', { trashName: trashName() }) }}</span></Btn></span>
       </div>
-      <div v-for="n in notes" :key="n.path + n.message" class="upf-note"><TriangleAlert /><span><b>{{ nameDir(n.path).name }}</b>：{{ n.message }}</span></div>
-      <div v-if="res && res.plain_updated" class="upf-oth">另外 {{ res.plain_updated }} 个文件只有服务器改过，已照常更新。</div>
+      <div v-for="n in notes" :key="n.path + n.message" class="upf-note"><TriangleAlert /><span><b>{{ nameDir(n.path).name }}</b>{{ t('：', { ctx: 'label' }) }}{{ n.message }}</span></div>
+      <div v-if="res && res.plain_updated" class="upf-oth">{{ t('另外 {plain_updated} 个文件只有服务器改过，已照常更新。', { plain_updated: res.plain_updated }) }}</div>
     </div>
     <template #footer>
       <div class="upf-foot">
         <div class="upf-fl">
-          <div class="upf-fn"><Archive /><span>更新前的样子存在时光机里。</span></div>
-          <Btn v-if="res?.snapshot_id" variant="ghost" @click="undo"><Undo2 />撤销这次更新</Btn>
+          <div class="upf-fn"><Archive /><span>{{ t('更新前的样子存在时光机里。') }}</span></div>
+          <Btn v-if="res?.snapshot_id" variant="ghost" @click="undo"><Undo2 />{{ t('撤销这次更新') }}</Btn>
         </div>
         <div class="upf-fr">
-          <Btn v-if="conflicts" variant="primary" data-autofocus @click="goConflicts">去解决 {{ conflicts }} 个冲突</Btn>
-          <Btn v-else variant="primary" data-autofocus @click="close">完成</Btn>
+          <Btn v-if="conflicts" variant="primary" data-autofocus @click="goConflicts">{{ t('去解决 {conflicts} 个冲突', { conflicts }) }}</Btn>
+          <Btn v-else variant="primary" data-autofocus @click="close">{{ t('完成') }}</Btn>
         </div>
       </div>
     </template>

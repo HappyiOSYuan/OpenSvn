@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { Bug, KeyRound, Undo2 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { DiffFile } from "../../api/types";
@@ -242,8 +243,8 @@ onBeforeUnmount(() => window.clearTimeout(tipTimer));
 <template>
   <div ref="scroller" :class="['dv', mode, { compact, places: placesOk }]" :tabindex="locate || placesOk ? 0 : undefined" @scroll.passive="onScrollAll" @keydown="onKey">
     <div v-if="mode === 'split' && !compact" class="dv-heads">
-      <div class="dcol-h">{{ baseLabel ?? "基准" }}</div>
-      <div class="dcol-h">{{ workLabel ?? "工作副本" }}</div>
+      <div class="dcol-h">{{ baseLabel ?? t("基准") }}</div>
+      <div class="dcol-h">{{ workLabel ?? t("工作副本") }}</div>
     </div>
     <div class="dv-stick" :style="{ top: headH + 'px' }">
       <div v-if="sticky" class="hunk"><span class="hk-n">{{ sticky.label }}</span><span v-if="sticky.ctx" class="hk-c">{{ sticky.ctx }}</span></div>
@@ -260,7 +261,7 @@ onBeforeUnmount(() => window.clearTimeout(tipTimer));
             <div v-else :class="['dv-row split', rowCls(range.start + i)]" :data-g="gAttr(range.start + i)" :style="{ height: heightAt(i) }">
               <div v-if="r.l" :class="cls(r.l.kind, r.l.mark)"><span class="ln">{{ r.l.no }}</span><span class="sign">{{ r.l.mark ? "!" : SIGN[r.l.kind] }}</span><span class="code"><DiffCode :segs="segs(r.l.text, r.l.pair)" :invisible="invisible" :eol="eolOf(r.l.cr)" /></span></div>
               <div v-else class="dl pad"><span class="ln" /><span class="sign" /><span class="code" /></div>
-              <div v-if="r.r" :class="cls(r.r.kind, r.r.mark, isHit(i))"><span class="ln">{{ r.r.no }}</span><span class="sign"><i v-if="r.r.kind === 'ctx' && r.r.no != null && ignored?.has(r.r.no)" class="dp-ring" title="这一行只改了空白，已忽略" /><template v-else>{{ r.r.mark ? "!" : SIGN[r.r.kind] }}</template></span><span class="code"><DiffCode :segs="segs(r.r.text, r.r.pair)" :invisible="invisible" :eol="eolOf(r.r.cr)" /></span></div>
+              <div v-if="r.r" :class="cls(r.r.kind, r.r.mark, isHit(i))"><span class="ln">{{ r.r.no }}</span><span class="sign"><i v-if="r.r.kind === 'ctx' && r.r.no != null && ignored?.has(r.r.no)" class="dp-ring" :title="t('这一行只改了空白，已忽略')" /><template v-else>{{ r.r.mark ? "!" : SIGN[r.r.kind] }}</template></span><span class="code"><DiffCode :segs="segs(r.r.text, r.r.pair)" :invisible="invisible" :eol="eolOf(r.r.cr)" /></span></div>
               <div v-else class="dl pad"><span class="ln" /><span class="sign" /><span class="code" /></div>
             </div>
           </template>
@@ -274,7 +275,7 @@ onBeforeUnmount(() => window.clearTimeout(tipTimer));
             <div v-else :class="['dv-row', rowCls(range.start + i)]" :data-g="gAttr(range.start + i)" :style="{ height: heightAt(i) }">
               <div :class="cls(r.line.kind, r.mark, isHit(i))">
                 <span class="ln">{{ r.line.old_no }}</span><span class="ln">{{ r.line.new_no }}</span>
-                <span class="sign"><i v-if="r.line.kind === 'ctx' && r.line.new_no != null && ignored?.has(r.line.new_no)" class="dp-ring" title="这一行只改了空白，已忽略" /><template v-else>{{ r.mark ? "!" : SIGN[r.line.kind] }}</template></span><span class="code"><DiffCode :segs="segs(r.line.text, r.pair)" :invisible="invisible" :eol="eolOf(r.line.cr)" /></span>
+                <span class="sign"><i v-if="r.line.kind === 'ctx' && r.line.new_no != null && ignored?.has(r.line.new_no)" class="dp-ring" :title="t('这一行只改了空白，已忽略')" /><template v-else>{{ r.mark ? "!" : SIGN[r.line.kind] }}</template></span><span class="code"><DiffCode :segs="segs(r.line.text, r.pair)" :invisible="invisible" :eol="eolOf(r.line.cr)" /></span>
               </div>
             </div>
           </template>
@@ -289,10 +290,10 @@ onBeforeUnmount(() => window.clearTimeout(tipTimer));
           :style="{ top: btnTop(g) }"
           :data-g="g"
           :aria-disabled="revert.why ? 'true' : undefined"
-          :title="revert.why ? undefined : `把这几行改回 ${revert.rev} 的样子`"
+          :title="revert.why ? undefined : t('把这几行改回 {rev} 的样子', { rev: revert.rev })"
           @click.stop="pressRevert(g)"
         >
-          <Undo2 class="ic xs" />还原这一处<kbd v-if="g === curG" class="dp-kbd">Enter</kbd>
+          <Undo2 class="ic xs" />{{ t('还原这一处') }}<kbd v-if="g === curG" class="dp-kbd">Enter</kbd>
         </button>
         <div v-if="tip" class="dp-hk-tip" role="status" :style="{ top: `${offsets[places[tip.g][0]] + 32}px` }">{{ tip.text }}</div>
       </template>

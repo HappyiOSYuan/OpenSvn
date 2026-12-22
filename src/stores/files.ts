@@ -27,7 +27,7 @@ import {
   svnIgnorePreview,
 } from "../api/svn";
 import type { CommandError, DirItem, ForceItem, IgnoreChange, IgnoreMode, ItemDetail, LockInfo, MoveResult, RenameCandidate, SvnStatus } from "../api/types";
-import { fileManagerName } from "../utils/conflict";
+import { trashName } from "../utils/conflict";
 import {
   ancestorsOf,
   COLS,
@@ -43,6 +43,8 @@ import {
 import { usePodStore } from "./pod";
 import { useTmStore } from "./timemachine";
 import { useWcStore } from "./wc";
+import { listText } from "../i18n";
+import { t } from "../i18n";
 
 export interface DirState {
   items: DirItem[];
@@ -479,7 +481,7 @@ export const useFilesStore = defineStore("files", () => {
     const p = prefs(wc);
     if (!p.noPair.includes(pairKey(c))) p.noPair = [...p.noPair, pairKey(c)];
     savePrefs();
-    pod.result({ wcPath: wc, tone: "info", title: "好的，不再把这两个文件当作改名", sub: `仍可在缺失文件的右键菜单里手动配对` });
+    pod.result({ wcPath: wc, tone: "info", title: t("好的，不再把这两个文件当作改名"), sub: t("仍可在缺失文件的右键菜单里手动配对") });
   }
 
   // ---- locks ----
@@ -497,72 +499,72 @@ export const useFilesStore = defineStore("files", () => {
     }
   }
   function lockMessage(err: CommandError): string {
-    if (err.kind === "locked_by_other") return `加锁失败：${err.owner ?? "别人"} 已经锁定了这个文件`;
-    if (err.kind === "lock_lost") return "你的锁已经失效，服务器上没有这把锁了";
-    if (err.kind === "hook_rejected") return "服务器的钩子拒绝了这次操作";
+    if (err.kind === "locked_by_other") return t("加锁失败：{owner} 已经锁定了这个文件", { owner: err.owner ?? t("别人") });
+    if (err.kind === "lock_lost") return t("你的锁已经失效，服务器上没有这把锁了");
+    if (err.kind === "hook_rejected") return t("服务器的钩子拒绝了这次操作");
     return err.message;
   }
   async function doLock(wc: string, targets: string[], comment: string, force = false): Promise<boolean> {
     const id = `files-lock:${wc}`;
-    const name = targets.length === 1 ? nameOf(targets[0]) : `${targets.length} 个文件`;
-    pod.task({ id, wcPath: wc, title: force ? "正在抢锁" : "正在加锁", sub: name });
+    const name = targets.length === 1 ? nameOf(targets[0]) : t("{n} 个文件", { n: targets.length });
+    pod.task({ id, wcPath: wc, title: force ? t("正在抢锁") : t("正在加锁"), sub: name });
     try {
       const r = await runWithAuth((c) => svnLock(wc, [...targets], comment, force, c));
       pod.clear(id);
-      for (const t of r.done) delete of(wc).locks[t];
+      for (const item of r.done) delete of(wc).locks[item];
       if (r.failed.length) {
         const f = r.failed[0];
-        pod.result({ wcPath: wc, tone: "warn", title: `${r.done.length} 个已加锁，${r.failed.length} 个没成功`, sub: lockMessage(f.error), persistent: true });
+        pod.result({ wcPath: wc, tone: "warn", title: t("{n} 个已加锁，{n2} 个没成功", { n: r.done.length, n2: r.failed.length }), sub: lockMessage(f.error), persistent: true });
       } else {
-        const readonlyNote = targets.some((t) => findItem(wc, t)?.needs_lock);
-        pod.result({ wcPath: wc, title: `已加锁 ${name}`, sub: readonlyNote ? "文件已变为可写，提交时会自动解锁" : "提交时会自动解锁" });
+        const readonlyNote = targets.some((item) => findItem(wc, item)?.needs_lock);
+        pod.result({ wcPath: wc, title: t("已加锁 {name}", { name }), sub: readonlyNote ? t("文件已变为可写，提交时会自动解锁") : t("提交时会自动解锁") });
       }
       await afterOp(wc, targets);
-      for (const t of r.done) void queryLock(wc, t, true);
+      for (const item of r.done) void queryLock(wc, item, true);
       return true;
     } catch (e) {
       pod.clear(id);
       const err = toCommandError(e);
       if (err.kind === "cancelled" || err.kind === "auth_required") return false;
-      pod.result({ wcPath: wc, tone: "err", title: lockMessage(err), sub: err.kind === "locked_by_other" ? "你的本地文件没有变化" : undefined, persistent: true });
-      for (const t of targets) void queryLock(wc, t, true);
+      pod.result({ wcPath: wc, tone: "err", title: lockMessage(err), sub: err.kind === "locked_by_other" ? t("你的本地文件没有变化") : undefined, persistent: true });
+      for (const item of targets) void queryLock(wc, item, true);
       return false;
     }
   }
   async function doUnlock(wc: string, targets: string[], force = false): Promise<boolean> {
     const id = `files-unlock:${wc}`;
-    const name = targets.length === 1 ? nameOf(targets[0]) : `${targets.length} 个文件`;
-    pod.task({ id, wcPath: wc, title: force ? "正在强制解锁" : "正在解锁", sub: name });
+    const name = targets.length === 1 ? nameOf(targets[0]) : t("{n} 个文件", { n: targets.length });
+    pod.task({ id, wcPath: wc, title: force ? t("正在强制解锁") : t("正在解锁"), sub: name });
     try {
       const r = await runWithAuth((c) => svnUnlock(wc, [...targets], force, c));
       pod.clear(id);
-      for (const t of targets) delete of(wc).locks[t];
+      for (const item of targets) delete of(wc).locks[item];
       if (r.failed.length && !r.done.length) throw r.failed[0].error;
-      const ro = targets.some((t) => findItem(wc, t)?.needs_lock);
+      const ro = targets.some((item) => findItem(wc, item)?.needs_lock);
       pod.result({
         wcPath: wc,
         tone: r.failed.length ? "warn" : "ok",
-        title: `${force ? "已强制解锁" : "已解锁"} ${name}`,
-        sub: ro ? "文件回到只读，别人现在可以加锁" : "别人现在可以加锁和提交它",
+        title: force ? t("已强制解锁 {name}", { name }) : t("已解锁 {name}", { name }),
+        sub: ro ? t("文件回到只读，别人现在可以加锁") : t("别人现在可以加锁和提交它"),
         persistent: r.failed.length > 0,
       });
       await afterOp(wc, targets);
-      for (const t of targets) void queryLock(wc, t, true);
+      for (const item of targets) void queryLock(wc, item, true);
       return true;
     } catch (e) {
       pod.clear(id);
       const err = toCommandError(e);
       if (err.kind === "cancelled") return false;
       if (err.kind === "lock_lost") {
-        pod.result({ wcPath: wc, tone: "warn", title: "你的锁已经失效", sub: "服务器上没有这把锁了，本地记录已清掉", persistent: true });
+        pod.result({ wcPath: wc, tone: "warn", title: t("你的锁已经失效"), sub: t("服务器上没有这把锁了，本地记录已清掉"), persistent: true });
         await afterOp(wc, targets);
-        for (const t of targets) void queryLock(wc, t, true);
+        for (const item of targets) void queryLock(wc, item, true);
         return true;
       }
       pod.result({
         wcPath: wc,
         tone: "err",
-        title: err.kind === "hook_rejected" ? "服务器的钩子拒绝了强制解锁" : "解锁失败",
+        title: err.kind === "hook_rejected" ? t("服务器的钩子拒绝了强制解锁") : t("解锁失败"),
         sub: (err.kind === "hook_rejected" ? err.hook_output : null) ?? err.message,
         persistent: true,
       });
@@ -600,10 +602,10 @@ export const useFilesStore = defineStore("files", () => {
           try {
             const r = await svnFileOpUndo(wc, snapshotId);
             if (r.failed.length) {
-              pod.result({ wcPath: wc, tone: "warn", title: `${r.restored} 项已恢复，${r.failed.length} 项没成功`, sub: r.failed[0].message, persistent: true });
+              pod.result({ wcPath: wc, tone: "warn", title: t("{restored} 项已恢复，{n} 项没成功", { restored: r.restored, n: r.failed.length }), sub: r.failed[0].message, persistent: true });
             } else pod.result({ wcPath: wc, title: o.undone });
           } catch (e) {
-            pod.result({ wcPath: wc, tone: "err", title: "撤销失败", sub: toCommandError(e).message, persistent: true });
+            pod.result({ wcPath: wc, tone: "err", title: t("撤销失败"), sub: toCommandError(e).message, persistent: true });
           }
           await afterOp(wc, o.paths);
         })();
@@ -617,16 +619,16 @@ export const useFilesStore = defineStore("files", () => {
   async function doExclude(wc: string, path: string): Promise<boolean> {
     const id = `files-depth:${wc}`;
     const name = nameOf(path);
-    pod.task({ id, wcPath: wc, title: `正在排除 ${name}`, sub: "svn update --set-depth exclude" });
+    pod.task({ id, wcPath: wc, title: t("正在排除 {name}", { name }), sub: "svn update --set-depth exclude" });
     try {
       await runWithAuth((c) => svnSetDepth(wc, path, "exclude", c));
       pod.clear(id);
       await afterOp(wc, [path]);
       pod.result({
         wcPath: wc,
-        title: `已从工作副本中排除 ${name}`,
-        sub: "本地删掉了，服务器上不变",
-        buttons: [{ label: "取回", kind: "secondary", run: () => openDialog({ kind: "fetch", path }) }],
+        title: t("已从工作副本中排除 {name}", { name }),
+        sub: t("本地删掉了，服务器上不变"),
+        buttons: [{ label: t("取回"), kind: "secondary", run: () => openDialog({ kind: "fetch", path }) }],
         ttl: 6000,
       });
       return true;
@@ -636,8 +638,8 @@ export const useFilesStore = defineStore("files", () => {
       if (err.kind === "cancelled") return false;
       if (err.kind === "has_local_changes") {
         const n = err.items?.length ?? 0;
-        pod.result({ wcPath: wc, tone: "warn", title: `没能排除 ${name}：里面有 ${n || ""} 处本地改动`, sub: "先提交或还原这些改动，再排除", persistent: true });
-      } else pod.result({ wcPath: wc, tone: "err", title: `没能排除 ${name}`, sub: err.message, persistent: true });
+        pod.result({ wcPath: wc, tone: "warn", title: t("没能排除 {name}：里面有 {n} 处本地改动", { name, n: n || "" }), sub: t("先提交或还原这些改动，再排除"), persistent: true });
+      } else pod.result({ wcPath: wc, tone: "err", title: t("没能排除 {name}", { name }), sub: err.message, persistent: true });
       return false;
     }
   }
@@ -645,18 +647,18 @@ export const useFilesStore = defineStore("files", () => {
   async function doFetch(wc: string, path: string, depth: "infinity" | "files" | "immediates"): Promise<boolean> {
     const id = `files-depth:${wc}`;
     const name = nameOf(path);
-    pod.task({ id, wcPath: wc, title: `正在取回 ${name}`, sub: `svn update --set-depth ${depth}` });
+    pod.task({ id, wcPath: wc, title: t("正在取回 {name}", { name }), sub: `svn update --set-depth ${depth}` });
     try {
       await runWithAuth((c) => svnSetDepth(wc, path, depth, c));
       pod.clear(id);
       await afterOp(wc, [path]);
-      pod.result({ wcPath: wc, title: `已取回 ${name}`, ttl: 4000 });
+      pod.result({ wcPath: wc, title: t("已取回 {name}", { name }), ttl: 4000 });
       return true;
     } catch (e) {
       pod.clear(id);
       const err = toCommandError(e);
       if (err.kind === "cancelled") return false;
-      pod.result({ wcPath: wc, tone: "err", title: `没能取回 ${name}`, sub: err.message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: t("没能取回 {name}", { name }), sub: err.message, persistent: true });
       return false;
     }
   }
@@ -666,9 +668,9 @@ export const useFilesStore = defineStore("files", () => {
       const r = await svnCopyInWc(wc, from, to);
       const finalName = nameOf(r.to);
       offerFileUndo(wc, r.snapshot_id, {
-        title: `已复制为 ${finalName}`,
-        sub: `带着历史（svn copy）${r.renamed ? "，名字重了，加了序号" : ""}`,
-        undone: "已撤销复制，复制出来的文件已删除",
+        title: t("已复制为 {finalName}", { finalName }),
+        sub: r.renamed ? t("带着历史（svn copy），名字重了，加了序号") : t("带着历史（svn copy）"),
+        undone: t("已撤销复制，复制出来的文件已删除"),
         paths: [from, r.to],
       });
       await afterOp(wc, [from, r.to]);
@@ -680,7 +682,7 @@ export const useFilesStore = defineStore("files", () => {
       return true;
     } catch (e) {
       const err = toCommandError(e);
-      pod.result({ wcPath: wc, tone: "err", title: err.kind === "target_exists" ? "没能复制：这个名字已经有了" : `没能复制 ${nameOf(from)}`, sub: err.message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: err.kind === "target_exists" ? t("没能复制：这个名字已经有了") : t("没能复制 {name}", { name: nameOf(from) }), sub: err.message, persistent: true });
       return false;
     }
   }
@@ -701,7 +703,7 @@ export const useFilesStore = defineStore("files", () => {
     const from = nameOf(path);
     try {
       const r = await svnMove(wc, path, to);
-      offerFileUndo(wc, r.snapshot_id, { title: `已改名为 ${newName}`, sub: "svn move，历史保留", undone: "已撤销改名", paths: [path, to] });
+      offerFileUndo(wc, r.snapshot_id, { title: t("已改名为 {newName}", { newName }), sub: t("svn move，历史保留"), undone: t("已撤销改名"), paths: [path, to] });
       await afterOp(wc, [path, to]);
       s.selected = [to];
       s.focus = to;
@@ -710,7 +712,7 @@ export const useFilesStore = defineStore("files", () => {
       return true;
     } catch (e) {
       const err = toCommandError(e);
-      pod.result({ wcPath: wc, tone: "err", title: err.kind === "target_exists" ? `没能改名：${newName} 已经存在` : `没能把 ${from} 改名`, sub: err.message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: err.kind === "target_exists" ? t("没能改名：{newName} 已经存在", { newName }) : t("没能把 {from} 改名", { from }), sub: err.message, persistent: true });
       return false;
     }
   }
@@ -718,8 +720,8 @@ export const useFilesStore = defineStore("files", () => {
     const s = of(wc);
     try {
       const r: MoveResult = await svnMoveMany(wc, [...sources], destDir === "" ? "." : destDir);
-      const label = destDir === "" ? "根目录" : nameOf(destDir);
-      offerFileUndo(wc, r.snapshot_id, { title: `已移动 ${sources.length} 项到 ${label}`, sub: "svn move，历史保留", undone: "已撤销移动", paths: [...sources, ...r.moved.map((m) => m.to), destDir] });
+      const label = destDir === "" ? t("根目录") : nameOf(destDir);
+      offerFileUndo(wc, r.snapshot_id, { title: t("已移动 {n} 项到 {label}", { n: sources.length, label }), sub: t("svn move，历史保留"), undone: t("已撤销移动"), paths: [...sources, ...r.moved.map((m) => m.to), destDir] });
       await afterOp(wc, [...sources, ...r.moved.map((m) => m.to), joinPath(destDir, "x")]);
       s.open[destDir] = true;
       await loadDir(wc, destDir);
@@ -730,7 +732,7 @@ export const useFilesStore = defineStore("files", () => {
       return true;
     } catch (e) {
       const err = toCommandError(e);
-      pod.result({ wcPath: wc, tone: "err", title: err.kind === "target_exists" ? "没能移动：目标目录里已经有同名的项" : "移动失败", sub: err.message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: err.kind === "target_exists" ? t("没能移动：目标目录里已经有同名的项") : t("移动失败"), sub: err.message, persistent: true });
       return false;
     }
   }
@@ -739,7 +741,7 @@ export const useFilesStore = defineStore("files", () => {
   function deleteImpact(list: SvnStatus[], targets: string[]): ForceItem[] {
     const out: ForceItem[] = [];
     for (const st of list) {
-      if (!targets.some((t) => st.path === t || st.path.startsWith(`${t}/`))) continue;
+      if (!targets.some((item) => st.path === item || st.path.startsWith(`${item}/`))) continue;
       if (st.status === "unversioned") out.push({ path: st.path, status: "unversioned" });
       else if (["modified", "added", "replaced", "conflicted"].includes(st.status)) out.push({ path: st.path, status: st.status });
       else if (st.prop_status === "modified") out.push({ path: st.path, status: "props" });
@@ -761,19 +763,19 @@ export const useFilesStore = defineStore("files", () => {
         trashSnap = r.snapshot_id;
       }
       const all = [...versioned, ...untracked];
-      const name = all.length === 1 ? nameOf(all[0]) : `${all.length} 项`;
+      const name = all.length === 1 ? nameOf(all[0]) : t("{n} 项", { n: all.length });
       const tm = useTmStore();
       if (versioned.length) {
         if (trashSnap) unsaved = await tm.unsavedOf(wc, trashSnap);
         offerFileUndo(wc, snapshotId, {
-          title: `已删除 ${name}`,
-          sub: "svn delete，提交后从仓库删除",
-          undone: `已恢复 ${all.length} 项`,
+          title: t("已删除 {name}", { name }),
+          sub: t("svn delete，提交后从仓库删除"),
+          undone: t("已恢复 {n} 项", { n: all.length }),
           paths: all,
           viewSnapshot: true,
         });
       } else {
-        const title = `已将 ${name} 移到${fileManagerName() === "访达" ? "废纸篓" : "回收站"}`;
+        const title = t("已将 {name} 移到{name2}", { name, name2: trashName() });
         if (!tm.offerUndo(wc, trashSnap, title, undefined)) pod.result({ wcPath: wc, title });
       }
       void unsaved;
@@ -784,7 +786,7 @@ export const useFilesStore = defineStore("files", () => {
     } catch (e) {
       const err = toCommandError(e);
       if (err.kind === "needs_force") return { ok: false, need: err.items ?? [] };
-      pod.result({ wcPath: wc, tone: "err", title: "删除失败", sub: err.message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: t("删除失败"), sub: err.message, persistent: true });
       return { ok: false };
     }
   }
@@ -793,16 +795,16 @@ export const useFilesStore = defineStore("files", () => {
     try {
       const r = await svnFixRename(wc, missing, untracked);
       offerFileUndo(wc, r.snapshot_id, {
-        title: "已按改名修复",
-        sub: `${nameOf(missing)} → ${nameOf(untracked)}，历史保留`,
-        undone: "已撤销，回到缺失 + 未跟踪",
+        title: t("已按改名修复"),
+        sub: t("{name} → {name2}，历史保留", { name: nameOf(missing), name2: nameOf(untracked) }),
+        undone: t("已撤销，回到缺失 + 未跟踪"),
         paths: [missing, untracked],
       });
       await afterOp(wc, [missing, untracked]);
       flashRows(wc, [untracked]);
       return true;
     } catch (e) {
-      pod.result({ wcPath: wc, tone: "err", title: "没能按改名修复", sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: t("没能按改名修复"), sub: toCommandError(e).message, persistent: true });
       return false;
     }
   }
@@ -816,12 +818,12 @@ export const useFilesStore = defineStore("files", () => {
       const r = await svnIgnore(wc, [...targets], mode);
       const dirs = r.changes.map((c) => c.dir);
       const added = r.changes.flatMap((c) => c.added);
-      const label = targets.length === 1 && mode === "file" ? nameOf(targets[0]) : mode === "pattern" ? added.join("、") : `${targets.length} 项`;
-      const parent = dirs.length === 1 ? (dirs[0] === "." ? "根目录" : nameOf(dirs[0])) : "上级目录";
+      const label = targets.length === 1 && mode === "file" ? nameOf(targets[0]) : mode === "pattern" ? listText(added) : t("{n} 项", { n: targets.length });
+      const parent = dirs.length === 1 ? (dirs[0] === "." ? t("根目录") : nameOf(dirs[0])) : t("上级目录");
       pod.undo({
         wcPath: wc,
-        title: `已忽略 ${label}`,
-        sub: `${parent}的 svn:ignore 已修改，提交后对别人生效`,
+        title: t("已忽略 {label}", { label }),
+        sub: t("{parent}的 svn:ignore 已修改，提交后对别人生效", { parent }),
         onUndo: () => {
           void (async () => {
             try {
@@ -830,9 +832,9 @@ export const useFilesStore = defineStore("files", () => {
                 if (c.before.trim() === "") await svnPropDelete(wc, d, "svn:ignore");
                 else await svnPropSet(wc, d, "svn:ignore", c.before);
               }
-              pod.result({ wcPath: wc, title: `已撤销，${label} 回到未跟踪` });
+              pod.result({ wcPath: wc, title: t("已撤销，{label} 回到未跟踪", { label }) });
             } catch (e) {
-              pod.result({ wcPath: wc, tone: "err", title: "撤销失败", sub: toCommandError(e).message, persistent: true });
+              pod.result({ wcPath: wc, tone: "err", title: t("撤销失败"), sub: toCommandError(e).message, persistent: true });
             }
             await afterOp(wc, targets);
           })();
@@ -841,7 +843,7 @@ export const useFilesStore = defineStore("files", () => {
       await afterOp(wc, targets);
       return true;
     } catch (e) {
-      pod.result({ wcPath: wc, tone: "err", title: "忽略失败", sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: t("忽略失败"), sub: toCommandError(e).message, persistent: true });
       return false;
     }
   }
@@ -849,23 +851,23 @@ export const useFilesStore = defineStore("files", () => {
     try {
       const r = await svnUnignore(wc, target);
       const parent = r.changes[0]?.dir ?? ".";
-      pod.result({ wcPath: wc, title: `${nameOf(target)} 不再忽略`, sub: `现在是未跟踪，${parent === "." ? "根目录" : nameOf(parent)}的 svn:ignore 已修改` });
+      pod.result({ wcPath: wc, title: t("{name} 不再忽略", { name: nameOf(target) }), sub: parent === "." ? t("现在是未跟踪，根目录的 svn:ignore 已修改") : t("现在是未跟踪，{name}的 svn:ignore 已修改", { name: nameOf(parent) }) });
       await afterOp(wc, [target]);
       return { ok: true };
     } catch (e) {
       const err = toCommandError(e);
       if (err.kind === "pattern_match") return { ok: false, patterns: err.patterns ?? [] };
-      pod.result({ wcPath: wc, tone: "err", title: "没能取消忽略", sub: err.message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: t("没能取消忽略"), sub: err.message, persistent: true });
       return { ok: false };
     }
   }
   async function addOne(wc: string, path: string) {
     try {
       await svnAdd(wc, [path]);
-      pod.result({ wcPath: wc, title: `已加入 ${nameOf(path)}`, sub: "提交时会一起上传" });
+      pod.result({ wcPath: wc, title: t("已加入 {name}", { name: nameOf(path) }), sub: t("提交时会一起上传") });
       await afterOp(wc, [path]);
     } catch (e) {
-      pod.result({ wcPath: wc, tone: "err", title: "加入失败", sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: t("加入失败"), sub: toCommandError(e).message, persistent: true });
     }
   }
 
@@ -879,7 +881,7 @@ export const useFilesStore = defineStore("files", () => {
   async function setProp(wc: string, path: string, name: string, value: string): Promise<CommandError | null> {
     try {
       await svnPropSet(wc, path === "" ? "." : path, name, value);
-      pod.result({ wcPath: wc, title: `已设置 ${name}`, sub: `${nameOf(path) || "根目录"} 有了属性改动，提交后生效` });
+      pod.result({ wcPath: wc, title: t("已设置 {name}", { name }), sub: t("{name} 有了属性改动，提交后生效", { name: nameOf(path) || t("根目录") }) });
       await afterOp(wc, [path]);
       return null;
     } catch (e) {
@@ -891,15 +893,15 @@ export const useFilesStore = defineStore("files", () => {
       await svnPropDelete(wc, path === "" ? "." : path, name);
       pod.undo({
         wcPath: wc,
-        title: `已删除属性 ${name}`,
-        sub: "svn propdel，提交后生效",
+        title: t("已删除属性 {name}", { name }),
+        sub: t("svn propdel，提交后生效"),
         onUndo: () => {
           void (async () => {
             try {
               await svnPropSet(wc, path === "" ? "." : path, name, old);
-              pod.result({ wcPath: wc, title: `已恢复属性 ${name}` });
+              pod.result({ wcPath: wc, title: t("已恢复属性 {name}", { name }) });
             } catch (e) {
-              pod.result({ wcPath: wc, tone: "err", title: "撤销失败", sub: toCommandError(e).message, persistent: true });
+              pod.result({ wcPath: wc, tone: "err", title: t("撤销失败"), sub: toCommandError(e).message, persistent: true });
             }
             await afterOp(wc, [path]);
           })();
@@ -908,7 +910,7 @@ export const useFilesStore = defineStore("files", () => {
       await afterOp(wc, [path]);
       return true;
     } catch (e) {
-      pod.result({ wcPath: wc, tone: "err", title: "删除属性失败", sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath: wc, tone: "err", title: t("删除属性失败"), sub: toCommandError(e).message, persistent: true });
       return false;
     }
   }

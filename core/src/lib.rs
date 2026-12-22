@@ -1,3 +1,6 @@
+// First, so that `tr!` is known in the modules after it.
+#[macro_use]
+pub mod i18n;
 pub mod access;
 pub mod changelist;
 pub mod commands;

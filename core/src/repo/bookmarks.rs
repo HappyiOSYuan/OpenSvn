@@ -54,7 +54,7 @@ fn load(dir: &Path) -> Stored {
 }
 
 fn save(dir: &Path, stored: &Stored) -> Result<(), SvnError> {
-    let fail = |e: &dyn std::fmt::Display| SvnError::CommandFailed(format!("无法保存仓库书签：{e}"));
+    let fail = |e: &dyn std::fmt::Display| SvnError::CommandFailed(tr!("无法保存仓库书签：{e}", e));
     std::fs::create_dir_all(dir).map_err(|e| fail(&e))?;
     let text = serde_json::to_string_pretty(stored).map_err(|e| fail(&e))?;
     let tmp = dir.join(format!("{BOOKMARKS_FILE}.tmp"));
@@ -197,7 +197,7 @@ fn find<'a>(list: &'a [Bookmark], id: &str) -> Option<&'a Bookmark> {
 }
 
 fn not_found(id: &str) -> SvnError {
-    SvnError::PathNotFound(format!("没有这个书签：{id}"))
+    SvnError::PathNotFound(tr!("没有这个书签：{id}", id))
 }
 
 /// Add a bookmark for the repository `url` lies in (checked with `svn info`). A repository that
@@ -206,7 +206,7 @@ fn not_found(id: &str) -> SvnError {
 pub async fn add(dir: &Path, net: &NetSession, url: &str, name: Option<&str>) -> Result<AddResult, SvnError> {
     let info = browse::info(net, url, None).await?;
     if info.root.is_empty() {
-        return Err(SvnError::ParseError("svn 没有报告仓库根".into()));
+        return Err(SvnError::ParseError(tr!("svn 没有报告仓库根")));
     }
     let existing = list(dir).await;
     if let Some(found) = find(&existing, &info.root) {
@@ -237,7 +237,7 @@ pub async fn add(dir: &Path, net: &NetSession, url: &str, name: Option<&str>) ->
 pub async fn rename(dir: &Path, id: &str, name: &str) -> Result<(), SvnError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(SvnError::InvalidName("书签名不能为空".into()));
+        return Err(SvnError::InvalidName(tr!("书签名不能为空")));
     }
     let all = list(dir).await;
     let found = find(&all, id).ok_or_else(|| not_found(id))?.clone();
@@ -259,7 +259,7 @@ pub async fn remove(dir: &Path, id: &str) -> Result<(), SvnError> {
     let all = list(dir).await;
     let found = find(&all, id).ok_or_else(|| not_found(id))?;
     if found.source != "manual" {
-        return Err(SvnError::Refused("这个书签是从工作副本带出的，不能删除，只能隐藏".into()));
+        return Err(SvnError::Refused(tr!("这个书签是从工作副本带出的，不能删除，只能隐藏")));
     }
     let _guard = FILE_LOCK.lock();
     let mut stored = load(dir);

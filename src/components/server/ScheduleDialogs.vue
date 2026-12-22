@@ -12,6 +12,7 @@ import Seg from "../ui/Seg.vue";
 import CopyBtn from "./CopyBtn.vue";
 import ErrNote from "./ErrNote.vue";
 import "../../styles/dump.css";
+import { t } from "../../i18n";
 
 /** 服务器定时备份：安装 / 更新前预览、日志、停用确认。 */
 const sv = useServerStore();
@@ -57,9 +58,9 @@ watch(d, async (x) => {
       if (n === seq) preview.value = p;
     } else {
       busy.value = true;
-      const t = await api.scheduleLog(x.node);
+      const text = await api.scheduleLog(x.node);
       if (n !== seq) return;
-      log.value = t;
+      log.value = text;
       busy.value = false;
       await nextTick();
       const el = document.querySelector(".ds-log");
@@ -90,6 +91,7 @@ const cronDiff = computed(() => {
   }
   return out;
 });
+// i18n-ignore: matches the log that the script on the server writes, always in Chinese
 const BAD = /失败|没有完成|错误|denied|error/i;
 const lines = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -115,17 +117,17 @@ async function act() {
   }
 }
 const TABS = [
-  { value: "cron" as const, label: "crontab 改动" },
-  { value: "script" as const, label: "脚本" },
-  { value: "conf" as const, label: "设置" },
+  { value: "cron" as const, get label() { return t("crontab 改动"); } },
+  { value: "script" as const, get label() { return t("脚本"); } },
+  { value: "conf" as const, get label() { return t("设置"); } },
 ];
 const update = computed(() => !!status.value?.installed);
 </script>
 
 <template>
-  <Dialog :open="kind === 'preview'" :title="update ? '更新服务器定时备份前确认' : '安装服务器定时备份前确认'" :width="600" :icon="FileCode" @close="close">
-    <p class="dlg-desc">将写入备份目录下的脚本和设置文件，并更新当前 SSH 账号 {{ sv.node?.user }} 的定时任务（crontab）。只增改带 OPENSVN-BACKUP 标记的行，不需要管理员权限。</p>
-    <ErrNote v-if="err" :title="preview ? '没有写入' : '读不到预览'" :text="err" />
+  <Dialog :open="kind === 'preview'" :title="update ? t('更新服务器定时备份前确认') : t('安装服务器定时备份前确认')" :width="600" :icon="FileCode" @close="close">
+    <p class="dlg-desc">{{ t("将写入备份目录下的脚本和设置文件，并更新当前 SSH 账号 {user} 的定时任务（crontab）。只增改带 OPENSVN-BACKUP 标记的行，不需要管理员权限。", { user: sv.node?.user ?? "" }) }}</p>
+    <ErrNote v-if="err" :title="preview ? t('没有写入') : t('读不到预览')" :text="err" />
     <div v-if="preview" class="ds-form">
       <div class="ds-group">
         <Seg v-model="tab" :options="TABS" />
@@ -134,35 +136,35 @@ const update = computed(() => !!status.value?.installed);
       <pre v-if="tab === 'cron'" class="ds-code"><span v-for="(l, i) in cronDiff" :key="i" :class="l.c">{{ l.t }}</span></pre>
       <pre v-else class="ds-code">{{ tab === "script" ? preview.script : preview.conf }}</pre>
     </div>
-    <p v-else-if="!err" class="dlg-desc">正在读取服务器…</p>
+    <p v-else-if="!err" class="dlg-desc">{{ t("正在读取服务器…") }}</p>
     <template #footer>
-      <Btn variant="out" @click="close">取消</Btn>
-      <Btn variant="primary" :loading="busy" :disabled="!preview" @click="act">{{ update ? "确认更新到服务器" : "确认安装到服务器" }}</Btn>
+      <Btn variant="out" @click="close">{{ t("取消") }}</Btn>
+      <Btn variant="primary" :loading="busy" :disabled="!preview" @click="act">{{ update ? t("确认更新到服务器") : t("确认安装到服务器") }}</Btn>
     </template>
   </Dialog>
 
-  <Dialog :open="kind === 'log'" title="服务器定时备份日志" :width="600" :icon="FileText" @close="close">
-    <p class="dlg-desc">时间为服务器时区{{ status ? `（${status.timezone.offset}）` : "" }}，只显示日志末尾部分。</p>
-    <ErrNote v-if="err" title="读不到日志" :text="err" />
+  <Dialog :open="kind === 'log'" :title="t('服务器定时备份日志')" :width="600" :icon="FileText" @close="close">
+    <p class="dlg-desc">{{ status ? t("时间为服务器时区（{offset}），只显示日志末尾部分。", { offset: status.timezone.offset }) : t("时间为服务器时区，只显示日志末尾部分。") }}</p>
+    <ErrNote v-if="err" :title="t('读不到日志')" :text="err" />
     <div v-else class="ds-form">
       <div class="ds-row">
-        <label class="ds-check"><input v-model="onlyFail" type="checkbox" />只看失败记录</label>
-        <input v-model="query" class="input" type="search" placeholder="搜索仓库名或关键词" aria-label="搜索日志" />
-        <CopyBtn :text="() => lines.map((l) => l.t).join('\n')" label="复制日志" title="复制日志" />
+        <label class="ds-check"><input v-model="onlyFail" type="checkbox" />{{ t("只看失败记录") }}</label>
+        <input v-model="query" class="input" type="search" :placeholder="t('搜索仓库名或关键词')" :aria-label="t('搜索日志')" />
+        <CopyBtn :text="() => lines.map((l) => l.t).join('\n')" :label="t('复制日志')" :title="t('复制日志')" />
       </div>
       <pre v-if="lines.length" class="ds-code ds-log"><span v-for="(l, i) in lines" :key="i" :class="{ bad: l.bad }">{{ l.t }}</span></pre>
-      <p v-else class="dlg-desc">{{ busy ? "正在读取…" : log ? "没有匹配的记录" : "还没有日志" }}</p>
+      <p v-else class="dlg-desc">{{ busy ? t("正在读取…") : log ? t("没有匹配的记录") : t("还没有日志") }}</p>
     </div>
-    <template #footer><Btn variant="primary" @click="close">关闭</Btn></template>
+    <template #footer><Btn variant="primary" @click="close">{{ t("关闭") }}</Btn></template>
   </Dialog>
 
-  <Dialog :open="kind === 'disable'" title="停用服务器定时备份？" :width="484" :icon="TriangleAlert" danger @close="close">
-    <p class="dlg-desc">停用后，服务器不再按计划自动备份「{{ sv.node?.name }}」上的仓库。</p>
-    <div class="note ds-note ok"><span><b>已有备份会完整保留</b>停用只从 {{ sv.node?.user }} 的定时任务表（crontab）中移除 OpenSvn 添加的计划，并删除它的脚本和设置文件；不会删除任何备份，也不影响其他定时任务。</span></div>
-    <ErrNote v-if="err" title="没能停用" :text="err" />
+  <Dialog :open="kind === 'disable'" :title="t('停用服务器定时备份？')" :width="484" :icon="TriangleAlert" danger @close="close">
+    <p class="dlg-desc">{{ t("停用后，服务器不再按计划自动备份「{node}」上的仓库。", { node: sv.node?.name ?? "" }) }}</p>
+    <div class="note ds-note ok"><span><b>{{ t("已有备份会完整保留") }}</b>{{ t("停用只从 {user} 的定时任务表（crontab）中移除 OpenSvn 添加的计划，并删除它的脚本和设置文件；不会删除任何备份，也不影响其他定时任务。", { user: sv.node?.user ?? "" }) }}</span></div>
+    <ErrNote v-if="err" :title="t('没能停用')" :text="err" />
     <template #footer>
-      <Btn variant="out" @click="close">取消</Btn>
-      <Btn variant="red" :loading="busy" @click="act">确认停用</Btn>
+      <Btn variant="out" @click="close">{{ t("取消") }}</Btn>
+      <Btn variant="red" :loading="busy" @click="act">{{ t("确认停用") }}</Btn>
     </template>
   </Dialog>
 </template>

@@ -114,6 +114,13 @@ html.rm .page { animation: fadeIn 120ms linear both; }
 /* ---------- 状态舱 ---------- */
 .pod-wrap { position: absolute; left: 0; right: 0; bottom: 14px; display: flex; justify-content: center; pointer-events: none; z-index: 20; transition: right 280ms var(--e-move), opacity 200ms var(--e-out), transform 200ms var(--e-out); }
 /* 提交页让开右侧提交说明栏（300 + 间距 8 = 308；960 为 252 + 8 = 260），时光机抽屉打开时让开抽屉宽度 */
+/* Where the drawer or the commit panel leaves too little room, the sentences in the bar give way, not its buttons. */
+.pod-wrap { container-type: inline-size; }
+/* Its own width first (the pod is sized from it), capped by the room there is. */
+.pod-in { width: max-content; max-width: calc(100cqw - 16px); }
+.pod-in > :is(.pt, .ps) { min-width: 0; }
+.pod-in > .btn:not(.shrink) { flex-shrink: 0; }
+.pod-in > .btn.shrink { display: block; min-width: 0; line-height: 32px; overflow: hidden; text-overflow: ellipsis; }
 .pod-wrap.inset-commit { right: 308px; }
 .app.small .pod-wrap.inset-commit { right: 260px; }
 .pod-wrap.inset-drawer { right: 360px; }

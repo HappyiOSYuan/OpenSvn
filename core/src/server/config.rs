@@ -128,7 +128,7 @@ pub fn default_local() -> NodeConfig {
     NodeConfig {
         id: LOCAL_ID.into(),
         kind: "local".into(),
-        name: "这台电脑".into(),
+        name: tr!("这台电脑"),
         root: home.join("SvnRepos").to_string_lossy().into_owned(),
         port: DEFAULT_PORT,
         backup_dir: home.join("SvnBackups").to_string_lossy().into_owned(),
@@ -150,6 +150,12 @@ pub fn load(dir: &Path) -> Vec<NodeConfig> {
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     let mut nodes = file.nodes;
+    // The local node's default name is saved with the settings; show it in the current language.
+    // i18n-ignore: the two saved forms of the default name
+    let defaults = ["这台电脑", "This computer"];
+    if let Some(local) = nodes.iter_mut().find(|n| n.id == LOCAL_ID && defaults.contains(&n.name.as_str())) {
+        local.name = tr!("这台电脑");
+    }
     if !nodes.iter().any(|n| n.id == LOCAL_ID) {
         nodes.insert(0, default_local());
     }
@@ -157,17 +163,17 @@ pub fn load(dir: &Path) -> Vec<NodeConfig> {
 }
 
 fn save(dir: &Path, nodes: &[NodeConfig]) -> Result<(), CommandError> {
-    std::fs::create_dir_all(dir).map_err(|e| CommandError::other(format!("无法创建配置目录：{e}")))?;
+    std::fs::create_dir_all(dir).map_err(|e| CommandError::other(tr!("无法创建配置目录：{e}", e)))?;
     let text = serde_json::to_string_pretty(&NodesFile { nodes: nodes.to_vec() })
         .map_err(|e| CommandError::other(e.to_string()))?;
     let tmp = dir.join(format!("{NODES_FILE}.tmp"));
-    std::fs::write(&tmp, text).map_err(|e| CommandError::other(format!("无法写入服务端设置：{e}")))?;
-    std::fs::rename(&tmp, dir.join(NODES_FILE)).map_err(|e| CommandError::other(format!("无法写入服务端设置：{e}")))
+    std::fs::write(&tmp, text).map_err(|e| CommandError::other(tr!("无法写入服务端设置：{e}", e)))?;
+    std::fs::rename(&tmp, dir.join(NODES_FILE)).map_err(|e| CommandError::other(tr!("无法写入服务端设置：{e}", e)))
 }
 
 pub fn get(dir: &Path, id: &str) -> Result<NodeConfig, CommandError> {
     load(dir).into_iter().find(|n| n.id == id).ok_or_else(|| {
-        CommandError::with_kind(ErrorKind::NotFound, format!("没有这个服务端节点：{id}"))
+        CommandError::with_kind(ErrorKind::NotFound, tr!("没有这个服务端节点：{id}", id))
     })
 }
 
@@ -214,7 +220,7 @@ pub fn valid_time(text: &str) -> bool {
 fn absolute(path: &str, what: &str) -> Result<String, CommandError> {
     let expanded = expand_home(path);
     if expanded.is_empty() || !Path::new(&expanded).is_absolute() {
-        return Err(CommandError::other(format!("{what}必须是绝对路径")));
+        return Err(CommandError::other(tr!("{what}必须是绝对路径", what)));
     }
     Ok(expanded)
 }
@@ -223,7 +229,7 @@ fn absolute(path: &str, what: &str) -> Result<String, CommandError> {
 fn remote_absolute(path: &str, what: &str) -> Result<String, CommandError> {
     let path = path.trim();
     if !path.starts_with('/') || path.contains(['\n', '\r', '\0']) {
-        return Err(CommandError::other(format!("{what}必须是服务器上的绝对路径（以 / 开头）")));
+        return Err(CommandError::other(tr!("{what}必须是服务器上的绝对路径（以 / 开头）", what)));
     }
     Ok(if path.len() > 1 { path.trim_end_matches('/').to_string() } else { path.to_string() })
 }
@@ -244,40 +250,40 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
     if let Some(name) = &patch.name {
         let name = name.trim();
         if name.is_empty() {
-            return Err(CommandError::other("节点名称不能为空"));
+            return Err(CommandError::other(tr!("节点名称不能为空")));
         }
         next.name = name.to_string();
     }
     let ssh = current.is_ssh();
     if let Some(root) = &patch.root {
-        next.root = if ssh { remote_absolute(root, "根目录")? } else { absolute(root, "根目录")? };
+        next.root = if ssh { remote_absolute(root, &tr!("根目录##field"))? } else { absolute(root, &tr!("根目录##field"))? };
     }
     if !ssh && (patch.host.is_some() || patch.ssh_port.is_some() || patch.user.is_some() || patch.auth.is_some() || patch.key_path.is_some()) {
-        return Err(CommandError::other("本机节点没有 SSH 连接设置"));
+        return Err(CommandError::other(tr!("本机节点没有 SSH 连接设置")));
     }
     if let Some(host) = &patch.host {
         let host = host.trim();
         if !valid_host(host) {
-            return Err(CommandError::other("主机名或地址无效"));
+            return Err(CommandError::other(tr!("主机名或地址无效")));
         }
         next.host = host.to_string();
     }
     if let Some(port) = patch.ssh_port {
         if port == 0 {
-            return Err(CommandError::other("SSH 端口必须在 1 到 65535 之间"));
+            return Err(CommandError::other(tr!("SSH 端口必须在 1 到 65535 之间")));
         }
         next.ssh_port = port;
     }
     if let Some(user) = &patch.user {
         let user = user.trim();
         if !valid_user(user) {
-            return Err(CommandError::other("用户名无效"));
+            return Err(CommandError::other(tr!("用户名无效")));
         }
         next.user = user.to_string();
     }
     if let Some(auth) = &patch.auth {
         if !matches!(auth.as_str(), "key" | "password") {
-            return Err(CommandError::other("认证方式只能是 key 或 password"));
+            return Err(CommandError::other(tr!("认证方式只能是 key 或 password")));
         }
         next.auth = auth.clone();
     }
@@ -287,12 +293,12 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
     }
     if let Some(port) = patch.port {
         if port == 0 {
-            return Err(CommandError::other("端口必须在 1 到 65535 之间"));
+            return Err(CommandError::other(tr!("端口必须在 1 到 65535 之间")));
         }
         next.port = port;
     }
     if let Some(dir) = &patch.backup_dir {
-        next.backup_dir = if ssh { remote_absolute(dir, "备份目录")? } else { absolute(dir, "备份目录")? };
+        next.backup_dir = if ssh { remote_absolute(dir, &tr!("备份目录##field"))? } else { absolute(dir, &tr!("备份目录##field"))? };
     }
     if let Some(s) = &patch.schedule {
         if let Some(enabled) = s.enabled {
@@ -300,7 +306,7 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
         }
         if let Some(time) = &s.time {
             if !valid_time(time) {
-                return Err(CommandError::other("定时备份的时间格式应为 HH:MM"));
+                return Err(CommandError::other(tr!("定时备份的时间格式应为 HH:MM")));
             }
             next.schedule.time = time.clone();
         }
@@ -309,7 +315,7 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
         }
         if let Some(days) = &s.weekdays {
             if days.iter().any(|d| *d > 6) {
-                return Err(CommandError::other("星期要在 0（周日）到 6（周六）之间"));
+                return Err(CommandError::other(tr!("星期要在 0（周日）到 6（周六）之间")));
             }
             let mut days = days.clone();
             days.sort_unstable();
@@ -320,7 +326,7 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
     }
     if let Some(listen) = &patch.listen {
         if !matches!(listen.as_str(), "all" | "local") {
-            return Err(CommandError::other("谁能连接只能是 all 或 local"));
+            return Err(CommandError::other(tr!("谁能连接只能是 all 或 local")));
         }
         next.listen = listen.clone();
     }
@@ -329,11 +335,11 @@ pub fn apply_patch(current: &NodeConfig, patch: &NodePatch) -> Result<NodeConfig
         if dir.is_empty() {
             next.tools_dir = String::new();
         } else if ssh {
-            next.tools_dir = remote_absolute(dir, "工具目录")?;
+            next.tools_dir = remote_absolute(dir, &tr!("工具目录##field"))?;
         } else {
-            let dir = absolute(dir, "工具目录")?;
+            let dir = absolute(dir, &tr!("工具目录##field"))?;
             if !Path::new(&dir).is_dir() {
-                return Err(CommandError::other(format!("工具目录不存在：{dir}")));
+                return Err(CommandError::other(tr!("工具目录不存在：{dir}", dir)));
             }
             next.tools_dir = dir;
         }
@@ -346,7 +352,7 @@ pub fn set(dir: &Path, id: &str, patch: &NodePatch) -> Result<NodeConfig, Comman
     let index = nodes
         .iter()
         .position(|n| n.id == id)
-        .ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, format!("没有这个服务端节点：{id}")))?;
+        .ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, tr!("没有这个服务端节点：{id}", id)))?;
     let next = apply_patch(&nodes[index], patch)?;
     nodes[index] = next.clone();
     save(dir, &nodes)?;
@@ -416,7 +422,7 @@ pub fn new_ssh_id() -> String {
 pub fn add(dir: &Path, node: NodeConfig) -> Result<NodeConfig, CommandError> {
     let mut nodes = load(dir);
     if nodes.iter().any(|n| n.id == node.id) {
-        return Err(CommandError::with_kind(ErrorKind::DuplicateName, "节点 id 重复"));
+        return Err(CommandError::with_kind(ErrorKind::DuplicateName, tr!("节点 id 重复")));
     }
     nodes.push(node.clone());
     save(dir, &nodes)?;
@@ -429,9 +435,9 @@ pub fn remove(dir: &Path, id: &str) -> Result<NodeConfig, CommandError> {
     let index = nodes
         .iter()
         .position(|n| n.id == id)
-        .ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, format!("没有这个服务端节点：{id}")))?;
+        .ok_or_else(|| CommandError::with_kind(ErrorKind::NotFound, tr!("没有这个服务端节点：{id}", id)))?;
     if !nodes[index].is_ssh() {
-        return Err(CommandError::other("本机节点不能删除"));
+        return Err(CommandError::other(tr!("本机节点不能删除")));
     }
     let gone = nodes.remove(index);
     save(dir, &nodes)?;

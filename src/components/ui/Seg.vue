@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T extends string">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
+import { nextTick, onMounted, ref, watch, type Component } from "vue";
+import { useSegSizes } from "../../composables/useSegSizes";
 
 /** 分段控件（handoff 3.7）：滑块在选项间 240ms 弹簧滑动。 */
 const props = defineProps<{ options: { value: T; label: string; icon?: Component; disabled?: boolean; title?: string }[] }>();
@@ -8,7 +9,6 @@ const model = defineModel<T>({ required: true });
 const root = ref<HTMLElement | null>(null);
 const knob = ref({ left: 0, width: 0 });
 const ready = ref(false);
-let ro: ResizeObserver | null = null;
 
 function place() {
   const on = root.value?.querySelector<HTMLElement>("button.on");
@@ -22,12 +22,8 @@ function place() {
 onMounted(async () => {
   await nextTick();
   place();
-  if (root.value && typeof ResizeObserver !== "undefined") {
-    ro = new ResizeObserver(place);
-    ro.observe(root.value);
-  }
 });
-onBeforeUnmount(() => ro?.disconnect());
+useSegSizes(root, place);
 watch(() => [model.value, props.options], async () => {
   await nextTick();
   place();

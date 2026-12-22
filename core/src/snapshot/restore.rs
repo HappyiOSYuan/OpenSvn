@@ -80,10 +80,10 @@ pub(crate) async fn sync_props(wc: &str, path: &str, wanted: &BTreeMap<String, S
             continue;
         }
         if name.is_empty() || name.starts_with('-') || name.contains(char::is_whitespace) {
-            return Err(format!("无效的属性名：{name}"));
+            return Err(tr!("无效的属性名：{name}", name));
         }
-        let mut temp = tempfile::NamedTempFile::new().map_err(|e| format!("无法创建临时文件：{e}"))?;
-        temp.write_all(value.as_bytes()).and_then(|_| temp.flush()).map_err(|e| format!("无法写入临时文件：{e}"))?;
+        let mut temp = tempfile::NamedTempFile::new().map_err(|e| tr!("无法创建临时文件：{e}", e))?;
+        temp.write_all(value.as_bytes()).and_then(|_| temp.flush()).map_err(|e| tr!("无法写入临时文件：{e}", e))?;
         let tmp = temp.path().to_string_lossy().into_owned();
         let target = normalize_diff_target(path);
         execute_svn(&["propset", name, "-F", tmp.as_str(), "--", target.as_str()], Some(wc))
@@ -100,7 +100,7 @@ pub(crate) async fn sync_props(wc: &str, path: &str, wanted: &BTreeMap<String, S
 
 fn write_content(wc: &str, snapshot_dir: &Path, entry: &FileEntry) -> Result<(), String> {
     let Some(index) = entry.index else {
-        return Err(if entry.stored { "快照里没有这个文件的内容".into() } else { "这个文件没有存快照".into() });
+        return Err(if entry.stored { tr!("快照里没有这个文件的内容") } else { tr!("这个文件没有存快照") });
     };
     let full = Path::new(wc).join(&entry.path);
     if let Some(parent) = full.parent() {
@@ -195,7 +195,7 @@ pub(crate) async fn apply(
         } else if let Some(why) = refuse.get(&entry.path) {
             ("failed", Some(why.clone()))
         } else if check_targets(std::slice::from_ref(&entry.path)).is_err() {
-            ("failed", Some(format!("无效的文件路径：{}", entry.path)))
+            ("failed", Some(tr!("无效的文件路径：{path}", path = entry.path)))
         } else {
             match restore_one(wc, snapshot_dir, entry).await {
                 Ok(()) => ("restored", None),
@@ -216,7 +216,7 @@ pub(crate) fn select(manifest: &Manifest, files: &[String]) -> Result<Vec<FileEn
         let wanted = norm(file);
         match manifest.files.iter().find(|e| e.path == wanted) {
             Some(e) => out.push(e.clone()),
-            None => return Err(SvnError::Refused(format!("快照里没有 {file}"))),
+            None => return Err(SvnError::Refused(tr!("快照里没有 {file}", file))),
         }
     }
     Ok(out)
@@ -228,7 +228,7 @@ pub(crate) async fn save_current(env: &Env, wc: &str, paths: &[String]) -> Resul
         return Ok(None);
     }
     let planned = capture::plan_current(wc, paths).await?;
-    let cap = capture::begin(env, wc, "restore", "恢复前的当前内容".to_string(), planned).await?;
+    let cap = capture::begin(env, wc, "restore", tr!("恢复前的当前内容"), planned).await?;
     Ok(capture::finish(env, wc, cap, |_| true))
 }
 
@@ -278,13 +278,13 @@ pub async fn undo_update(
 ) -> Result<UndoResult, SvnError> {
     let (dir, mut manifest) = load(&env.config_dir, wc, id)?;
     let Some(update) = manifest.update.clone().filter(|_| manifest.kind == "update") else {
-        return Err(SvnError::Refused("这不是一条更新快照".into()));
+        return Err(SvnError::Refused(tr!("这不是一条更新快照")));
     };
     if manifest.undone {
-        return Err(SvnError::Refused("这次更新已经撤销过了".into()));
+        return Err(SvnError::Refused(tr!("这次更新已经撤销过了")));
     }
     if newest_update_id(env, wc).as_deref() != Some(id) {
-        return Err(SvnError::Refused("只能撤销最近一次更新".into()));
+        return Err(SvnError::Refused(tr!("只能撤销最近一次更新")));
     }
     // Conflicts this update left are part of what is undone (their local content is in the snapshot);
     // a conflict from before the update is not, and blocks the undo.
@@ -295,10 +295,7 @@ pub async fn undo_update(
         .map(|e| norm(&e.path))
         .partition(|p| manifest.files.iter().any(|f| f.path == *p) || update.conflicts.contains(p));
     if !older.is_empty() {
-        return Err(SvnError::HasConflicts(format!(
-            "工作副本里有 {} 个更早的冲突还没解决，解决后才能撤销更新",
-            older.len()
-        )));
+        return Err(SvnError::HasConflicts(tr!("工作副本里有 {n} 个更早的冲突还没解决，解决后才能撤销更新", n = older.len())));
     }
     // What was changed after the update is saved first; the snapshot's local changes win below.
     let mut later: Vec<String> =
@@ -347,7 +344,7 @@ pub async fn undo_update(
     let refuse: HashMap<String, String> = parsed
         .conflicts
         .iter()
-        .map(|c| (norm(c), "撤销更新时这个文件出现冲突，没有写回".to_string()))
+        .map(|c| (norm(c), tr!("撤销更新时这个文件出现冲突，没有写回")))
         .collect();
     let results = apply(wc, &dir, manifest.files.clone(), &refuse, cancel).await;
     for (p, bytes) in &own_files {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { X } from "lucide-vue-next";
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { usePodStore } from "../../stores/pod";
@@ -124,7 +125,7 @@ onBeforeUnmount(() => {
                 <h2 class="pk-title">{{ title }}</h2>
                 <p v-if="sub" class="pk-sub">{{ sub }}</p>
               </div>
-              <Btn v-if="closable" class="dlg-x" variant="ghost" size="sm" icon aria-label="关闭" @click="emit('close')"><X /></Btn>
+              <Btn v-if="closable" class="dlg-x" variant="ghost" size="sm" icon :aria-label="t('关闭')" @click="emit('close')"><X /></Btn>
             </div>
             <div class="pk-body" :style="bodyMax ? { maxHeight: bodyMax + 'px' } : undefined"><slot /></div>
             <div class="pk-mf"><slot name="footer" /></div>

@@ -404,7 +404,7 @@ fn local_change(entries: &[SvnStatus], path: &str) -> bool {
 }
 
 fn read_patch(patch_file: &str) -> Result<String, SvnError> {
-    let data = std::fs::read(patch_file).map_err(|e| SvnError::Refused(format!("无法读取补丁文件：{e}")))?;
+    let data = std::fs::read(patch_file).map_err(|e| SvnError::Refused(tr!("无法读取补丁文件：{e}", e)))?;
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
@@ -634,11 +634,21 @@ fn skip(path: &str, reason: &str, message: &str) -> PatchSkip {
     PatchSkip { path: path.to_string(), reason: reason.to_string(), message: message.to_string() }
 }
 
-const MSG_CONFLICT: &str = "有冲突，先解决";
-const MSG_BINARY: &str = "二进制文件写不进补丁，要单独发";
-const MSG_UNVERSIONED: &str = "还没加入版本控制";
-const MSG_MISSING: &str = "磁盘上没有";
-const MSG_UNCHANGED: &str = "没有改动";
+fn msg_conflict() -> String {
+    tr!("有冲突，先解决")
+}
+fn msg_binary() -> String {
+    tr!("二进制文件写不进补丁，要单独发")
+}
+fn msg_unversioned() -> String {
+    tr!("还没加入版本控制")
+}
+fn msg_missing() -> String {
+    tr!("磁盘上没有")
+}
+fn msg_unchanged() -> String {
+    tr!("没有改动")
+}
 
 /// The `Index:` sections of diff text as (path, text).
 fn sections(text: &str) -> Vec<(String, String)> {
@@ -671,13 +681,13 @@ fn plan_local(wc: &str, status: &[SvnStatus], targets: Option<&[String]>) -> (Ve
         let full = Path::new(wc).join(&path);
         let is_dir = full.is_dir();
         match entry.status_code.as_str() {
-            _ if is_conflicted(entry) => skipped.push(skip(&path, "conflict", MSG_CONFLICT)),
+            _ if is_conflicted(entry) => skipped.push(skip(&path, "conflict", &msg_conflict())),
             "unversioned" | "ignored" => {
                 if explicit {
-                    skipped.push(skip(&path, "unversioned", MSG_UNVERSIONED));
+                    skipped.push(skip(&path, "unversioned", &msg_unversioned()));
                 }
             }
-            "missing" => skipped.push(skip(&path, "missing", MSG_MISSING)),
+            "missing" => skipped.push(skip(&path, "missing", &msg_missing())),
             "external" | "obstructed" | "incomplete" => {}
             _ if is_dir => {
                 if matches!(entry.prop_status.as_str(), "modified") {
@@ -686,11 +696,11 @@ fn plan_local(wc: &str, status: &[SvnStatus], targets: Option<&[String]>) -> (Ve
             }
             "normal" | "none" if !matches!(entry.prop_status.as_str(), "modified") => {
                 if explicit {
-                    skipped.push(skip(&path, "unchanged", MSG_UNCHANGED));
+                    skipped.push(skip(&path, "unchanged", &msg_unchanged()));
                 }
             }
             "deleted" => include.push((path, false)),
-            _ if file_looks_binary(&full) => skipped.push(skip(&path, "binary", MSG_BINARY)),
+            _ if file_looks_binary(&full) => skipped.push(skip(&path, "binary", &msg_binary())),
             _ => include.push((path, false)),
         }
     };
@@ -716,9 +726,9 @@ fn plan_local(wc: &str, status: &[SvnStatus], targets: Option<&[String]>) -> (Ve
                     consider(entry, true, &mut seen, &mut include, &mut skipped);
                 } else if seen.insert(t.clone()) {
                     if full.exists() {
-                        skipped.push(skip(&t, "unchanged", MSG_UNCHANGED));
+                        skipped.push(skip(&t, "unchanged", &msg_unchanged()));
                     } else {
-                        skipped.push(skip(&t, "missing", MSG_MISSING));
+                        skipped.push(skip(&t, "missing", &msg_missing()));
                     }
                 }
             }
@@ -741,7 +751,7 @@ fn status_of_section(section: &str) -> &'static str {
 /// Write a patch. `credentials` / `net` are only used for a commit or a comparison (they read the server).
 pub async fn create(wc: &str, source: &PatchSource, git: bool, net: &NetSession) -> Result<PatchCreated, SvnError> {
     if source.revision.is_some() && source.compare.is_some() {
-        return Err(SvnError::InvalidArguments("补丁的来源只能是一次提交或一次比较".into()));
+        return Err(SvnError::InvalidArguments(tr!("补丁的来源只能是一次提交或一次比较")));
     }
     if let Some(targets) = &source.targets {
         check_targets(targets)?;
@@ -776,7 +786,7 @@ pub async fn create(wc: &str, source: &PatchSource, git: bool, net: &NetSession)
             if git { " --git" } else { "" },
             match &source.targets {
                 Some(t) => t.join(" "),
-                None => "（全部本地改动）".to_string(),
+                None => tr!("（全部本地改动）"),
             }
         ));
     } else {
@@ -813,7 +823,7 @@ pub async fn create(wc: &str, source: &PatchSource, git: bool, net: &NetSession)
                 let args = net.build(&front, &refs);
                 shown.push(format!("svn diff{} -r {a}", if git { " --git" } else { "" }));
                 for entry in status.iter().filter(|e| is_conflicted(e)) {
-                    skipped.push(skip(&norm(&entry.path), "conflict", MSG_CONFLICT));
+                    skipped.push(skip(&norm(&entry.path), "conflict", &msg_conflict()));
                 }
                 net.run(&args, Some(wc)).await?
             }
@@ -826,7 +836,7 @@ pub async fn create(wc: &str, source: &PatchSource, git: bool, net: &NetSession)
     for (path, section) in sections(&text) {
         let key = norm(&path);
         if section.contains(BINARY_MARKER) || section.contains("GIT binary patch") {
-            skipped.push(skip(&key, "binary", MSG_BINARY));
+            skipped.push(skip(&key, "binary", &msg_binary()));
         } else if !local && conflicted.contains(&key) {
             // Already listed above.
         } else {

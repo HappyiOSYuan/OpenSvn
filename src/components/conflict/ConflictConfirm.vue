@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { GitMerge } from "lucide-vue-next";
 import type { Component } from "vue";
 import { middleEllipsis } from "../../utils/wc";
@@ -52,12 +53,12 @@ const emit = defineEmits<{ confirm: []; close: []; skip: [] }>();
       </ul>
     </div>
     <p v-if="tip" class="cf-alt">{{ tip }}</p>
-    <SnapNote v-if="snapErr" kind="red" class="tm-conf-note"><b>快照没有存好，这次操作没有执行。</b><span class="mono tm-err-raw">{{ snapErr }}</span></SnapNote>
+    <SnapNote v-if="snapErr" kind="red" class="tm-conf-note"><b>{{ t('快照没有存好，这次操作没有执行。') }}</b><span class="mono tm-err-raw">{{ snapErr }}</span></SnapNote>
     <SnapNote v-else-if="snapNote" class="tm-conf-note">{{ snapNote }}</SnapNote>
     <template #footer>
       <Btn v-if="snapErr && skipLabel" variant="ghost" class="red-t" :disabled="busy" @click="emit('skip')">{{ skipLabel }}</Btn>
-      <Btn variant="out" data-autofocus :disabled="busy" @click="emit('close')">取消</Btn>
-      <Btn variant="red" :loading="busy" @click="emit('confirm')">{{ snapErr ? "重试" : confirmLabel }}</Btn>
+      <Btn variant="out" data-autofocus :disabled="busy" @click="emit('close')">{{ t('取消') }}</Btn>
+      <Btn variant="red" :loading="busy" @click="emit('confirm')">{{ snapErr ? t("重试") : confirmLabel }}</Btn>
     </template>
   </Dialog>
 </template>

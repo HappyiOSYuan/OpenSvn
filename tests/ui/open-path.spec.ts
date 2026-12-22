@@ -1,7 +1,7 @@
 // 「用默认程序打开」走真实的主进程（electron/main.ts）；shell.openPath 和确认框换成记录用的假函数，不会打开任何外部程序。
 import { test, expect, _electron, type ElectronApplication, type Page } from "@playwright/test";
 import { build } from "esbuild";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,9 @@ test.beforeAll(async () => {
   dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "opensvn-openpath-")));
   wc = path.join(dir, "wc");
   mkdirSync(path.join(wc, "Tool.app"), { recursive: true });
+  // Chinese whatever the language of the machine: the assertions are in Chinese.
+  mkdirSync(path.join(dir, "data"), { recursive: true });
+  writeFileSync(path.join(dir, "data/lang.json"), JSON.stringify({ language: "zh" }));
   for (const name of ["main", "preload"])
     await build({ bundle: true, platform: "node", format: "cjs", external: ["electron"], logLevel: "error", entryPoints: [path.join(root, `electron/${name}.ts`)], outfile: path.join(dir, `app/${name}.cjs`) });
   app = await _electron.launch({
@@ -117,4 +120,31 @@ test("UI-125 临时副本文件夹里的文件打开前设为只读，工作副�
   } finally {
     rmSync(sub, { recursive: true, force: true });
   }
+});
+
+test("UI-186 主进程跟着语言设置走：切到 English 后拒绝原因是英文，选择写进 lang.json，切回中文", async () => {
+  const set = (lang: string) => page.evaluate((l) => window.opensvn!.lang!.set(l as "en"), lang);
+  expect(await set("en")).toEqual({ setting: "en", lang: "en" });
+  expect(await open(path.join(wc, "没有.txt"))).toBe("The file does not exist or cannot be read");
+  expect(JSON.parse(readFileSync(path.join(dir, "data/lang.json"), "utf8"))).toEqual({ language: "en" });
+  await set("zh");
+  expect(await open(path.join(wc, "没有.txt"))).toBe("文件不存在或无法读取");
+});
+
+test("UI-255 系统打不开时，主进程给出的原因说明可能没有能打开它的程序，跟着语言走", async () => {
+  const doc = file("打不开.bin");
+  await app.evaluate(({ shell }) => void (shell.openPath = async () => "Failed to open path"));
+  expect(await open(doc)).toBe("系统里可能没有能打开它的程序（Failed to open path）");
+  await page.evaluate(() => window.opensvn!.lang!.set("en"));
+  expect(await open(doc)).toBe("There may be no app on this computer that can open it (Failed to open path)");
+  await page.evaluate(() => window.opensvn!.lang!.set("zh"));
+});
+
+test("UI-256 macOS 菜单栏跟着语言设置立即变", async () => {
+  test.skip(process.platform !== "darwin", "只有 macOS 换菜单");
+  const titles = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((i) => i.label).slice(1));
+  expect(await titles()).toEqual(["文件", "编辑", "显示", "窗口", "帮助"]);
+  await page.evaluate(() => window.opensvn!.lang!.set("en"));
+  expect(await titles()).toEqual(["File", "Edit", "View", "Window", "Help"]);
+  await page.evaluate(() => window.opensvn!.lang!.set("zh"));
 });

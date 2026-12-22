@@ -52,7 +52,7 @@ fn refused(message: impl Into<String>) -> SvnError {
 
 fn target_exists(url: &str) -> SvnError {
     SvnError::Structured(Box::new(
-        CommandError::with_kind(ErrorKind::TargetExists, format!("{} 已经存在", last_segment(url)))
+        CommandError::with_kind(ErrorKind::TargetExists, tr!("{name} 已经存在", name = last_segment(url)))
             .with_file(|f| f.target = Some(url.to_string())),
     ))
 }
@@ -89,16 +89,16 @@ async fn move_or_copy(
     kind: &str,
 ) -> Result<EditResult, SvnError> {
     if sources.is_empty() {
-        return Err(SvnError::InvalidArguments("没有选中任何项目".into()));
+        return Err(SvnError::InvalidArguments(tr!("没有选中任何项目")));
     }
     check_url(dest)?;
     for s in sources {
         check_url(s)?;
         if same_url(s, dest) && !into_dir {
-            return Err(refused("名字没有变化"));
+            return Err(refused(tr!("名字没有变化")));
         }
         if inside(s, dest) || (into_dir && same_url(s, dest)) {
-            return Err(refused(format!("不能把 {} 放到它自己的里面", last_segment(s))));
+            return Err(refused(tr!("不能把 {name} 放到它自己的里面", name = last_segment(s))));
         }
     }
     let dest_clean = dest.trim_end_matches('/').to_string();
@@ -106,11 +106,11 @@ async fn move_or_copy(
     let mut targets: Vec<String> = Vec::new();
     if into_dir {
         if !exists(net, dest, None).await? {
-            return Err(SvnError::PathNotFound(format!("目标目录不存在：{}", last_segment(dest))));
+            return Err(SvnError::PathNotFound(tr!("目标目录不存在：{name}", name = last_segment(dest))));
         }
         for s in sources {
             if same_url(&parent_url(s), dest) && verb == "move" {
-                return Err(refused(format!("{} 已经在这个目录里了", last_segment(s))));
+                return Err(refused(tr!("{name} 已经在这个目录里了", name = last_segment(s))));
             }
             let to = branches::join_url(&dest_clean, &last_segment(s));
             if exists(net, &to, None).await? {
@@ -121,12 +121,12 @@ async fn move_or_copy(
         if sources.len() > 1 {
             let names: std::collections::HashSet<String> = sources.iter().map(|s| last_segment(s)).collect();
             if names.len() != sources.len() {
-                return Err(refused("要放进同一个目录的项目里有重名的"));
+                return Err(refused(tr!("要放进同一个目录的项目里有重名的")));
             }
         }
     } else {
         if sources.len() != 1 {
-            return Err(SvnError::InvalidArguments("改名或复制成新名字只能选一个项目".into()));
+            return Err(SvnError::InvalidArguments(tr!("改名或复制成新名字只能选一个项目")));
         }
         // svn would put the item inside an existing directory of that name: refuse instead.
         if exists(net, dest, None).await? {
@@ -162,7 +162,7 @@ async fn move_or_copy(
 /// `svn delete URL...` in one commit.
 pub async fn delete(net: &NetSession, urls: &[String], message: &str) -> Result<EditResult, SvnError> {
     if urls.is_empty() {
-        return Err(SvnError::InvalidArguments("没有选中任何项目".into()));
+        return Err(SvnError::InvalidArguments(tr!("没有选中任何项目")));
     }
     for u in urls {
         check_url(u)?;
@@ -187,7 +187,7 @@ pub async fn copy(
     parents: bool,
 ) -> Result<EditResult, SvnError> {
     if !matches!(kind, "copy" | "branch" | "tag") {
-        return Err(SvnError::InvalidArguments(format!("未知的复制类型：{kind}")));
+        return Err(SvnError::InvalidArguments(tr!("未知的复制类型：{kind}", kind)));
     }
     move_or_copy(net, "copy", sources, revision, dest, into_dir, message, parents, kind).await
 }
@@ -197,13 +197,13 @@ pub async fn copy(
 pub async fn restore_deleted(net: &NetSession, url: &str, deleted_rev: u64, message: Option<&str>) -> Result<EditResult, SvnError> {
     check_url(url)?;
     if deleted_rev < 2 {
-        return Err(SvnError::InvalidArguments("没有更早的版本可以恢复".into()));
+        return Err(SvnError::InvalidArguments(tr!("没有更早的版本可以恢复")));
     }
     if exists(net, url, None).await? {
         return Err(target_exists(url));
     }
     let name = last_segment(url);
-    let default = format!("恢复 {name}");
+    let default = tr!("恢复 {name}", name);
     let message = message.filter(|m| !m.trim().is_empty()).unwrap_or(&default);
     let source = target_at(url, Some(deleted_rev - 1));
     let (revision, post_commit) = run_commit(net, &["copy"], &[source, url.trim_end_matches('/').to_string()], message).await?;
@@ -230,9 +230,9 @@ async fn lock_failure(net: &NetSession, url: &str, text: &str) -> SvnError {
         (Some(ErrorKind::LockedByOther), held) | (Some(ErrorKind::LockLost), held @ Some(_)) => {
             let owner = held.as_ref().map(|l| l.owner.clone()).or_else(|| lock_owner_of(text));
             let comment = held.and_then(|l| l.comment);
-            let who = owner.clone().unwrap_or_else(|| "别人".to_string());
+            let who = owner.clone().unwrap_or_else(|| tr!("别人"));
             SvnError::Structured(Box::new(
-                CommandError::with_kind(ErrorKind::LockedByOther, format!("{} 已被 {who} 锁定", last_segment(url)))
+                CommandError::with_kind(ErrorKind::LockedByOther, tr!("{name} 已被 {who} 锁定", name = last_segment(url), who))
                     .with_file(|f| {
                         f.owner = owner;
                         f.comment = comment;
@@ -241,7 +241,7 @@ async fn lock_failure(net: &NetSession, url: &str, text: &str) -> SvnError {
             ))
         }
         (Some(_), None) => SvnError::Structured(Box::new(
-            CommandError::with_kind(ErrorKind::LockLost, format!("{} 没有被锁定，或者锁已经失效", last_segment(url)))
+            CommandError::with_kind(ErrorKind::LockLost, tr!("{name} 没有被锁定，或者锁已经失效", name = last_segment(url)))
                 .with_file(|f| f.target = Some(url.to_string())),
         )),
         _ => SvnError::CommandFailed(text.to_string()),

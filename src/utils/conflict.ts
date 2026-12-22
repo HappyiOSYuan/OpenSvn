@@ -1,17 +1,18 @@
 import { platformName } from "../platform";
+import { t } from "../i18n";
 import type { ConflictBlock, ConflictDetail, TreeConflict } from "../api/types";
 
 /** "回收站" on Windows and Linux, "废纸篓" on macOS. The only place that decides it. */
 export function trashName(): string {
-  return platformName.value === "macos" ? "废纸篓" : "回收站";
+  return platformName.value === "macos" ? t("废纸篓") : t("回收站");
 }
 /** "访达" on macOS, "资源管理器" elsewhere. */
 export function fileManagerName(): string {
-  return platformName.value === "macos" ? "访达" : "资源管理器";
+  return platformName.value === "macos" ? t("访达") : t("资源管理器");
 }
 /** Replace the word 回收站 in a sentence with what this system calls it. */
 export function plat(text: string): string {
-  return text.split("回收站").join(trashName());
+  return text.split(t("回收站")).join(trashName());
 }
 
 export type BlockMode = "pending" | "mine" | "theirs" | "both" | "manual";
@@ -63,8 +64,8 @@ export function lineBases(blocks: ConflictBlock[]): LineBase[] {
 
 /** "165 至 166 行", "165 行" or "第 165 行之前" for an empty side. */
 export function rangeText(start: number, count: number): string {
-  if (count <= 0) return `第 ${start} 行之前`;
-  return count === 1 ? `${start} 行` : `${start} 至 ${start + count - 1} 行`;
+  if (count <= 0) return t("第 {start} 行之前", { start });
+  return count === 1 ? t("{start} 行", { start }) : t("{start} 至 {start2} 行", { start, start2: start + count - 1 });
 }
 
 /** One decimal: 42.8 KB. */
@@ -77,33 +78,41 @@ export function sizeText(bytes: number | null | undefined): string {
 
 export type TreeKind = "edit-delete" | "delete-edit" | "add-add" | "other";
 
-export function treeKind(t: TreeConflict | null | undefined): TreeKind {
-  if (!t) return "other";
-  if (t.reason === "edit" && t.action === "delete") return "edit-delete";
-  if (t.reason === "delete" && t.action === "edit") return "delete-edit";
-  if (t.action === "add" && ["add", "unversioned", "obstruction"].includes(t.reason)) return "add-add";
+export function treeKind(item: TreeConflict | null | undefined): TreeKind {
+  if (!item) return "other";
+  if (item.reason === "edit" && item.action === "delete") return "edit-delete";
+  if (item.reason === "delete" && item.action === "edit") return "delete-edit";
+  if (item.action === "add" && ["add", "unversioned", "obstruction"].includes(item.reason)) return "add-add";
   return "other";
 }
 
 export const TREE_TITLE: Record<TreeKind, string> = {
-  "edit-delete": "本地修改了文件，服务器删除了它",
-  "delete-edit": "本地删除了文件，服务器修改了它",
-  "add-add": "本地和服务器都新增了同名文件",
-  other: "树冲突（请参考下方 svn 原始说明）",
+  get "edit-delete"() {
+    return t("本地修改了文件，服务器删除了它");
+  },
+  get "delete-edit"() {
+    return t("本地删除了文件，服务器修改了它");
+  },
+  get "add-add"() {
+    return t("本地和服务器都新增了同名文件");
+  },
+  get other() {
+    return t("树冲突（请参考下方 svn 原始说明）");
+  },
 };
 
 /** The chip in the file list. */
 export function conflictTag(detail: ConflictDetail | null, statusKinds: string[], chosen: number, phase: "idle" | "saving" | "failed"): { text: string; tone: "err" | "warn" | "ok" | "mine" | "neutral" } {
-  if (phase === "saving") return { text: "保存中", tone: "mine" };
-  if (phase === "failed") return { text: "保存失败", tone: "err" };
+  if (phase === "saving") return { text: t("保存中"), tone: "mine" };
+  if (phase === "failed") return { text: t("保存失败"), tone: "err" };
   const kind = detail?.kind ?? (statusKinds[0] === "property" ? "property" : statusKinds[0] === "tree" ? "tree" : "text");
-  if (kind === "tree") return { text: "树冲突", tone: "warn" };
-  if (kind === "property") return { text: "属性", tone: "warn" };
-  if (kind === "binary") return { text: "二进制", tone: "neutral" };
+  if (kind === "tree") return { text: t("树冲突"), tone: "warn" };
+  if (kind === "property") return { text: t("属性"), tone: "warn" };
+  if (kind === "binary") return { text: t("二进制"), tone: "neutral" };
   const total = detail?.blocks.length;
-  if (!detail || !total) return { text: "文本", tone: "err" };
-  if (chosen >= total) return { text: `待保存 ${total} / ${total}`, tone: "ok" };
-  return { text: `文本 ${chosen} / ${total}`, tone: chosen === 0 ? "err" : "warn" };
+  if (!detail || !total) return { text: t("文本"), tone: "err" };
+  if (chosen >= total) return { text: t("待保存 {total} / {total}", { total }), tone: "ok" };
+  return { text: t("文本 {chosen} / {total}", { chosen, total }), tone: chosen === 0 ? "err" : "warn" };
 }
 
 /** "a/b/c/d/e/" -> "a/b/…/d/e/": keep the first and last directories when it is long. */

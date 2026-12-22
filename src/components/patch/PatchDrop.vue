@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { FileInput } from "lucide-vue-next";
 import { onBeforeUnmount, onMounted } from "vue";
 import { useRouter } from "vue-router";
@@ -60,8 +61,8 @@ onBeforeUnmount(() => {
       <div class="dpd-frame" />
       <div class="dpd-card">
         <FileInput class="ic" />
-        <b>松开，先预览这个补丁</b>
-        <span>检查能不能打上，确认后才会改动文件。只接 .patch 和 .diff 文件</span>
+        <b>{{ t('松开，先预览这个补丁') }}</b>
+        <span>{{ t('检查能不能打上，确认后才会改动文件。只接 .patch 和 .diff 文件') }}</span>
       </div>
     </div>
   </Transition>

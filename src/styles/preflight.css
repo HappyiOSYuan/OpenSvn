@@ -244,3 +244,7 @@ html.rm .upf-cq-enter-from { transform: none; }
 .upf-ot { justify-self: start; }
 .upf-pair .upf-side { overflow-x: auto; scrollbar-width: thin; }
 .upf-pair .upf-ln { white-space: pre; word-break: normal; min-width: max-content; grid-template-columns: 34px 14px 1fr; }
+html[lang="en"] .upf-foot { flex-wrap: wrap; }
+html[lang="en"] .upf-fl { min-width: min-content; }
+html[lang="en"] .upf-fr { margin-left: auto; }
+html[lang="en"] .upf-fl > .btn { flex-shrink: 0; }

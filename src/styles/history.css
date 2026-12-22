@@ -145,3 +145,4 @@ html.rm .h2-blame.intro .h2-bwho { animation: h2Fade 120ms linear both; }
 .h2-range .input { height: 30px; font: 12px var(--mono); color-scheme: light dark; }
 .h2-range-n { font-size: 11.5px; line-height: 1.45; color: var(--ink-3); }
 .h2-range-f { display: flex; justify-content: flex-end; gap: 6px; }
+.ah-out .btn { flex-shrink: 0; }
