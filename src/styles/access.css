@@ -212,7 +212,8 @@ html.rm .ah-sshw { transition: none; }
 .app.small .ah-sh .seg { order: 2; }
 .ah-res { padding-top: 2px; }
 .ah-res .h2-lg mark, .ah-mp mark { background: oklch(0.88 0.12 92 / .75); color: inherit; border-radius: 3px; padding: 0 1px; box-shadow: 0 0 0 1px oklch(0.8 0.13 90 / .35); }
-html.dark .ah-res .h2-lg mark, html.dark .ah-mp mark { background: oklch(0.55 0.11 90 / .5); box-shadow: none; }
+html.dark .ah-res .h2-lg mark, html.dark .ah-mp mark { background: rgba(224, 175, 104, .28); color: #f5dfb8; box-shadow: inset 0 0 0 1px rgba(224, 175, 104, .42); }
+html.dark .ah-wdot { background: oklch(var(--accent-l) calc(var(--accent-c) * var(--wsc, 1)) var(--wh, 258)); }
 .ah-mp { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 11px; color: var(--ink-3); min-width: 0; }
 .ah-mp svg { width: 12px; height: 12px; flex: none; }
 .ah-mp .mono { font-size: 11px; direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

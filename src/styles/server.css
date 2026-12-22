@@ -55,6 +55,7 @@ html.rm .live::after, .still .live::after { display: none; }
 .sv-row { display: flex; gap: 8px; align-items: stretch; }
 .sv-row > * { min-width: 0; }
 .bar .tile-s { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; color: var(--on-tile); background: oklch(var(--accent-l) var(--accent-c) var(--h)); box-shadow: inset 0 1px 0 oklch(1 0 0 / .35); flex: none; }
+html.dark .bar .tile-s { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
 .bar .tile-s svg { width: 15px; height: 15px; }
 .bar .seg { margin-left: 4px; }
 .bar .crumb { font-size: 13px; color: var(--ink-3); white-space: nowrap; cursor: pointer; }
@@ -430,7 +431,8 @@ html.rm .pw .mono.roll { animation: fadeIn 120ms linear; }
 /* 状态舱里的地址 */
 .pod .addr-p { font: 12px var(--mono); color: var(--pod-ink); }
 .pod .addr-p i { font-style: normal; color: var(--pod-ink-2); }
-.pod .live { margin-left: 4px; }
+.pod .live { margin-left: 4px; background: var(--pod-ok); box-shadow: 0 0 0 2px var(--pod-status-well); }
+.pod .live.off { background: var(--pod-ink-2); }
 .pod .btn.cp-ok { color: var(--pod-ok); }
 .cp-ok svg { animation: tickIn 240ms var(--spring) both; }
 html.rm .cp-ok svg { animation: none; }

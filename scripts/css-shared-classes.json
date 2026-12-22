@@ -1,6 +1,7 @@
 {
   "_说明": "shared = 有意共享，不报；known = 已发现、待修的撞车（目前为空），只放行已有的，新增重复类名会让检查失败。",
   "shared": {
+    "dark": "html.dark 根上的主题类：tokens.css 设变量，extras.css 设图片对比色，global.css 是 html.dark :is(...) 形式的深色覆盖",
     "ic": "通用图标尺寸类：global.css / ui.css 定义，各处在父级下按场景覆盖",
     "on": "通用选中态，总是和各自组件的类连写（.xx.on），不会单独匹配",
     "chip": "ui.css 定义本体，history / workspace 在父级下微调，conflict.css 只加 .c-conflict.on 状态",

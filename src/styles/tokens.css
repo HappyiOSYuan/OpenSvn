@@ -135,16 +135,16 @@
   --rim:        oklch(1 0 0 / .65);
   --spec:       oklch(1 0 0 / .85);
   --light:      oklch(1 0 0 / .55);
-  --pod-btn:    oklch(1 0 0 / .12);
-  --pod-line:   oklch(1 0 0 / .16);
-  --pod-hl:     oklch(1 0 0 / .14);
+  --pod-btn:    oklch(1 0 0 / .88);
+  --pod-line:   oklch(0.420 calc(0.048 * var(--sc)) var(--h) / 0.28);
+  --pod-hl:     oklch(1 0 0 / .92);
   --on-tile:    oklch(1 0 0);
   --accent-l: .56; --accent-c: .15;
   --text-success-on-inverse: oklch(0.875 0.094 150);
   --text-warning-on-inverse: oklch(0.875 0.081 58);
   --text-danger-on-inverse: oklch(0.875 0.066 25);
   --surface-inverse-solid: oklch(0.26 calc(0.03 * var(--k)) var(--h));
-  --on-pod-pri: oklch(0.195 0.007 260);
+  --on-pod-pri: oklch(1 0 0);
   --shadow-p:   0 1px 2px oklch(0.3 calc(0.05 * var(--k)) var(--h) / .07), 0 10px 30px -6px oklch(0.3 calc(0.08 * var(--k)) var(--h) / .14);
   --shadow-f:   0 2px 6px oklch(0.25 0.04 var(--h) / .12), 0 22px 48px -10px oklch(0.25 calc(0.08 * var(--k)) var(--h) / .32);
   --shadow-c:   oklch(0.3 calc(0.08 * var(--k)) var(--h) / .22);
@@ -172,13 +172,42 @@
   --state: var(--background-neutral-subtle-hovered);
   --state-2: var(--background-neutral-subtle-pressed);
   --sel: var(--background-selected);
-  --pod: var(--surface-inverse);
-  --pod-ink: var(--text-on-inverse);
-  --pod-ink-2: var(--text-on-inverse-subtle);
-  --pod-pri: var(--text-brand-on-inverse);
-  --pod-ok: var(--text-success-on-inverse);
-  --pod-warn: var(--text-warning-on-inverse);
-  --pod-err: var(--text-danger-on-inverse);
+  /* 状态舱及它的详情面板、更新菜单（DesignMockups/light-pod）。浅色是仓库浅色调；
+     提示气泡、日志框仍用上面的 --surface-inverse / --*-on-inverse 深色组，不跟状态舱走。 */
+  --pod: oklch(0.928 calc(0.026 * var(--k)) var(--h) / 0.97);
+  --pod-solid: oklch(0.928 calc(0.026 * var(--sc)) var(--h));
+  --pod-ink: oklch(0.200 calc(0.018 * var(--sc)) var(--h));
+  --pod-ink-2: oklch(0.440 calc(0.024 * var(--sc)) var(--h));
+  --pod-pri: oklch(0.455 calc(0.145 * var(--sc)) var(--h));
+  --pod-ok: oklch(0.450 0.142 150);
+  --pod-warn: oklch(0.470 0.120 64);
+  --pod-err: oklch(0.480 0.190 25);
+  --pod-border: oklch(0.565 calc(0.052 * var(--k)) var(--h));
+  --pod-edge: var(--pod-hl);
+  --pod-btn-border: oklch(0.575 calc(0.048 * var(--sc)) var(--h));
+  --pod-btn-hovered: oklch(1 0 0 / 0.98);
+  --pod-btn-pressed: oklch(0.875 calc(0.040 * var(--sc)) var(--h));
+  --pod-btn-on: oklch(0.895 calc(0.046 * var(--sc)) var(--h));
+  --pod-btn-on-border: var(--pod-pri);
+  --pod-btn-on-ink: var(--pod-pri);
+  --pod-btn-disabled: oklch(0.420 calc(0.024 * var(--sc)) var(--h) / 0.09);
+  --pod-ink-disabled: oklch(0.320 calc(0.020 * var(--sc)) var(--h) / 0.48);
+  --pod-pri-hovered: oklch(0.410 calc(0.138 * var(--sc)) var(--h));
+  --pod-pri-pressed: oklch(0.365 calc(0.126 * var(--sc)) var(--h));
+  --pod-solid-hover: .92;
+  --pod-track: oklch(0.380 calc(0.042 * var(--sc)) var(--h) / 0.22);
+  --pod-ring-track: oklch(1 0 0 / 0.34);
+  --pod-status-well: oklch(1 0 0 / 0.96);
+  --pod-ok-ring: oklch(0.450 0.142 150 / 0.48);
+  --pod-warn-ring: oklch(0.470 0.120 64 / 0.50);
+  --pod-err-ring: oklch(0.480 0.190 25 / 0.50);
+  --pod-panel-bg: oklch(0.966 calc(0.018 * var(--k)) var(--h) / 0.97);
+  --pod-panel-bg-solid: oklch(0.966 calc(0.018 * var(--sc)) var(--h));
+  --pod-shadow:
+    0 0 0 1px var(--pod-border),
+    0 1px 3px oklch(0.200 calc(0.020 * var(--k)) var(--h) / 0.16),
+    0 6px 16px -4px oklch(0.220 calc(0.028 * var(--k)) var(--h) / 0.18),
+    0 16px 36px -8px oklch(0.220 calc(0.036 * var(--k)) var(--h) / 0.22);
   --c-conf: var(--text-danger);
   --c-conf-bg: var(--background-danger);
   --c-conf-c: var(--background-danger-hovered);
@@ -212,134 +241,184 @@
   transition: --h 300ms var(--e-move), --sc 300ms var(--e-move), --sat 300ms var(--e-move);
 }
 
-/* ---- 深色 ---- */
+/* ---- 深色：Tokyo Night（DesignMockups/dark-tokyo，MIT，见 THIRD_PARTY_NOTICES.md） ---- */
 html.dark {
-  --text: oklch(0.955 calc(0.006 * var(--sc)) var(--h));
-  --text-subtle: oklch(0.800 calc(0.012 * var(--sc)) var(--h));
-  --text-subtlest: oklch(0.700 calc(0.014 * var(--sc)) var(--h));
-  --text-disabled: oklch(0.955 calc(0.006 * var(--sc)) var(--h) / 0.34);
-  --text-inverse: oklch(0.200 calc(0.020 * var(--sc)) var(--h));
-  --icon: oklch(0.800 calc(0.012 * var(--sc)) var(--h));
-  --icon-subtle: oklch(0.700 calc(0.014 * var(--sc)) var(--h));
-  --border: oklch(1.000 0.000 0 / 0.12);
-  --border-bold: oklch(0.580 calc(0.016 * var(--sc)) var(--h));
-  --background-neutral: oklch(1.000 0.000 0 / 0.085);
-  --background-neutral-hovered: oklch(1.000 0.000 0 / 0.13);
-  --background-neutral-pressed: oklch(1.000 0.000 0 / 0.2);
-  --background-neutral-subtle: oklch(1.000 0.000 0 / 0);
-  --background-neutral-subtle-hovered: oklch(1.000 0.000 0 / 0.085);
-  --background-neutral-subtle-pressed: oklch(1.000 0.000 0 / 0.13);
-  --background-neutral-bold: oklch(0.800 calc(0.012 * var(--sc)) var(--h));
-  --background-disabled: oklch(1.000 0.000 0 / 0.085);
-  --background-skeleton: oklch(1.000 0.000 0 / 0.085);
-  --background-skeleton-subtle: oklch(1.000 0.000 0 / 0.055);
-  --elevation-surface: oklch(0.205 calc(0.008 * var(--sc)) var(--h));
-  --elevation-surface-sunken: oklch(0.180 calc(0.010 * var(--sc)) var(--h));
-  --elevation-surface-raised: oklch(0.235 calc(0.010 * var(--sc)) var(--h));
-  --elevation-surface-overlay: oklch(0.255 calc(0.018 * var(--k)) var(--h) / 0.92);
-  --surface-inverse: oklch(0.350 calc(0.035 * var(--k)) var(--h) / 0.86);
-  --text-on-inverse: oklch(0.970 calc(0.005 * var(--sc)) var(--h));
-  --text-on-inverse-subtle: oklch(0.860 calc(0.020 * var(--sc)) var(--h));
-  --background-brand-bold: oklch(0.800 calc(0.120 * var(--sc)) var(--h));
-  --background-brand-bold-hovered: oklch(0.875 calc(0.088 * var(--sc)) var(--h));
-  --background-brand-bold-pressed: oklch(0.935 calc(0.051 * var(--sc)) var(--h));
-  --background-brand-subtlest: oklch(0.315 calc(0.093 * var(--sc)) var(--h));
-  --text-brand: oklch(0.875 calc(0.088 * var(--sc)) var(--h));
-  --icon-brand: oklch(0.875 calc(0.088 * var(--sc)) var(--h));
-  --border-brand: oklch(0.875 calc(0.088 * var(--sc)) var(--h));
-  --link: oklch(0.875 calc(0.088 * var(--sc)) var(--h));
-  --link-pressed: oklch(0.935 calc(0.051 * var(--sc)) var(--h));
-  --background-selected: oklch(0.315 calc(0.093 * var(--sc)) var(--h));
-  --background-selected-hovered: oklch(0.400 calc(0.122 * var(--sc)) var(--h));
-  --background-selected-pressed: oklch(0.445 calc(0.136 * var(--sc)) var(--h));
-  --background-selected-bold: oklch(0.800 calc(0.120 * var(--sc)) var(--h));
-  --text-selected: oklch(0.935 calc(0.051 * var(--sc)) var(--h));
-  --icon-selected: oklch(0.875 calc(0.088 * var(--sc)) var(--h));
-  --border-selected: oklch(0.875 calc(0.088 * var(--sc)) var(--h));
-  --border-focused: oklch(0.800 calc(0.120 * var(--sc)) var(--h));
-  --text-on-brand: oklch(0.195 0.007 260);
-  --text-brand-on-inverse: oklch(0.935 calc(0.051 * var(--sc)) var(--h));
-  --background-danger: oklch(0.315 0.122 25);
-  --background-danger-hovered: oklch(0.400 0.160 25);
-  --background-danger-pressed: oklch(0.445 0.178 25);
-  --text-danger: oklch(0.875 0.066 25);
-  --icon-danger: oklch(0.800 0.114 25);
-  --border-danger: oklch(0.715 0.178 25);
-  --background-danger-bold: oklch(0.800 0.114 25);
-  --background-danger-bold-hovered: oklch(0.875 0.066 25);
-  --background-danger-bold-pressed: oklch(0.935 0.033 25);
-  --background-warning: oklch(0.315 0.076 58);
-  --background-warning-hovered: oklch(0.400 0.096 58);
-  --background-warning-pressed: oklch(0.445 0.107 58);
-  --text-warning: oklch(0.875 0.081 58);
-  --icon-warning: oklch(0.800 0.137 58);
-  --border-warning: oklch(0.715 0.171 58);
-  --background-warning-bold: oklch(0.800 0.137 58);
-  --background-warning-bold-hovered: oklch(0.875 0.081 58);
-  --background-warning-bold-pressed: oklch(0.935 0.040 58);
-  --text-warning-inverse: oklch(0.195 0.007 260);
-  --background-success: oklch(0.315 0.087 150);
-  --background-success-hovered: oklch(0.400 0.110 150);
-  --background-success-pressed: oklch(0.445 0.123 150);
-  --text-success: oklch(0.875 0.094 150);
-  --icon-success: oklch(0.800 0.128 150);
-  --border-success: oklch(0.715 0.153 150);
-  --background-success-bold: oklch(0.800 0.128 150);
-  --background-success-bold-hovered: oklch(0.875 0.094 150);
-  --background-success-bold-pressed: oklch(0.935 0.054 150);
-  --background-information: oklch(0.315 0.116 258);
-  --background-information-hovered: oklch(0.400 0.148 258);
-  --background-information-pressed: oklch(0.445 0.165 258);
-  --text-information: oklch(0.875 0.062 258);
-  --icon-information: oklch(0.800 0.101 258);
-  --border-information: oklch(0.715 0.149 258);
-  --background-information-bold: oklch(0.800 0.101 258);
-  --background-information-bold-hovered: oklch(0.875 0.062 258);
-  --background-information-bold-pressed: oklch(0.935 0.031 258);
-  --background-discovery: oklch(0.315 0.110 300);
-  --background-discovery-hovered: oklch(0.400 0.144 300);
-  --background-discovery-pressed: oklch(0.445 0.162 300);
-  --text-discovery: oklch(0.875 0.072 300);
-  --icon-discovery: oklch(0.800 0.119 300);
-  --border-discovery: oklch(0.715 0.171 300);
-  --background-discovery-bold: oklch(0.800 0.119 300);
-  --background-discovery-bold-hovered: oklch(0.875 0.072 300);
-  --background-discovery-bold-pressed: oklch(0.935 0.036 300);
-  --surface-canvas: oklch(0.185 calc(0.022 * var(--k)) var(--h));
-  --surface-canvas-light-a: oklch(0.360 calc(0.075 * var(--k)) var(--h));
-  --surface-canvas-light-b: oklch(0.300 calc(0.055 * var(--k)) calc(var(--h) + 28));
-  --surface-glass: oklch(0.250 calc(0.020 * var(--k)) var(--h) / .52);
-  --surface-glass-raised: oklch(0.290 calc(0.022 * var(--k)) var(--h) / .80);
-  --diff-added: oklch(0.255 0.035 150);
-  --diff-added-word: oklch(0.355 0.075 150);
-  --diff-removed: oklch(0.260 0.040 22);
-  --diff-removed-word: oklch(0.370 0.080 22);
-  --diff-hunk: oklch(0.250 0.035 258);
-  --diff-hunk-text: oklch(0.875 0.062 258);
-  --blob-c:     oklch(0.23 calc(0.03 * var(--k)) calc(var(--h) - 24));
-  --blob-op: .65;
-  --rim:        oklch(1 0 0 / .10);
-  --spec:       oklch(1 0 0 / .12);
-  --light:      oklch(1 0 0 / .07);
-  --pod-btn:    oklch(1 0 0 / .10);
-  --pod-line:   oklch(1 0 0 / .16);
-  --pod-hl:     oklch(1 0 0 / .14);
-  --on-tile:    oklch(1 0 0);
-  --accent-l: .62; --accent-c: .13;
-  --text-success-on-inverse: oklch(0.875 0.094 150);
-  --text-warning-on-inverse: oklch(0.875 0.081 58);
-  --text-danger-on-inverse: oklch(0.875 0.066 25);
-  --surface-inverse-solid: oklch(0.36 calc(0.03 * var(--k)) var(--h));
-  --on-pod-pri: oklch(0.195 0.007 260);
-  --shadow-p:   0 1px 2px oklch(0 0 0 / .3), 0 12px 32px -8px oklch(0 0 0 / .45);
-  --shadow-f:   0 2px 8px oklch(0 0 0 / .35), 0 24px 56px -10px oklch(0 0 0 / .6);
-  --shadow-c:   oklch(0 0 0 / .45);
-  --shadow-knob: 0 1px 2px oklch(0 0 0 / .35);
-  --avatar-l: .68; --avatar-c: .12;
-  --av-bg-l: .38; --av-bg-c: .07; --av-fg-l: .9; --av-fg-c: .06;
-  --syn-k: oklch(0.78 0.14 340); --syn-s: oklch(0.78 0.12 40); --syn-t: oklch(0.82 0.10 220); --syn-c: oklch(0.66 0.02 240); --syn-n: oklch(0.80 0.10 290); --syn-a: oklch(0.82 0.10 80);
-  --scrim: oklch(0.05 0.01 var(--h) / .45);
-  /* 现有变量 -> 语义 token（组件逐步改用语义名；旧名保留一个过渡期） */
+  /* 文字与图标（全表面对比度 ≥ 4.5:1；--text-subtlest 在 #24283b 上亦达 4.97:1） */
+  --text: #c0caf5;
+  --text-subtle: #9aa5ce;
+  --text-subtlest: #8c95be;
+  --text-disabled: #5e668a;
+  --text-inverse: #14141b;
+  --icon: #9aa5ce;
+  --icon-subtle: #8c95be;
+
+  /* 边框与分割线（--border-bold 控件边界在 #1a1b26 上 3.69:1，在 #24283b 上 3.15:1） */
+  --border: #25293c;
+  --border-bold: #6a739c;
+
+  /* 中性交互态（悬停 #222638 纯中性轻提亮，与带仓库色+描边的选中行清晰拉开） */
+  --background-neutral: #222638;
+  --background-neutral-hovered: #2a2f46;
+  --background-neutral-pressed: #363c57;
+  --background-neutral-subtle: transparent;
+  --background-neutral-subtle-hovered: #222638;
+  --background-neutral-subtle-pressed: #2b3048;
+  --background-neutral-bold: #9aa5ce;
+  --background-disabled: #1d202f;
+  --background-skeleton: #262a3e;
+  --background-skeleton-subtle: #1e2131;
+
+  /* 表面海拔层级（纯净 Night 底色，绝不染底、无光斑）
+     L0 画布 #0f1017 < L1 侧栏 #15161f / 下沉槽 #13141c < L2 纸面板 #1a1b26
+     < L3 状态舱 #23273b（100% 实底不透字） < L4 弹窗 #1f2233（配暗幕） < L5 菜单 #292e45（最亮浮面） */
+  --elevation-surface: #1a1b26;
+  --elevation-surface-sunken: #13141c;
+  --elevation-surface-raised: #24283b;
+  --elevation-surface-overlay: #292e45;
+  --surface-inverse: #23273b;
+  --text-on-inverse: #c0caf5;
+  --text-on-inverse-subtle: #9aa5ce;
+
+  /* 仓库跟随小面积强调（仅主按钮、选中标记、焦点环与链接由 --h / --sc 驱动）
+     主按钮 L=0.49 配 #ffffff 白字全色相 5.7:1–6.5:1；链接/图标/焦点 L=0.77 在 #1a1b26 上 ≥ 7.8:1
+     注：红/橙/黄/绿边界色相须先经 darkAccentOf(h, sc) 收敛，规则见 full/handoff.md 第 2 节 */
+  --background-brand-bold: oklch(var(--accent-l) calc(var(--accent-c) * var(--sc)) var(--h));
+  --background-brand-bold-hovered: oklch(calc(var(--accent-l) + 0.05) calc((var(--accent-c) + 0.008) * var(--sc)) var(--h));
+  --background-brand-bold-pressed: oklch(calc(var(--accent-l) - 0.05) calc((var(--accent-c) - 0.010) * var(--sc)) var(--h));
+  --background-brand-subtlest: color-mix(in oklab, oklch(0.76 calc(var(--accent-c) * var(--sc)) var(--h)) 15%, #1a1b26);
+  --text-brand: oklch(0.77 calc(var(--accent-c) * var(--sc)) var(--h));
+  --icon-brand: oklch(0.77 calc(var(--accent-c) * var(--sc)) var(--h));
+  --border-brand: oklch(0.66 calc(var(--accent-c) * var(--sc)) var(--h));
+  --link: oklch(0.77 calc(var(--accent-c) * var(--sc)) var(--h));
+  --link-pressed: oklch(0.84 calc(0.095 * var(--sc)) var(--h));
+
+  /* 选中态与焦点环（与纯中性悬停 #222638 拉开：18% 仓库色微光 + 清晰描边 + 亮白选中字） */
+  --background-selected: color-mix(in oklab, oklch(0.66 calc(var(--accent-c) * var(--sc)) var(--h)) 18%, #212538);
+  --background-selected-hovered: color-mix(in oklab, oklch(0.66 calc(var(--accent-c) * var(--sc)) var(--h)) 24%, #262b40);
+  --background-selected-pressed: color-mix(in oklab, oklch(0.66 calc(var(--accent-c) * var(--sc)) var(--h)) 30%, #2c3149);
+  --background-selected-bold: oklch(var(--accent-l) calc(var(--accent-c) * var(--sc)) var(--h));
+  --text-selected: #eef1ff;
+  --icon-selected: oklch(0.79 calc(var(--accent-c) * var(--sc)) var(--h));
+  --border-selected: oklch(0.66 calc(var(--accent-c) * var(--sc)) var(--h));
+  --border-focused: oklch(0.77 calc(var(--accent-c) * var(--sc)) var(--h));
+  --text-on-brand: #ffffff;
+  --text-brand-on-inverse: oklch(0.80 calc(var(--accent-c) * var(--sc)) var(--h));
+
+  /* 语义色：危险 / 冲突 / 失败（固定锚定鲜警示红 H≈10°–12°，与烟熏梅粉仓库 H=344° 清晰隔离） */
+  --background-danger: #2c1c24;
+  --background-danger-hovered: #38222d;
+  --background-danger-pressed: #452936;
+  --text-danger: #f7768e;
+  --icon-danger: #f7768e;
+  --border-danger: #c75468;
+  --background-danger-bold: #a3384b;
+  --background-danger-bold-hovered: #b64357;
+  --background-danger-bold-pressed: #8c2e3f;
+
+  /* 语义色：警告 / 修改（固定锚定明快琥珀金 H≈76°，与沉稳赤铜橙 H=42°、冷灰金 H=102° 清晰隔离） */
+  --background-warning: #2b231b;
+  --background-warning-hovered: #372c21;
+  --background-warning-pressed: #443628;
+  --text-warning: #e0af68;
+  --icon-warning: #e0af68;
+  --border-warning: #bd904e;
+  --background-warning-bold: #c49348;
+  --background-warning-bold-hovered: #d4a357;
+  --background-warning-bold-pressed: #aa7d39;
+  --text-warning-inverse: #14141b;
+
+  /* 语义色：成功 / 新增（严格锚定草叶正绿 H≈128°–138°，与碧松青节点 H=176° 及松石绿仓库 H=186° 拉开 ≥40°） */
+  --background-success: #1b291f;
+  --background-success-hovered: #223427;
+  --background-success-pressed: #2a4030;
+  --text-success: #9ece6a;
+  --icon-success: #82c96e;
+  --border-success: #5c9c56;
+  --background-success-bold: #367847;
+  --background-success-bold-hovered: #418b54;
+  --background-success-bold-pressed: #2c643b;
+
+  /* 语义色：信息（固定天青蓝 H≈222°） */
+  --background-information: #1b2538;
+  --background-information-hovered: #223048;
+  --background-information-pressed: #2a3b58;
+  --text-information: #7dcfff;
+  --icon-information: #7dcfff;
+  --border-information: #4f8bc9;
+  --background-information-bold: #36599c;
+  --background-information-bold-hovered: #436bb5;
+  --background-information-bold-pressed: #2c4a82;
+
+  /* 语义色：发现 / 服务器侧冲突（固定薰衣草紫 H≈296°） */
+  --background-discovery: #252038;
+  --background-discovery-hovered: #302948;
+  --background-discovery-pressed: #3b3258;
+  --text-discovery: #bb9af7;
+  --icon-discovery: #bb9af7;
+  --border-discovery: #8b71c4;
+  --background-discovery-bold: #6a4fa6;
+  --background-discovery-bold-hovered: #7a5eb8;
+  --background-discovery-bold-pressed: #59418d;
+
+  /* 画布与玻璃材质（深色取消彩色光斑，保留清晰沉静的冷夜黑层阶） */
+  --surface-canvas: #0f1017;
+  --surface-canvas-light-a: transparent;
+  --surface-canvas-light-b: transparent;
+  --surface-glass: #15161f;
+  --surface-glass-raised: #1e2130;
+
+  /* 差异高亮（采用 Tokyo Night 官方蓝青/绯红低饱和透明叠底，不遮挡语法着色） */
+  --diff-added: rgba(65, 166, 181, 0.13);
+  --diff-added-word: rgba(65, 166, 181, 0.28);
+  --diff-removed: rgba(219, 75, 75, 0.14);
+  --diff-removed-word: rgba(219, 75, 75, 0.30);
+  --diff-hunk: #15161f;
+  --diff-hunk-text: #8c95be;
+
+  /* 光场关闭 + 边缘高光 + 状态舱材质 */
+  --blob-c: transparent;
+  --blob-op: 0;
+  --rim: #30354f;
+  --spec: rgba(204, 214, 255, 0.08);
+  --light: rgba(204, 214, 255, 0.06);
+  --pod-btn: #2f3450;
+  --pod-line: #3b4261;
+  --pod-hl: #394060;
+  --on-tile: #ffffff;
+  --accent-l: 0.49;
+  --accent-c: 0.115;
+  --text-success-on-inverse: #9ece6a;
+  --text-warning-on-inverse: #e0af68;
+  --text-danger-on-inverse: #f7768e;
+  --surface-inverse-solid: #23273b;
+  --on-pod-pri: #12141e;
+
+  /* 阴影与遮罩（配合底色明度 + 亮沿建立 纸面 < 状态舱 < 弹窗 < 菜单 的明确高低关系） */
+  --shadow-p: 0 1px 2px rgba(4, 5, 10, 0.45), 0 8px 24px -8px rgba(4, 5, 10, 0.56);
+  --shadow-f: 0 6px 20px -4px rgba(3, 4, 8, 0.72), 0 24px 56px -12px rgba(2, 3, 7, 0.86);
+  --shadow-c: rgba(4, 5, 10, 0.55);
+  --shadow-knob: 0 1px 2px rgba(4, 5, 10, 0.50);
+
+  /* 头像色阶（深色压低明度与彩度，确保文字 ≥ 5.5:1 且不突兀） */
+  --avatar-l: 0.48;
+  --avatar-c: 0.11;
+  --av-bg-l: 0.28;
+  --av-bg-c: 0.055;
+  --av-fg-l: 0.84;
+  --av-fg-c: 0.095;
+
+  /* 代码语法高亮（Tokyo Night 官方色板，注释提亮至 5.63:1） */
+  --syn-k: #bb9af7;
+  --syn-s: #9ece6a;
+  --syn-t: #0db9d7;
+  --syn-c: #8992bf;
+  --syn-n: #ff9e64;
+  --syn-a: #e0af68;
+
+  /* 弹窗暗幕（68% 不透明，清晰压暗底层画布与状态舱） */
+  --scrim: rgba(7, 8, 14, 0.68);
+
+  /* 现有变量 -> 语义 token（严格保留全部兼容别名；--glass-3 与 --glass-3s 区分菜单与弹窗海拔） */
   --paper: var(--elevation-surface);
   --paper-2: var(--elevation-surface-sunken);
   --paper-3: var(--background-neutral);
@@ -387,8 +466,38 @@ html.dark {
   --glass-1: var(--surface-glass);
   --glass-2: var(--surface-glass-raised);
   --glass-3: var(--elevation-surface-overlay);
-  --glass-3s: var(--elevation-surface-overlay);
+  --glass-3s: #1f2233;
   --note-warn: var(--text-warning);
+  /* 状态舱的新增变量：取深色稿（DesignMockups/dark-tokyo）里状态舱的样子 */
+  --pod-solid: var(--surface-inverse-solid);
+  --pod-border: var(--pod-line);
+  --pod-edge: rgba(204, 214, 255, 0.13);
+  --pod-btn-border: var(--border-bold);
+  --pod-btn-hovered: var(--pod-hl);
+  --pod-btn-pressed: var(--background-neutral-pressed);
+  --pod-btn-on: var(--pod-hl);
+  --pod-btn-on-border: var(--pod-pri);
+  --pod-btn-on-ink: var(--pod-pri);
+  --pod-btn-disabled: var(--background-disabled);
+  --pod-ink-disabled: var(--text-disabled);
+  --pod-pri-hovered: color-mix(in oklab, var(--pod-pri) 92%, white);
+  --pod-pri-pressed: color-mix(in oklab, var(--pod-pri) 88%, black);
+  --pod-solid-hover: 1.06;
+  --pod-track: var(--pod-hl);
+  --pod-ring-track: rgba(18, 20, 30, 0.22);
+  --pod-status-well: transparent;
+  --pod-ok-ring: transparent;
+  --pod-warn-ring: transparent;
+  --pod-err-ring: transparent;
+  --pod-panel-bg: var(--elevation-surface-overlay);
+  --pod-panel-bg-solid: var(--elevation-surface-overlay);
+  --seg-track: #14141b;
+  --seg-on: #2f3550;
+  --pod-shadow:
+    0 0 0 1px rgba(4, 5, 10, 0.72),
+    inset 0 0 0 1px var(--pod-line),
+    0 6px 20px -4px rgba(4, 5, 10, 0.76),
+    0 2px 6px rgba(4, 5, 10, 0.55);
   color-scheme: dark;
 }
 
@@ -398,7 +507,8 @@ html.solid {
   --glass-2: var(--paper);
   --glass-3: var(--paper);
   --glass-3s: var(--paper);
-  --pod: var(--surface-inverse-solid);
+  --pod: var(--pod-solid);
+  --pod-panel-bg: var(--pod-panel-bg-solid);
 }
 html.solid, html.solid body { background: var(--paper-3); }
 

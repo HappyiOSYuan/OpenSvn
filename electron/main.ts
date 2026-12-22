@@ -325,7 +325,7 @@ function windowsHasMica(): boolean {
 }
 
 /** Opaque window colour before the page paints (Windows without Mica). Keep equal to the .os-splash background (--surface-canvas) in index.html. */
-const SPLASH_BG = { light: "#DFE9F7", dark: "#0D131C" };
+const SPLASH_BG = { light: "#DFE9F7", dark: "#0f1017" };
 
 function windowOptions(): BrowserWindowConstructorOptions {
   const options: BrowserWindowConstructorOptions = {
