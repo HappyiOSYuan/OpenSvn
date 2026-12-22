@@ -7,6 +7,7 @@ import { agoText, mb } from "../../utils/access";
 import { Info } from "lucide-vue-next";
 import Btn from "../ui/Btn.vue";
 import ProgressBar from "../ui/ProgressBar.vue";
+import { t } from "../../i18n";
 
 /** 历史缓存弹层（handoff 5.2）：开关、说明、范围和占用、立即更新 / 清除 / 开始缓存 / 暂停。 */
 const props = defineProps<{ path: string }>();
@@ -30,32 +31,32 @@ function toggle() {
 </script>
 
 <template>
-  <div class="menu-pop ah-cp" role="dialog" aria-label="历史缓存">
-    <div class="h"><b>历史缓存</b><button type="button" :class="['ah-sw', { on }]" role="switch" :aria-checked="on" aria-label="历史缓存" @click="toggle"><i /></button></div>
-    <p>把整段历史存到本机，搜索都在本机完成，不用等服务器。</p>
+  <div class="menu-pop ah-cp" role="dialog" :aria-label="t('历史缓存')">
+    <div class="h"><b>{{ t("历史缓存") }}</b><button type="button" :class="['ah-sw', { on }]" role="switch" :aria-checked="on" :aria-label="t('历史缓存')" @click="toggle"><i /></button></div>
+    <p>{{ t("把整段历史存到本机，搜索都在本机完成，不用等服务器。") }}</p>
     <div v-if="running" class="ah-cpr">
       <ProgressBar :value="pct" />
-      <div class="l"><span>已存 {{ prog?.done ?? st?.revision_count ?? 0 }} / {{ prog?.total || head || "…" }} 个版本</span><span class="muted">已占用 {{ mb(st?.size_bytes ?? 0) }}</span></div>
-      <div class="f"><Btn variant="out" size="sm" @click="access.pauseCache(path)">暂停</Btn></div>
+      <div class="l"><span>{{ t("已存 {done} / {total} 个版本", { done: prog?.done ?? st?.revision_count ?? 0, total: prog?.total || head || "…" }) }}</span><span class="muted">{{ t("已占用 {size}", { size: mb(st?.size_bytes ?? 0) }) }}</span></div>
+      <div class="f"><Btn variant="out" size="sm" @click="access.pauseCache(path)">{{ t("暂停") }}</Btn></div>
     </div>
     <template v-else-if="has && st">
       <div class="kvs">
-        <div class="kv"><span class="muted">范围</span><span class="mono">r1–r{{ st.last_rev }}（{{ st.revision_count }} 个版本）</span></div>
-        <div class="kv"><span class="muted">占用</span><span class="mono">{{ mb(st.size_bytes) }}</span></div>
-        <div class="kv"><span class="muted">更新</span><span>{{ agoText(st.updated_at) || "刚刚" }}；打开历史时自动补上新版本</span></div>
+        <div class="kv"><span class="muted">{{ t("范围") }}</span><span class="mono">{{ t("r1–r{rev}（{n} 个版本）", { rev: st.last_rev, n: st.revision_count }) }}</span></div>
+        <div class="kv"><span class="muted">{{ t("占用") }}</span><span class="mono">{{ mb(st.size_bytes) }}</span></div>
+        <div class="kv"><span class="muted">{{ t("更新") }}</span><span>{{ t("{when}；打开历史时自动补上新版本", { when: agoText(st.updated_at) || t("刚刚") }) }}</span></div>
       </div>
       <div class="f">
-        <Btn variant="out" size="sm" @click="access.buildCache(path, st.state === 'complete' ? 'update' : 'build', name)">{{ st.state === "complete" ? "立即更新" : "接着缓存" }}</Btn>
-        <Btn variant="red-soft" size="sm" @click="access.clearCache(path)">清除</Btn>
+        <Btn variant="out" size="sm" @click="access.buildCache(path, st.state === 'complete' ? 'update' : 'build', name)">{{ st.state === "complete" ? t("立即更新") : t("接着缓存") }}</Btn>
+        <Btn variant="red-soft" size="sm" @click="access.clearCache(path)">{{ t("清除") }}</Btn>
       </div>
     </template>
     <template v-else>
       <div class="kvs">
-        <div class="kv"><span class="muted">大小</span><span>大约 {{ mb(Math.max(1, head) * 2200) }}{{ head ? `，${head} 个版本` : "" }}</span></div>
-        <div class="kv"><span class="muted">时间</span><span>第一次要下载几分钟，之后只补新版本</span></div>
+        <div class="kv"><span class="muted">{{ t("大小") }}</span><span>{{ head ? t("大约 {size}，{n} 个版本", { size: mb(Math.max(1, head) * 2200), n: head }) : t("大约 {size}", { size: mb(Math.max(1, head) * 2200) }) }}</span></div>
+        <div class="kv"><span class="muted">{{ t("时间") }}</span><span>{{ t("第一次要下载几分钟，之后只补新版本") }}</span></div>
       </div>
-      <div class="f"><Btn variant="primary" size="sm" @click="access.buildCache(path, 'build', name)">开始缓存</Btn></div>
+      <div class="f"><Btn variant="primary" size="sm" @click="access.buildCache(path, 'build', name)">{{ t("开始缓存") }}</Btn></div>
     </template>
-    <div class="fh"><Info class="ic sm" />只存说明、作者、时间和改动的路径，不存文件内容。</div>
+    <div class="fh"><Info class="ic sm" />{{ t("只存说明、作者、时间和改动的路径，不存文件内容。") }}</div>
   </div>
 </template>
