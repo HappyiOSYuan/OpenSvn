@@ -36,4 +36,9 @@ export async function expectNoTruncation(page: Page, root = "body") {
     return found;
   }, root);
   await expect.poll(measure, { message: "文字被截断或撑破布局", timeout: 3000 }).toEqual([]);
+  if ((await page.evaluate(() => document.documentElement.lang)) !== "en") return;
+  // Fonts are wider on other systems (Windows, the CI Macs): English has to fit with room to spare.
+  const wide = await page.addStyleTag({ content: "html[lang=en] * { letter-spacing: .03em !important }" });
+  await expect.poll(measure, { message: "英文加宽后（模拟较宽的字体）文字被截断或撑破布局", timeout: 3000 }).toEqual([]);
+  await wide.evaluate((el) => (el as Element).remove());
 }

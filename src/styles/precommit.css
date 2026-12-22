@@ -97,3 +97,5 @@ html.solid .pk-dlg { background: var(--paper); }
 
 /* English: the row's button keeps its full width; the file name gives way. */
 :root:lang(en) .pk-top .btn { flex: none; }
+html[lang="en"] .pk-mf { flex-wrap: wrap; }
+html[lang="en"] .pk-mf > .btn { flex-shrink: 0; }

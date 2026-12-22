@@ -168,4 +168,7 @@ const goRepo = (name: string, tab: "info" | "bak") => {
 <style>
 /* English is longer than Chinese: these rules only apply to it. */
 html[lang="en"] .vf-tbl .vf-name > div { max-width: 180px; }
+html[lang="en"] .app.small .vf-tbl .vf-name > div { max-width: 150px; }
+html[lang="en"] .vf-tbl :is(th, td) { white-space: normal; }
+html[lang="en"] .vf-tbl .vf-acts { flex-wrap: wrap; justify-content: flex-end; }
 </style>
