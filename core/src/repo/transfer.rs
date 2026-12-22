@@ -321,6 +321,8 @@ pub struct ImportResult {
     pub revision: u64,
     /// The lines svn printed for added items.
     pub files: u64,
+    #[serde(flatten)]
+    pub post_commit: crate::svn::postcommit::PostCommit,
 }
 
 /// `svn import LOCAL URL -F message [--no-ignore]`: one commit; missing directories of `url` are made.
@@ -355,7 +357,7 @@ pub async fn import(
         .await
         .map_err(map_edit_error)?;
     let revision = committed_revision(&output).ok_or_else(|| SvnError::CommandFailed("svn 没有报告新版本号".into()))?;
-    Ok(ImportResult { revision, files })
+    Ok(ImportResult { revision, files, post_commit: crate::svn::postcommit::parse(&output) })
 }
 
 // ---- export -------------------------------------------------------------------------

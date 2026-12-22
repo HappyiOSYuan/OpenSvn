@@ -2,7 +2,9 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { DEFAULT_UPDATE_PREFS, type UpdateInstallResult, type UpdatePrefs, type UpdateRelease, type UpdateSnapshot, type UpdateState } from "../api/updateTypes";
 import { LEVEL, usePodStore } from "./pod";
+import { useVerifyStore } from "./verify";
 import { useCommitStore } from "./commit";
+import { useHooksStore } from "./hooks";
 import { useUiStore } from "./ui";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
@@ -79,21 +81,28 @@ export const useUpdaterStore = defineStore("updater", () => {
 
   // ---- svn work in progress (restarting would cut it off) ----
   const pod = usePodStore();
+  const verify = useVerifyStore();
   const commit = useCommitStore();
   const wcStore = useWcStore();
   const ui = useUiStore();
   const ws = useWorkspaceStore();
+  const hooks = useHooksStore();
 
   const wcName = (path: string | null | undefined) => ws.list.find((w) => w.path === path)?.name ?? "工作副本";
 
-  /** The operation that would be cut off, as one sentence; null when nothing runs. */
-  const busyOp = computed<{ text: string; wcPath: string | null } | null>(() => {
+  /**
+   * What a restart would cut off or lose, as one sentence; null when there is nothing.
+   * `unsaved`: not an operation but unsaved text, so the words around it differ.
+   */
+  const busyOp = computed<{ text: string; wcPath: string | null; unsaved?: boolean } | null>(() => {
+    if (hooks.dirty) return { text: "钩子页有没保存的改动", wcPath: null, unsaved: true };
     if (commit.submitting) {
       const p = commit.progress;
       const n = p?.phase === "transmit" && p.files_total ? `（${p.files_done ?? 0} / ${p.files_total} 个文件）` : "";
       return { text: `${wcName(ws.currentPath)}正在提交${n}`, wcPath: ws.currentPath };
     }
     if (ui.checkout.phase === "running" || ui.checkout.phase === "cancelling") return { text: "正在检出", wcPath: null };
+    if (verify.anyRunning) return { text: "仓库检查还在进行", wcPath: null };
     const u = wcStore.updating;
     if (u) return { text: `${wcName(u.path)}正在更新${u.filesDone ? `（已更新 ${u.filesDone} 个文件）` : ""}`, wcPath: u.path };
     const t = pod.entries.find((e) => e.level === LEVEL.task);

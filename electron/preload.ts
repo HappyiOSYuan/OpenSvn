@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { UpdatePrefs, UpdateSnapshot } from "../src/api/updateTypes";
 
 /** Backend events the page may subscribe to. */
-const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch"]);
+const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress"]);
 
 contextBridge.exposeInMainWorld("opensvn", {
   invoke: (method: string, params?: Record<string, unknown>) => ipcRenderer.invoke("core:invoke", method, params ?? {}),
@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld("opensvn", {
   },
   appVersion: (): Promise<string> => ipcRenderer.invoke("app:version"),
   revealInFolder: (target: string) => ipcRenderer.invoke("shell:reveal", target),
+  setSidebarRail: (rail: boolean) => ipcRenderer.send("window:sidebar-rail", rail),
+  /** The answer to "unsaved changes" after the window refused to close. */
+  closeAnswer: (proceed: boolean) => ipcRenderer.send("window:close-answer", proceed),
   appPath: (name: string) => ipcRenderer.invoke("app:path", name),
   openPath: (target: string) => ipcRenderer.invoke("shell:open-path", target),
   saveTextFile: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:save-text", opts),

@@ -10,7 +10,10 @@ use serde_json::{json, Value};
 use super::authz::{self, ProtectParams, RuleEdit, SaveOptions};
 use super::config::{self, NodePatch};
 use super::env::Env;
-use super::{autorun, backup, hooks, remote, repos, ssh, svnserve, timeutil, tools, users};
+use super::{
+    access, autorun, backup, hook_files, hook_message, hook_rules, hooks, notes, remote, repos, ssh, svnserve, timeutil, tools, users,
+    verify,
+};
 use crate::rpc::Ctx;
 use crate::svn::error::CommandError;
 
@@ -85,7 +88,8 @@ struct Urls {
 
 /// `None` when `method` is not a server-management method.
 pub async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Option<Result<Value, CommandError>> {
-    let known = ["server_", "repo_admin_", "users_", "authz_", "hook_", "backup_"];
+    let known =
+        ["server_", "repo_admin_", "users_", "user_", "authz_", "hook_", "backup_", "note_", "notes_", "repo_verify", "verify_"];
     if !known.iter().any(|prefix| method.starts_with(prefix)) {
         return None;
     }
@@ -298,6 +302,64 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             out(blocking(move || users::set_members(&env, &a.name, &a.members)).await?)
         }
 
+        "user_disable" => {
+            let a = args!(p, { node: String, name: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || users::disable(&env, &a.name)).await?)
+        }
+        "user_enable" => {
+            let a = args!(p, { node: String, name: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || users::enable(&env, &a.name)).await?)
+        }
+        "user_access" => {
+            let a = args!(p, { node: String, name: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || access::user_access(&env, &a.name)).await?)
+        }
+        "notes_get" => {
+            let a = args!(p, { node: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || notes::get(&env)).await?)
+        }
+        "note_set" => {
+            let a = args!(p, { node: String, kind: notes::Kind, name: String, text: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || notes::set(&env, a.kind, &a.name, &a.text)).await?)
+        }
+        "repo_verify" => {
+            let a = args!(p, { node: String, repo: String });
+            let env = env_for(ctx, &a.node).await?;
+            let ctx = ctx.clone();
+            out(blocking(move || {
+                verify::repository(&env, &a.repo, &mut |progress| {
+                    let _ = ctx.emit("verify-progress", progress);
+                })
+            })
+            .await?)
+        }
+        "backup_verify" => {
+            let a = args!(p, { node: String, repo: String, id: String });
+            let env = env_for(ctx, &a.node).await?;
+            let ctx = ctx.clone();
+            out(blocking(move || {
+                verify::backup(&env, &a.repo, &a.id, &mut |progress| {
+                    let _ = ctx.emit("verify-progress", progress);
+                })
+            })
+            .await?)
+        }
+        "verify_cancel" => {
+            let a = args!(p, { node: String, repo: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(json!({ "cancelled": verify::cancel(&env, &a.repo) }))
+        }
+        "verify_status" => {
+            let a = args!(p, { node: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || verify::status(&env)).await?)
+        }
+
         "authz_get" => {
             let a = args!(p, { node: String });
             let env = env_for(ctx, &a.node).await?;
@@ -439,6 +501,98 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             let a = args!(p, { node: String, repo: String });
             let env = env_for(ctx, &a.node).await?;
             out(blocking(move || hooks::uninstall(&env, &a.repo)).await?)
+        }
+        "hook_files" => {
+            let a = args!(p, { node: String, repo: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::list(&env, &a.repo)).await?)
+        }
+        "hook_file_read" => {
+            let a = args!(p, { node: String, repo: String, name: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::read(&env, &a.repo, &a.name)).await?)
+        }
+        "hook_file_check" => {
+            let a = args!(p, { node: String, repo: String, name: String, content: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::check(&env, &a.repo, &a.name, &a.content)).await?)
+        }
+        "hook_file_preview" => {
+            let a = args!(p, { node: String, repo: String, name: String, content: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::preview(&env, &a.repo, &a.name, &a.content)).await?)
+        }
+        "hook_file_save" => {
+            let a = args!(p, { node: String, repo: String, name: String, content: String, base_sha256: Option<String>, allow_errors: Option<bool> });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || {
+                hook_files::save(&env, &a.repo, &a.name, &a.content, a.base_sha256.as_deref(), a.allow_errors.unwrap_or(false))
+            }).await?)
+        }
+        "hook_file_backups" => {
+            let a = args!(p, { node: String, repo: String, name: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::backups(&env, &a.repo, &a.name)).await?)
+        }
+        "hook_file_restore" => {
+            let a = args!(p, { node: String, repo: String, name: String, id: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::restore(&env, &a.repo, &a.name, &a.id)).await?)
+        }
+        "hook_file_delete" => {
+            let a = args!(p, { node: String, repo: String, name: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::delete(&env, &a.repo, &a.name)).await?)
+        }
+        "hook_enable" => {
+            let a = args!(p, { node: String, repo: String, name: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::enable(&env, &a.repo, &a.name)).await?)
+        }
+        "hook_disable" => {
+            let a = args!(p, { node: String, repo: String, name: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::disable(&env, &a.repo, &a.name)).await?)
+        }
+        "hook_rules_get" => {
+            let a = args!(p, { node: String, repo: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_rules::status(&env, &a.repo)).await?)
+        }
+        "hook_rules_preview" => {
+            let a = args!(p, { node: String, repo: String, config: hook_rules::RulesConfig });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_rules::preview(&env, &a.repo, &a.config)).await?)
+        }
+        "hook_rules_save" => {
+            let a = args!(p, { node: String, repo: String, config: hook_rules::RulesConfig, confirm_overwrite: Option<bool> });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_rules::save(&env, &a.repo, &a.config, a.confirm_overwrite.unwrap_or(false))).await?)
+        }
+        "hook_rules_remove" => {
+            let a = args!(p, { node: String, repo: String, confirm_overwrite: Option<bool> });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_rules::remove(&env, &a.repo, a.confirm_overwrite.unwrap_or(false))).await?)
+        }
+        "hook_message_get" => {
+            let a = args!(p, { node: String, repo: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_message::status(&env, &a.repo)).await?)
+        }
+        "hook_message_preview" => {
+            let a = args!(p, { node: String, repo: String, config: hook_message::MessageConfig });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_message::preview(&env, &a.repo, &a.config)).await?)
+        }
+        "hook_message_save" => {
+            let a = args!(p, { node: String, repo: String, config: hook_message::MessageConfig, confirm_overwrite: Option<bool> });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_message::save(&env, &a.repo, &a.config, a.confirm_overwrite.unwrap_or(false))).await?)
+        }
+        "hook_message_remove" => {
+            let a = args!(p, { node: String, repo: String, confirm_overwrite: Option<bool> });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_message::remove(&env, &a.repo, a.confirm_overwrite.unwrap_or(false))).await?)
         }
 
         "backup_list" => {

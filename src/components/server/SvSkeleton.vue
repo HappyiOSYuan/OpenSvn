@@ -115,10 +115,9 @@ const KV = [150, 190, 170, 130, 60, 220, 90];
     </div>
   </div>
 
-  <!-- 钩子预览（怎么串联） -->
-  <div v-else-if="kind === 'hook-chain'" class="chain" aria-busy="true" aria-hidden="true">
-    <div class="ch-n entry"><Skeleton :w="26" :h="26" class="svs-ic" /><span class="t"><span class="svs-l17"><Skeleton :w="110" :h="12" /></span><span class="svs-l16"><Skeleton class="soft" :w="340" :h="10" /></span></span></div>
-    <div class="ch-sub"><div class="ch-n mine"><Skeleton :w="26" :h="26" class="svs-ic" /><span class="t"><span class="svs-l17"><Skeleton :w="190" :h="12" /></span><span class="svs-l16"><Skeleton class="soft" :w="230" :h="10" /></span></span></div></div>
+  <!-- 钩子右侧工作区 -->
+  <div v-else-if="kind === 'hook-chain'" style="padding: 12px 14px" aria-busy="true" aria-hidden="true">
+    <div v-for="w in [110, 140, 96, 120]" :key="w" class="chk3" style="margin-bottom: 8px; padding: 14px"><span class="svs-l17"><Skeleton :w="w" :h="12" /></span><span class="svs-l16"><Skeleton class="soft" :w="300" :h="10" /></span></div>
   </div>
 
   <!-- 备份列表行 -->

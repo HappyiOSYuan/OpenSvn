@@ -32,6 +32,7 @@ import { scenarios } from "./scenarios";
 import * as cld from "./clData";
 import * as brd from "./branchData";
 import { serverMock } from "./serverData";
+import { peopleMock } from "./peopleMock";
 import { filesMock } from "./filesData";
 import { runServerScenario } from "./serverScenarios";
 import { AC_CLEAN, runAcScenario } from "./acScenarios";
@@ -469,7 +470,7 @@ const HOLD: Record<string, string[]> = {
   "srv-loading": ["server_status"],
   "srv-repo-loading": ["repo_admin_info"],
   "srv-acl-loading": ["authz_get", "users_list"],
-  "srv-hook-loading": ["hook_status"],
+  "srv-hook-loading": ["hook_status", "hook_files"],
   "srv-bak-loading": ["backup_list"],
   "cmp-loading": ["svn_compare"],
   "rl-checking": ["svn_relocate_check"],
@@ -484,6 +485,8 @@ function handler(cmd: string, payload: unknown): unknown {
   if (ex !== undefined) return ex;
   const ah = ahMock(cmd, a, { scenario: baseName, sleep, never, emit: (e, p) => emit(e, p), err, workspacePath: fx.workspaces[0].path });
   if (ah !== undefined) return ah;
+  const people = peopleMock(cmd, a, (e, p) => emit(e, p));
+  if (people !== undefined) return people;
   const server = serverMock(cmd, a);
   if (server !== undefined) return server;
   const files = filesMock(cmd, a);
@@ -889,6 +892,13 @@ function handler(cmd: string, payload: unknown): unknown {
           if (baseName === "commit-out-of-date") {
             throw err("out_of_date", `svn: E155011: File out of date: '/trunk/${fx.F_RATE}'`, { code: "E155011" });
           }
+          // The server's post-commit: a success message, or a hook that failed after the commit.
+          const post =
+            baseName === "commit-server-message"
+              ? { server_message: "提交成功，版本 4822。\n构建流水线已经开始，结果会发到结算组的群里。" }
+              : baseName === "commit-post-warning"
+                ? { post_commit_warning: "Warning: post-commit hook failed (exit code 1) with output:\nmail server down" }
+                : {};
           const gone = new Set<string>(a.files);
           const group: string | null = a.changelist ?? null;
           const done = group ? state.status.filter((x) => gone.has(x.path) && x.changelist === group) : state.status.filter((x) => gone.has(x.path));
@@ -896,7 +906,7 @@ function handler(cmd: string, payload: unknown): unknown {
           state.revision += 1;
           return group
             ? { revision: state.revision, changelist_remaining: state.status.filter((x) => x.changelist === group).length }
-            : { revision: state.revision };
+            : { revision: state.revision, ...post };
         }
         case "svn_log":
           if (isConflictBoard(baseName) && a.target && a.limit === 1) return cfd.serverEntry(a.target);
@@ -1162,7 +1172,7 @@ function handler(cmd: string, payload: unknown): unknown {
 
 const COMMIT_MESSAGE =
   "调整跨境渠道清分费率配置并补充退款额度校验\n\n1. 更新渠道费率对照表中的跨境阶梯费率字段\n2. 清分规则服务按渠道类型解析默认容差\n3. 新增退款额度校验器与账单映射查询语句";
-const COMMIT_SCENARIOS = ["commit", "commit-submitting", "commit-submitting-small", "commit-success", "commit-out-of-date", "commit-history"];
+const COMMIT_SCENARIOS = ["commit", "commit-submitting", "commit-submitting-small", "commit-success", "commit-out-of-date", "commit-history", "commit-server-message", "commit-post-warning"];
 const isCommitScenario = (name: string) => COMMIT_SCENARIOS.includes(name) || isPrecommit(name) || name.startsWith("ci-");
 
 export function installMock() {
@@ -1828,13 +1838,15 @@ async function runPageScenario(router: Router) {
     case "commit-submitting-small":
     case "commit-success":
     case "commit-out-of-date":
+    case "commit-server-message":
+    case "commit-post-warning":
       await router.replace("/commit");
       await loaded();
       cs.focus = fx.F_RATE;
       if (baseName === "commit-history") {
         await waitFor(() => document.querySelector(".hist-btn:not(.dis)"));
         (document.querySelector(".hist-btn") as HTMLElement | null)?.click();
-      } else if (baseName === "commit-success") {
+      } else if (baseName === "commit-success" || baseName === "commit-server-message" || baseName === "commit-post-warning") {
         await sleep(4000);
         await clickSubmit();
       } else if (baseName !== "commit") await clickSubmit();

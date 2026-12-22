@@ -7,11 +7,11 @@
 .mode-sw button.on { color: var(--ink); font-weight: 600; }
 .mode-sw .knob { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 2px); border-radius: 14px; background: var(--glass-2); box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec), var(--shadow-knob); transition: transform 260ms var(--spring); }
 .mode-sw.srv .knob { transform: translateX(100%); }
-.app.small .mode-sw { flex-direction: column; margin: 0 6px 10px; gap: 2px; }
-.app.small .mode-sw button { flex: none; height: 32px; }
-.app.small .mode-sw button span { display: none; }
-.app.small .mode-sw .knob { width: auto; right: 2px; height: 32px; bottom: auto; }
-.app.small .mode-sw.srv .knob { transform: translateY(34px); }
+.app.side-rail .mode-sw { flex-direction: column; margin: 0 6px 10px; gap: 2px; }
+.app.side-rail .mode-sw button { flex: none; height: 32px; }
+.app.side-rail .mode-sw button span { display: none; }
+.app.side-rail .mode-sw .knob { width: auto; right: 2px; height: 32px; bottom: auto; }
+.app.side-rail .mode-sw.srv .knob { transform: translateY(34px); }
 /* 侧栏内容换区：旧的向自己的方向退，新的从另一边进 */
 .side-sw-in { animation: swIn 240ms var(--e-out) both; }
 .side-sw-in.back { animation-name: swInB; }
@@ -39,15 +39,15 @@ html.rm .live::after, .still .live::after { display: none; }
 .nv.add { color: var(--ink-3); }
 .nv.repo-new { animation: rowBack 260ms var(--e-out) both; }
 @keyframes rowBack { from { opacity: 0; transform: translateX(-10px); max-height: 0; } to { max-height: 40px; } }
-.app.small .nv-sec { justify-content: center; padding: 6px 0 0; height: 14px; }
-.app.small .nv-sec > * { display: none; }
-.app.small .nv-sec::before { content: ""; width: 18px; height: 1px; background: var(--line-2); }
-.app.small .nv .mono-ic { display: block; }
-.app.small .nv.repo > .ic { display: none; }
-.app.small .nv.add { display: none; }
+.app.side-rail .nv-sec { justify-content: center; padding: 6px 0 0; height: 14px; }
+.app.side-rail .nv-sec > * { display: none; }
+.app.side-rail .nv-sec::before { content: ""; width: 18px; height: 1px; background: var(--line-2); }
+.app.side-rail .nv .mono-ic { display: block; }
+.app.side-rail .nv.repo > .ic { display: none; }
+.app.side-rail .nv.add { display: none; }
 .wc-tile.off { filter: saturate(.25); }
 .wc-row .nd-dot { position: absolute; left: 27px; top: 29px; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px var(--paper); }
-.app.small .wc-row .nd-dot { left: 30px; top: 27px; }
+.app.side-rail .wc-row .nd-dot { left: 30px; top: 27px; }
 
 /* ---------- 画布：可滚动的页 ---------- */
 .sv-scroll { flex: 1; min-width: 0; overflow: auto; padding: 0 2px 90px; }
@@ -366,57 +366,18 @@ html.rm .pw .mono.roll { animation: fadeIn 120ms linear; }
 .sc-r.bad .muted { color: var(--c-conf); }
 .sc-r.done .sc-i { color: var(--c-add); }
 
-/* 串联示意（钩子） */
-.chain { padding: 14px 16px; display: flex; flex-direction: column; gap: 0; }
-.ch-n { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--line); }
-.ch-n .li-ic { width: 30px; height: 30px; border-radius: 9px; }
-.ch-n .t { flex: 1; min-width: 0; }
-.ch-n .t b { display: block; font: 600 12.5px var(--mono); }
-.ch-n .t span { display: block; font-size: 12px; color: var(--ink-3); }
-.ch-n.entry { background: var(--paper); }
-.ch-n.mine { background: var(--pri-c); box-shadow: none; }
-.ch-n.mine .t span { color: var(--on-pri-c); opacity: .8; }
-.ch-n.mine .t b { color: var(--on-pri-c); }
-.ch-n.mine .li-ic { background: var(--background-selected-hovered); color: var(--text-selected); }
-.ch-link { width: 2px; height: 16px; margin-left: 26px; background: var(--line-2); border-radius: 1px; }
-.ch-sub { margin-left: 26px; padding-left: 20px; border-left: 2px solid var(--line-2); display: flex; flex-direction: column; gap: 8px; padding-top: 8px; padding-bottom: 2px; }
-.ch-sub .ch-n { position: relative; }
-.ch-sub .ch-n::before { content: ""; position: absolute; left: -22px; top: 50%; width: 20px; height: 2px; background: var(--line-2); }
-.ch-in .ch-n, .ch-in .ch-link { animation: chIn 240ms var(--e-out) both; }
-.ch-in > :nth-child(2) { animation-delay: 40ms; } .ch-in > :nth-child(3) { animation-delay: 80ms; }
-.ch-in .ch-sub .ch-n:nth-child(1) { animation-delay: 100ms; } .ch-in .ch-sub .ch-n:nth-child(2) { animation-delay: 140ms; }
-@keyframes chIn { from { opacity: 0; transform: translateY(6px); } }
-html.rm .ch-in .ch-n, html.rm .ch-in .ch-link { animation: fadeIn 120ms linear both; }
-.ch-note { margin-top: 12px; }
-
 /* 钩子页 */
-.hk-form { width: 440px; flex: none; }
-.app.small .hk-form { width: 380px; }
 .hk-scroll { flex: 1; overflow: auto; padding: 4px 16px 90px; }
 .hk-sec { padding: 14px 0 4px; }
 .hk-sec + .hk-sec { border-top: 1px solid var(--line); }
 .hk-sec h4 { margin: 0 0 4px; font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
 .hk-sec > p { margin: 0 0 10px; font-size: 12px; color: var(--ink-3); line-height: 1.55; }
 .hk-sec .form { margin: 0; }
-.hk-st { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.hk-st .t { flex: 1; min-width: 0; }
-.hk-st b { display: block; font-size: 14px; font-weight: 650; }
-.hk-st span { display: block; font-size: 12px; color: var(--ink-3); }
 .ta2 { width: 100%; min-height: 64px; resize: none; border: 0; border-radius: 10px; padding: 9px 11px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--border-bold); font: 12.5px/1.55 var(--ui); color: var(--ink); outline: 0; }
 .rule-l { display: flex; flex-direction: column; gap: 6px; }
 .rule-i { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--ink-2); line-height: 1.5; }
 .rule-i svg { width: 14px; height: 14px; color: var(--pri-ink); flex: none; margin-top: 2px; }
 .rule-i .mono { font-size: 11.5px; }
-.code-v { flex: 1; overflow: auto; padding: 8px 0 90px; font: 11.5px/19px var(--mono); user-select: text; }
-.code-v .el { display: flex; padding-right: 14px; }
-.code-v .el .g { width: 40px; flex: none; text-align: right; padding-right: 12px; color: var(--ink-3); opacity: .7; user-select: none; }
-.code-v .el .c { white-space: pre-wrap; overflow-wrap: anywhere; flex: 1; }
-.code-v .cm { color: var(--syn-c); }
-.code-v .k { color: var(--syn-k); }
-.code-v .s_ { color: var(--syn-s); }
-.code-v .v { color: var(--syn-t); }
-.ro-b { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--ink-3); }
-.ro-b svg { width: 12px; height: 12px; }
 .test-out { margin: 2px 0 0 28px; }
 .test-out .raw { max-height: 96px; }
 
@@ -484,7 +445,6 @@ html.rm .cp-ok svg { animation: none; }
 .mx-leg.top { border-bottom: 1px solid var(--line); padding: 9px 16px; gap: 8px; }
 .mx-leg.top svg { width: 14px; height: 14px; flex: none; }
 .ed-err { border-top: 0; border-bottom: 1px solid var(--c-conf-c); }
-.hk-form .note b { display: block; }
 
 /* ---------- 工程里的补充（原型的 app.css 里有、本工程没有的页面骨架和表单） ---------- */
 .bar { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 8px; position: relative; z-index: 4; -webkit-app-region: drag; }
@@ -539,7 +499,6 @@ html.rm .cp-ok svg { animation: none; }
 .cm-item .menu-check { margin-left: auto; }
 .sv-menu { position: fixed; z-index: 60; }
 .sv-scrim { position: fixed; inset: 0; z-index: 59; }
-.hk-form { flex: none; display: flex; flex-direction: column; }
 .hk-scroll { min-height: 0; }
 .mx-leg i.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
 .ed-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
@@ -563,8 +522,8 @@ html.rm .cp-ok svg { animation: none; }
 .pop-h b { font: 600 12px var(--mono); color: var(--ink); }
 .menu-pop .side-menu-item { align-items: flex-start; }
 .menu-pop .side-menu-item .ic { margin-top: 1px; }
-.hk-st .li-ic, .bk-top .li-ic { display: grid; }
-.hk-st .li-ic svg, .bk-top .li-ic svg { width: 17px; height: 17px; }
+.bk-top .li-ic { display: grid; }
+.bk-top .li-ic svg { width: 17px; height: 17px; }
 .plain .note { overflow-wrap: anywhere; }
 .rp-n span.ell { max-width: 240px; }
 .rp-n b { overflow: hidden; text-overflow: ellipsis; }

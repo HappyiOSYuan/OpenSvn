@@ -14,6 +14,7 @@ import "./styles/shell.css";
 import "./styles/ui.css";
 import "./styles/server.css";
 import "./styles/access.css";
+import "./styles/people.css";
 import { initRenderPrefs } from "./theme";
 import "./splash";
 

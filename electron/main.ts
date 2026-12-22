@@ -1,10 +1,12 @@
 // Electron main process: window, native dialogs, and the `opensvn-core` backend process.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type BrowserWindowConstructorOptions, type OpenDialogOptions, type SaveDialogOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CloseIntent } from "./closeIntent";
 import { Core, type CoreReply } from "./core";
-import { initUpdater, updaterBeforeQuit } from "./updater";
+import { decideOpen } from "./openPath";
+import { initUpdater, updaterCancelInstall, updaterWillQuit } from "./updater";
 
 const DEV_URL = "http://localhost:1420";
 const isDev = !app.isPackaged;
@@ -18,6 +20,9 @@ const WRITE_METHODS = new Set([
   "svn_prop_set", "svn_prop_delete", "svn_revert_hunk", "svn_patch_apply", "svn_patch_undo", "svn_patch_clean_rejects",
   "repo_admin_create", "repo_admin_delete", "backup_create", "backup_restore", "authz_save", "authz_rollback", "authz_apply_edits",
   "hook_install", "hook_uninstall",
+  "hook_file_save", "hook_file_restore", "hook_file_delete", "hook_enable", "hook_disable",
+  "hook_rules_save", "hook_rules_remove", "hook_message_save", "hook_message_remove",
+  "user_disable", "user_enable", "note_set", "repo_verify", "backup_verify",
 ]);
 let writesRunning = 0;
 
@@ -175,10 +180,37 @@ const METHODS = new Set([
   "hook_selftest",
   "hook_uninstall",
   "hook_fix_permissions",
+  "hook_files",
+  "hook_file_read",
+  "hook_file_check",
+  "hook_file_preview",
+  "hook_file_save",
+  "hook_file_backups",
+  "hook_file_restore",
+  "hook_file_delete",
+  "hook_enable",
+  "hook_disable",
+  "hook_rules_get",
+  "hook_rules_preview",
+  "hook_rules_save",
+  "hook_rules_remove",
+  "hook_message_get",
+  "hook_message_preview",
+  "hook_message_save",
+  "hook_message_remove",
   "backup_list",
   "backup_create",
   "backup_delete",
   "backup_restore",
+  "user_disable",
+  "user_enable",
+  "user_access",
+  "notes_get",
+  "note_set",
+  "repo_verify",
+  "backup_verify",
+  "verify_cancel",
+  "verify_status",
   "repo_bookmarks_list",
   "repo_bookmark_add",
   "repo_bookmark_rename",
@@ -244,11 +276,12 @@ const METHODS = new Set([
   "preview_file",
 ]);
 
-const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch"]);
+const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress"]);
 
 app.setName("OpenSvn");
 
 let core: Core;
+const closeIntent = new CloseIntent();
 let mainWindow: BrowserWindow | null = null;
 
 function coreBinary(): string {
@@ -305,15 +338,31 @@ function createWindow(): BrowserWindow {
   if (process.platform === "darwin") {
     // Below 1100px the sidebar is a 60px rail: pull the three buttons in so they stay inside it.
     let railButtons = false;
+    // The user collapsed the sidebar: same rail, whatever the width.
+    let collapsed = false;
     const placeButtons = () => {
-      const rail = win.getContentSize()[0] < 1100;
+      const rail = collapsed || win.getContentSize()[0] < 1100;
       if (rail === railButtons) return;
       railButtons = rail;
       win.setWindowButtonPosition({ x: rail ? 12 : 22, y: 22 });
     };
     win.on("resize", placeButtons);
+    win.webContents.ipc.on("window:sidebar-rail", (_event, rail: unknown) => {
+      collapsed = rail === true;
+      placeButtons();
+    });
     win.once("ready-to-show", placeButtons);
   }
+
+  // The page refuses to close while something is unsaved; it asks the user and says what they chose.
+  win.on("close", () => closeIntent.windowClosing());
+  win.webContents.ipc.on("window:close-answer", (_event, proceed: unknown) => {
+    const step = closeIntent.answer(proceed === true);
+    if (step === "quit") app.quit();
+    else if (step === "close") win.close();
+    else if (step === "reload") win.webContents.reload();
+    else updaterCancelInstall();
+  });
 
   // No new windows and no navigation away from the app; http(s) links open in the browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -330,6 +379,7 @@ function createWindow(): BrowserWindow {
   if (isDev) void win.loadURL(process.env.OPENSVN_URL ?? DEV_URL);
   else void win.loadFile(path.join(app.getAppPath(), "dist", "index.html"), process.env.OPENSVN_NO_SPLASH ? { query: { nosplash: "1" } } : undefined);
   win.on("closed", () => {
+    closeIntent.windowClosed();
     if (mainWindow === win) mainWindow = null;
   });
   return win;
@@ -370,12 +420,24 @@ function registerIpc(): void {
     return "";
   });
 
-  // Hands one file that OpenSvn exported to the temp folder to the system (the default application). Nothing else is opened.
-  ipcMain.handle("shell:open-path", async (_event, target: unknown): Promise<string> => {
-    if (typeof target !== "string" || !path.isAbsolute(target)) return "路径无效";
-    const root = path.join(app.getPath("temp"), "opensvn-open") + path.sep;
-    if (!path.resolve(target).startsWith(root)) return "只能打开 OpenSvn 导出到临时目录的文件";
-    return shell.openPath(target);
+  // Hands a file to the system (the default application). What is allowed is decided here, not by the page: see openPath.ts.
+  ipcMain.handle("shell:open-path", async (event, target: unknown): Promise<string> => {
+    const decision = decideOpen(target, { home: app.getPath("home"), platform: process.platform });
+    if (decision.action === "reject") return decision.reason;
+    if (decision.action === "confirm") {
+      const options: MessageBoxOptions = {
+        type: "warning",
+        message: `要打开“${path.basename(decision.path)}”吗？`,
+        detail: `这是可执行或脚本类文件，打开它就等于运行它。请确认你信任它的来源。\n\n${decision.path}`,
+        buttons: ["取消", "仍然打开"],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      if (response !== 1) return "";
+    }
+    return shell.openPath(decision.path);
   });
 
   // Writes the text to the one file the user picks in the save dialog; nothing else is ever written.
@@ -427,13 +489,24 @@ function runSmoke(win: BrowserWindow, dir: string): void {
   });
 }
 
+app.on("before-quit", () => closeIntent.quitRequested());
+
 let quitting = false;
-app.on("before-quit", (event) => {
+// `will-quit`, not `before-quit`: the window may refuse to close (unsaved hook script), and then
+// the app must go on with its backend running.
+app.on("will-quit", (event) => {
   if (quitting) return;
   event.preventDefault();
   quitting = true;
-  updaterBeforeQuit();
-  void core.stop().finally(() => app.quit());
+  const install = updaterWillQuit();
+  // setImmediate: with no backend running `stop()` resolves at once, and Electron ignores an
+  // `app.quit()` made while `will-quit` is still being handled; the app would then never exit.
+  void core.stop().finally(() =>
+    setImmediate(() => {
+      install();
+      app.quit();
+    }),
+  );
 });
 
 app.on("window-all-closed", () => {

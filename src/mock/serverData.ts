@@ -1,3 +1,4 @@
+import { hookMock } from "./hookData";
 // Demo data for server management (npm run dev:mock). Names, users and numbers follow
 // DesignMockups/server/srv-data.js; nothing here reaches a real server.
 import type {
@@ -158,13 +159,13 @@ export const repoInfo = (name: string): AdminRepoInfo => ({
 
 export const users: UsersOverview = {
   users: [
-    { name: "zhou.mh", groups: ["admins"] },
-    { name: "gao.yuan", groups: ["admins"] },
-    { name: "lin.zy", groups: ["dev"] },
-    { name: "chen.sq", groups: ["dev"] },
-    { name: "xu.jn", groups: ["dev"] },
-    { name: "wang.lei", groups: ["dev"] },
-    { name: "ci-build", groups: ["ci"] },
+    { name: "zhou.mh", groups: ["admins"], disabled: false },
+    { name: "gao.yuan", groups: ["admins"], disabled: false },
+    { name: "lin.zy", groups: ["dev"], disabled: false },
+    { name: "chen.sq", groups: ["dev"], disabled: false },
+    { name: "xu.jn", groups: ["dev"], disabled: false },
+    { name: "wang.lei", groups: ["dev"], disabled: false },
+    { name: "ci-build", groups: ["ci"], disabled: false },
   ],
   groups: [
     { name: "admins", members: ["zhou.mh", "gao.yuan"] },
@@ -239,6 +240,10 @@ export const hookStatus: HookStatus = {
   files: [],
   backups: [],
   permission_issues: [],
+  disabled: false,
+  outdated: false,
+  modified: false,
+  non_ascii_unprotected: false,
 };
 
 const bak = (id: string, d: Date, size: number, revision: number | null, how: BackupEntry["how"], ok = true, error: string | null = null): BackupEntry => ({
@@ -344,7 +349,9 @@ function lineDiff(a: string, b: string): string {
 /** Mutable demo state: svnserve runs until the demo stops it. */
 const live = {
   status: has("srv-local-stopped") || has("srv-local-setup") ? { ...status, state: "stopped" as const, pid: null, started_at: null, uptime_secs: null } : has("srv-local-busy") ? { ...status, state: "port_in_use" as const, pid: null, started_at: null, uptime_secs: null } : { ...status },
-  hook: { ...hookStatus } as HookStatus,
+  hook: (has("srv-hook-outdated")
+    ? { ...hookStatus, installed: true, outdated: true, non_ascii_unprotected: true, config: { ...hookConfig, protected: ["/trunk", "/发布版本"] }, svnlook: "/opt/homebrew/bin/svnlook" }
+    : { ...hookStatus }) as HookStatus,
   users: JSON.parse(JSON.stringify(users)) as UsersOverview,
   authz: authzText,
   backups: backups.map((b) => ({ ...b })),
@@ -369,6 +376,8 @@ const mkHookFiles = (cfg: HookConfig): HookPreview["files"] => [
 
 /** The demo answer of a server-management method, or `undefined` when it is not one. */
 export function serverMock(cmd: string, a: Record<string, any>): unknown | Promise<unknown> {
+  const fromHooks = hookMock(cmd, a, { scenario, guard: () => live.hook.installed, err });
+  if (fromHooks !== undefined) return fromHooks;
   switch (cmd) {
     case "server_nodes":
       return [node, sshNode];
@@ -476,7 +485,7 @@ function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise
       return live.users;
     case "users_add": {
       if (live.users.users.some((u) => u.name === a.name)) throw err("duplicate_name", "已经有这个用户");
-      live.users.users.push({ name: a.name, groups: [] });
+      live.users.users.push({ name: a.name, groups: [], disabled: false });
       return { name: a.name, password: a.password ?? demoPassword } satisfies CreatedCredential;
     }
     case "users_reset_password":

@@ -15,6 +15,7 @@ use serde::Serialize;
 use super::executor::{execute_svn, CancelHandle, SvnError};
 use super::net::NetSession;
 use super::operations::{self as ops, is_status_line, parse_update_output};
+use super::postcommit::{self, PostCommit};
 use super::parser::{parse_info_xml, parse_log_xml, parse_status_xml};
 use super::types::{SvnInfo, SvnLogEntry, SvnStatus};
 
@@ -474,6 +475,8 @@ pub fn is_not_found(text: &str) -> bool {
 pub struct CreateResult {
     pub revision: u64,
     pub url: String,
+    #[serde(flatten)]
+    pub post_commit: PostCommit,
 }
 
 /// `svn copy from_url@rev to_url` on the server. `name` (when given) is what gets validated,
@@ -535,7 +538,7 @@ pub async fn create(
         .and_then(|r| r.trim_end_matches('.').parse::<u64>().ok())
         .ok_or_else(|| SvnError::CommandFailed("svn 没有报告新版本号".into()))?;
     cache_forget(to_url);
-    Ok(CreateResult { revision, url: to_url.trim_end_matches('/').to_string() })
+    Ok(CreateResult { revision, url: to_url.trim_end_matches('/').to_string(), post_commit: postcommit::parse(&output) })
 }
 
 // ---- switch -----------------------------------------------------------------------

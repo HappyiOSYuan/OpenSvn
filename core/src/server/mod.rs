@@ -8,20 +8,31 @@
 //   repos.rs     repositories: list, create, delete (to the trash)
 //   users.rs     passwd users and authz groups
 //   authz.rs     authz parse, effective access, safe save, backups, protect-branch preset
-//   hooks.rs     the "only administrators may merge" pre-commit hook
+//   hooks.rs     the "only administrators may merge" pre-commit hook and the hook chain
+//   hook_files.rs   the files of `hooks/`: list, edit, check, back up, enable / disable
+//   hook_rules.rs   commit rules refused by pre-commit (message, ticket, size, extensions)
+//   hook_message.rs the message shown after a successful commit (post-commit)
 //   backup.rs    hotcopy backups, restore, the daily schedule
+//   access.rs    what one account may do in every repository
+//   notes.rs     short notes on accounts and repositories
+//   verify.rs    `svnadmin verify` of repositories and backups
 //   api.rs       the rpc methods
 //   ssh.rs       remote nodes (second batch): SSH connection pool, host keys, secrets, `SshNode`
 //   remote.rs    probe, root discovery, read-only svnserve status, install hints
 
+pub mod access;
 pub mod api;
 pub mod authz;
 pub mod autorun;
 pub mod backup;
 pub mod config;
 pub mod env;
+pub mod hook_files;
+pub mod hook_message;
+pub mod hook_rules;
 pub mod hooks;
 pub mod node;
+pub mod notes;
 pub mod remote;
 pub mod repos;
 pub mod ssh;
@@ -29,7 +40,11 @@ pub mod svnserve;
 pub mod timeutil;
 pub mod tools;
 pub mod users;
+pub mod verify;
 
+// The tests run sh hooks and make symbolic links.
+#[cfg(all(test, unix))]
+mod hook_tests;
 #[cfg(test)]
 mod ssh_tests;
 #[cfg(test)]
@@ -41,6 +56,7 @@ use crate::rpc::Ctx;
 
 /// Stop the svnserve OpenSvn started (the app is closing).
 pub fn shutdown() {
+    verify::cancel_all();
     svnserve::GLOBAL.shutdown();
 }
 

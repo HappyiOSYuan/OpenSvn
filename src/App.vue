@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from "vue";
+import { computed, onBeforeUnmount, onMounted, watch, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import DialogHost from "./components/dialogs/DialogHost.vue";
 import SideBar from "./components/layout/SideBar.vue";
@@ -14,6 +14,9 @@ import { useSettingsStore } from "./stores/settings";
 import { useTmStore } from "./stores/timemachine";
 import { useRepoStore } from "./stores/repo";
 import { useWorkspaceStore } from "./stores/workspace";
+import { useUiStore } from "./stores/ui";
+import { useNarrow } from "./composables/useNarrow";
+import { setSidebarRail } from "./api/bridge";
 
 const route = useRoute();
 const router = useRouter();
@@ -31,12 +34,21 @@ const bare = computed(() => route.meta.bare === true);
 const legacy = computed(() => route.meta.legacy !== false && !bare.value);
 const mock = import.meta.env.MODE === "mock";
 
-// Below 1100px the sidebar collapses to a 60px icon rail (960x600 minimum window).
-const mq = window.matchMedia("(max-width: 1099px)");
-const rail = ref(mq.matches);
-const onMq = () => (rail.value = mq.matches);
-onMounted(() => mq.addEventListener("change", onMq));
-onBeforeUnmount(() => mq.removeEventListener("change", onMq));
+// Below 1100px pages use their compact layout (.app.small). The sidebar is an icon rail then,
+// and also when the user collapsed it (.app.side-rail), which leaves the page layout alone.
+const narrow = useNarrow();
+const ui = useUiStore();
+const rail = computed(() => narrow.value || ui.sidebarCollapsed);
+watch(() => ui.sidebarCollapsed, (c) => setSidebarRail(c), { immediate: true });
+
+// ⌘\ / Ctrl+\：收起、展开侧栏
+function onSideKey(e: KeyboardEvent) {
+  if (bare.value || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.code !== "Backslash") return;
+  e.preventDefault();
+  if (!narrow.value) ui.toggleSidebar();
+}
+onMounted(() => window.addEventListener("keydown", onSideKey));
+onBeforeUnmount(() => window.removeEventListener("keydown", onSideKey));
 
 // ⌘1 / ⌘2（Ctrl+1 / Ctrl+2）：工作副本 / 服务端
 function onModeKey(e: KeyboardEvent) {
@@ -92,10 +104,10 @@ const blob = (i: number) => {
 </script>
 
 <template>
-  <div :class="['app', { mock, small: rail, bare }]">
+  <div :class="['app', { mock, small: narrow, 'side-rail': rail, bare }]">
     <div class="lightfield" aria-hidden="true"><i :style="blob(0)" /><i :style="blob(1)" /><i :style="blob(2)" /></div>
     <div class="win-drag" />
-    <SideBar v-if="!bare" :rail="rail" />
+    <SideBar v-if="!bare" :narrow="narrow" />
     <div class="main-wrap">
       <main :key="String(route.name)" :class="['page', { canvas: legacy }]">
         <router-view />

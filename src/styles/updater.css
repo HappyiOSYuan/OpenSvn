@@ -30,12 +30,12 @@
 .au-row.au-fail { background: var(--background-danger); color: var(--text-danger); box-shadow: none; }
 .au-row.au-fail .au-ic { color: var(--text-danger); }
 /* 960 窄栏：只剩图标，32×32 居中；下载中用环形进度 */
-.app.small .au-row { width: 44px; margin: 4px auto 2px; padding: 0; justify-content: center; overflow: visible; }
-.app.small .au-row .au-t, .app.small .au-row .au-n, .app.small .au-row .au-bar { display: none; }
+.app.side-rail .au-row { width: 44px; margin: 4px auto 2px; padding: 0; justify-content: center; overflow: visible; }
+.app.side-rail .au-row .au-t, .app.side-rail .au-row .au-n, .app.side-rail .au-row .au-bar { display: none; }
 .au-ring { display: none; }
-.app.small .au-row.au-dl .au-ic svg.au-ring { display: block; position: absolute; left: -4px; top: -4px; width: 24px; height: 24px; transform: rotate(-90deg); fill: none; stroke-width: 2; stroke-linecap: round; }
+.app.side-rail .au-row.au-dl .au-ic svg.au-ring { display: block; position: absolute; left: -4px; top: -4px; width: 24px; height: 24px; transform: rotate(-90deg); fill: none; stroke-width: 2; stroke-linecap: round; }
 .au-ring .rb { stroke: var(--border); } .au-ring .rc { stroke: var(--background-brand-bold); transition: stroke-dashoffset 240ms var(--e-out); }
-.app.small .au-row.au-dl .au-ic svg { width: 12px; height: 12px; }
+.app.side-rail .au-row.au-dl .au-ic svg { width: 12px; height: 12px; }
 
 /* ---------- 更新说明面板：从侧栏右侧弹出，底边和侧栏底部对齐 ---------- */
 .au-pan { position: absolute; z-index: 32; left: var(--side-w); bottom: 16px; width: 404px; max-height: calc(100% - 32px); display: flex; flex-direction: column; border-radius: var(--r-pop, 16px); overflow: hidden;
