@@ -100,9 +100,7 @@ pub async fn remove(realm: &str, username: &str) -> Result<(), SvnError> {
         .filter(|a| a.realm == realm && a.username == username)
         .count();
     if matches != 1 {
-        return Err(SvnError::InvalidArguments(format!(
-            "没有找到唯一匹配的已保存账号：{username} @ {realm}"
-        )));
+        return Err(SvnError::InvalidArguments(tr!("没有找到唯一匹配的已保存账号：{username} @ {realm}", username, realm)));
     }
     let pattern = escape_glob(realm);
     execute_svn(&["auth", "--remove", pattern.as_str()], None).await?;

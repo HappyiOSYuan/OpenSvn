@@ -94,7 +94,7 @@ pub fn autostart(platform: &str, svnserve: &str, root: &str, port: u16, host: &s
                     format!("rm {}", sh_quote(&plist_path)),
                 ],
                 plist_path,
-                note: "登录后自动运行，不需要管理员密码。运行后再回来点「我已运行，重新检测」。自动运行的 svnserve 不随 OpenSvn 退出而停止；这时 OpenSvn 只检测它，不启停它。".into(),
+                note: tr!("登录后自动运行，不需要管理员密码。运行后再回来点「我已运行，重新检测」。自动运行的 svnserve 不随 OpenSvn 退出而停止；这时 OpenSvn 只检测它，不启停它。"),
             }
         }
         "windows" => {
@@ -108,7 +108,7 @@ pub fn autostart(platform: &str, svnserve: &str, root: &str, port: u16, host: &s
                     format!("sc start {WINDOWS_SERVICE}"),
                 ],
                 remove_commands: vec![format!("sc stop {WINDOWS_SERVICE}"), format!("sc delete {WINDOWS_SERVICE}")],
-                note: "创建 Windows 服务需要在「以管理员身份运行」的命令提示符里执行，OpenSvn 不会替你运行。运行后再回来点「我已运行，重新检测」。".into(),
+                note: tr!("创建 Windows 服务需要在「以管理员身份运行」的命令提示符里执行，OpenSvn 不会替你运行。运行后再回来点「我已运行，重新检测」。"),
             }
         }
         _ => Autostart {
@@ -117,7 +117,7 @@ pub fn autostart(platform: &str, svnserve: &str, root: &str, port: u16, host: &s
             plist_path: String::new(),
             install_commands: vec![],
             remove_commands: vec![],
-            note: "这个系统暂不支持生成自动运行配置。".into(),
+            note: tr!("这个系统暂不支持生成自动运行配置。"),
         },
     }
 }
@@ -129,10 +129,8 @@ pub fn firewall(platform: &str, svnserve: &str, port: u16) -> Firewall {
             settings_url: "x-apple.systempreferences:com.apple.preference.security?Firewall".into(),
             install_commands: vec![],
             remove_commands: vec![],
-            note: format!(
-                "打开「系统设置 > 网络 > 防火墙」。如果防火墙是关闭的，局域网内的电脑可以直接连接端口 {port}，不需要设置。\
-防火墙开着时，在「选项」里点「+」添加 {svnserve} 并选择「允许传入连接」。"
-            ),
+            note: tr!("打开「系统设置 > 网络 > 防火墙」。如果防火墙是关闭的，局域网内的电脑可以直接连接端口 {port}，不需要设置。\
+防火墙开着时，在「选项」里点「+」添加 {svnserve} 并选择「允许传入连接」。", port, svnserve),
         },
         "windows" => Firewall {
             platform: platform.into(),
@@ -141,14 +139,14 @@ pub fn firewall(platform: &str, svnserve: &str, port: u16) -> Firewall {
                 "netsh advfirewall firewall add rule name=\"{FIREWALL_RULE}\" dir=in action=allow protocol=TCP localport={port}"
             )],
             remove_commands: vec![format!("netsh advfirewall firewall delete rule name=\"{FIREWALL_RULE}\"")],
-            note: "需要在「以管理员身份运行」的命令提示符里执行，OpenSvn 不会替你运行。".into(),
+            note: tr!("需要在「以管理员身份运行」的命令提示符里执行，OpenSvn 不会替你运行。"),
         },
         _ => Firewall {
             platform: "unsupported".into(),
             settings_url: String::new(),
             install_commands: vec![],
             remove_commands: vec![],
-            note: "这个系统暂不支持生成防火墙配置。".into(),
+            note: tr!("这个系统暂不支持生成防火墙配置。"),
         },
     }
 }

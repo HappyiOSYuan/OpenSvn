@@ -39,14 +39,14 @@ fn unsupported(e: impl std::fmt::Display) -> WcdbError {
 pub fn open_readonly(wc: &Path) -> Result<Connection, WcdbError> {
     let file = wc.join(".svn").join("wc.db");
     if !file.is_file() {
-        return Err(unsupported("没有 .svn/wc.db"));
+        return Err(unsupported(tr!("没有 .svn/wc.db")));
     }
     let conn = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .map_err(unsupported)?;
     conn.busy_timeout(BUSY_TIMEOUT).map_err(unsupported)?;
     let format: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(unsupported)?;
     if format != SUPPORTED_FORMAT {
-        return Err(unsupported(format!("wc.db 格式 {format} 不支持")));
+        return Err(unsupported(tr!("wc.db 格式 {format} 不支持", format)));
     }
     Ok(conn)
 }

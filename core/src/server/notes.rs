@@ -76,7 +76,7 @@ fn shown(file: NotesFile, damaged: bool) -> Notes {
     Notes {
         users: file.users,
         repos: file.repos,
-        warning: damaged.then(|| format!("备注文件 conf/{NOTES_FILE} 已损坏，读不出内容。下次保存备注时会先把它另存一份。")),
+        warning: damaged.then(|| tr!("备注文件 conf/{NOTES_FILE} 已损坏，读不出内容。下次保存备注时会先把它另存一份。", NOTES_FILE)),
     }
 }
 
@@ -98,7 +98,7 @@ pub(crate) fn clean(text: &str) -> String {
 pub fn set(env: &Env, kind: Kind, name: &str, text: &str) -> NodeResult<Notes> {
     let text = clean(text);
     if text.chars().count() > NOTE_MAX_CHARS {
-        return Err(CommandError::with_kind(ErrorKind::InvalidValue, format!("备注最多 {NOTE_MAX_CHARS} 个字")));
+        return Err(CommandError::with_kind(ErrorKind::InvalidValue, tr!("备注最多 {NOTE_MAX_CHARS} 个字", NOTE_MAX_CHARS)));
     }
     let name = if text.is_empty() {
         name.to_string()
@@ -111,7 +111,7 @@ pub fn set(env: &Env, kind: Kind, name: &str, text: &str) -> NodeResult<Notes> {
             }
         }
     };
-    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other("备注锁已损坏"))?;
+    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other(tr!("备注锁已损坏")))?;
     let path = path_of(env);
     let (mut file, damaged) = read_json::<NotesFile>(env, &path)?;
     let map = file.map(kind);
@@ -129,7 +129,7 @@ pub fn set(env: &Env, kind: Kind, name: &str, text: &str) -> NodeResult<Notes> {
 
 /// Drop the note of something that was deleted. A damaged file is left alone.
 pub fn forget(env: &Env, kind: Kind, name: &str) -> NodeResult<()> {
-    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other("备注锁已损坏"))?;
+    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other(tr!("备注锁已损坏")))?;
     let path = path_of(env);
     let (mut file, damaged) = read_json::<NotesFile>(env, &path)?;
     let map = file.map(kind);

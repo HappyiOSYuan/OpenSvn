@@ -104,7 +104,7 @@ pub fn parse(text: &str) -> Parsed {
         last = None;
         if let Some(inner) = trimmed.strip_prefix('[') {
             let Some(name) = inner.strip_suffix(']') else {
-                parsed.errors.push(ParseError { line: line_no, message: "段标题缺少右方括号 ]".into() });
+                parsed.errors.push(ParseError { line: line_no, message: tr!("段标题缺少右方括号 ]") });
                 mode = Mode::None;
                 continue;
             };
@@ -115,35 +115,35 @@ pub fn parse(text: &str) -> Parsed {
                 mode = Mode::Aliases;
             } else if let Some((repo, path)) = split_section(name) {
                 if path.contains("//") || path.split('/').any(|c| c == "..") {
-                    parsed.errors.push(ParseError { line: line_no, message: format!("路径无效：{path}") });
+                    parsed.errors.push(ParseError { line: line_no, message: tr!("路径无效：{path}", path) });
                 }
                 parsed.sections.push(Section { repo, path, rules: vec![], line: line_no });
                 mode = Mode::Rules(parsed.sections.len() - 1);
             } else {
                 parsed.errors.push(ParseError {
                     line: line_no,
-                    message: format!("无法识别的段名：[{name}]（应为 [/路径] 或 [仓库:/路径]）"),
+                    message: tr!("无法识别的段名：[{name}]（应为 [/路径] 或 [仓库:/路径]）", name),
                 });
                 mode = Mode::None;
             }
             continue;
         }
         let Some((key, value)) = trimmed.split_once('=') else {
-            parsed.errors.push(ParseError { line: line_no, message: format!("这一行缺少 =：{trimmed}") });
+            parsed.errors.push(ParseError { line: line_no, message: tr!("这一行缺少 =：{trimmed}", trimmed) });
             continue;
         };
         let (key, value) = (key.trim().to_string(), value.trim().to_string());
         if key.is_empty() {
-            parsed.errors.push(ParseError { line: line_no, message: "= 左边不能为空".into() });
+            parsed.errors.push(ParseError { line: line_no, message: tr!("= 左边不能为空") });
             continue;
         }
         match mode {
-            Mode::None => parsed.errors.push(ParseError { line: line_no, message: "这一行不在任何段里".into() }),
+            Mode::None => parsed.errors.push(ParseError { line: line_no, message: tr!("这一行不在任何段里") }),
             Mode::Groups => {
                 if key.starts_with('@') || key.contains(char::is_whitespace) {
-                    parsed.errors.push(ParseError { line: line_no, message: format!("组名无效：{key}") });
+                    parsed.errors.push(ParseError { line: line_no, message: tr!("组名无效：{key}", key) });
                 } else if parsed.groups.iter().any(|g| g.name == key) {
-                    parsed.errors.push(ParseError { line: line_no, message: format!("组 {key} 重复定义") });
+                    parsed.errors.push(ParseError { line: line_no, message: tr!("组 {key} 重复定义", key) });
                 } else {
                     let members = value.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
                     parsed.groups.push(Group { name: key, members, line: line_no });
@@ -157,7 +157,7 @@ pub fn parse(text: &str) -> Parsed {
                     other => {
                         parsed.errors.push(ParseError {
                             line: line_no,
-                            message: format!("权限只能是 r、rw 或留空，这里是「{other}」"),
+                            message: tr!("权限只能是 r、rw 或留空，这里是「{other}」", other),
                         });
                         continue;
                     }
@@ -191,7 +191,7 @@ fn check_references(parsed: &mut Parsed) {
         for m in &g.members {
             if let Some(sub) = m.strip_prefix('@') {
                 if !defined.contains(sub) {
-                    errors.push(ParseError { line: g.line, message: format!("组 {} 里引用了没有定义的组 @{sub}", g.name) });
+                    errors.push(ParseError { line: g.line, message: tr!("组 {name} 里引用了没有定义的组 @{sub}", name = g.name, sub) });
                 }
             }
         }
@@ -203,7 +203,7 @@ fn check_references(parsed: &mut Parsed) {
                 if !defined.contains(group) {
                     errors.push(ParseError {
                         line: s.line,
-                        message: format!("[{}] 里引用了没有定义的组 @{group}", section_label(&s.repo, &s.path)),
+                        message: tr!("[{name}] 里引用了没有定义的组 @{group}", name = section_label(&s.repo, &s.path), group),
                     });
                 }
             }
@@ -605,7 +605,7 @@ pub fn unified_diff(old: &str, new: &str) -> String {
     TextDiff::from_lines(old, new)
         .unified_diff()
         .context_radius(3)
-        .header("conf/authz（当前）", "conf/authz（保存后）")
+        .header(&tr!("conf/authz（当前）"), &tr!("conf/authz（保存后）"))
         .to_string()
 }
 
@@ -667,11 +667,11 @@ pub struct SaveOptions<'a> {
 }
 
 fn invalid_error(p: &Preview) -> CommandError {
-    let mut lines: Vec<String> = p.errors.iter().map(|e| format!("第 {} 行：{}", e.line, e.message)).collect();
+    let mut lines: Vec<String> = p.errors.iter().map(|e| tr!("第 {line} 行：{message}", line = e.line, message = e.message)).collect();
     if let Some(v) = &p.validate_output {
         lines.push(v.clone());
     }
-    CommandError::with_kind(ErrorKind::AuthzInvalid, format!("权限文件有错误，没有保存：\n{}", lines.join("\n")))
+    CommandError::with_kind(ErrorKind::AuthzInvalid, tr!("权限文件有错误，没有保存：\n{names}", names = lines.join("\n")))
 }
 
 /// Back up `path` as `<prefix><time>` next to it and keep the newest `keep`.
@@ -679,7 +679,7 @@ pub fn backup_file(env: &Env, path: &Path, prefix: &str, keep: usize) -> NodeRes
     if !env.node.exists(path) {
         return Ok(None);
     }
-    let dir = path.parent().ok_or_else(|| CommandError::other("路径无效"))?;
+    let dir = path.parent().ok_or_else(|| CommandError::other(tr!("路径无效")))?;
     let base = stamp_local(unix_now());
     let mut name = format!("{prefix}{base}");
     let mut n = 2;
@@ -706,7 +706,7 @@ fn prune_backups(env: &Env, dir: &Path, prefix: &str, keep: usize) {
 
 /// The save pipeline: checks, concurrency, backup, temp file, validation, atomic replace.
 pub fn save_text(env: &Env, new_text: &str, options: SaveOptions) -> NodeResult<SaveResult> {
-    let guard = CONF_LOCK.lock().map_err(|_| CommandError::other("权限文件锁已损坏"))?;
+    let guard = CONF_LOCK.lock().map_err(|_| CommandError::other(tr!("权限文件锁已损坏")))?;
     save_text_locked(env, new_text, options, &guard)
 }
 
@@ -723,7 +723,7 @@ pub(crate) fn save_text_locked(
         if base != current_sha {
             return Err(CommandError::with_kind(
                 ErrorKind::AuthzChanged,
-                "权限文件在你打开之后被别人改过了。请重新载入，再重新做一遍修改。",
+                tr!("权限文件在你打开之后被别人改过了。请重新载入，再重新做一遍修改。"),
             ));
         }
     }
@@ -734,10 +734,7 @@ pub(crate) fn save_text_locked(
     if options.check_lockout && p.locked_out {
         return Err(CommandError::with_kind(
             ErrorKind::AuthzLockedOut,
-            format!(
-                "保存后会有仓库没有任何账号能写入 /（{}）。请至少让一个组或用户对它的 / 有读写权限。",
-                p.locked_repos.iter().map(|r| if r.is_empty() { "以后新建的仓库" } else { r }).collect::<Vec<_>>().join("、")
-            ),
+            tr!("保存后会有仓库没有任何账号能写入 /（{names}）。请至少让一个组或用户对它的 / 有读写权限。", names = crate::i18n::list(&p.locked_repos.iter().map(|r| if r.is_empty() { tr!("以后新建的仓库") } else { r.clone() }).collect::<Vec<_>>())),
         ));
     }
     env.node.mkdir_all(&env.conf_dir())?;
@@ -748,11 +745,11 @@ pub(crate) fn save_text_locked(
     let tmp_text = env.read_text(&tmp)?;
     if tmp_text != new_text {
         let _ = env.node.remove_file(&tmp);
-        return Err(CommandError::other("临时文件内容和要保存的不一致，没有保存"));
+        return Err(CommandError::other(tr!("临时文件内容和要保存的不一致，没有保存")));
     }
     if let Some(problem) = svnauthz_validate(env, &tmp_text) {
         let _ = env.node.remove_file(&tmp);
-        return Err(CommandError::with_kind(ErrorKind::AuthzInvalid, format!("svnauthz validate 没有通过：{problem}")));
+        return Err(CommandError::with_kind(ErrorKind::AuthzInvalid, tr!("svnauthz validate 没有通过：{problem}", problem)));
     }
     if let Err(e) = env.node.rename(&tmp, &env.authz_path()) {
         let _ = env.node.remove_file(&tmp);
@@ -760,7 +757,7 @@ pub(crate) fn save_text_locked(
     }
     let (after, _) = read_current(env)?;
     if after != new_text {
-        return Err(CommandError::other("保存后重新读取的内容和预期不一致，请检查 conf/authz"));
+        return Err(CommandError::other(tr!("保存后重新读取的内容和预期不一致，请检查 conf/authz")));
     }
     Ok(SaveResult { sha256: sha_of(&after), backup })
 }
@@ -802,11 +799,11 @@ pub fn valid_backup_id(id: &str) -> bool {
 /// The text of one backup (for the review before a rollback).
 pub fn backup_text(env: &Env, id: &str) -> NodeResult<String> {
     if !valid_backup_id(id) {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, "没有这份备份"));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有这份备份")));
     }
     let path = env.conf_dir().join(id);
     if !env.node.exists(&path) {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, "没有这份备份"));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有这份备份")));
     }
     env.read_text(&path)
 }
@@ -834,20 +831,22 @@ pub struct ProtectParams {
     pub restricted_groups: Vec<String>,
 }
 
-pub const PROTECT_SIDE_EFFECTS: [&str; 3] = [
-    "普通账号也改不了目标目录根上的任何属性，例如 svn:ignore、svn:externals。",
-    "以后在目标目录根新加的文件或目录，普通账号建不了，要管理员先加一条规则。",
-    "已经检出的工作副本不受影响，下次提交时生效。",
-];
+pub fn protect_side_effects() -> [String; 3] {
+    [
+    tr!("普通账号也改不了目标目录根上的任何属性，例如 svn:ignore、svn:externals。"),
+    tr!("以后在目标目录根新加的文件或目录，普通账号建不了，要管理员先加一条规则。"),
+    tr!("已经检出的工作副本不受影响，下次提交时生效。"),
+    ]
+}
 
 pub fn protect_path(target: &str) -> Result<String, CommandError> {
     let t = target.trim();
     if !t.starts_with('/') || t.contains(['\n', '\r', '[', ']', '=']) || t.split('/').any(|c| c == "..") {
-        return Err(CommandError::with_kind(ErrorKind::InvalidName, "目录要写成 /trunk 这样的仓库内路径"));
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("目录要写成 /trunk 这样的仓库内路径")));
     }
     let cleaned = clean_path(t);
     if cleaned == "/" {
-        return Err(CommandError::with_kind(ErrorKind::InvalidName, "请选择具体的目录，不能是仓库根 /"));
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("请选择具体的目录，不能是仓库根 /")));
     }
     Ok(cleaned)
 }
@@ -858,11 +857,11 @@ pub fn protect_text(base: &str, p: &ProtectParams) -> Result<String, CommandErro
     let parsed = parse(base);
     let group_exists = |g: &str| parsed.groups.iter().any(|x| x.name == g);
     if !group_exists(&p.admin_group) {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, format!("管理员组 {} 不存在", p.admin_group)));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("管理员组 {admin_group} 不存在", admin_group = p.admin_group)));
     }
     for g in &p.restricted_groups {
         if !group_exists(g) {
-            return Err(CommandError::with_kind(ErrorKind::NotFound, format!("组 {g} 不存在")));
+            return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("组 {g} 不存在", g)));
         }
     }
     let mut text = set_section(
@@ -878,10 +877,10 @@ pub fn protect_text(base: &str, p: &ProtectParams) -> Result<String, CommandErro
         let sub = sub.trim();
         let full = if sub.starts_with('/') { clean_path(sub) } else { clean_path(&format!("{target}/{sub}")) };
         if full == target || !full.starts_with(&format!("{target}/")) {
-            return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("{sub} 不在 {target} 下面")));
+            return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("{sub} 不在 {target} 下面", sub, target)));
         }
         if sub.contains(['\n', '\r', '[', ']', '=']) {
-            return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("路径无效：{sub}")));
+            return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("路径无效：{sub}", sub)));
         }
         let rules: Vec<Rule> = if p.restricted_groups.is_empty() {
             vec![Rule { principal: "*".into(), access: "rw".into() }]
@@ -908,7 +907,7 @@ pub fn apply_edits(base: &str, edits: &[RuleEdit]) -> Result<String, CommandErro
     for e in edits {
         let path = clean_path(&e.path);
         if e.path.contains(['\n', '\r', '[', ']']) {
-            return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("路径无效：{}", e.path)));
+            return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("路径无效：{path}", path = e.path)));
         }
         if let Some(rules) = &e.rules {
             for r in rules {
@@ -916,7 +915,7 @@ pub fn apply_edits(base: &str, edits: &[RuleEdit]) -> Result<String, CommandErro
                     || r.principal.contains(['\n', '\r', '=', '#'])
                     || !matches!(r.access.as_str(), "r" | "rw" | "")
                 {
-                    return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("规则无效：{}", r.principal)));
+                    return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("规则无效：{principal}", principal = r.principal)));
                 }
             }
         }
@@ -948,10 +947,10 @@ pub fn move_to_repo(base: &str, repo: &str, path: &str) -> Result<Moved, Command
     let parsed = parse(base);
     let target = Some(repo.to_string());
     if repo.is_empty() || repo.contains(['\n', '\r', '[', ']', ':']) {
-        return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("仓库名无效：{repo}")));
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("仓库名无效：{repo}", repo)));
     }
     let Some(global) = parsed.sections.iter().find(|s| s.repo.is_none() && s.path == path) else {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有 [{path}] 这一段")));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有 [{path}] 这一段", path)));
     };
     let Some(own) = parsed.sections.iter().find(|s| s.repo == target && s.path == path) else {
         // Only the header changes, so comments inside the section stay.

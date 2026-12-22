@@ -99,12 +99,14 @@ macro_rules! tr {
     (@value $name:ident $value:expr) => {
         $value
     };
-    ($key:literal $(, $name:ident $(= $value:expr)?)* $(,)?) => {
-        $crate::i18n::translate(
+    ($key:literal $(, $name:ident $(= $value:expr)?)* $(,)?) => {{
+        // The borrowed values end with this statement, so a `tr!` can sit next to an `.await`.
+        let text = $crate::i18n::translate(
             $key,
             &[$((stringify!($name), &$crate::tr!(@value $name $($value)?) as &dyn ::std::fmt::Display)),*],
-        )
-    };
+        );
+        text
+    }};
 }
 
 #[cfg(test)]
@@ -131,5 +133,45 @@ mod tests {
     fn english_comes_from_the_table() {
         assert_eq!(translate_in(Lang::En, "操作已取消", &[]), "Operation cancelled");
         assert_eq!(translate_in(Lang::En, "这句没有英文", &[]), "这句没有英文");
+    }
+
+    /// Every message of the tables renders in English: no Chinese, every placeholder filled.
+    #[test]
+    fn every_english_message_renders() {
+        for (key, _) in en::TABLES.iter().flat_map(|t| t.iter()) {
+            let names: Vec<&str> = key.split('{').skip(1).filter_map(|p| p.split_once('}')).map(|p| p.0).collect();
+            let params: Vec<(&str, &dyn Display)> = names.iter().map(|n| (*n, &2 as &dyn Display)).collect();
+            let text = translate_in(Lang::En, key, &params);
+            assert!(!text.chars().any(|c| matches!(c, '\u{3000}'..='\u{303f}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')), "{key}: {text}");
+            for name in names {
+                assert!(!text.contains(&format!("{{{name}}}")) && !text.contains(&format!("{{{name}|")), "{key}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_key_has_one_english() {
+        let mut seen = HashMap::new();
+        for (key, english) in en::TABLES.iter().flat_map(|t| t.iter()) {
+            assert_eq!(*seen.entry(key).or_insert(english), english, "{key}");
+        }
+    }
+
+    #[test]
+    fn composed_messages_read_as_sentences() {
+        let en = |key, params: &[(&str, &dyn Display)]| translate_in(Lang::En, key, params);
+        let why = en("不能为空", &[]);
+        assert_eq!(en("密码{why}", &[("why", &why)]), "The password cannot be empty");
+        assert_eq!(en("名称无效：{why}", &[("why", &why)]), "Invalid name: cannot be empty");
+        let verb = en("删除", &[]);
+        assert_eq!(
+            en("仓库 {repo} 正在导出或导入，不能{verb}。请等它完成或先取消。", &[("repo", &"demo"), ("verb", &verb)]),
+            "Repository demo is being dumped or loaded, so you cannot delete it now. Wait for it to finish or cancel it first."
+        );
+        let rows = "有 {n} 行无效（第 {names} 行），没有导入任何账号";
+        assert_eq!(en(rows, &[("n", &1), ("names", &"3")]), "1 row is invalid (row numbers: 3). No accounts were imported");
+        assert_eq!(en(rows, &[("n", &2), ("names", &"3, 5")]), "2 rows are invalid (row numbers: 3, 5). No accounts were imported");
+        assert_eq!(en("取消##ignore", &[]), "Remove");
+        assert_eq!(translate_in(Lang::Zh, "取消##ignore", &[]), "取消");
     }
 }

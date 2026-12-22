@@ -530,7 +530,7 @@ async fn fill_sizes(wc: &str, plan: &mut [PlanFile], revision: u64, net: &NetSes
         let args = net.build(&["list", "--xml"], &refs);
         let listed = parse_list_sizes(&net.run(&args, Some(wc)).await?)?;
         if listed.len() != group.len() {
-            return Err(SvnError::ParseError("svn list 的结果与请求不符".into()));
+            return Err(SvnError::ParseError(tr!("svn list 的结果与请求不符")));
         }
         for (&i, item) in group.iter().zip(listed) {
             match item {

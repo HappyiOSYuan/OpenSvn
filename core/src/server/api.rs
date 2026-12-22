@@ -19,7 +19,7 @@ use crate::svn::error::CommandError;
 
 fn decode<T: DeserializeOwned>(params: Value) -> Result<T, CommandError> {
     let params = if params.is_null() { json!({}) } else { params };
-    serde_json::from_value(params).map_err(|e| CommandError::other(format!("参数无效：{e}")))
+    serde_json::from_value(params).map_err(|e| CommandError::other(tr!("参数无效：{e}", e)))
 }
 
 macro_rules! args {
@@ -43,7 +43,7 @@ where
 {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|e| CommandError::other(format!("后台任务失败：{e}")))?
+        .map_err(|e| CommandError::other(tr!("后台任务失败：{e}", e)))?
 }
 
 /// The environment of a node. A remote node connects here (a blocking call: keep it off the async threads).
@@ -68,7 +68,7 @@ async fn env_for(ctx: &Ctx, node: &str) -> Result<Env, CommandError> {
 struct ProtectPreview {
     text: String,
     preview: authz::Preview,
-    side_effects: Vec<&'static str>,
+    side_effects: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -120,7 +120,7 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
                 Some(id) => out(blocking(move || {
                     let cfg = config::get(&dir, &id)?;
                     if !cfg.is_ssh() {
-                        return Err(CommandError::other("本机节点不需要检查 SSH 连接"));
+                        return Err(CommandError::other(tr!("本机节点不需要检查 SSH 连接")));
                     }
                     Ok(remote::probe_node(&dir, &cfg, &remote::RootSearch::USUAL))
                 })
@@ -484,7 +484,7 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
                 };
                 let text = authz::protect_text(&base, &params)?;
                 let preview = authz::preview(&env, &text, a.base_sha256.as_deref())?;
-                Ok(ProtectPreview { text, preview, side_effects: authz::PROTECT_SIDE_EFFECTS.to_vec() })
+                Ok(ProtectPreview { text, preview, side_effects: authz::protect_side_effects().to_vec() })
             })
             .await?)
         }
@@ -745,7 +745,7 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
 /// The schedule that lives on the server exists for SSH nodes only.
 fn remote_only(env: &Env) -> Result<&Env, CommandError> {
     if env.node.is_local() {
-        return Err(CommandError::other("装到服务器上的定时备份只用于 SSH 远程节点；这台电脑的定时备份由打开着的 OpenSvn 执行。"));
+        return Err(CommandError::other(tr!("装到服务器上的定时备份只用于 SSH 远程节点；这台电脑的定时备份由打开着的 OpenSvn 执行。")));
     }
     Ok(env)
 }

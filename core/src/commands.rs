@@ -73,11 +73,11 @@ async fn detect_and_apply(ctx: &Ctx) -> Result<SvnDetection, CommandError> {
 async fn validate_svn_path(path: &str) -> Result<(), CommandError> {
     let version = crate::svn::executor::probe_version(std::path::Path::new(path))
         .await
-        .map_err(|e| CommandError::other(format!("该文件不是可用的 svn：{e}")))?;
+        .map_err(|e| CommandError::other(tr!("该文件不是可用的 svn：{e}", e)))?;
     match locate::parse_version(&version) {
         Some(v) if locate::version_is_supported(v) => Ok(()),
-        Some(_) => Err(format!("svn 版本 {version} 过旧，需要 1.8 或更高").into()),
-        None => Err(format!("无法识别 svn 版本：{version}").into()),
+        Some(_) => Err(tr!("svn 版本 {version} 过旧，需要 1.8 或更高", version).into()),
+        None => Err(tr!("无法识别 svn 版本：{version}", version).into()),
     }
 }
 
@@ -91,7 +91,7 @@ pub async fn svn_set_custom_path(
 ) -> Result<SvnDetection, CommandError> {
     let path = path.trim().to_string();
     if path.is_empty() {
-        return Err("路径不能为空".into());
+        return Err(tr!("路径不能为空").into());
     }
     validate_svn_path(&path).await?;
     let dir = config_dir(ctx)?;
@@ -219,11 +219,11 @@ impl Drop for InstallGuard {
 /// Never elevates privileges.
 pub async fn svn_install_brew(ctx: &Ctx) -> Result<Option<i32>, CommandError> {
     if !cfg!(target_os = "macos") {
-        return Err("一键安装仅支持 macOS 上的 Homebrew".into());
+        return Err(tr!("一键安装仅支持 macOS 上的 Homebrew").into());
     }
-    let brew = locate::brew_path().ok_or("未检测到 Homebrew")?;
+    let brew = locate::brew_path().ok_or(tr!("未检测到 Homebrew"))?;
     if INSTALLING.swap(true, Ordering::SeqCst) {
-        return Err("安装正在进行中".into());
+        return Err(tr!("安装正在进行中").into());
     }
     let _guard = InstallGuard;
 
@@ -239,9 +239,9 @@ pub async fn svn_install_brew(ctx: &Ctx) -> Result<Option<i32>, CommandError> {
     cmd.stderr(Stdio::piped());
     cmd.kill_on_drop(true);
 
-    let mut child = cmd.spawn().map_err(|e| CommandError::other(format!("无法启动 brew：{e}")))?;
-    let stdout = child.stdout.take().ok_or("无法读取 brew 输出")?;
-    let stderr = child.stderr.take().ok_or("无法读取 brew 输出")?;
+    let mut child = cmd.spawn().map_err(|e| CommandError::other(tr!("无法启动 brew：{e}", e)))?;
+    let stdout = child.stdout.take().ok_or(tr!("无法读取 brew 输出"))?;
+    let stderr = child.stderr.take().ok_or(tr!("无法读取 brew 输出"))?;
 
     let pump = |ctx: Ctx, stream: &'static str, reader: Box<dyn tokio::io::AsyncRead + Unpin + Send>| {
         tokio::spawn(async move {
@@ -256,11 +256,11 @@ pub async fn svn_install_brew(ctx: &Ctx) -> Result<Option<i32>, CommandError> {
 
     let code = match tokio::time::timeout(INSTALL_TIMEOUT, child.wait()).await {
         Ok(Ok(status)) => status.code(),
-        Ok(Err(e)) => return Err(format!("等待 brew 失败：{e}").into()),
+        Ok(Err(e)) => return Err(tr!("等待 brew 失败：{e}", e).into()),
         Err(_) => {
             let _ = child.kill().await;
             let _ = ctx.emit("svn-install-finished", InstallFinished { code: None });
-            return Err("安装超时（30 分钟）".into());
+            return Err(tr!("安装超时（30 分钟）").into());
         }
     };
     let _ = out_task.await;
@@ -271,10 +271,10 @@ pub async fn svn_install_brew(ctx: &Ctx) -> Result<Option<i32>, CommandError> {
 
 pub(crate) fn validate_wc_path(path: &str) -> Result<(), CommandError> {
     if path.trim().is_empty() {
-        return Err("工作副本路径不能为空".into());
+        return Err(tr!("工作副本路径不能为空").into());
     }
     if !std::path::Path::new(path).is_dir() {
-        return Err(format!("目录不存在：{path}").into());
+        return Err(tr!("目录不存在：{path}", path).into());
     }
     Ok(())
 }
@@ -815,7 +815,7 @@ pub fn svn_cancel(op: String) -> Result<bool, CommandError> {
             | "history_cache"
             | "history_search"
     ) {
-        return Err(format!("未知的操作：{op}").into());
+        return Err(tr!("未知的操作：{op}", op).into());
     }
     Ok(cancel_op(&op) > 0)
 }
@@ -1094,7 +1094,7 @@ pub async fn repo_list(
     credentials: Option<Credentials>,
 ) -> Result<Vec<ListEntry>, CommandError> {
     if url.trim().is_empty() {
-        return Err("地址不能为空".into());
+        return Err(tr!("地址不能为空").into());
     }
     let call = NetCall::for_url(config_dir_opt(ctx).as_deref(), &url, credentials.as_ref()).await;
     call.finish(branches::list_at(&url, revision, &call.session).await).await
@@ -1103,7 +1103,7 @@ pub async fn repo_list(
 /// Does `url` exist at `revision` on the server (checked before switching or copying "at a revision")?
 pub async fn repo_rev_exists(ctx: &Ctx, url: String, revision: u64, credentials: Option<Credentials>) -> Result<bool, CommandError> {
     if url.trim().is_empty() {
-        return Err("地址不能为空".into());
+        return Err(tr!("地址不能为空").into());
     }
     let call = NetCall::for_url(config_dir_opt(ctx).as_deref(), &url, credentials.as_ref()).await;
     call.finish(branches::rev_exists(&url, revision, &call.session).await).await
@@ -1153,14 +1153,14 @@ pub async fn branch_create(ctx: &Ctx, p: BranchCreateParams) -> Result<BranchCre
     let switch_after = p.switch_after.unwrap_or(false);
     match p.kind.as_str() {
         "branch" => {}
-        "tag" if switch_after => return Err("标签不能在创建后切换".into()),
+        "tag" if switch_after => return Err(tr!("标签不能在创建后切换").into()),
         "tag" => {}
-        other => return Err(format!("未知的类型：{other}").into()),
+        other => return Err(tr!("未知的类型：{other}", other).into()),
     }
     if switch_after {
         let conflicts = branches::conflict_count(&operations::status(&p.path).await?);
         if conflicts > 0 {
-            return Err(SvnError::HasConflicts(format!("工作副本里有 {conflicts} 个冲突还没解决，解决后才能切换")).into());
+            return Err(SvnError::HasConflicts(tr!("工作副本里有 {conflicts} 个冲突还没解决，解决后才能切换", conflicts)).into());
         }
     }
     let rev = match &p.from_rev {
@@ -1790,7 +1790,7 @@ pub async fn svn_update_with_choices(
 ) -> Result<WithSnapshot<ChoicesOutcome>, CommandError> {
     validate_wc_path(&path)?;
     if revision == 0 {
-        return Err(CommandError::from(SvnError::InvalidArguments("版本号必须大于 0".into())));
+        return Err(CommandError::from(SvnError::InvalidArguments(tr!("版本号必须大于 0"))));
     }
     let call = NetCall::for_wc(config_dir_opt(ctx).as_deref(), &path, credentials.as_ref()).await;
     let cancel = register_cancel("update");

@@ -57,7 +57,7 @@ fn has_nul(path: &Path) -> bool {
 }
 
 fn inspect_local(env: &Env, hooks_dir: &Path) -> NodeResult<Vec<Raw>> {
-    let home = std::fs::canonicalize(hooks_dir).map_err(|e| CommandError::other(format!("无法读取 hooks 目录：{e}")))?;
+    let home = std::fs::canonicalize(hooks_dir).map_err(|e| CommandError::other(tr!("无法读取 hooks 目录：{e}", e)))?;
     let mut out = Vec::new();
     for entry in env.node.list_dir(hooks_dir)? {
         let path = hooks_dir.join(&entry.name);
@@ -119,7 +119,7 @@ fn inspect_sh(env: &Env, hooks_dir: &Path) -> NodeResult<Vec<Raw>> {
     let args: Vec<String> = ["-c", INSPECT_SH, "sh", &dir].iter().map(|s| s.to_string()).collect();
     let out = env.node.run(Path::new("/bin/sh"), &args, None, RUN_TIMEOUT, &mut |_| {})?;
     if !out.success() {
-        return Err(CommandError::other(format!("无法读取 hooks 目录：{}", out.failure_text())));
+        return Err(CommandError::other(tr!("无法读取 hooks 目录：{error}", error = out.failure_text())));
     }
     let mut list: Vec<Raw> = out
         .stdout
@@ -168,7 +168,7 @@ fn check_name(env: &Env, name: &str) -> Result<(), CommandError> {
         || (windows && name.contains(':'))
         || name.chars().any(char::is_control)
     {
-        return Err(bad(format!("文件名无效：{name:?}")));
+        return Err(bad(tr!("文件名无效：{name}", name = format!("{name:?}"))));
     }
     Ok(())
 }
@@ -336,10 +336,10 @@ fn current(env: &Env, dir: &Path, name: &str) -> NodeResult<Current> {
     let mut bytes = None;
     if let Some(r) = &raw {
         if r.outside {
-            return Err(bad(format!("{name} 是指向 hooks 目录外面的链接，OpenSvn 不读也不写它。")));
+            return Err(bad(tr!("{name} 是指向 hooks 目录外面的链接，OpenSvn 不读也不写它。", name)));
         }
         if r.dir {
-            return Err(bad(format!("{name} 是一个目录")));
+            return Err(bad(tr!("{name} 是一个目录", name)));
         }
         if let Some(t) = &r.target {
             path = t.clone();
@@ -352,13 +352,13 @@ fn current(env: &Env, dir: &Path, name: &str) -> NodeResult<Current> {
 }
 
 /// The text of a file that can be edited: (content with `\n`, crlf, bom); the reason otherwise.
-fn decode(bytes: &[u8]) -> Result<(String, bool, bool), &'static str> {
+fn decode(bytes: &[u8]) -> Result<(String, bool, bool), String> {
     if bytes.contains(&0) {
-        return Err("这是二进制文件，不能编辑");
+        return Err(tr!("这是二进制文件，不能编辑"));
     }
     let bom = bytes.starts_with(BOM);
     let body = if bom { &bytes[BOM.len()..] } else { bytes };
-    let text = std::str::from_utf8(body).map_err(|_| "文件不是 UTF-8 编码，在这里编辑会弄坏它")?;
+    let text = std::str::from_utf8(body).map_err(|_| tr!("文件不是 UTF-8 编码，在这里编辑会弄坏它"))?;
     let lines = text.matches('\n').count();
     let crlf = lines > 0 && text.matches("\r\n").count() * 2 > lines;
     Ok((if crlf { text.replace("\r\n", "\n") } else { text.to_string() }, crlf, bom))
@@ -417,12 +417,12 @@ pub fn read(env: &Env, repo: &str, name: &str) -> NodeResult<HookContent> {
             Ok((String::new(), crlf, false))
         }
         (Some(_), Some(bytes)) => decode(bytes),
-        (Some(_), None) => Err("文件超过 1 MB，不能在这里编辑"),
+        (Some(_), None) => Err(tr!("文件超过 1 MB，不能在这里编辑")),
     };
     match decoded {
         Ok((content, crlf, bom)) => {
             out.editable = classify(env, name).0 != "backup";
-            out.reason = (!out.editable).then(|| "备份文件只能查看和恢复".to_string());
+            out.reason = (!out.editable).then(|| tr!("备份文件只能查看和恢复"));
             out.content = Some(content);
             out.newline = if crlf { "crlf".into() } else { "lf".into() };
             out.bom = bom;
@@ -467,7 +467,7 @@ fn line_number(message: &str) -> Option<u32> {
 /// The shell of the `#!` line, or why the script cannot be checked.
 fn shell_of(text: &str) -> Result<&'static str, String> {
     let Some(first) = text.lines().next().and_then(|l| l.strip_prefix("#!")) else {
-        return Err("第一行没有 #!，不知道用什么解释器".into());
+        return Err(tr!("第一行没有 #!，不知道用什么解释器"));
     };
     let mut words = first.split_whitespace();
     let mut program = words.next().unwrap_or("").rsplit('/').next().unwrap_or("");
@@ -477,7 +477,7 @@ fn shell_of(text: &str) -> Result<&'static str, String> {
     match program {
         "sh" | "dash" => Ok("/bin/sh"),
         "bash" => Ok("/bin/bash"),
-        other => Err(format!("只能检查 sh 和 bash 脚本，不检查 {other}")),
+        other => Err(tr!("只能检查 sh 和 bash 脚本，不检查 {other}", other)),
     }
 }
 
@@ -485,7 +485,7 @@ fn shell_of(text: &str) -> Result<&'static str, String> {
 fn check_bytes(env: &Env, bytes: &[u8]) -> NodeResult<Check> {
     let mut check = Check { checkable: false, ok: true, reason: None, errors: vec![], warnings: vec![] };
     if env.node.platform() == "windows" {
-        check.reason = Some("Windows 上的脚本不做语法检查".into());
+        check.reason = Some(tr!("Windows 上的脚本不做语法检查"));
         return Ok(check);
     }
     let body = bytes.strip_prefix(BOM).unwrap_or(bytes);
@@ -498,10 +498,10 @@ fn check_bytes(env: &Env, bytes: &[u8]) -> NodeResult<Check> {
         }
     };
     if bytes.starts_with(BOM) {
-        check.warnings.push("文件开头有 BOM，系统会认不出 #! 这一行，钩子无法运行".into());
+        check.warnings.push(tr!("文件开头有 BOM，系统会认不出 #! 这一行，钩子无法运行"));
     }
     if text.lines().next().is_some() && text.split('\n').next().is_some_and(|l| l.ends_with('\r')) {
-        check.warnings.push("换行是 CRLF，Unix 上钩子无法运行".into());
+        check.warnings.push(tr!("换行是 CRLF，Unix 上钩子无法运行"));
     }
     let out = env.node.run(Path::new(shell), &["-n".to_string()], Some(body), RUN_TIMEOUT, &mut |_| {})?;
     check.checkable = true;
@@ -552,7 +552,7 @@ pub fn preview(env: &Env, repo: &str, name: &str, content: &str) -> NodeResult<F
         TextDiff::from_lines(&old_text, &new_text)
             .unified_diff()
             .context_radius(3)
-            .header(&format!("{name}（当前）"), &format!("{name}（保存后）"))
+            .header(&tr!("{name}（当前）", name), &tr!("{name}（保存后）", name))
             .to_string()
     };
     Ok(FilePreview {
@@ -576,7 +576,7 @@ pub struct SaveResult {
 }
 
 fn changed_under_us(name: &str) -> CommandError {
-    CommandError::with_kind(ErrorKind::AuthzChanged, format!("{name} 在打开之后被别人改过了，请重新打开再改。"))
+    CommandError::with_kind(ErrorKind::AuthzChanged, tr!("{name} 在打开之后被别人改过了，请重新打开再改。", name))
 }
 
 /// The mode of a file that did not exist: hooks svn (or the chain) runs must be executable.
@@ -591,19 +591,19 @@ pub fn save(env: &Env, repo: &str, name: &str, content: &str, base_sha: Option<&
     let dir = hooks_dir(env, repo)?;
     let cur = current(env, &dir, name)?;
     if classify(env, name).0 == "backup" {
-        return Err(bad("备份文件不能直接修改，可以把它恢复回去"));
+        return Err(bad(tr!("备份文件不能直接修改，可以把它恢复回去")));
     }
     if let Some(bytes) = &cur.bytes {
         decode(bytes).map_err(bad)?;
     } else if cur.raw.is_some() {
-        return Err(bad("文件超过 1 MB，不能在这里编辑"));
+        return Err(bad(tr!("文件超过 1 MB，不能在这里编辑")));
     }
     if cur.bytes.as_deref().map(sha256_hex).as_deref() != base_sha {
         return Err(changed_under_us(name));
     }
     let data = encode(env, name, content, cur.bytes.as_deref());
     if data.len() as u64 > EDIT_LIMIT {
-        return Err(bad("内容超过 1 MB"));
+        return Err(bad(tr!("内容超过 1 MB")));
     }
     let check = check_bytes(env, &data)?;
     if !check.ok && !allow_errors {
@@ -648,7 +648,7 @@ pub fn backups(env: &Env, repo: &str, name: &str) -> NodeResult<Vec<Backup>> {
 pub fn restore(env: &Env, repo: &str, name: &str, id: &str) -> NodeResult<HookContent> {
     let dir = hooks_dir(env, repo)?;
     if !backups(env, repo, name)?.iter().any(|b| b.id == id) {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有这个备份：{id}")));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有这个备份：{id}", id)));
     }
     let cur = current(env, &dir, name)?;
     // Read first: making a backup of the current content may prune the one being restored.
@@ -673,11 +673,11 @@ pub fn delete(env: &Env, repo: &str, name: &str) -> NodeResult<HookFiles> {
     let dir = hooks_dir(env, repo)?;
     check_name(env, name)?;
     let Some(raw) = inspect(env, &dir)?.into_iter().find(|r| r.name == name) else {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有文件 {name}")));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有文件 {name}", name)));
     };
     let e = entry(env, &dir, &raw);
     if !e.deletable {
-        return Err(bad(format!("{name} 不能删除（标准钩子、OpenSvn 写的文件、目录和指向外面的链接都不删）")));
+        return Err(bad(tr!("{name} 不能删除（标准钩子、OpenSvn 写的文件、目录和指向外面的链接都不删）", name)));
     }
     // A deleted backup is not backed up again.
     if e.kind != "backup" {
@@ -697,7 +697,7 @@ fn variants(env: &Env, name: &str) -> Result<Vec<String>, CommandError> {
     check_name(env, name)?;
     let s = stem(env, name);
     if !STANDARD.contains(&s.strip_suffix(".local").unwrap_or(s)) {
-        return Err(bad(format!("只能启用或停用标准钩子：{name}")));
+        return Err(bad(tr!("只能启用或停用标准钩子：{name}", name)));
     }
     Ok(hooks::extensions(env.node.platform()).iter().map(|ext| format!("{s}{ext}")).collect())
 }
@@ -721,7 +721,7 @@ pub fn disable(env: &Env, repo: &str, name: &str) -> NodeResult<HookFiles> {
         env.node.rename(&dir.join(n), &dir.join(off))?;
     }
     if !found {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有钩子 {name}")));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有钩子 {name}", name)));
     }
     list(env, repo)
 }
@@ -735,12 +735,12 @@ pub fn enable(env: &Env, repo: &str, name: &str) -> NodeResult<HookFiles> {
     if let Some(n) = off.iter().find(|n| find(n).is_some()) {
         return Err(CommandError::with_kind(
             ErrorKind::TargetExists,
-            format!("{n} 已经存在，OpenSvn 不会覆盖它。请先处理这个文件再启用。"),
+            tr!("{n} 已经存在，OpenSvn 不会覆盖它。请先处理这个文件再启用。", n),
         ));
     }
     let restore: Vec<&String> = if off.is_empty() { names.iter().filter(|n| find(n).is_some()).collect() } else { off.clone() };
     if restore.is_empty() {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有钩子 {name}")));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有钩子 {name}", name)));
     }
     for n in restore {
         if !off.is_empty() {
