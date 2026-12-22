@@ -295,8 +295,11 @@ pub fn remove_user(env: &Env, name: &str) -> NodeResult<()> {
         let members: Vec<String> = g.members.iter().filter(|m| *m != name).cloned().collect();
         edited = authz::set_group(&edited, &g.name, Some(&members));
     }
+    edited = authz::remove_principal(&edited, name);
     if edited != text {
-        change_authz(env, |_| Ok(edited.clone()))?;
+        // The account is gone already: its rules must not stay behind because of the lock-out check.
+        let options = SaveOptions { base_sha: Some(&authz::sha_of(&text)), check_lockout: false };
+        authz::save_text(env, &edited, options)?;
     }
     Ok(())
 }
@@ -311,7 +314,7 @@ fn change_authz(env: &Env, f: impl FnOnce(&str) -> NodeResult<String>) -> NodeRe
         return Ok(());
     }
     let names = user_names(env).unwrap_or_default();
-    let was_locked = authz::locked_out(&authz::parse(&base), &names);
+    let was_locked = authz::nobody_writes(&authz::parse(&base), &names);
     // A missing file counts as "no base" for the concurrency check.
     let sha = if exists { Some(authz::sha_of(&base)) } else { None };
     authz::save_text(env, &new_text, SaveOptions { base_sha: sha.as_deref(), check_lockout: !was_locked })?;

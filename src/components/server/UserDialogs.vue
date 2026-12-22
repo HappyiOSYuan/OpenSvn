@@ -95,6 +95,11 @@ const baseUrl = computed(() => sv.repoUrls?.lan[0] ?? sv.repoUrls?.local ?? "");
 const shareRows = computed(() => (created.value ? [["地址", `${baseUrl.value}/trunk`], ["用户名", created.value.cred.name], ["密码", created.value.cred.password]] : []));
 const copyAll = () => copyText(shareRows.value.map(([k, v]) => `${k}：${v}`).join("\n"));
 
+// ---- 删除用户：他自己的权限规则也一起删 ----
+const ownRules = computed(() =>
+  (sv.snapshot?.parsed.sections ?? []).flatMap((s) => s.rules.filter((r) => r.principal === target.value).map((r) => ({ section: s.repo ? `${s.repo}:${s.path}` : s.path, access: r.access }))),
+);
+
 // ---- 重置密码 ----
 const target = computed(() => (sv.dlg && "user" in sv.dlg ? sv.dlg.user : ""));
 async function reset() {
@@ -247,6 +252,7 @@ async function connect() {
     <div class="flist">
       <div class="fr"><span class="mono" style="width: 56px">passwd</span><span>删除 <span class="mono">{{ target }}</span> 这一行</span></div>
       <div v-for="g in sv.groupsOf(target)" :key="g" class="fr"><span class="mono" style="width: 56px">authz</span><span>从 <span class="mono">@{{ g }}</span> 移出</span></div>
+      <div v-for="r in ownRules" :key="r.section" class="fr"><span class="mono" style="width: 56px">authz</span><span>删除 <span class="mono">[{{ r.section }}]</span> 里的 <span class="mono">{{ target }} = {{ r.access }}</span></span></div>
     </div>
     <div class="note"><Info class="ic" /><span>删除前会备份 passwd 和 authz，删错了可以从「备份与回滚」里恢复。</span></div>
     <ErrLine v-if="err" :text="err" />

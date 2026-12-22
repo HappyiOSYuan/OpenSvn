@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { Check, CircleAlert, FolderOpen, LoaderCircle, Pencil, PlugZap, Server, ServerOff, ShieldCheck, Trash2, TriangleAlert, FingerprintPattern, KeyRound } from "lucide-vue-next";
+import { Check, CircleAlert, FolderOpen, Info, LoaderCircle, Pencil, PlugZap, Server, ServerOff, ShieldCheck, Trash2, TriangleAlert, FingerprintPattern, KeyRound } from "lucide-vue-next";
 import { computed, nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { openDialog } from "../../api/bridge";
 import type { SshNodeDraft, SshProbeStep } from "../../api/types";
 import { platformName } from "../../platform";
+import { useRepoStore } from "../../stores/repo";
 import { useServerStore } from "../../stores/server";
+import { parseHost } from "../../utils/hostInput";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
 import Seg from "../ui/Seg.vue";
@@ -21,7 +23,7 @@ const keychain = computed(() => (platformName.value === "windows" ? " Windows �
 // ---------------------------------------------------------------- 添加 / 连接设置
 const name = ref("");
 const host = ref("");
-const port = ref("22");
+const port = ref("");
 const user = ref("");
 const auth = ref<"key" | "password">("key");
 const keyPath = ref("");
@@ -41,7 +43,8 @@ watch(
     const n = editId.value ? sv.nodes.find((x) => x.id === editId.value) : null;
     name.value = seed?.name ?? n?.name ?? "";
     host.value = seed?.host ?? n?.host ?? "";
-    port.value = String(seed?.sshPort ?? n?.ssh_port ?? 22);
+    const stored = seed?.sshPort ?? n?.ssh_port ?? 22;
+    port.value = stored === 22 ? "" : String(stored);
     user.value = seed?.user ?? n?.user ?? "";
     auth.value = seed?.auth ?? n?.auth ?? "key";
     keyPath.value = seed?.keyPath ?? n?.key_path ?? "";
@@ -51,10 +54,26 @@ watch(
   },
   { immediate: true },
 );
-const portOk = computed(() => /^\d+$/.test(port.value) && Number(port.value) > 0 && Number(port.value) < 65536);
-const formOk = computed(() => !!name.value.trim() && !!host.value.trim() && !!user.value.trim() && portOk.value && (auth.value === "password" || !!keyPath.value.trim()) && (!!editId.value || auth.value === "key" || !!secret.value));
+const portOk = computed(() => !port.value.trim() || (/^\d+$/.test(port.value.trim()) && Number(port.value) > 0 && Number(port.value) < 65536));
+const parsed = computed(() => parseHost(host.value));
+/** `ssh://user@host:port` and friends are taken apart into their boxes once the field is left. */
+function splitHost() {
+  const p = parsed.value;
+  if (p.problem) return;
+  host.value = p.host;
+  if (p.user) user.value = p.user;
+  if (p.port) port.value = p.port === "22" ? "" : p.port;
+}
+function toRepo() {
+  const url = parsed.value.checkoutUrl;
+  if (!url) return;
+  close();
+  void router.push("/repo").then(() => (useRepoStore().dlg = { kind: "bm-add", url }));
+}
+const formOk = computed(() => !!name.value.trim() && !!parsed.value.host && !parsed.value.problem && !!user.value.trim() && portOk.value && (auth.value === "password" || !!keyPath.value.trim()) && (!!editId.value || auth.value === "key" || !!secret.value));
 function draft(): SshNodeDraft {
-  const d: SshNodeDraft = { name: name.value.trim(), host: host.value.trim(), sshPort: Number(port.value), user: user.value.trim(), auth: auth.value, root: root.value.trim() };
+  splitHost();
+  const d: SshNodeDraft = { name: name.value.trim(), host: host.value.trim(), sshPort: Number(port.value.trim() || 22), user: user.value.trim(), auth: auth.value, root: root.value.trim() };
   if (auth.value === "key") d.keyPath = keyPath.value.trim();
   if (secret.value) d.secret = secret.value;
   return d;
@@ -228,10 +247,15 @@ const re = computed(() => (sv.dlg?.kind === "remoteErr" ? sv.dlg : null));
     <form class="sv-form" @submit.prevent="submit">
       <div class="field"><label class="label" for="nf-name">名称</label><input id="nf-name" v-model="name" class="input" type="text" spellcheck="false" placeholder="运营内网" data-autofocus /></div>
       <div class="three">
-        <div class="field"><label class="label" for="nf-host">主机</label><input id="nf-host" v-model="host" class="input mono" type="text" spellcheck="false" autocapitalize="off" placeholder="10.20.8.14" /></div>
-        <div class="field"><label class="label" for="nf-port">SSH 端口</label><input id="nf-port" v-model="port" :class="['input mono', { err: !portOk }]" type="text" inputmode="numeric" /></div>
+        <div class="field"><label class="label" for="nf-host">主机</label><input id="nf-host" v-model="host" :class="['input mono', { err: !!parsed.problem }]" type="text" spellcheck="false" autocapitalize="off" placeholder="10.20.8.14" @change="splitHost" /></div>
+        <div class="field"><label class="label" for="nf-port">SSH 端口</label><input id="nf-port" v-model="port" :class="['input mono', { err: !portOk }]" type="text" inputmode="numeric" placeholder="22" /></div>
         <div class="field"><label class="label" for="nf-user">用户</label><input id="nf-user" v-model="user" class="input mono" type="text" spellcheck="false" autocapitalize="off" placeholder="ops" /></div>
       </div>
+      <div v-if="parsed.problem" class="nf-bad" role="alert">
+        <span class="sv-fe"><CircleAlert />{{ parsed.problem }}</span>
+        <div v-if="parsed.checkoutUrl" class="note"><Info class="ic" /><span>只是拉取和提交代码的话，请到「工作副本」里添加仓库。<button type="button" class="sv-lnk" @click="toRepo">去添加仓库</button></span></div>
+      </div>
+      <span v-else-if="!portOk" class="sv-fe" role="alert"><CircleAlert />端口要是 1 到 65535 的数字，留空按 22</span>
       <div class="field"><span class="label">认证方式</span><Seg :model-value="auth" :options="[...AUTH]" @update:model-value="(v) => onAuth(String(v))" /></div>
       <div ref="authBox" class="nf-auth">
         <div ref="authIn" :key="auth" class="nf-auth-in">

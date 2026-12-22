@@ -329,8 +329,8 @@ pub fn effective(parsed: &Parsed, user: Option<&str>, repo: &str, path: &str) ->
     }
 }
 
-/// True when no account can write anywhere: everybody would be locked out of every commit.
-pub fn locked_out(parsed: &Parsed, passwd_users: &[String]) -> bool {
+/// Every account a rule could be about, plus one that no rule names.
+fn known_users(parsed: &Parsed, passwd_users: &[String]) -> BTreeSet<String> {
     let mut users: BTreeSet<String> = passwd_users.iter().cloned().collect();
     for g in &parsed.groups {
         for m in &g.members {
@@ -350,15 +350,40 @@ pub fn locked_out(parsed: &Parsed, passwd_users: &[String]) -> bool {
     // Somebody who is in no group and has no entry of their own: only `*` and
     // `$authenticated` rules reach them.
     users.insert("\u{1}anybody".into());
-    for s in &parsed.sections {
+    users
+}
+
+/// True when no account can write anywhere: everybody would be locked out of every commit.
+pub fn nobody_writes(parsed: &Parsed, passwd_users: &[String]) -> bool {
+    let users = known_users(parsed, passwd_users);
+    !parsed.sections.iter().any(|s| {
         let repo = s.repo.clone().unwrap_or_default();
-        for u in &users {
-            if effective(parsed, Some(u), &repo, &s.path).access == "rw" {
-                return false;
-            }
-        }
-    }
-    true
+        users.iter().any(|u| effective(parsed, Some(u), &repo, &s.path).access == "rw")
+    })
+}
+
+/// The repositories whose `/` no account can write: each of `repos`, and as `""` a repository
+/// that has no section of its own yet (a new one).
+pub fn locked_repos(parsed: &Parsed, passwd_users: &[String], repos: &[String]) -> Vec<String> {
+    let users = known_users(parsed, passwd_users);
+    repos
+        .iter()
+        .map(String::as_str)
+        .chain([""])
+        .filter(|repo| !users.iter().any(|u| effective(parsed, Some(u), repo, "/").access == "rw"))
+        .map(str::to_string)
+        .collect()
+}
+
+pub fn locked_out(parsed: &Parsed, passwd_users: &[String], repos: &[String]) -> bool {
+    !locked_repos(parsed, passwd_users, repos).is_empty()
+}
+
+/// Whether replacing `current` by `new` locks somebody out: nobody can write anywhere, or a `/`
+/// that had a writer loses the last one. A `/` that was read-only before does not block a save.
+pub fn locks_more(current: &Parsed, new: &Parsed, passwd_users: &[String], repos: &[String]) -> bool {
+    let before = locked_repos(current, passwd_users, repos);
+    nobody_writes(new, passwd_users) || locked_repos(new, passwd_users, repos).iter().any(|r| !before.contains(r))
 }
 
 // ------------------------------------------------------------------ text edits (keep comments)
@@ -532,6 +557,8 @@ pub struct Preview {
     /// Syntax is fine (own parse and, when there is one, `svnauthz validate`).
     pub valid: bool,
     pub locked_out: bool,
+    /// Repositories whose `/` no account can write in the new text; `""` stands for a new one.
+    pub locked_repos: Vec<String>,
     /// The file changed on the server after `base_sha256` was read.
     pub changed_since_read: bool,
     pub current_sha256: String,
@@ -569,7 +596,11 @@ pub fn preview(env: &Env, new_text: &str, base_sha: Option<&str>) -> NodeResult<
     let parsed = parse(new_text);
     let validate_output = if parsed.errors.is_empty() { svnauthz_validate(env, new_text) } else { None };
     let users = super::users::user_names(env).unwrap_or_default();
-    let is_locked = parsed.errors.is_empty() && locked_out(&parsed, &users);
+    // Every repository that reads this file.
+    let repo_names = repos::shared_users(env, "authz-db", &env.authz_path());
+    let checked = parsed.errors.is_empty();
+    let is_locked = checked && locks_more(&parse(&current), &parsed, &users, &repo_names);
+    let locked = if checked { locked_repos(&parsed, &users, &repo_names) } else { vec![] };
     Ok(Preview {
         changed: current != new_text,
         diff: if current == new_text { String::new() } else { unified_diff(&current, new_text) },
@@ -577,6 +608,7 @@ pub fn preview(env: &Env, new_text: &str, base_sha: Option<&str>) -> NodeResult<
         errors: parsed.errors.clone(),
         validate_output,
         locked_out: is_locked,
+        locked_repos: locked,
         changed_since_read: base_sha.map(|b| b != current_sha).unwrap_or(false),
         current_sha256: current_sha,
         new_sha256: sha_of(new_text),
@@ -654,7 +686,10 @@ pub fn save_text(env: &Env, new_text: &str, options: SaveOptions) -> NodeResult<
     if options.check_lockout && p.locked_out {
         return Err(CommandError::with_kind(
             ErrorKind::AuthzLockedOut,
-            "保存后没有任何账号能写入任何路径，所有人都会被锁在外面。请至少让一个组或用户对 / 有读写权限。",
+            format!(
+                "保存后会有仓库没有任何账号能写入 /（{}）。请至少让一个组或用户对它的 / 有读写权限。",
+                p.locked_repos.iter().map(|r| if r.is_empty() { "以后新建的仓库" } else { r }).collect::<Vec<_>>().join("、")
+            ),
         ));
     }
     env.node.mkdir_all(&env.conf_dir())?;
@@ -840,6 +875,97 @@ pub fn apply_edits(base: &str, edits: &[RuleEdit]) -> Result<String, CommandErro
         text = set_section(&text, &e.repo, &path, e.rules.as_deref());
     }
     Ok(text)
+}
+
+/// Somebody whose access to the path differs after a move to one repository.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AccessChange {
+    pub user: String,
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Moved {
+    pub text: String,
+    /// Accounts whose access at this path in this repository is not what it was (only possible
+    /// when both sections existed and were merged).
+    pub changed: Vec<AccessChange>,
+}
+
+/// Turn `[/path]` into `[repo:/path]`. An existing repository section keeps its rules and takes
+/// over the others; rules it already hid from everybody are dropped, so nobody gains by them.
+pub fn move_to_repo(base: &str, repo: &str, path: &str) -> Result<Moved, CommandError> {
+    let path = clean_path(path);
+    let parsed = parse(base);
+    let target = Some(repo.to_string());
+    if repo.is_empty() || repo.contains(['\n', '\r', '[', ']', ':']) {
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("仓库名无效：{repo}")));
+    }
+    let Some(global) = parsed.sections.iter().find(|s| s.repo.is_none() && s.path == path) else {
+        return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有 [{path}] 这一段")));
+    };
+    let Some(own) = parsed.sections.iter().find(|s| s.repo == target && s.path == path) else {
+        // Only the header changes, so comments inside the section stay.
+        let mut lines: Vec<String> = base.lines().map(str::to_string).collect();
+        if let Some(line) = lines.iter_mut().find(|l| header_matches(l, &None, &path)) {
+            *line = format!("[{repo}:{path}]");
+        }
+        return Ok(Moved { text: finish(lines), changed: vec![] });
+    };
+    let has = |p: &str| own.rules.iter().any(|r| r.principal == p);
+    let mut rules = own.rules.clone();
+    for r in &global.rules {
+        // `*` hides every global rule; `$authenticated` hides all but the anonymous one.
+        let hidden = has("*") || (has("$authenticated") && r.principal != "$anonymous");
+        if !has(&r.principal) && !hidden {
+            rules.push(r.clone());
+        }
+    }
+    let text = set_section(&set_section(base, &None, &path, None), &target, &path, Some(&rules));
+    let after = parse(&text);
+    let changed = known_users(&parsed, &[])
+        .iter()
+        .filter(|u| !u.starts_with('\u{1}'))
+        .filter_map(|u| {
+            let before = effective(&parsed, Some(u), repo, &path).access;
+            let now = effective(&after, Some(u), repo, &path).access;
+            (before != now).then(|| AccessChange { user: u.clone(), before, after: now })
+        })
+        .collect();
+    Ok(Moved { text, changed })
+}
+
+/// Delete every rule of one account (exactly its name, not `~name`), keeping all other lines.
+/// A section left without rules or comments goes too.
+pub fn remove_principal(text: &str, name: &str) -> String {
+    let parsed = parse(text);
+    let has_rule = |s: &Section| s.rules.iter().any(|r| r.principal == name);
+    let headers: Vec<usize> = parsed.sections.iter().filter(|s| has_rule(s)).map(|s| s.line - 1).collect();
+    if headers.is_empty() {
+        return text.to_string();
+    }
+    let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
+    let mut drop = vec![false; lines.len()];
+    for start in headers {
+        let end = (start + 1..lines.len()).find(|&i| is_header(lines[i])).unwrap_or(lines.len());
+        let mut left = false;
+        for i in start + 1..end {
+            if lines[i].split_once('=').is_some_and(|(k, _)| k.trim() == name) {
+                drop[i] = true;
+            } else if !lines[i].trim().is_empty() {
+                left = true;
+            }
+        }
+        if !left {
+            drop[start..end].iter_mut().for_each(|d| *d = true);
+        }
+    }
+    let mut out: Vec<String> = lines.iter().zip(drop).filter(|(_, d)| !d).map(|(l, _)| l.to_string()).collect();
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
+        out.pop();
+    }
+    finish(out)
 }
 
 /// For tests and callers that need a quick map of group -> members.

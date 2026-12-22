@@ -425,6 +425,12 @@ onBeforeUnmount(() => window.removeEventListener("pointermove", dragMove));
 const subtitle = computed(() => (repo.levelCount === 1 ? "1 项" : `${repo.levelCount} 项`));
 const placeholder = computed(() => (repo.first ? false : repo.dirs[repo.dir]?.phase === "ready" && !repo.levelCount));
 const dirErr = computed(() => (repo.dirs[repo.dir]?.phase === "error" ? repo.dirs[repo.dir].error : null));
+const dirDesc = computed(() => {
+  const e = dirErr.value;
+  if (!e || e.kind !== "authz_denied") return e?.message ?? "";
+  const who = e.account || repo.me;
+  return `${who ? `当前账号 ${who}。` : ""}服务器认得这个账号，但没有给它读这个目录的权限。`;
+});
 const filtering = computed(() => repo.q.trim() !== "");
 void ArrowUp;
 void ChevronRight;
@@ -517,9 +523,11 @@ void Upload;
         <ErrorState
           class="rb-err"
           :title="dirErr.kind === 'authz_denied' ? '没有权限读这个目录' : dirErr.kind === 'not_found' ? '这个地址不存在' : '没能读取这个目录'"
-          :desc="dirErr.message"
+          :desc="dirDesc"
+          :detail="dirErr.kind === 'authz_denied' ? dirErr.message : undefined"
         >
-          <template #actions><Btn variant="primary" size="sm" @click="repo.retryRoot()">重试</Btn></template>
+          <Btn v-if="dirErr.kind === 'authz_denied'" variant="out" size="sm" @click="repo.switchAccount()">换个账号登录</Btn>
+          <Btn variant="primary" size="sm" @click="repo.retryRoot()">重试</Btn>
         </ErrorState>
       </div>
       <div

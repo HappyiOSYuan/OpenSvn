@@ -20,22 +20,36 @@ const rollback = computed(() => (sv.dlg?.kind === "review" ? sv.dlg.rollback : u
 const pv = computed(() => sv.preview);
 
 // ---- 保存审阅层 ----
-interface Change { p: string; c: string; o: ReturnType<typeof sv.cellOf>; n: ReturnType<typeof sv.cellOf> }
+/** One rule that differs; `repo` null: `[/path]`, which every repository reads. */
+interface Change { p: string; c: string; repo: string | null; o: ReturnType<typeof sv.cellOf>; n: ReturnType<typeof sv.cellOf> }
 const changes = computed<Change[]>(() => {
   const np = pv.value?.parsed ?? null;
   const op = sv.snapshot?.parsed ?? null;
   if (!np) return [];
-  const keys = new Set<string>();
-  for (const parsed of [op, np]) for (const s of parsed?.sections ?? []) for (const r of s.rules) keys.add(`${s.path}\u0000${r.principal}`);
+  const rules = (parsed: typeof op) => {
+    const m = new Map<string, string>();
+    for (const s of parsed?.sections ?? []) for (const r of s.rules) m.set(`${s.repo ?? ""}\u0000${s.path}\u0000${r.principal}`, r.access);
+    return m;
+  };
+  const before = rules(op);
+  const after = rules(np);
   const out: Change[] = [];
-  for (const k of keys) {
-    const [p, c] = k.split("\u0000");
-    const o = sv.cellOf(p, c, op);
-    const n = sv.cellOf(p, c, np);
-    if (o.v !== n.v || o.inh !== n.inh) out.push({ p, c, o, n });
+  for (const k of new Set([...before.keys(), ...after.keys()])) {
+    if (before.get(k) === after.get(k)) continue;
+    const [r, p, c] = k.split("\u0000");
+    const repo = r || null;
+    out.push({ p, c, repo, o: sv.cellOf(p, c, op, repo), n: sv.cellOf(p, c, np, repo) });
   }
-  return out.sort((a, b) => a.p.localeCompare(b.p) || a.c.localeCompare(b.c));
+  return out.sort((a, b) => a.p.localeCompare(b.p) || a.c.localeCompare(b.c) || (a.repo ?? "").localeCompare(b.repo ?? ""));
 });
+const touchesAll = computed(() => changes.value.some((c) => c.repo === null));
+const affected = computed(() => {
+  const used = sv.snapshot?.shared_by?.length ? sv.snapshot.shared_by : (sv.users?.authz.used_by ?? []);
+  return used.length ? used : sv.repos.map((r) => r.name);
+});
+/** Repositories whose `/` nobody can write afterwards. */
+const lockedNames = computed(() => (pv.value?.locked_repos ?? []).map((r) => r || "以后新建的仓库").join("、"));
+const curLocked = computed(() => !!pv.value?.locked_repos.includes(sv.curRepo ?? ""));
 const diffRows = computed(() => {
   const rows: { t: "add" | "del" | "hk" | "ctx"; s: string }[] = [];
   for (const l of (pv.value?.diff ?? "").split("\n")) {
@@ -104,7 +118,7 @@ const toggleDir = (name: string) => {
   writable.value = writable.value.includes(name) ? writable.value.filter((n) => n !== name) : [...writable.value, name];
 };
 const groups = computed(() => sv.users?.groups ?? []);
-const restricted = computed(() => groups.value.filter((g) => g.name !== adminGroup.value && sv.cellOf(target.value, `@${g.name}`).v === "rw").map((g) => g.name));
+const restricted = computed(() => groups.value.filter((g) => g.name !== adminGroup.value && sv.cellOf(target.value, `@${g.name}`, sv.workParsed, sv.curRepo).v === "rw").map((g) => g.name));
 const writableList = computed(() => writable.value);
 async function runProtect() {
   if (!adminGroup.value || !target.value.startsWith("/")) return;
@@ -169,9 +183,10 @@ const roleText: Record<string, [string, string]> = { chain: ["改写为串联入
       <template v-else-if="pv">
         <div class="sv-sec">{{ rollback ? "回滚后的变化" : "保存后的变化" }}<span class="muted">{{ changes.length }} 处</span></div>
         <div v-if="changes.length" class="eff">
-          <div v-for="c in changes" :key="c.p + c.c" class="eff-r"><span class="who-s">{{ c.c }}</span><span class="pth">{{ c.p }}</span><AclCell :cell="c.o" ro /><span class="arr"><ArrowRight /></span><AclCell :cell="c.n" ro /></div>
+          <div v-for="c in changes" :key="`${c.repo} ${c.p} ${c.c}`" class="eff-r"><span class="who-s ell" :title="c.c">{{ c.c }}</span><span class="pth ell" :title="c.p">{{ c.p }}</span><span v-if="c.repo === null" class="tag sm mod">所有仓库</span><span v-else class="tag sm acl-repo ell" :title="c.repo">仅 {{ c.repo }}</span><AclCell :cell="c.o" ro /><span class="arr"><ArrowRight /></span><AclCell :cell="c.n" ro /></div>
         </div>
         <div v-else class="sv-fh">表格里的格子没有变化。</div>
+        <div v-if="touchesAll" class="note warn" style="margin-top: 8px"><TriangleAlert class="ic" /><span>标了「所有仓库」的改动写在 [/路径] 里，对 {{ affected.join("、") }} 都生效。</span></div>
         <div class="sv-sec">文件差异<span class="muted mono">conf/authz</span></div>
         <div class="dif">
           <div v-for="(r, i) in diffRows" :key="i" :class="['dl', r.t]"><span class="g" /><span class="s">{{ r.t === "add" ? "+" : r.t === "del" ? "−" : "" }}</span><span>{{ r.s || " " }}</span></div>
@@ -194,9 +209,9 @@ const roleText: Record<string, [string, string]> = { chain: ["改写为串联入
               <span class="t">{{ pv.valid ? "语法正确" : "语法有错" }}<small v-if="!pv.valid">{{ pv.validate_output ?? pv.errors.map((e) => `第 ${e.line} 行：${e.message}`).join("\n") }}</small></span>
               <span class="cmd-hint hide-min">svnauthz validate</span>
             </div>
-            <div :class="['c3 in', lock ? 'bad' : 'ok']">
-              <span class="ci"><CircleAlert v-if="lock" /><CircleCheck v-else /></span>
-              <span class="t">{{ lock ? "保存后管理员不能写入 /" : "管理员仍能写入 /" }}<small v-if="lock">没有任何账号能写 /，所有人都会被锁在外面。这条检查不通过时不能保存。</small></span>
+            <div :class="['c3 in', lock ? 'bad' : curLocked ? 'warn' : 'ok']">
+              <span class="ci"><CircleAlert v-if="lock" /><TriangleAlert v-else-if="curLocked" /><CircleCheck v-else /></span>
+              <span class="t">{{ lock ? "保存后管理员不能写入 /" : curLocked ? `${sv.curRepo} 的 / 没有账号能写（保存前就是这样）` : "管理员仍能写入 /" }}<small v-if="lock">{{ lockedNames ? `${lockedNames} 的 / 没有任何账号能写` : "没有任何账号能写入任何路径" }}。这条检查不通过时不能保存。</small></span>
               <span class="cmd-hint hide-min">svnauthz accessof</span>
             </div>
             <div :class="['c3 in', other ? 'warn' : 'ok']">

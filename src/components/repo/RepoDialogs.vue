@@ -58,6 +58,15 @@ async function addBm() {
   }
 }
 
+// An address handed over from elsewhere (the remote node form).
+watch(
+  () => as("bm-add")?.url,
+  (url) => {
+    if (url) bmUrl.value = url;
+  },
+  { immediate: true },
+);
+
 // ---------- delete bookmark ----------
 const bmDel = computed(() => (as("bm-del") ? repo.bookmarks.find((x) => x.id === as("bm-del")!.id) : null));
 
