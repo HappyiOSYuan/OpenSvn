@@ -479,7 +479,7 @@ function walkDir(dir, out = []) {
 }
 
 export function projectInput(base = root) {
-  const read = (p) => ({ path: path.relative(base, p).split(path.sep).join("/"), text: readFileSync(p, "utf8") });
+  const read = (p) => ({ path: path.relative(base, p).split(path.sep).join("/"), text: readFileSync(p, "utf8").replace(/\r\n/g, "\n") }); // Windows checkouts have CRLF
   const all = (dir) => walkDir(path.join(base, dir)).map(read);
   const skip = /^src\/(mock|locales)\/|\.test\.ts$|\.d\.ts$|^core\/src\/i18n\/en\/|(^|\/|_)tests\.rs$/;
   const files = [...all("src").filter((f) => /\.(ts|vue|css)$/.test(f.path)), ...all("electron").filter((f) => f.path.endsWith(".ts")), ...all("core/src").filter((f) => f.path.endsWith(".rs"))].filter((f) => !skip.test(f.path));
