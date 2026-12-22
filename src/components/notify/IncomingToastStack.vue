@@ -86,7 +86,7 @@ onBeforeUnmount(() => window.clearTimeout(timer));
       <div v-if="folded" key="fold" class="nc-fold">
         <div class="nc-fold-bar">
           <span class="nc-dots"><i v-for="r in rest.slice(0, 4)" :key="r.key" :style="tile(r)" /></span>
-          <span class="nc-fold-t" :title="`另外 ${rest.length} 个工作副本也有新提交（共 ${total(rest)} 条）`">另外 {{ rest.length }} 个工作副本也有新提交（共 {{ total(rest) }} 条）</span>
+          <span class="nc-fold-t" :title="`另外 ${rest.length} 个工作副本，共 ${total(rest)} 个新提交`">另外 {{ rest.length }} 个工作副本，共 {{ total(rest) }} 个新提交</span>
           <Btn variant="link" size="sm" :aria-expanded="unfolded" @click="unfolded = !unfolded">{{ unfolded ? "收起" : "展开" }}<ChevronUp v-if="unfolded" /><ChevronDown v-else /></Btn>
         </div>
         <template v-if="unfolded">

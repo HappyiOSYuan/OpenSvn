@@ -435,26 +435,17 @@ function registerIpc(): void {
       return { err: { kind: "other", code: null, message: `unknown method ${String(method)}` } };
     }
     const safeParams = params && typeof params === "object" ? params : {};
-    if (!WRITE_METHODS.has(method)) return core.invoke(method, safeParams);
+    const writes = WRITE_METHODS.has(method);
+    const run = () => notifier.track(method, safeParams, writes, () => core.invoke(method, safeParams));
+    if (!writes) return run();
     writesRunning += 1;
     const op = LONG_METHODS[method];
     const task: QuitTask | null = op ? { op, repo: String((safeParams as { repo?: unknown }).repo ?? "") } : null;
     if (task) longTasks.add(task);
-    const wc = (safeParams as { path?: unknown }).path;
-    const release = typeof wc === "string" ? notifier.busy(wc) : null;
-    return core
-      .invoke(method, safeParams)
-      .then(async (reply) => {
-        // Noted before the copy counts as free again, so a poll cannot take it for someone else's.
-        const revision = "ok" in reply ? (reply.ok as { revision?: unknown } | null)?.revision : null;
-        if (method === "svn_commit" && typeof wc === "string" && typeof revision === "number") await notifier.committed(wc, revision);
-        return reply;
-      })
-      .finally(() => {
-        writesRunning -= 1;
-        if (task) longTasks.delete(task);
-        release?.();
-      });
+    return run().finally(() => {
+      writesRunning -= 1;
+      if (task) longTasks.delete(task);
+    });
   });
 
   ipcMain.handle("app:version", (): string => app.getVersion());

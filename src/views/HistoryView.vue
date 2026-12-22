@@ -459,7 +459,15 @@ const incShown = computed(() => {
   );
 });
 const incHead = computed(() => incEntries.value.reduce((n, e) => Math.max(n, e.revision), 0));
-const localBase = computed(() => entries.value[0]?.revision ?? null);
+const incOn = computed(() => incShown.value.length > 0 && !viewing.value);
+/** 「已在本地」分区：日志从服务器最新版查起，上面分区里已经列出的版本这里不再列。 */
+const localEntries = computed(() => {
+  if (!incOn.value) return entries.value;
+  const above = new Set(incShown.value.map((e) => e.revision));
+  return entries.value.filter((e) => !above.has(e.revision));
+});
+const listRows = computed(() => (incOn.value ? [...incShown.value, ...localEntries.value] : entries.value));
+const localBase = computed(() => localEntries.value[0]?.revision ?? null);
 
 // ---- filters ----
 const searchText = ref(hs.search);
@@ -633,7 +641,7 @@ async function jumpTo(rev: number) {
 }
 function onListKey(e: KeyboardEvent) {
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  const all = search.active ? [...search.shown] : [...incShown.value, ...entries.value];
+  const all = search.active ? [...search.shown] : listRows.value;
   if (!all.length) return;
   e.preventDefault();
   const i = all.findIndex((x) => x.revision === hs.selected);
@@ -748,7 +756,7 @@ const wcRev = computed(() => (path.value ? wc.snap(path.value)?.revision ?? ws.c
 /** 在选的提交（⌘ / Ctrl + 点击、勾选框、Shift 连选）；按版本号从大到小。 */
 const chosen = ref<number[]>([]);
 let chosenAnchor: number | null = null;
-const allRows = computed(() => (search.active ? search.shown : [...incShown.value, ...entries.value]));
+const allRows = computed(() => (search.active ? search.shown : listRows.value));
 const entryOf = (rev: number) => allRows.value.find((e) => e.revision === rev) ?? pinned.value ?? null;
 const notLocal = (rev: number) => incEntries.value.some((e) => e.revision === rev) || (wcRev.value !== null && rev > wcRev.value);
 /** 创建分支 / 标签的提交：只有一条带来源的目录新增。 */
@@ -1102,7 +1110,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             </div>
           </template>
           <template v-else>
-            <template v-if="incShown.length && !viewing">
+            <template v-if="incOn">
               <div :class="['h2-inc-h', { 'pin-h': upto.pinnedCur }]">
                 <span v-if="upto.pinnedCur"><Pin class="ic" />停在 r{{ upto.pinnedCur }} 之后的提交</span><span v-else><ArrowDownToLine class="ic" />服务器上的新提交</span><span class="ct">{{ incShown.length }}</span>
                 <button v-if="bothTotal && !upto.pinnedCur" type="button" class="btn xs upf-ih" title="服务器上的新版本改了你也改过的文件，点一下先看看" @click="upto.updateLatest({ manual: true })"><GitCompare class="ic" />你也改过 {{ bothTotal }} 个</button>
@@ -1117,10 +1125,10 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                 </div>
               </div>
               <div class="h2-sepl" />
-              <div class="h2-inc-h2">已在本地{{ localBase ? `（r${localBase} 及更早）` : "" }}</div>
+              <div v-if="localEntries.length || hasMore" class="h2-inc-h2">已在本地{{ localBase ? `（r${localBase} 及更早）` : "" }}</div>
             </template>
 
-            <div v-for="e in entries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision), 'mg-picked': picked.includes(e.revision), pickable: canPick }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
+            <div v-for="e in localEntries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision), 'mg-picked': picked.includes(e.revision), pickable: canPick }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
               <span class="rv">
                 <span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>
                 <span v-if="canPick" :class="['cb', { on: picked.includes(e.revision), dis: !eligible.has(e.revision) }]" role="checkbox" :aria-checked="picked.includes(e.revision)" :aria-disabled="!eligible.has(e.revision)" :title="eligible.has(e.revision) ? '' : '已经合并过'" @click.stop="togglePick(e.revision)"><Check v-if="picked.includes(e.revision)" class="ic" /></span>

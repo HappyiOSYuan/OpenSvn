@@ -82,7 +82,7 @@ test("UI-164 5 个工作副本：主卡加汇总条，展开、全部忽略；�
   for (const i of [0, 1, 2, 3]) await commit(page, i);
   await poll(page);
   await expect(cards(page)).toHaveCount(1);
-  await expect(page.locator(".nc-fold")).toContainText("另外 3 个工作副本也有新提交（共 3 条）");
+  await expect(page.locator(".nc-fold")).toContainText("另外 3 个工作副本，共 3 个新提交");
   await page.locator(".nc-fold").getByRole("button", { name: "展开" }).click();
   await expect(page.locator(".nc-fold-item")).toHaveCount(3);
   await page.locator(".nc-fold").getByRole("button", { name: "全部忽略" }).click();
@@ -152,12 +152,61 @@ test("UI-168 侧栏右键开关：总开关关着时一起打开", async ({ open
   await expect(page.getByText("已关闭「会员积分服务」的新提交通知")).toBeVisible();
 });
 
+/** 汇总条的字没有被省略号截掉；两位数的副本数、三位数的条数也放得下。 */
+async function foldFits(page: Page) {
+  const text = page.locator(".nc-fold-t");
+  const cut = () => text.evaluate((el) => el.scrollWidth > el.clientWidth);
+  expect(await cut()).toBe(false);
+  await text.evaluate((el) => (el.textContent = "另外 88 个工作副本，共 888 个新提交"));
+  expect(await cut()).toBe(false);
+}
+
+test("UI-170 历史页：服务器上的新提交不在「已在本地」里重复，标题版本号对", async ({ openScenario }) => {
+  const page = await openScenario("workspace");
+  const rev = await commit(page, 0);
+  await page.evaluate(() => (location.hash = "#/history"));
+  await expect(page.locator(`.h2-lg.inc[data-rev="${rev}"]`)).toBeVisible();
+  await expect(page.locator(`.h2-lg[data-rev="${rev}"]`)).toHaveCount(1);
+  await expect(page.locator(".h2-inc-h2")).toHaveText("已在本地（r4821 及更早）");
+  // 键盘从上面分区最后一条往下，到本地第一条。
+  await page.locator(".h2-lg.inc").last().click();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator('.h2-lg[data-rev="4821"]')).toHaveClass(/sel/);
+  await page.keyboard.press("ArrowUp");
+  await expect(page.locator(".h2-lg.inc").last()).toHaveClass(/sel/);
+  // Shift 连选跨两个分区，不多不少。
+  await page.locator(".h2-lg.inc").first().locator(".cbx").click();
+  await page.locator('.h2-lg[data-rev="4821"] .cbx').click({ modifiers: ["Shift"] });
+  const inc = await page.locator(".h2-lg.inc").count();
+  await expect(page.locator(".h2-lg.picked")).toHaveCount(inc + 1);
+});
+
+test("UI-171 历史页第一页全是新提交：往下加载到本地版本", async ({ openScenario }) => {
+  const page = await openScenario("workspace");
+  await commit(page, 0, "陈思琪", "批量提交", { count: 130 });
+  await page.evaluate(() => (location.hash = "#/history"));
+  await expect(page.locator(".h2-lg.inc").first()).toBeVisible();
+  await page.locator(".h2-lg.inc").first().hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, -200);
+    await page.mouse.wheel(0, 100_000);
+    await expect(page.locator('.h2-lg[data-rev="4821"]')).toHaveCount(1, { timeout: 500 });
+  }).toPass();
+  await expect(page.locator(".h2-inc-h2")).toHaveText("已在本地（r4821 及更早）");
+});
+
 test("UI-169 960×600：轻提示和设置里的按钮都在窗口内", async ({ openScenario }) => {
   const page = await openScenario("workspace");
   await page.setViewportSize({ width: 960, height: 600 });
   await enable(page);
   for (const i of [0, 1, 2, 3]) await commit(page, i, "陈思琪", "很长的提交说明".repeat(30), { files: ["a.txt"] });
   await poll(page);
+  await foldFits(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await poll(page);
+  await page.locator(".nc-fold-t").evaluate((el) => (el.textContent = "另外 88 个工作副本，共 888 个新提交"));
+  await foldFits(page);
+  await page.setViewportSize({ width: 960, height: 600 });
   await page.locator(".nc-fold").getByRole("button", { name: "展开" }).click();
   for (const b of await page.locator(".nc-stack button").all()) {
     await b.scrollIntoViewIfNeeded();

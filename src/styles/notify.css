@@ -27,7 +27,8 @@ html.solid .nc-card, html.solid .nc-fold { -webkit-backdrop-filter: none; backdr
 .nc-dots { display: inline-flex; flex: none; }
 .nc-dots i { width: 10px; height: 10px; border-radius: 4px; margin-left: -3px; background: oklch(var(--accent-l) calc(var(--accent-c) * var(--wsc, 1)) var(--wh, 258)); }
 .nc-dots i:first-child { margin-left: 0; }
-.nc-fold-t { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nc-fold-bar > .btn { flex: none; }
+.nc-fold-t { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nc-fold-list { border-top: 1px solid var(--line); max-height: 256px; overflow-y: auto; }
 .nc-fold-item { padding: 8px 12px; }
 .nc-fold-item + .nc-fold-item { border-top: 1px solid var(--line); }
@@ -46,6 +47,8 @@ html.rm .nc-enter-from, html.rm .nc-leave-to { transform: none; }
   .nc-stack { width: 326px; right: 12px; }
   .nc-stack.drawer { right: 328px; }
   .nc-fold-list { max-height: 204px; }
+  /* the sentence needs the room of the colour dots */
+  .nc-dots { display: none; }
 }
 
 /* ---------- 设置：新提交通知 ---------- */

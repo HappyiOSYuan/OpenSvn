@@ -377,6 +377,8 @@ function revFiles(rev: number) {
 
 function filterLog(a: Record<string, any>): SvnLogEntry[] {
   let list = baseName === "history-copied" ? [...fx.log, copyEntry].sort((x, y) => y.revision - x.revision) : fx.log;
+  // Like the real log, which starts at HEAD: what others committed since is in it too.
+  list = [...notifyDemo.commitsOf(state.workspaces[0].path), ...list];
   if (typeof a.target === "string" && a.target.includes("://")) {
     // The history of another branch (target is its URL): the unmerged revisions plus two already merged ones.
     const old = [3250, 3262].map((r) => ({ revision: r, author: "高远", date: "2026-12-12T10:00:00.000000Z", message: r === 3250 ? "从 trunk 拉出分支" : "同步 trunk 的最新改动", changed_paths: [] }));

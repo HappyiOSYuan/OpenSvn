@@ -54,6 +54,7 @@ export function createNotifyMock(workspaces: () => WorkspaceEntry[]) {
       changed: async (path) => (path === fx.workspaces[0].path ? fx.statusFirst.filter((s) => s.status !== "unversioned").map((s) => s.path) : []),
       accounts: async () => [{ server: "svn://repo.internal:3690", username: ME }],
       busy: () => false,
+      editing: () => false,
       now: () => Date.now(),
     });
   }
