@@ -7,6 +7,8 @@ import { svnExport, toCommandError } from "../api/svn";
 import type { Credentials } from "../api/types";
 import { copyDest } from "../utils/openCopy";
 import { usePodStore } from "./pod";
+import { listText } from "../i18n";
+import { t } from "../i18n";
 
 export type OpenTarget =
   | { name: string; local: string }
@@ -26,18 +28,16 @@ export const useOpenFileStore = defineStore("openFile", () => {
   let seq = 0;
 
   const firstLine = (e: unknown) => toCommandError(e).message.split("\n")[0];
-  /** openPath's own reasons are Chinese; anything else is the system saying it has nothing to open the file with. */
-  const reasonOf = (msg: string) => (/[\u4e00-\u9fff]/.test(msg) ? msg : `系统里可能没有能打开它的程序（${msg}）`);
 
   /** Exports the copy; null when the user cancelled. */
-  async function fetchCopy(t: Extract<OpenTarget, { url: string }>): Promise<string | null> {
+  async function fetchCopy(item: Extract<OpenTarget, { url: string }>): Promise<string | null> {
     const base = await appPath("open");
-    if (!base) throw new Error("找不到临时文件夹");
+    if (!base) throw new Error(t("找不到临时文件夹"));
     const n = ++seq;
-    const dest = copyDest(base, `${Date.now().toString(36)}-${n}-${Math.random().toString(36).slice(2, 6)}`, t.name, t.rev);
-    const id = pod.task({ id: `open-copy-${n}`, wcPath: null, title: `正在下载 ${t.name}`, sub: `svn export${t.rev != null ? ` -r ${t.rev}` : ""}` });
+    const dest = copyDest(base, `${Date.now().toString(36)}-${n}-${Math.random().toString(36).slice(2, 6)}`, item.name, item.rev);
+    const id = pod.task({ id: `open-copy-${n}`, wcPath: null, title: t("正在下载 {name}", { name: item.name }), sub: `svn export${item.rev != null ? ` -r ${item.rev}` : ""}` });
     try {
-      await (t.net ?? runWithAuth)((c) => svnExport(t.url, dest, { rev: t.rev, credentials: c }));
+      await (item.net ?? runWithAuth)((c) => svnExport(item.url, dest, { rev: item.rev, credentials: c }));
       return dest;
     } catch (e) {
       if (toCommandError(e).kind === "cancelled") return null;
@@ -50,25 +50,25 @@ export const useOpenFileStore = defineStore("openFile", () => {
   async function run(list: OpenTarget[]) {
     const failed: { name: string; why: string }[] = [];
     const revs: (number | null)[] = [];
-    for (const t of list) {
+    for (const item of list) {
       try {
-        const path = "local" in t ? t.local : await fetchCopy(t);
+        const path = "local" in item ? item.local : await fetchCopy(item);
         if (path === null) continue;
         const msg = await openPath(path);
         if (msg === null) continue;
-        if (msg) failed.push({ name: t.name, why: reasonOf(msg) });
-        else if (!("local" in t)) revs.push(t.rev);
+        if (msg) failed.push({ name: item.name, why: msg });
+        else if (!("local" in item)) revs.push(item.rev);
       } catch (e) {
-        failed.push({ name: t.name, why: firstLine(e) });
+        failed.push({ name: item.name, why: firstLine(e) });
       }
     }
     if (failed.length) {
-      const title = failed.length > 1 ? `${failed.length} 个文件没能打开` : `没能打开 ${failed[0].name}`;
-      const sub = failed.length > 1 ? `${failed.map((f) => f.name).join("、")}：${failed[0].why}` : failed[0].why;
+      const title = failed.length > 1 ? t("{n} 个文件没能打开", { n: failed.length }) : t("没能打开 {name}", { name: failed[0].name });
+      const sub = failed.length > 1 ? t("{names}：{why}", { names: listText(failed.map((f) => f.name)), why: failed[0].why }) : failed[0].why;
       pod.result({ id: "open-failed", wcPath: null, tone: "err", persistent: true, title, sub });
     } else if (revs.length) {
-      const what = revs.every((r) => r === revs[0]) && revs[0] != null ? `r${revs[0]} 的临时副本` : "临时副本";
-      pod.result({ id: "open-copy-done", wcPath: null, tone: "info", persistent: false, title: `打开的是 ${what}，修改它不会影响仓库`, ttl: 6000 });
+      const what = revs.every((r) => r === revs[0]) && revs[0] != null ? t("r{rev} 的临时副本", { rev: revs[0] }) : t("临时副本");
+      pod.result({ id: "open-copy-done", wcPath: null, tone: "info", persistent: false, title: t("打开的是 {what}，修改它不会影响仓库", { what }), ttl: 6000 });
     }
   }
 
@@ -81,10 +81,10 @@ export const useOpenFileStore = defineStore("openFile", () => {
       wcPath: null,
       tone: "warn",
       persistent: true,
-      title: `选了 ${list.length} 个文件，一次最多打开 ${MAX_OPEN} 个`,
+      title: t("选了 {n} 个文件，一次最多打开 {MAX_OPEN} 个", { n: list.length, MAX_OPEN }),
       buttons: [
         {
-          label: `打开前 ${MAX_OPEN} 个`,
+          label: t("打开前 {MAX_OPEN} 个", { MAX_OPEN }),
           kind: "primary",
           run: () => {
             pod.clear("open-many");

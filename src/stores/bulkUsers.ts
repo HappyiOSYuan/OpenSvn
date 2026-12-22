@@ -10,6 +10,7 @@ import { createdRows, decodeList, passwordFile } from "../utils/bulkList";
 import { copyText } from "../utils/clipboard";
 import { usePeopleStore } from "./people";
 import { useServerStore } from "./server";
+import { t } from "../i18n";
 
 const MAX_BYTES = 512 * 1024;
 const MAX_ROWS = 2000;
@@ -41,10 +42,10 @@ export const useBulkUsersStore = defineStore("bulkUsers", () => {
 
   const text = computed(() => (input.value === "paste" ? pasted.value : (file.value?.text ?? "")));
   const tooBig = computed(() => {
-    if (new Blob([text.value]).size > MAX_BYTES) return `内容太大：最多 ${MAX_BYTES / 1024} KB，请分几次导入。`;
+    if (new Blob([text.value]).size > MAX_BYTES) return t("内容太大：最多 {MAX_BYTES} KB，请分几次导入。", { MAX_BYTES: MAX_BYTES / 1024 });
     // One line may be a header.
     const lines = text.value.split("\n").filter((l) => l.trim()).length;
-    return lines > MAX_ROWS + 1 ? `行数太多：一次最多 ${MAX_ROWS} 个用户，这里有 ${lines} 行，请分几次导入。` : "";
+    return lines > MAX_ROWS + 1 ? t("行数太多：一次最多 {MAX_ROWS} 个用户，这里有 {lines} 行，请分几次导入。", { MAX_ROWS, lines }) : "";
   });
   const rows = computed(() => {
     if (!result.value) return [];
@@ -74,7 +75,7 @@ export const useBulkUsersStore = defineStore("bulkUsers", () => {
   function start() {
     wipe();
     node.value = sv.nodeId;
-    nodeName.value = sv.node?.name ?? "这台电脑";
+    nodeName.value = sv.node?.name ?? t("这台电脑");
     open.value = true;
   }
 
@@ -105,7 +106,7 @@ export const useBulkUsersStore = defineStore("bulkUsers", () => {
     file.value = null;
     // GBK is shorter than the UTF-8 the backend measures, UTF-16 is longer.
     if (f.size > MAX_BYTES * 2) {
-      fileError.value = `文件太大：最多 ${MAX_BYTES / 1024} KB，请分几次导入。`;
+      fileError.value = t("文件太大：最多 {MAX_BYTES} KB，请分几次导入。", { MAX_BYTES: MAX_BYTES / 1024 });
       return;
     }
     const mine = seq;
@@ -160,7 +161,7 @@ export const useBulkUsersStore = defineStore("bulkUsers", () => {
       busy.value = false;
       if (err.kind === "authz_changed") {
         await check();
-        if (mine === seq) notice.value = "账号或权限文件在预览之后被别人改过了，已按现在的内容重新核对。请看一遍再导入。";
+        if (mine === seq) notice.value = t("账号或权限文件在预览之后被别人改过了，已按现在的内容重新核对。请看一遍再导入。");
       } else error.value = err;
     }
   }
@@ -186,7 +187,7 @@ export const useBulkUsersStore = defineStore("bulkUsers", () => {
     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
     const f = passwordFile(rows.value, stamp);
     try {
-      if (await saveTextFile({ text: f.text, defaultName: f.name, title: "保存新账号密码" })) markKept();
+      if (await saveTextFile({ text: f.text, defaultName: f.name, title: t("保存新账号密码") })) markKept();
     } catch (e) {
       error.value = toCommandError(e);
     }

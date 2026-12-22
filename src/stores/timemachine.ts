@@ -33,6 +33,7 @@ import { usePodStore } from "./pod";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
 import { useWsViewStore } from "./wsView";
+import { t } from "../i18n";
 
 export type TmStep = "list" | "confirm" | "undo" | "result";
 
@@ -55,6 +56,7 @@ export interface TmResult {
 
 const NET_RE = /E170013|E731001|E670002|E670003|E670008|Unable to connect|No such host|timed out|nodename nor servname/i;
 const LOCK_RE = /E155004|locked/i;
+// i18n-ignore: matches the system's own message
 const BUSY_RE = /EBUSY|EPERM|EACCES|being used|正在使用/i;
 const POD_PAST = "tm-past";
 const POD_RUN = "tm-run";
@@ -123,7 +125,7 @@ export const useTmStore = defineStore("timemachine", () => {
     (s) => {
       if (s) {
         const day = dayLabel(s.created_at);
-        pod.past({ id: POD_PAST, wcPath: null, title: `正在看${isToday(s.created_at) ? "" : ` ${day}`} ${hm(s.created_at)} ${verbOf(s)}前的样子`, sub: "工作副本没有变化" });
+        pod.past({ id: POD_PAST, wcPath: null, title: isToday(s.created_at) ? t("正在看 {time} {verb}前的样子", { time: hm(s.created_at), verb: verbOf(s) }) : t("正在看 {day} {time} {verb}前的样子", { day, time: hm(s.created_at), verb: verbOf(s) }), sub: t("工作副本没有变化") });
       } else pod.clear(POD_PAST);
     },
     { immediate: true },
@@ -176,7 +178,7 @@ export const useTmStore = defineStore("timemachine", () => {
       retentionDays.value = s.snapshot_retention_days;
       await refreshUsage();
     } catch (e) {
-      pod.result({ tone: "err", title: "没能保存设置", sub: toCommandError(e).message, wcPath: null });
+      pod.result({ tone: "err", title: t("没能保存设置"), sub: toCommandError(e).message, wcPath: null });
     }
   }
   async function setQuota(v: AppSettings["snapshot_quota_mb"]) {
@@ -186,7 +188,7 @@ export const useTmStore = defineStore("timemachine", () => {
       quotaMb.value = s.snapshot_quota_mb;
       await refreshUsage();
     } catch (e) {
-      pod.result({ tone: "err", title: "没能保存设置", sub: toCommandError(e).message, wcPath: null });
+      pod.result({ tone: "err", title: t("没能保存设置"), sub: toCommandError(e).message, wcPath: null });
     }
   }
   async function refreshUsage() {
@@ -206,7 +208,7 @@ export const useTmStore = defineStore("timemachine", () => {
       details[id] = d;
       return d;
     } catch (e) {
-      pod.result({ tone: "err", title: "读取快照失败", sub: toCommandError(e).message, wcPath: null });
+      pod.result({ tone: "err", title: t("读取快照失败"), sub: toCommandError(e).message, wcPath: null });
       return null;
     }
   }
@@ -397,8 +399,8 @@ export const useTmStore = defineStore("timemachine", () => {
         const f = d.files.find((x) => x.path === r.path);
         const add = f && (f.restore_action === "write_add" || f.restore_action === "mkdir_add" || d.kind === "tree_conflict");
         return r.status === "restored"
-          ? { path: r.path, ok: true, text: add ? "已写回并重新加入" : "已写回" }
-          : { path: r.path, ok: false, text: add && !/EBUSY|EPERM|ENOENT|EACCES/.test(r.message ?? "") ? "重新加入失败" : "写回失败" };
+          ? { path: r.path, ok: true, text: add ? t("已写回并重新加入") : t("已写回") }
+          : { path: r.path, ok: false, text: add && !/EBUSY|EPERM|ENOENT|EACCES/.test(r.message ?? "") ? t("重新加入失败") : t("写回失败") };
       });
   }
 
@@ -410,9 +412,9 @@ export const useTmStore = defineStore("timemachine", () => {
     pod.task({
       id: POD_RUN,
       wcPath: p,
-      title: `正在恢复 ${when} 的快照`,
-      sideText: "正在恢复…",
-      buttons: [{ label: "取消", kind: "secondary", run: () => void svnCancel("restore").catch(() => undefined) }],
+      title: t("正在恢复 {when} 的快照", { when }),
+      sideText: t("正在恢复…"),
+      buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("restore").catch(() => undefined) }],
     });
     let r;
     try {
@@ -425,10 +427,10 @@ export const useTmStore = defineStore("timemachine", () => {
       showResult({
         kind: "fail",
         snapId: d.id,
-        title: "恢复没有完成",
-        desc: `${LOCK_RE.test(err.message) ? "svn 报告工作副本被锁定，" : ""}没有写回任何文件，工作区保持原样。快照还在，可以稍后重试。`,
+        title: t("恢复没有完成"),
+        desc: LOCK_RE.test(err.message) ? t("svn 报告工作副本被锁定，没有写回任何文件，工作区保持原样。快照还在，可以稍后重试。") : t("没有写回任何文件，工作区保持原样。快照还在，可以稍后重试。"),
         raw: rawLines(err.message),
-        rawLabel: LOCK_RE.test(err.message) ? "svn 原始报错" : "原始报错",
+        rawLabel: LOCK_RE.test(err.message) ? t("svn 原始报错") : t("原始报错"),
         files: [],
         busyHint: BUSY_RE.test(err.message),
         retry: files,
@@ -446,7 +448,7 @@ export const useTmStore = defineStore("timemachine", () => {
     useWsViewStore().stamp++;
     void reload({ quiet: true });
     if (r.cancelled) {
-      pod.result({ wcPath: p, tone: "warn", title: `已取消恢复，写回了 ${done.length} 个文件`, sub: failed.length ? `${failed.length} 个没有完成` : undefined });
+      pod.result({ wcPath: p, tone: "warn", title: t("已取消恢复，写回了 {n} 个文件", { n: done.length }), sub: failed.length ? t("{n} 个没有完成", { n: failed.length }) : undefined });
       return;
     }
     if (failed.length === 0) {
@@ -454,9 +456,9 @@ export const useTmStore = defineStore("timemachine", () => {
       pod.result({
         wcPath: p,
         tone: "ok",
-        title: `已恢复 ${when} 的 ${done.length} 个文件`,
-        sub: r.new_snapshot_id ? "覆盖前的内容已另存快照" : undefined,
-        buttons: [{ label: "在时光机里看", kind: "link", run: () => void openDrawer({ snapId: r.new_snapshot_id ?? d.id }) }],
+        title: t("已恢复 {when} 的 {n} 个文件", { when, n: done.length }),
+        sub: r.new_snapshot_id ? t("覆盖前的内容已另存快照") : undefined,
+        buttons: [{ label: t("在时光机里看"), kind: "link", run: () => void openDrawer({ snapId: r.new_snapshot_id ?? d.id }) }],
         ttl: 6000,
       });
       return;
@@ -467,12 +469,12 @@ export const useTmStore = defineStore("timemachine", () => {
     showResult({
       kind: all ? "fail" : "partial",
       snapId: d.id,
-      title: all ? "恢复没有完成" : `恢复了 ${done.length} 个文件，${failed.length} 个没有完成`,
+      title: all ? t("恢复没有完成") : t("恢复了 {n} 个文件，{n2} 个没有完成", { n: done.length, n2: failed.length }),
       desc: all
-        ? `${msgs.some((m) => LOCK_RE.test(m)) ? "svn 报告工作副本被锁定，" : ""}没有写回任何文件，工作区保持原样。快照还在，可以稍后重试。`
-        : "没完成的文件保持原样。快照里仍有它，可以单独重试。",
+        ? msgs.some((m) => LOCK_RE.test(m)) ? t("svn 报告工作副本被锁定，没有写回任何文件，工作区保持原样。快照还在，可以稍后重试。") : t("没有写回任何文件，工作区保持原样。快照还在，可以稍后重试。")
+        : t("没完成的文件保持原样。快照里仍有它，可以单独重试。"),
       raw: msgs.flatMap(rawLines),
-      rawLabel: msgs.some((m) => LOCK_RE.test(m) || /^svn:/m.test(m)) ? "svn 原始报错" : "原始报错",
+      rawLabel: msgs.some((m) => LOCK_RE.test(m) || /^svn:/m.test(m)) ? t("svn 原始报错") : t("原始报错"),
       files: all ? [] : fileRows(d, r.files),
       busyHint: anyBusy,
       retry: failed.map((f) => f.path),
@@ -492,7 +494,7 @@ export const useTmStore = defineStore("timemachine", () => {
         title: r.title,
         buttons: [
           {
-            label: "查看",
+            label: t("查看"),
             kind: "primary",
             run: () => {
               pod.clear(id);
@@ -571,14 +573,14 @@ export const useTmStore = defineStore("timemachine", () => {
     pod.task({
       id: POD_RUN,
       wcPath: p,
-      title: `正在撤销更新：回到 r${from}`,
-      sideText: `正在回到 r${from}`,
-      buttons: [{ label: "取消", kind: "secondary", run: () => void svnCancel("undo_update").catch(() => undefined) }],
+      title: t("正在撤销更新：回到 r{from}", { from }),
+      sideText: t("正在回到 r{from}", { from }),
+      buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("undo_update").catch(() => undefined) }],
     });
     let off: (() => void) | null = null;
     try {
       off = await onSvnProgress((e) => {
-        if (e.op === "undo_update") pod.progress(POD_RUN, null, `已处理 ${e.files_done ?? 0} 个文件`);
+        if (e.op === "undo_update") pod.progress(POD_RUN, null, t("已处理 {files_done} 个文件", { files_done: e.files_done ?? 0 }));
       });
       const r = await runWithAuth((c) => snapshotUndoUpdate(p, id, c));
       off?.();
@@ -590,15 +592,15 @@ export const useTmStore = defineStore("timemachine", () => {
       void reload({ quiet: true });
       const failedFiles = r.files.filter((f) => f.status === "failed");
       if (r.cancelled) {
-        pod.result({ wcPath: p, tone: "warn", title: "已取消撤销更新", sub: `工作副本现在在 r${r.revision}` });
+        pod.result({ wcPath: p, tone: "warn", title: t("已取消撤销更新"), sub: t("工作副本现在在 r{revision}", { revision: r.revision }) });
         return;
       }
       if (failedFiles.length === 0) {
         pod.result({
           wcPath: p,
           tone: "ok",
-          title: `已回到 r${r.revision}，恢复了 ${r.restored} 个文件的本地改动`,
-          buttons: [{ label: "在时光机里看", kind: "link", run: () => void openDrawer({ snapId: id }) }],
+          title: t("已回到 r{revision}，恢复了 {restored} 个文件的本地改动", { revision: r.revision, restored: r.restored }),
+          buttons: [{ label: t("在时光机里看"), kind: "link", run: () => void openDrawer({ snapId: id }) }],
           ttl: 6000,
         });
         return;
@@ -608,10 +610,10 @@ export const useTmStore = defineStore("timemachine", () => {
       showResult({
         kind: "undopartial",
         snapId: id,
-        title: `已回到 r${r.revision}，${failedFiles.length} 个文件的本地改动没有写回`,
-        desc: "没完成的文件保持原样。快照里仍有它，可以单独重试。",
+        title: t("已回到 r{revision}，{n} 个文件的本地改动没有写回", { revision: r.revision, n: failedFiles.length }),
+        desc: t("没完成的文件保持原样。快照里仍有它，可以单独重试。"),
         raw: msgs.flatMap(rawLines),
-        rawLabel: "原始报错",
+        rawLabel: t("原始报错"),
         files: fileRows(d, r.files),
         busyHint: msgs.some((m) => BUSY_RE.test(m)),
         retry: failedFiles.map((f) => f.path),
@@ -630,14 +632,14 @@ export const useTmStore = defineStore("timemachine", () => {
       const rr: TmResult = {
         kind: "undofail",
         snapId: id,
-        title: "撤销更新没有完成",
+        title: t("撤销更新没有完成"),
         desc: blocked
-          ? "工作副本里还有更早的冲突没解决，解决后才能撤销更新。"
+          ? t("工作副本里还有更早的冲突没解决，解决后才能撤销更新。")
           : net
-            ? `没能连接服务器。工作副本没有变化，仍在 r${wc.snap(p)?.revision ?? sum.update?.to_rev ?? ""}，本地改动都在。快照还在，联网后可以重试。`
-            : `svn 没能完成回退，部分文件可能已经回到 r${from}，本地改动还没写回。快照还在，可以重试。`,
+            ? t("没能连接服务器。工作副本没有变化，仍在 r{revision}，本地改动都在。快照还在，联网后可以重试。", { revision: wc.snap(p)?.revision ?? sum.update?.to_rev ?? "" })
+            : t("svn 没能完成回退，部分文件可能已经回到 r{from}，本地改动还没写回。快照还在，可以重试。", { from }),
         raw: rawLines(err.message),
-        rawLabel: "svn 原始报错",
+        rawLabel: t("svn 原始报错"),
         files: [],
         busyHint: false,
         retry: [],
@@ -661,11 +663,11 @@ export const useTmStore = defineStore("timemachine", () => {
       deleting.value = null;
       if (expanded.value === s.id) collapse();
       list.value = list.value.filter((x) => x.id !== s.id);
-      pod.result({ wcPath: p, tone: "ok", title: "已删除这条快照" });
+      pod.result({ wcPath: p, tone: "ok", title: t("已删除这条快照") });
       void refreshUsage();
     } catch (e) {
       deleting.value = null;
-      pod.result({ wcPath: p, tone: "err", title: "删除快照失败", sub: toCommandError(e).message });
+      pod.result({ wcPath: p, tone: "err", title: t("删除快照失败"), sub: toCommandError(e).message });
     } finally {
       deleteBusy.value = false;
     }
@@ -676,10 +678,10 @@ export const useTmStore = defineStore("timemachine", () => {
       list.value = [];
       collapse();
       await refreshUsage();
-      pod.result({ wcPath: null, tone: "ok", title: "已清空时光机" });
+      pod.result({ wcPath: null, tone: "ok", title: t("已清空时光机") });
       return true;
     } catch (e) {
-      pod.result({ wcPath: null, tone: "err", title: "清理快照失败", sub: toCommandError(e).message });
+      pod.result({ wcPath: null, tone: "err", title: t("清理快照失败"), sub: toCommandError(e).message });
       return false;
     }
   }
@@ -698,15 +700,15 @@ export const useTmStore = defineStore("timemachine", () => {
     return true;
   }
   /** 更新完成且更新前有本地改动：「撤销更新」进抽屉确认（要联网，必须让用户看清）。普通更新有冲突时状态舱先给「去解决」，撤销在时光机里（有冲突也能撤）。 */
-  function offerUpdateUndo(p: string, r: UpdateResult, sub = "更新前的本地改动已存快照", onDetail?: () => void): boolean {
+  function offerUpdateUndo(p: string, r: UpdateResult, sub = t("更新前的本地改动已存快照"), onDetail?: () => void): boolean {
     const id = r.snapshot_id;
     if (!id || r.conflicts.length) return false;
     pod.undo({
       id: `update-result:${p}`,
       wcPath: p,
-      title: `已更新到 r${r.revision}`,
+      title: t("已更新到 r{revision}", { revision: r.revision }),
       sub,
-      label: "撤销更新",
+      label: t("撤销更新"),
       onUndo: () => void openDrawer({ snapId: id, step: "undo" }),
       onView: () => void openDrawer({ snapId: id }),
       onDetail,

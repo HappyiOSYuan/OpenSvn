@@ -9,6 +9,7 @@ import {
 } from "lucide-vue-next";
 import type { CommandError, RepoEntry } from "../api/types";
 import { byName, extOf, parentOf } from "./files";
+import { t } from "../i18n/core.ts";
 
 export { parentOf, nameOf, joinPath } from "./files";
 
@@ -26,7 +27,7 @@ export function hostOf(url: string): string {
 }
 export const isFileUrl = (url: string) => /^file:/i.test(url);
 export const groupKeyOf = (url: string) => (isFileUrl(url) ? "file" : hostOf(url) || url);
-export const groupLabelOf = (url: string) => (isFileUrl(url) ? "本机" : hostOf(url) || url);
+export const groupLabelOf = (url: string) => (isFileUrl(url) ? t("本机") : hostOf(url) || url);
 
 // ---- icons ----
 const CODE = new Set(["java", "xml", "yml", "yaml", "kt", "ts", "tsx", "js", "jsx", "vue", "json", "html", "css", "scss", "py", "rb", "go", "rs", "c", "h", "cpp", "cs", "sh", "sql", "gradle", "properties", "toml", "swift", "php"]);
@@ -51,32 +52,32 @@ export function sortEntries<T extends { name: string; kind: string }>(list: T[])
 
 // ---- wording ----
 const KIND_WORD: Record<string, string> = {
-  java: "Java 源文件",
-  xml: "XML 文件",
-  yml: "YAML 文件",
-  yaml: "YAML 文件",
-  md: "Markdown 文档",
-  txt: "文本文件",
-  csv: "CSV 表格",
-  xlsx: "Excel 表格",
-  xls: "Excel 表格",
-  docx: "Word 文档",
-  doc: "Word 文档",
-  pdf: "PDF 文档",
-  png: "PNG 图片",
-  jpg: "JPEG 图片",
-  jpeg: "JPEG 图片",
-  gif: "GIF 图片",
-  svg: "SVG 图片",
-  webp: "WebP 图片",
-  json: "JSON 文件",
-  properties: "配置文件",
-  sql: "SQL 脚本",
-  sh: "Shell 脚本",
-  zip: "压缩包",
-  jar: "Java 包",
+  get java() { return t("Java 源文件"); },
+  get xml() { return t("XML 文件"); },
+  get yml() { return t("YAML 文件"); },
+  get yaml() { return t("YAML 文件"); },
+  get md() { return t("Markdown 文档"); },
+  get txt() { return t("文本文件"); },
+  get csv() { return t("CSV 表格"); },
+  get xlsx() { return t("Excel 表格"); },
+  get xls() { return t("Excel 表格"); },
+  get docx() { return t("Word 文档"); },
+  get doc() { return t("Word 文档"); },
+  get pdf() { return t("PDF 文档"); },
+  get png() { return t("PNG 图片"); },
+  get jpg() { return t("JPEG 图片"); },
+  get jpeg() { return t("JPEG 图片"); },
+  get gif() { return t("GIF 图片"); },
+  get svg() { return t("SVG 图片"); },
+  get webp() { return t("WebP 图片"); },
+  get json() { return t("JSON 文件"); },
+  get properties() { return t("配置文件"); },
+  get sql() { return t("SQL 脚本"); },
+  get sh() { return t("Shell 脚本"); },
+  get zip() { return t("压缩包"); },
+  get jar() { return t("Java 包"); },
 };
-export const kindWord = (e: Pick<RepoEntry, "name" | "kind">) => (e.kind === "dir" ? "目录" : KIND_WORD[extOf(e.name)] ?? "文件");
+export const kindWord = (e: Pick<RepoEntry, "name" | "kind">) => (e.kind === "dir" ? t("目录") : KIND_WORD[extOf(e.name)] ?? t("文件"));
 
 /** The "trunk" / "branches/x" / "tags/x" layers: the copy dialog starts as "branch" there. */
 export const isBranchLayer = (p: string) => /^(.*\/)?(trunk|branches\/[^/]+|tags\/[^/]+)$/.test(p);
@@ -91,9 +92,9 @@ export const firstLine = (s: string) => s.split("\n").find((l) => l.trim())?.rep
 
 /** The commit-message wording of the branch dialog. */
 export function copyMessage(kind: "copy" | "branch" | "tag", name: string, from: string): string {
-  if (kind === "branch") return `创建分支 ${name}`;
-  if (kind === "tag") return `创建标签 ${name}`;
-  return `复制 ${from} 为 ${name}`;
+  if (kind === "branch") return t("创建分支 {name}", { name });
+  if (kind === "tag") return t("创建标签 {name}", { name });
+  return t("复制 {from} 为 {name}", { from, name });
 }
 
 export const ancestorsFrom = (p: string): string[] => {

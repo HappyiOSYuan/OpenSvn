@@ -1,5 +1,5 @@
 // Electron main process: window, native dialogs, and the `opensvn-core` backend process.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +7,7 @@ import { CloseIntent } from "./closeIntent";
 import { quitCancel, quitText, quitTitle, quitWait, type QuitTask } from "../src/utils/quitTasks";
 import { getLang, t } from "../src/i18n/core.ts";
 import { initLang } from "./lang";
+import { menuTemplate } from "./menu";
 import { Core, type CoreReply } from "./core";
 import { decideOpen } from "./openPath";
 import { lockCopy, sweepCopies } from "./openTemp";
@@ -481,7 +482,9 @@ function registerIpc(): void {
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
       if (response !== 1) return null;
     }
-    return shell.openPath(decision.path);
+    const failed = await shell.openPath(decision.path);
+    // The system's words alone do not say what went wrong.
+    return failed && t("系统里可能没有能打开它的程序（{error}）", { error: failed });
   });
 
   // Writes the text to the one file the user picks in the save dialog; nothing else is ever written.
@@ -584,10 +587,15 @@ app.on("activate", () => {
 
 void app.whenReady().then(() => {
   // Before the backend and the window: both start in the chosen language.
+  const setMenu = () => {
+    if (process.platform === "darwin") Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(app.name, isDev)));
+  };
   initLang(() => {
+    setMenu();
     void core.invoke("set_lang", { lang: getLang() });
     updaterRelabel();
   });
+  setMenu();
   core = new Core(coreBinary(), app.getPath("userData"), (event, payload) => {
     if (!EVENTS.has(event)) return;
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(`core:event:${event}`, payload);

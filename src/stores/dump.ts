@@ -8,6 +8,7 @@ import type { CommandError, DumpJob, DumpParams, DumpProgress, DumpResult, LoadP
 import { formatBytes } from "../utils/format";
 import { usePodStore } from "./pod";
 import { useServerStore } from "./server";
+import { t } from "../i18n";
 
 export interface Job {
   node: string;
@@ -64,10 +65,10 @@ export const useDumpStore = defineStore("dump", () => {
   function report(j: Job) {
     if (onScreen(j)) return;
     const id = `srv-dump-done:${j.node}:${j.repo}`;
-    const what = j.op === "dump" ? "导出" : "导入";
-    const look = [{ label: "查看", kind: "secondary" as const, run: () => (view(j), pod.clear(id)) }];
-    if (j.error) pod.result({ id, wcPath: null, tone: "err", title: `${what} ${j.repo} 没有完成`, sub: j.error.message.split("\n")[0].slice(0, 80), buttons: look });
-    else pod.result({ id, wcPath: null, title: `已${what} ${j.repo}`, sub: j.op === "dump" && j.result ? formatBytes(j.result.bytes) : undefined, buttons: look, ttl: 8000 });
+    const out = j.op === "dump";
+    const look = [{ label: t("查看"), kind: "secondary" as const, run: () => (view(j), pod.clear(id)) }];
+    if (j.error) pod.result({ id, wcPath: null, tone: "err", title: out ? t("导出 {repo} 没有完成", { repo: j.repo }) : t("导入 {repo} 没有完成", { repo: j.repo }), sub: j.error.message.split("\n")[0].slice(0, 80), buttons: look });
+    else pod.result({ id, wcPath: null, title: out ? t("已导出 {repo}", { repo: j.repo }) : t("已导入 {repo}", { repo: j.repo }), sub: j.op === "dump" && j.result ? formatBytes(j.result.bytes) : undefined, buttons: look, ttl: 8000 });
   }
 
   function fresh(node: string, repo: string, op: "dump" | "load", path: string, place: "local" | "server", extra: Partial<Job>): Job {
@@ -91,7 +92,7 @@ export const useDumpStore = defineStore("dump", () => {
     // Cancelling is what the user asked for, not a failure.
     if (done.error?.kind === "cancelled") {
       drop(node, repo);
-      pod.result({ id: `srv-dump-done:${node}:${repo}`, wcPath: null, title: `已取消${job.op === "dump" ? "导出" : "导入"} ${repo}` });
+      pod.result({ id: `srv-dump-done:${node}:${repo}`, wcPath: null, title: job.op === "dump" ? t("已取消导出 {repo}", { repo }) : t("已取消导入 {repo}", { repo }) });
       return;
     }
     update(node, repo, { ...done, running: false, finished: now() });
@@ -122,7 +123,7 @@ export const useDumpStore = defineStore("dump", () => {
       if (!j.mine) window.setTimeout(() => void refresh(node), 800);
     } catch (e) {
       update(node, repo, { cancelling: false });
-      pod.result({ id: "srv-dump-cancel", wcPath: null, tone: "err", title: "没能取消", sub: toCommandError(e).message });
+      pod.result({ id: "srv-dump-cancel", wcPath: null, tone: "err", title: t("没能取消"), sub: toCommandError(e).message });
     }
   }
 

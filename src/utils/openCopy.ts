@@ -1,3 +1,4 @@
+import { t } from "../i18n/core.ts";
 // Paths of "open with the default application". Pure, so the unit tests can run it.
 
 /** Characters a file name may not have (Windows is the strictest). */
@@ -5,7 +6,7 @@ const BAD = /[<>:"/\\|?*\u0000-\u001f]/g;
 
 /** The name of a temporary copy: the revision goes in front of the extension ("报价-r12.xlsx"), so the association still works. */
 export function copyName(name: string, rev: number | null): string {
-  const clean = name.replace(BAD, "_").replace(/[. ]+$/, "") || "文件";
+  const clean = name.replace(BAD, "_").replace(/[. ]+$/, "") || t("文件");
   if (rev == null) return clean;
   const dot = clean.lastIndexOf(".");
   return dot > 0 ? `${clean.slice(0, dot)}-r${rev}${clean.slice(dot)}` : `${clean}-r${rev}`;

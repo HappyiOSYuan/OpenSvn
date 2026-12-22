@@ -10,6 +10,8 @@ import { useMergeStore, type MergeRecord } from "./merge";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
 import { useWsViewStore } from "./wsView";
+import { t } from "../i18n";
+import { listText } from "../i18n";
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 const reduced = () => document.documentElement.classList.contains("rm");
@@ -41,8 +43,8 @@ export const useRevertStore = defineStore("revert", () => {
   let preSeq = 0;
   const path = computed(() => ws.currentPath ?? "");
   const sorted = computed(() => [...panel.revs].sort((a, b) => b - a));
-  const label = computed(() => (panel.revs.length === 1 ? `r${panel.revs[0]}` : `${panel.revs.length} 个提交`));
-  const revText = computed(() => sorted.value.map((r) => `r${r}`).join("、"));
+  const label = computed(() => (panel.revs.length === 1 ? `r${panel.revs[0]}` : t("{n} 个提交", { n: panel.revs.length })));
+  const revText = computed(() => listText(sorted.value.map((r) => `r${r}`)));
   const command = computed(() => `svn merge -c ${sorted.value.map((r) => `-${r}`).join(",")} ^/${br.cur.full} .`);
   /** What stands in the way: local changes (conflicts first), mixed revisions. */
   const block = computed(() => {
@@ -50,7 +52,7 @@ export const useRevertStore = defineStore("revert", () => {
     if (!p) return null;
     if (p.local_changes > 0 || p.conflicts > 0) return { kind: "local" as const, n: p.local_changes, conflicts: p.conflicts };
     if (p.mixed_revisions) return { kind: "mixed" as const, min: p.min_rev, max: p.max_rev };
-    if (p.blocked_kind === "not_in_working_copy" || p.blocked_kind === "refused") return { kind: "other" as const, reason: p.blocked_reason ?? "这些提交现在不能撤销" };
+    if (p.blocked_kind === "not_in_working_copy" || p.blocked_kind === "refused") return { kind: "other" as const, reason: p.blocked_reason ?? t("这些提交现在不能撤销") };
     return null;
   });
   const canRun = computed(() => panel.prePhase === "ready" && !block.value && !running.value && !!panel.pre?.can_revert);
@@ -151,8 +153,8 @@ export const useRevertStore = defineStore("revert", () => {
     panel.step = "form";
     const id = `revert:${p}`;
     const total = revs.length;
-    const title = total === 1 ? `正在撤销 r${revs[0]}` : `正在撤销 ${revs.map((r) => `r${r}`).join("、")}`;
-    pod.task({ id, wcPath: p, title, sub: "时光机正在存一份", sideText: `正在撤销 ${total === 1 ? `r${revs[0]}` : `${total} 个提交`}…`, progress: null, buttons: [{ label: "取消", kind: "secondary", run: () => void svnCancel("revert_commits").catch(() => undefined) }] });
+    const title = total === 1 ? t("正在撤销 r{rev}", { rev: revs[0] }) : t("正在撤销 {revs}", { revs: listText(revs.map((r) => `r${r}`)) });
+    pod.task({ id, wcPath: p, title, sub: t("时光机正在存一份"), sideText: total === 1 ? t("正在撤销 r{rev}…", { rev: revs[0] }) : t("正在撤销 {n} 个提交…", { n: total }), progress: null, buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("revert_commits").catch(() => undefined) }] });
     let off: (() => void) | null = null;
     let seen = 0;
     try {
@@ -162,7 +164,7 @@ export const useRevertStore = defineStore("revert", () => {
         if (m) {
           seen++;
           const n = Number(m[1] ?? m[2]);
-          pod.progress(id, total > 1 ? Math.min(95, Math.round((seen / total) * 90)) : null, total > 1 ? `r${n}，第 ${Math.min(seen, total)} / ${total} 个` : `r${n}`);
+          pod.progress(id, total > 1 ? Math.min(95, Math.round((seen / total) * 90)) : null, total > 1 ? t("r{n}，第 {seen} / {total} 个", { n, seen: Math.min(seen, total), total }) : `r${n}`);
         }
       });
       const r = await runWithAuth((c) => svnRevertCommits(p, revs, c));
@@ -191,17 +193,17 @@ export const useRevertStore = defineStore("revert", () => {
       mg.setRecord(rec);
       useWsViewStore().stamp++;
       const n = r.conflicts.length;
-      const rt = revs.map((x) => `r${x}`).join("、");
-      const back = { label: "退回操作前", kind: "secondary" as const, run: () => mg.askUndo(rec.snapshotId) };
+      const rt = listText(revs.map((x) => `r${x}`));
+      const back = { label: t("退回操作前"), kind: "secondary" as const, run: () => mg.askUndo(rec.snapshotId) };
       if (n) {
-        pod.result({ id: `revert-done:${p}`, wcPath: p, tone: "warn", persistent: true, title: `已撤销 ${rt}，${n} 个文件有冲突`, sub: `${r.conflicts[0].split("/").pop()} 要先解决才能提交`, buttons: [{ label: "去解决", kind: "primary", run: () => goto("/conflict") }] });
+        pod.result({ id: `revert-done:${p}`, wcPath: p, tone: "warn", persistent: true, title: t("已撤销 {rt}，{n} 个文件有冲突", { rt, n }), sub: t("{file} 要先解决才能提交", { file: r.conflicts[0].split("/").pop() ?? "" }), buttons: [{ label: t("去解决"), kind: "primary", run: () => goto("/conflict") }] });
         const view = useWsViewStore();
         view.selected = [r.conflicts[0]];
         view.focus = r.conflicts[0];
         view.anchor = r.conflicts[0];
         goto("/workspace");
       } else {
-        pod.result({ id: `revert-done:${p}`, wcPath: p, tone: "ok", ttl: 6000, title: `已撤销 ${rt} 的改动`, sub: "结果在工作副本里，还没提交", buttons: [back] });
+        pod.result({ id: `revert-done:${p}`, wcPath: p, tone: "ok", ttl: 6000, title: t("已撤销 {rt} 的改动", { rt }), sub: t("结果在工作副本里，还没提交"), buttons: [back] });
         goto("/commit");
       }
     } catch (e) {
@@ -216,10 +218,10 @@ export const useRevertStore = defineStore("revert", () => {
       }
       if (err.kind === "cancelled") {
         await wc.refresh(p);
-        pod.result({ id: `revert-fail:${p}`, wcPath: p, tone: "warn", persistent: true, title: "已取消撤销", sub: "工作副本里可能留下了撤销的一部分", buttons: err.snapshot_id ? [{ label: "退回操作前", kind: "primary", run: () => mg.askUndo(err.snapshot_id ?? null, { baseName: base.full, baseRev }) }] : [] });
+        pod.result({ id: `revert-fail:${p}`, wcPath: p, tone: "warn", persistent: true, title: t("已取消撤销"), sub: t("工作副本里可能留下了撤销的一部分"), buttons: err.snapshot_id ? [{ label: t("退回操作前"), kind: "primary", run: () => mg.askUndo(err.snapshot_id ?? null, { baseName: base.full, baseRev }) }] : [] });
         return;
       }
-      pod.result({ id: `revert-fail:${p}`, wcPath: p, tone: "err", persistent: true, title: "撤销失败", sub: "工作副本没有变化", buttons: [{ label: "查看原因", kind: "link", run: () => br.showFail("撤销失败", err.message) }] });
+      pod.result({ id: `revert-fail:${p}`, wcPath: p, tone: "err", persistent: true, title: t("撤销失败"), sub: t("工作副本没有变化"), buttons: [{ label: t("查看原因"), kind: "link", run: () => br.showFail(t("撤销失败"), err.message) }] });
     } finally {
       running.value = false;
       pod.clear(id);

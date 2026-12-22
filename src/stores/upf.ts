@@ -7,6 +7,8 @@ import { usePodStore } from "./pod";
 import { useSettingsStore } from "./settings";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
+import { t } from "../i18n";
+import { clauses } from "../i18n";
 
 /**
  * 更新前冲突预告（2.5.0）：点「更新」先看服务器改了哪些你也改过的文件，逐个定以哪边为准，
@@ -67,15 +69,15 @@ export const useUpfStore = defineStore("upf", () => {
   const summary = computed(() => {
     const c = counts.value;
     const parts: string[] = [];
-    if (c.local) parts.push(`以本地为准 ${c.local} 个`);
-    if (c.server) parts.push(`以服务器为准 ${c.server} 个`);
-    if (c.later) parts.push(`更新后再看 ${c.later} 个`);
-    return parts.join("，");
+    if (c.local) parts.push(t("以本地为准 {local} 个", { local: c.local }));
+    if (c.server) parts.push(t("以服务器为准 {server} 个", { server: c.server }));
+    if (c.later) parts.push(t("更新后再看 {later} 个", { later: c.later }));
+    return clauses(parts);
   });
 
   function syncPod() {
     if (!panel.open || !panel.pf) return;
-    pod.check({ id: POD(panel.path), wcPath: panel.path, tone: "info", title: `将更新到 r${panel.pf.target}`, sub: summary.value });
+    pod.check({ id: POD(panel.path), wcPath: panel.path, tone: "info", title: t("将更新到 r{target}", { target: panel.pf.target }), sub: summary.value });
   }
   watch(summary, syncPod);
 
@@ -90,10 +92,10 @@ export const useUpfStore = defineStore("upf", () => {
     const snap = wc.snap(path);
     const head = snap?.incoming?.head;
     const id = CHECK(path);
-    pod.task({ id, wcPath: path, title: "正在看服务器上改了什么", sub: head && snap?.revision ? `r${snap.revision} → r${head}，对照你的本地改动` : "对照你的本地改动", sideText: "正在检查更新…" });
+    pod.task({ id, wcPath: path, title: t("正在看服务器上改了什么"), sub: head && snap?.revision ? t("r{revision} → r{head}，对照你的本地改动", { revision: snap.revision, head }) : t("对照你的本地改动"), sideText: t("正在检查更新…") });
     let pf: Preflight;
     try {
-      pf = await runWithAuth((c) => updatePreflight(path, c), { action: "检查更新" });
+      pf = await runWithAuth((c) => updatePreflight(path, c), { action: t("检查更新") });
     } catch (e) {
       pod.clear(id);
       checking.value = null;
@@ -105,11 +107,11 @@ export const useUpfStore = defineStore("upf", () => {
         wcPath: path,
         tone: "err",
         persistent: true,
-        title: "没能检查服务器上的改动",
-        sub: "工作副本没有变化",
+        title: t("没能检查服务器上的改动"),
+        sub: t("工作副本没有变化"),
         buttons: [
-          { label: "直接更新", kind: "secondary", run: () => { pod.clear(rid); void opts.plain(); } },
-          { label: "重试", kind: "primary", run: () => { pod.clear(rid); void check(path, opts); } },
+          { label: t("直接更新"), kind: "secondary", run: () => { pod.clear(rid); void opts.plain(); } },
+          { label: t("重试"), kind: "primary", run: () => { pod.clear(rid); void check(path, opts); } },
         ],
       });
       return;
@@ -118,10 +120,10 @@ export const useUpfStore = defineStore("upf", () => {
       if (opts.manual) {
         pod.clear(id);
         checking.value = null;
-        pod.result({ id: `upf-none:${path}`, wcPath: path, tone: "ok", title: "没有两边都改的文件", sub: pf.target > pf.base ? `更新到 r${pf.target} 不会和你的改动冲突` : "已是最新" });
+        pod.result({ id: `upf-none:${path}`, wcPath: path, tone: "ok", title: t("没有两边都改的文件"), sub: pf.target > pf.base ? t("更新到 r{target} 不会和你的改动冲突", { target: pf.target }) : t("已是最新") });
         return;
       }
-      pod.task({ id, wcPath: path, title: "没有两边都改的文件", sub: "直接更新", sideText: "正在检查更新…" });
+      pod.task({ id, wcPath: path, title: t("没有两边都改的文件"), sub: t("直接更新"), sideText: t("正在检查更新…") });
       await sleep(reduced() ? 0 : 450);
       pod.clear(id);
       checking.value = null;

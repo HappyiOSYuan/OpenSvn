@@ -11,6 +11,8 @@ import { useTmStore } from "./timemachine";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
 import { useWsViewStore } from "./wsView";
+import { t } from "../i18n";
+import { monthDay } from "../i18n";
 
 export type StashStep = "list" | "confirm" | "result";
 export type StashScope = "all" | "sel" | "group";
@@ -50,7 +52,7 @@ const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1) || p;
 /** 默认名：「12月19日 15:42」 */
 export function defaultName(): string {
   const d = new Date(nowTs());
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${hm(d.getTime())}`;
+  return `${monthDay(d)} ${hm(d.getTime())}`;
 }
 
 /** 贮藏（handoff 2.4 – 2.6）：列表、预览、对话框、取回与冲撞、删除。快照和贮藏共用同一个抽屉（时光机 store 管抽屉开关）。 */
@@ -137,7 +139,7 @@ export const useStashStore = defineStore("stash", () => {
       details[id] = d;
       return d;
     } catch (e) {
-      pod.result({ tone: "err", title: "读取贮藏失败", sub: toCommandError(e).message, wcPath: null });
+      pod.result({ tone: "err", title: t("读取贮藏失败"), sub: toCommandError(e).message, wcPath: null });
       return null;
     }
   }
@@ -157,15 +159,15 @@ export const useStashStore = defineStore("stash", () => {
   );
   watch(
     () => tm.tab,
-    (t) => {
-      if (t !== "stash") resetDrawer();
+    (item) => {
+      if (item !== "stash") resetDrawer();
     },
   );
 
   /** 打开抽屉到某个分段（已打开就切换）；可同时展开一条贮藏。 */
-  async function openTab(t: "tm" | "stash", stashId?: string) {
-    if (tm.open && tm.tab === t) {
-      if (t === "stash") {
+  async function openTab(item: "tm" | "stash", stashId?: string) {
+    if (tm.open && tm.tab === item) {
+      if (item === "stash") {
         await reload({ quiet: true });
         if (stashId) await expand(stashId, true);
       }
@@ -173,24 +175,24 @@ export const useStashStore = defineStore("stash", () => {
     }
     if (tm.open && tm.busy) return;
     if (tm.open) {
-      tm.dir = t === "stash" ? "fwd" : "back";
+      tm.dir = item === "stash" ? "fwd" : "back";
       tm.collapse();
       tm.step = "list";
       tm.result = null;
       resetDrawer();
-      tm.tab = t;
-      if (t === "tm") void tm.reload({ quiet: true });
+      tm.tab = item;
+      if (item === "tm") void tm.reload({ quiet: true });
     } else {
-      await tm.openDrawer({ tab: t });
+      await tm.openDrawer({ tab: item });
     }
-    if (t === "stash") {
+    if (item === "stash") {
       await reload({ quiet: true });
       if (stashId) await expand(stashId, true);
     }
   }
-  function toggleTab(t: "tm" | "stash") {
-    if (tm.open && tm.tab === t) tm.close();
-    else void openTab(t);
+  function toggleTab(item: "tm" | "stash") {
+    if (tm.open && tm.tab === item) tm.close();
+    else void openTab(item);
   }
 
   // ---- 展开 / 预览 ----
@@ -250,7 +252,7 @@ export const useStashStore = defineStore("stash", () => {
   watch(
     () => (previewing.value && current.value ? current.value : null),
     (s) => {
-      if (s) pod.view({ id: POD_VIEW, wcPath: null, title: `正在看贮藏「${s.name}」`, sub: "工作副本没有变化" });
+      if (s) pod.view({ id: POD_VIEW, wcPath: null, title: t("正在看贮藏「{name}」", { name: s.name }), sub: t("工作副本没有变化") });
       else pod.clear(POD_VIEW);
     },
     { immediate: true },
@@ -338,10 +340,10 @@ export const useStashStore = defineStore("stash", () => {
     await fly;
     pod.undo({
       wcPath: p,
-      title: `已贮藏 ${r.stashed} 个文件「${r.name}」`,
-      sub: "挪开了，在顶栏「贮藏」里拿回来",
-      label: "撤销",
-      viewLabel: "查看贮藏",
+      title: t("已贮藏 {stashed} 个文件「{name}」", { stashed: r.stashed, name: r.name }),
+      sub: t("挪开了，在顶栏「贮藏」里拿回来"),
+      label: t("撤销"),
+      viewLabel: t("查看贮藏"),
       onUndo: () => void undoSave(r.id, done, r.name),
       onView: () => void openTab("stash", r.id),
     });
@@ -353,15 +355,15 @@ export const useStashStore = defineStore("stash", () => {
     try {
       const r = await stashApply(p, id, [], {}, true);
       const done = r.files.filter((f) => f.status === "restored").map((f) => f.path);
-      tm.mark(done.map((f) => ({ path: f, label: "已取回" })));
+      tm.mark(done.map((f) => ({ path: f, label: t("已取回") })));
       await wc.refresh(p, { quiet: true });
       wsView.stamp++;
       await Promise.all([reload({ quiet: true }), cl.load(p)]);
       await nextTick();
       void flyChips(captureRows(done.length ? done : paths), document.getElementById("st-btn"), true);
-      pod.result({ wcPath: p, tone: "ok", title: `已撤销贮藏，${r.restored} 个文件的改动已写回`, sub: r.failed ? `${r.failed} 个文件没有写回，它们还在贮藏「${name}」里` : undefined });
+      pod.result({ wcPath: p, tone: "ok", title: t("已撤销贮藏，{restored} 个文件的改动已写回", { restored: r.restored }), sub: r.failed ? t("{failed} 个文件没有写回，它们还在贮藏「{name}」里", { failed: r.failed, name }) : undefined });
     } catch (e) {
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: "撤销贮藏没有完成", sub: toCommandError(e).message });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("撤销贮藏没有完成"), sub: toCommandError(e).message });
     }
   }
 
@@ -415,9 +417,9 @@ export const useStashStore = defineStore("stash", () => {
     pod.task({
       id: POD_RUN,
       wcPath: p,
-      title: `正在取回「${d.name}」`,
-      sideText: "正在取回…",
-      buttons: [{ label: "取消", kind: "secondary", run: () => void svnCancel("stash").catch(() => undefined) }],
+      title: t("正在取回「{name}」", { name: d.name }),
+      sideText: t("正在取回…"),
+      buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("stash").catch(() => undefined) }],
     });
     let r;
     try {
@@ -429,10 +431,10 @@ export const useStashStore = defineStore("stash", () => {
       if (err.kind === "cancelled") return;
       showResult({
         stashId: d.id,
-        title: "取回没有完成",
-        desc: `${LOCK_RE.test(err.message) ? "svn 报告工作副本被锁定，" : ""}没有写回任何文件，工作区保持原样。贮藏还在，可以稍后重试。`,
+        title: t("取回没有完成"),
+        desc: LOCK_RE.test(err.message) ? t("svn 报告工作副本被锁定，没有写回任何文件，工作区保持原样。贮藏还在，可以稍后重试。") : t("没有写回任何文件，工作区保持原样。贮藏还在，可以稍后重试。"),
         raw: rawLines(err.message),
-        rawLabel: LOCK_RE.test(err.message) ? "svn 原始报错" : "原始报错",
+        rawLabel: LOCK_RE.test(err.message) ? t("svn 原始报错") : t("原始报错"),
         files: [],
         retry: files,
       });
@@ -445,13 +447,13 @@ export const useStashStore = defineStore("stash", () => {
     const kept = r.files.filter((f) => f.status === "kept");
     const name = d.name;
     if (done.length) {
-      tm.mark(done.map((f) => ({ path: f.path, label: "已取回" })));
+      tm.mark(done.map((f) => ({ path: f.path, label: t("已取回") })));
     }
     await wc.refresh(p, { quiet: true });
     wsView.stamp++;
     await Promise.all([reload({ quiet: true }), cl.load(p)]);
     if (r.cancelled) {
-      pod.result({ wcPath: p, tone: "warn", title: `已取消取回，写回了 ${done.length} 个文件`, sub: failed.length ? `${failed.length} 个没有完成` : undefined });
+      pod.result({ wcPath: p, tone: "warn", title: t("已取消取回，写回了 {n} 个文件", { n: done.length }), sub: failed.length ? t("{n} 个没有完成", { n: failed.length }) : undefined });
       return;
     }
     if (failed.length) {
@@ -459,13 +461,13 @@ export const useStashStore = defineStore("stash", () => {
       const all = done.length === 0;
       showResult({
         stashId: d.id,
-        title: all ? "取回没有完成" : `取回了 ${done.length} 个文件，${failed.length} 个没有完成`,
+        title: all ? t("取回没有完成") : t("取回了 {n} 个文件，{n2} 个没有完成", { n: done.length, n2: failed.length }),
         desc: all
-          ? `${msgs.some((m) => LOCK_RE.test(m)) ? "svn 报告工作副本被锁定，" : ""}没有写回任何文件，工作区保持原样。贮藏还在，可以稍后重试。`
-          : "没完成的文件保持原样，它们还在贮藏里，可以单独重试。",
+          ? msgs.some((m) => LOCK_RE.test(m)) ? t("svn 报告工作副本被锁定，没有写回任何文件，工作区保持原样。贮藏还在，可以稍后重试。") : t("没有写回任何文件，工作区保持原样。贮藏还在，可以稍后重试。")
+          : t("没完成的文件保持原样，它们还在贮藏里，可以单独重试。"),
         raw: msgs.flatMap(rawLines),
-        rawLabel: msgs.some((m) => LOCK_RE.test(m) || /^svn:/m.test(m)) ? "svn 原始报错" : "原始报错",
-        files: all ? [] : r.files.filter((f) => f.status !== "kept").map((f) => ({ path: f.path, ok: f.status === "restored", text: f.status === "restored" ? "已写回" : "写回失败" })),
+        rawLabel: msgs.some((m) => LOCK_RE.test(m) || /^svn:/m.test(m)) ? t("svn 原始报错") : t("原始报错"),
+        files: all ? [] : r.files.filter((f) => f.status !== "kept").map((f) => ({ path: f.path, ok: f.status === "restored", text: f.status === "restored" ? t("已写回") : t("写回失败") })),
         retry: failed.map((f) => f.path),
       });
       return;
@@ -473,16 +475,17 @@ export const useStashStore = defineStore("stash", () => {
     tm.close();
     await nextTick();
     void flyChips(captureRows(done.map((f) => f.path)), document.getElementById("st-btn"), true);
-    const keptName = kept.length ? `${baseName(kept[0].path)}${kept.length > 1 ? ` 等 ${kept.length} 个文件` : ""}` : "";
-    const sub = kept.length ? `保留了 ${keptName} 的当前内容${drop.value ? "，贮藏里留着它" : ""}` : r.new_snapshot_id ? "覆盖前的内容已另存快照" : r.dropped ? "贮藏已删除" : "贮藏仍保留";
+    const keptName = !kept.length ? "" : kept.length > 1 ? t("{name} 等 {n} 个文件", { name: baseName(kept[0].path), n: kept.length }) : baseName(kept[0].path);
+    const keptText = drop.value ? t("保留了 {name} 的当前内容，贮藏里留着它", { name: keptName }) : t("保留了 {name} 的当前内容", { name: keptName });
+    const sub = kept.length ? keptText : r.new_snapshot_id ? t("覆盖前的内容已另存快照") : r.dropped ? t("贮藏已删除") : t("贮藏仍保留");
     const snapId = r.new_snapshot_id;
     pod.result({
       wcPath: p,
       tone: "ok",
       ttl: 5000,
-      title: `已取回 ${done.length} 个文件「${name}」`,
+      title: t("已取回 {n} 个文件「{name}」", { n: done.length, name }),
       sub,
-      buttons: [snapId ? { label: "在时光机里看", kind: "link", run: () => void tm.openDrawer({ snapId }) } : { label: "查看贮藏", kind: "link", run: () => void openTab("stash") }],
+      buttons: [snapId ? { label: t("在时光机里看"), kind: "link", run: () => void tm.openDrawer({ snapId }) } : { label: t("查看贮藏"), kind: "link", run: () => void openTab("stash") }],
     });
   }
 
@@ -518,11 +521,11 @@ export const useStashStore = defineStore("stash", () => {
       deleting.value = null;
       if (expanded.value === s.id) collapse();
       list.value = list.value.filter((x) => x.id !== s.id);
-      pod.result({ wcPath: p, tone: "ok", title: `已删除贮藏「${s.name}」` });
+      pod.result({ wcPath: p, tone: "ok", title: t("已删除贮藏「{name}」", { name: s.name }) });
       await Promise.all([reload({ quiet: true }), tm.refreshUsage()]);
     } catch (e) {
       deleting.value = null;
-      pod.result({ wcPath: p, tone: "err", title: "删除贮藏失败", sub: toCommandError(e).message });
+      pod.result({ wcPath: p, tone: "err", title: t("删除贮藏失败"), sub: toCommandError(e).message });
     } finally {
       deleteBusy.value = false;
     }

@@ -33,6 +33,8 @@ import { formatBytes } from "../utils/format";
 import { usePodStore } from "./pod";
 import { useUiStore } from "./ui";
 import { useWorkspaceStore } from "./workspace";
+import { clauses, listText } from "../i18n";
+import { t } from "../i18n";
 
 /** Where a remote node (SSH) is: `ok`, `down` (could not connect) or `connecting`. */
 export type NodeConn = "ok" | "down" | "connecting";
@@ -76,7 +78,17 @@ export type SrvDialog =
   | { kind: "remoteErr"; title: string; err: CommandError };
 
 const accessRank = { "": 0, r: 1, rw: 2 } as const;
-export const ACCESS_LABEL: Record<string, string> = { rw: "读写", r: "只读", "": "无权限" };
+export const ACCESS_LABEL: Record<string, string> = {
+  get rw() {
+    return t("读写");
+  },
+  get r() {
+    return t("只读");
+  },
+  get ""() {
+    return t("无权限");
+  },
+};
 
 export interface Cell {
   /** The value that applies (own rule, or the nearest ancestor's). */
@@ -156,7 +168,7 @@ export const useServerStore = defineStore("server", () => {
       tone: "err",
       title,
       sub: err.message.split("\n")[0].slice(0, 120),
-      buttons: hasFix(err) ? [{ label: "查看命令", kind: "link", run: () => (dlg.value = { kind: "remoteErr", title, err }) }] : undefined,
+      buttons: hasFix(err) ? [{ label: t("查看命令"), kind: "link", run: () => (dlg.value = { kind: "remoteErr", title, err }) }] : undefined,
     });
   }
 
@@ -172,7 +184,7 @@ export const useServerStore = defineStore("server", () => {
     if (!setupDone.value && repos.value.length === 0) return "setup";
     return "stopped";
   });
-  const toolPath = (name: string) => tools.value?.tools.find((t) => t.name === name)?.found ?? null;
+  const toolPath = (name: string) => tools.value?.tools.find((item) => item.name === name)?.found ?? null;
   const svnVersion = computed(() => toolPath("svnserve")?.version ?? toolPath("svnadmin")?.version ?? "");
   const canManageRepos = computed(() => (isRemote.value ? loaded.value && nodeConn.value === "ok" : !["loading", "nf", "setup"].includes(localState.value)));
 
@@ -297,13 +309,13 @@ export const useServerStore = defineStore("server", () => {
       pod.result({
         id: "srv-start",
         wcPath: null,
-        title: "svnserve 已启动",
-        sub: `${status.value.lan_urls[0] ?? status.value.local_url}，端口 ${status.value.port}`,
+        title: t("svnserve 已启动"),
+        sub: t("{url}，端口 {port}", { url: status.value.lan_urls[0] ?? status.value.local_url, port: status.value.port }),
       });
     } catch (e) {
       status.value = (await api.serverStatus(nid()).catch(() => null)) ?? status.value;
       const err = toCommandError(e);
-      if (err.kind !== "port_in_use" && err.kind !== "external_svnserve") pod.result({ id: "srv-start", wcPath: null, tone: "err", title: "svnserve 没能启动", sub: err.message });
+      if (err.kind !== "port_in_use" && err.kind !== "external_svnserve") pod.result({ id: "srv-start", wcPath: null, tone: "err", title: t("svnserve 没能启动"), sub: err.message });
       else swapKey.value++;
     } finally {
       starting.value = false;
@@ -313,9 +325,9 @@ export const useServerStore = defineStore("server", () => {
     try {
       status.value = await api.serverStop(nid());
       swapKey.value++;
-      pod.result({ id: "srv-stop", wcPath: null, title: "svnserve 已停止", sub: "正在进行的检出和提交会断开" });
+      pod.result({ id: "srv-stop", wcPath: null, title: t("svnserve 已停止"), sub: t("正在进行的检出和提交会断开") });
     } catch (e) {
-      failPod("srv-stop", "没能停止 svnserve", e);
+      failPod("srv-stop", t("没能停止 svnserve"), e);
     }
   }
   /** Save root / port; restarts svnserve when it was running. */
@@ -341,7 +353,7 @@ export const useServerStore = defineStore("server", () => {
     await load(true);
     if (!tools.value?.missing.length) {
       const v = svnVersion.value;
-      pod.result({ id: "srv-installed", wcPath: null, title: "已安装 Subversion", sub: `找到 svnadmin 和 svnserve ${v}` });
+      pod.result({ id: "srv-installed", wcPath: null, title: t("已安装 Subversion"), sub: t("找到 svnadmin 和 svnserve {version}", { version: v }) });
     }
   }
 
@@ -393,10 +405,10 @@ export const useServerStore = defineStore("server", () => {
     pod.result({
       id: "srv-repo-new",
       wcPath: null,
-      title: `已创建仓库 ${r.name}`,
-      sub: old ? `authz 里有同名仓库的旧规则，沿用了 ${old} 条` : layout ? "r1，已建好 trunk、branches、tags" : "空仓库，还没有版本",
+      title: t("已创建仓库 {name}", { name: r.name }),
+      sub: old ? t("authz 里有同名仓库的旧规则，沿用了 {old} 条", { old }) : layout ? t("r1，已建好 trunk、branches、tags") : t("空仓库，还没有版本"),
       ttl: old ? 15_000 : 6000,
-      buttons: [{ label: old ? "查看权限" : "添加用户", kind: "secondary", run: () => { tab.value = "acl"; pod.clear("srv-repo-new"); } }],
+      buttons: [{ label: old ? t("查看权限") : t("添加用户"), kind: "secondary", run: () => { tab.value = "acl"; pod.clear("srv-repo-new"); } }],
     });
     return r;
   }
@@ -412,7 +424,7 @@ export const useServerStore = defineStore("server", () => {
     }
     await refreshRepos();
     const where = backupPath ? backupPath.replace(/[\\/][^\\/]*$/, "") : (node.value?.backup_dir ?? "");
-    pod.result({ id: "srv-repo-del", wcPath: null, title: `已删除仓库 ${name}`, sub: backupFirst ? `删除前的备份在 ${where}` : isRemote.value ? "没有备份，服务器上已删除" : "仓库目录在废纸篓里", ttl: 5000 });
+    pod.result({ id: "srv-repo-del", wcPath: null, title: t("已删除仓库 {name}", { name }), sub: backupFirst ? t("删除前的备份在 {where}", { where }) : isRemote.value ? t("没有备份，服务器上已删除") : t("仓库目录在废纸篓里"), ttl: 5000 });
   }
 
   // ---------- users, groups ----------
@@ -435,14 +447,14 @@ export const useServerStore = defineStore("server", () => {
   async function resetPassword(name: string, password: string | undefined) {
     const cred = await api.usersResetPassword(nid(), name, password);
     await copyText(cred.password);
-    pod.result({ id: "srv-reset", wcPath: null, title: `已重置 ${name} 的密码`, sub: "新密码已复制到剪贴板" });
+    pod.result({ id: "srv-reset", wcPath: null, title: t("已重置 {name} 的密码", { name }), sub: t("新密码已复制到剪贴板") });
     return cred;
   }
   async function removeUser(name: string) {
     await api.usersRemove(nid(), name);
     await Promise.all([loadUsers(), loadAuthz()]);
     if (selPerson.value === name) selPerson.value = null;
-    pod.result({ id: "srv-user-del", wcPath: null, title: `已删除用户 ${name}`, ttl: 6000 });
+    pod.result({ id: "srv-user-del", wcPath: null, title: t("已删除用户 {name}", { name }), ttl: 6000 });
   }
   async function addGroup(name: string, members: string[]) {
     await api.usersGroupAdd(nid(), name);
@@ -563,8 +575,8 @@ export const useServerStore = defineStore("server", () => {
         id: "srv-acl-moved",
         wcPath: null,
         tone: "info",
-        title: `合并后 ${moved.changed.length} 个账号在 ${path} 的权限变了`,
-        sub: moved.changed.map((c) => `${c.user}：${ACCESS_LABEL[c.before]}变${ACCESS_LABEL[c.after]}`).join("，"),
+        title: t("合并后 {n} 个账号在 {path} 的权限变了", { n: moved.changed.length, path }),
+        sub: clauses(moved.changed.map((c) => t("{user}：{before}变{after}", { user: c.user, before: ACCESS_LABEL[c.before], after: ACCESS_LABEL[c.after] }))),
         ttl: 8000,
       });
     }
@@ -587,7 +599,7 @@ export const useServerStore = defineStore("server", () => {
     freshPaths.value = [];
     podDirty();
     void loadEffective();
-    pod.result({ id: "srv-acl-discard", wcPath: null, title: "已放弃权限改动", sub: "authz 没有变化", ttl: 3000 });
+    pod.result({ id: "srv-acl-discard", wcPath: null, title: t("已放弃权限改动"), sub: t("authz 没有变化"), ttl: 3000 });
   }
   async function setRaw(on: boolean) {
     if (on) {
@@ -725,12 +737,12 @@ export const useServerStore = defineStore("server", () => {
       pod.undo({
         id: "srv-acl-saved",
         wcPath: null,
-        title: rollback ? "已回滚权限" : "已保存权限",
-        sub: rollback ? "回滚前的文件也备份了" : "旧文件已备份",
+        title: rollback ? t("已回滚权限") : t("已保存权限"),
+        sub: rollback ? t("回滚前的文件也备份了") : t("旧文件已备份"),
         seconds: 6,
         onUndo: () => void (backupId ? undoSave(backupId) : undefined),
         onView: () => void openBackups(true),
-        viewLabel: "查看备份",
+        viewLabel: t("查看备份"),
       });
     } catch (e) {
       saving.value = null;
@@ -748,9 +760,9 @@ export const useServerStore = defineStore("server", () => {
       await loadAuthz();
       workText.value = snapshot.value?.text ?? "";
       workParsed.value = snapshot.value?.parsed ?? null;
-      pod.result({ id: "srv-acl-undo", wcPath: null, title: "已撤销保存", sub: "权限回到保存前的样子" });
+      pod.result({ id: "srv-acl-undo", wcPath: null, title: t("已撤销保存"), sub: t("权限回到保存前的样子") });
     } catch (e) {
-      failPod("srv-acl-undo", "没能撤销", e);
+      failPod("srv-acl-undo", t("没能撤销"), e);
     }
   }
   /** Refreshes the authz backup list; with `show` it also opens the history menu. */
@@ -793,11 +805,11 @@ export const useServerStore = defineStore("server", () => {
       id: "srv-acl-dirty",
       wcPath: null,
       tone: "warn",
-      title: bad ? "authz 原文有错误" : `权限有 ${dirtyCount.value} 处改动还没保存`,
-      sub: "保存前会预览差异",
+      title: bad ? t("authz 原文有错误") : t("权限有 {value} 处改动还没保存", { value: dirtyCount.value }),
+      sub: t("保存前会预览差异"),
       buttons: [
-        { label: "放弃", kind: "secondary", run: () => discard() },
-        { label: "检查并保存", kind: "primary", run: () => void openReview(), disabled: bad },
+        { label: t("放弃"), kind: "secondary", run: () => discard() },
+        { label: t("检查并保存"), kind: "primary", run: () => void openReview(), disabled: bad },
       ],
     });
   }
@@ -816,7 +828,9 @@ export const useServerStore = defineStore("server", () => {
     if (hook.value.config) hookCfg.value = plain(hook.value.config);
     else if (!hookCfg.value.admins.length) {
       const adm = users.value?.groups.find((g) => g.name === "admins");
-      hookCfg.value = { admins: [...(adm?.members ?? [])], protected: ["/trunk"], message: "只有管理员可以把分支合并到 /trunk。请把要合并的分支和版本发给管理员。" };
+      hookCfg.value = { admins: [...(adm?.members ?? [])], protected: ["/trunk"],
+      // Prefilled in the language of the moment; what gets saved stays as written.
+      message: t("只有管理员可以把分支合并到 /trunk。请把要合并的分支和版本发给管理员。") };
     }
     await loadHookPreview();
   }
@@ -840,12 +854,12 @@ export const useServerStore = defineStore("server", () => {
       hook.value = await api.hookInstall(nid(), curRepo.value, plain(hookCfg.value));
       window.clearInterval(tick);
       hookStep.value = 3;
-      const t = await api.hookSelftest(nid(), curRepo.value);
-      hookSelf.value = t;
+      const item = await api.hookSelftest(nid(), curRepo.value);
+      hookSelf.value = item;
       hookStep.value = 4;
       await new Promise((r) => window.setTimeout(r, 300));
       dlg.value = null;
-      hookResultPod(t);
+      hookResultPod(item);
     } catch (e) {
       hookError.value = noteErr(e);
     } finally {
@@ -854,22 +868,22 @@ export const useServerStore = defineStore("server", () => {
       hookBusy.value = "";
     }
   }
-  function hookResultPod(t: HookSelftest) {
-    if (t.ok) pod.result({ id: "srv-hook", wcPath: null, title: "钩子已安装，自检通过", sub: "普通账号合并到 /trunk 会被拒绝", ttl: 5000 });
-    else pod.result({ id: "srv-hook", wcPath: null, tone: "err", title: "钩子装好了，但自检没通过", sub: "现在所有提交都会被拒绝", buttons: [{ label: "关闭", kind: "secondary", run: () => pod.clear("srv-hook") }] });
+  function hookResultPod(item: HookSelftest) {
+    if (item.ok) pod.result({ id: "srv-hook", wcPath: null, title: t("钩子已安装，自检通过"), sub: t("普通账号合并到 /trunk 会被拒绝"), ttl: 5000 });
+    else pod.result({ id: "srv-hook", wcPath: null, tone: "err", title: t("钩子装好了，但自检没通过"), sub: t("现在所有提交都会被拒绝"), buttons: [{ label: t("关闭"), kind: "secondary", run: () => pod.clear("srv-hook") }] });
   }
   async function selftest() {
     if (!curRepo.value) return;
     hookBusy.value = "selftest";
-    const id = pod.task({ id: "srv-hook-t", wcPath: null, title: "正在自检", sub: "3 个测试事务" });
+    const id = pod.task({ id: "srv-hook-t", wcPath: null, title: t("正在自检"), sub: t("3 个测试事务") });
     try {
       hookSelf.value = await api.hookSelftest(nid(), curRepo.value);
       pod.clear(id);
-      if (hookSelf.value.ok) pod.result({ id: "srv-hook-t2", wcPath: null, title: "自检通过", sub: "3 个测试事务的结果都符合预期", ttl: 4000 });
+      if (hookSelf.value.ok) pod.result({ id: "srv-hook-t2", wcPath: null, title: t("自检通过"), sub: t("3 个测试事务的结果都符合预期"), ttl: 4000 });
       else hookResultPod(hookSelf.value);
     } catch (e) {
       pod.clear(id);
-      failPod("srv-hook-t2", "自检没能运行", e);
+      failPod("srv-hook-t2", t("自检没能运行"), e);
     } finally {
       hookBusy.value = "";
     }
@@ -881,7 +895,7 @@ export const useServerStore = defineStore("server", () => {
       hook.value = await api.hookInstall(nid(), curRepo.value, plain(hookCfg.value));
       await selftest();
     } catch (e) {
-      failPod("srv-hook", "没能保存配置", e);
+      failPod("srv-hook", t("没能保存配置"), e);
     } finally {
       hookBusy.value = "";
     }
@@ -895,11 +909,11 @@ export const useServerStore = defineStore("server", () => {
       hookSelf.value = await api.hookSelftest(nid(), curRepo.value);
       pod.result(
         hookSelf.value.ok
-          ? { id: "srv-hook", wcPath: null, title: "已修正配置文件权限，自检通过", sub: `${fixed.join("、")} 的权限已修正（脚本 755，配置 644）`, ttl: 5000 }
-          : { id: "srv-hook", wcPath: null, tone: "err", title: "权限已修正，但自检还没通过", sub: "看左边的自检结果" },
+          ? { id: "srv-hook", wcPath: null, title: t("已修正配置文件权限，自检通过"), sub: t("{files} 的权限已修正（脚本 755，配置 644）", { files: listText(fixed) }), ttl: 5000 }
+          : { id: "srv-hook", wcPath: null, tone: "err", title: t("权限已修正，但自检还没通过"), sub: t("看左边的自检结果") },
       );
     } catch (e) {
-      failPod("srv-hook", "没能修正权限", e);
+      failPod("srv-hook", t("没能修正权限"), e);
     } finally {
       hookBusy.value = "";
     }
@@ -911,7 +925,7 @@ export const useServerStore = defineStore("server", () => {
       hook.value = await api.hookUninstall(nid(), curRepo.value);
       hookSelf.value = null;
       dlg.value = null;
-      pod.result({ id: "srv-hook", wcPath: null, title: "已卸载钩子", sub: "pre-commit 恢复成安装前的样子", ttl: 4000 });
+      pod.result({ id: "srv-hook", wcPath: null, title: t("已卸载钩子"), sub: t("pre-commit 恢复成安装前的样子"), ttl: 4000 });
       await loadHookPreview();
     } catch (e) {
       hookError.value = noteErr(e);
@@ -938,11 +952,11 @@ export const useServerStore = defineStore("server", () => {
     const repo = curRepo.value;
     if (!repo) return;
     bakRunning.value = "start";
-    pod.task({ id: "srv-bak", wcPath: null, title: `正在备份 ${repo}`, sub: "svnadmin hotcopy" });
+    pod.task({ id: "srv-bak", wcPath: null, title: t("正在备份 {repo}", { repo }), sub: "svnadmin hotcopy" });
     const off = await api.onBackupProgress((p) => {
       if (p.repo !== repo) return;
       bakRunning.value = p;
-      pod.progress("srv-bak", null, p.line ? `svnadmin hotcopy，${p.line}` : "svnadmin hotcopy");
+      pod.progress("srv-bak", null, p.line ? t("svnadmin hotcopy，{line}", { line: p.line }) : "svnadmin hotcopy");
     });
     try {
       const e = await api.backupCreate(nid(), repo);
@@ -950,7 +964,7 @@ export const useServerStore = defineStore("server", () => {
       freshBackup.value = e.id;
       window.setTimeout(() => (freshBackup.value = null), 1500);
       pod.clear("srv-bak");
-      pod.result({ id: "srv-bak-done", wcPath: null, title: `已备份 ${repo}`, sub: `${e.revision != null ? `r${e.revision}，` : ""}${formatBytes(e.size_bytes)}`, ttl: 4000 });
+      pod.result({ id: "srv-bak-done", wcPath: null, title: t("已备份 {repo}", { repo }), sub: `${e.revision != null ? t("r{revision}，", { revision: e.revision }) : ""}${formatBytes(e.size_bytes)}`, ttl: 4000 });
     } catch (e) {
       const err = toCommandError(e);
       await loadBackups().catch(() => undefined);
@@ -960,11 +974,11 @@ export const useServerStore = defineStore("server", () => {
         id: "srv-bak-fail",
         wcPath: null,
         tone: "err",
-        title: `备份失败：${err.message.split("\n")[0].slice(0, 40)}`,
-        sub: "仓库没有变化",
+        title: t("备份失败：{error}", { error: err.message.split("\n")[0].slice(0, 40) }),
+        sub: t("仓库没有变化"),
         buttons: [
-          { label: "查看原因", kind: "link", run: () => (dlg.value = { kind: "bakWhy", entry: failed ?? ({ repo, id: "", path: "", time: null, size_bytes: 0, revision: null, how: "manual", ok: false, error: err.message } as BackupEntry) }) },
-          { label: "重试", kind: "secondary", run: () => { pod.clear("srv-bak-fail"); void backupNow(); } },
+          { label: t("查看原因"), kind: "link", run: () => (dlg.value = { kind: "bakWhy", entry: failed ?? ({ repo, id: "", path: "", time: null, size_bytes: 0, revision: null, how: "manual", ok: false, error: err.message } as BackupEntry) }) },
+          { label: t("重试"), kind: "secondary", run: () => { pod.clear("srv-bak-fail"); void backupNow(); } },
         ],
       });
     } finally {
@@ -973,16 +987,16 @@ export const useServerStore = defineStore("server", () => {
     }
   }
   async function restoreBackup(entry: BackupEntry, confirm: string) {
-    const id = pod.task({ id: "srv-restore", wcPath: null, title: `正在恢复 ${entry.repo}`, sub: isRemote.value ? "现在的仓库会存进备份目录" : "先备份现在的仓库" });
+    const id = pod.task({ id: "srv-restore", wcPath: null, title: t("正在恢复 {repo}", { repo: entry.repo }), sub: isRemote.value ? t("现在的仓库会存进备份目录") : t("先备份现在的仓库") });
     dlg.value = null;
     try {
       const r = await api.backupRestore(nid(), entry.repo, entry.id, confirm);
       pod.clear(id);
       await Promise.all([loadBackups(), openRepo(entry.repo), refreshRepos()]);
-      pod.result({ id: "srv-restored", wcPath: null, title: `已恢复到 r${r.revision_after ?? entry.revision ?? "?"}`, sub: "恢复前的仓库已存为一份备份", ttl: 6000 });
+      pod.result({ id: "srv-restored", wcPath: null, title: t("已恢复到 r{revision_after}", { revision_after: r.revision_after ?? entry.revision ?? "?" }), sub: t("恢复前的仓库已存为一份备份"), ttl: 6000 });
     } catch (e) {
       pod.clear(id);
-      failPod("srv-restored", "恢复没有完成", e);
+      failPod("srv-restored", t("恢复没有完成"), e);
     }
   }
   async function deleteBackup(entry: BackupEntry) {
@@ -1002,8 +1016,8 @@ export const useServerStore = defineStore("server", () => {
     offSched = await api.onScheduledBackup((r) => {
       pod.result(
         r.ok
-          ? { id: `srv-sched-${r.repo}`, wcPath: null, title: `定时备份完成：${r.repo}`, ttl: 4000 }
-          : { id: `srv-sched-${r.repo}`, wcPath: null, tone: "err", title: `定时备份失败：${r.repo}`, sub: r.error ?? undefined },
+          ? { id: `srv-sched-${r.repo}`, wcPath: null, title: t("定时备份完成：{repo}", { repo: r.repo }), ttl: 4000 }
+          : { id: `srv-sched-${r.repo}`, wcPath: null, tone: "err", title: t("定时备份失败：{repo}", { repo: r.repo }), sub: r.error ?? undefined },
       );
       if (curRepo.value === r.repo) void loadBackups();
     });
@@ -1045,7 +1059,7 @@ export const useServerStore = defineStore("server", () => {
   function askFingerprint(draft: SshNodeDraft | null, host: string, sshPort: number, fp: SshFingerprint | undefined, old: SshFingerprint | null | undefined, flow: boolean) {
     if (!fp) {
       scan.value.busy = false;
-      scan.value.error = "服务器没有给出主机指纹";
+      scan.value.error = t("服务器没有给出主机指纹");
       return;
     }
     dlg.value = { kind: "fingerprint", host, sshPort, fp: plain(fp), old: old ? plain(old) : null, flow };
@@ -1086,7 +1100,7 @@ export const useServerStore = defineStore("server", () => {
     dlg.value = null;
     loaded.value = false;
     await load();
-    pod.result({ id: "srv-node-added", wcPath: null, title: `已添加${res.node.name}`, sub: `找到 ${repos.value.length} 个仓库`, ttl: 4000 });
+    pod.result({ id: "srv-node-added", wcPath: null, title: t("已添加{name}", { name: res.node.name }), sub: t("找到 {n} 个仓库", { n: repos.value.length }), ttl: 4000 });
     return res.node.id;
   }
 
@@ -1132,7 +1146,7 @@ export const useServerStore = defineStore("server", () => {
       loaded.value = false;
       await load();
     }
-    pod.result({ id: "srv-node-saved", wcPath: null, title: "已保存连接设置", sub: `${draft.user}@${draft.host}`, ttl: 4000 });
+    pod.result({ id: "srv-node-saved", wcPath: null, title: t("已保存连接设置"), sub: `${draft.user}@${draft.host}`, ttl: 4000 });
     return true;
   }
   /** The secrets typed in the form do not stay in memory once the node is saved. */
@@ -1176,7 +1190,7 @@ export const useServerStore = defineStore("server", () => {
     setConn(nodeId.value, "down", {
       kind: d.old ? "ssh_host_changed" : "ssh_host_unknown",
       code: null,
-      message: d.old ? `${d.host} 的主机指纹和记下的不一样，没有信任，已断开。` : `没有信任 ${d.host} 的主机指纹，没有连接。`,
+      message: d.old ? t("{host} 的主机指纹和记下的不一样，没有信任，已断开。", { host: d.host }) : t("没有信任 {host} 的主机指纹，没有连接。", { host: d.host }),
       fingerprint: d.fp,
       old_fingerprint: d.old ?? null,
     });
@@ -1199,7 +1213,7 @@ export const useServerStore = defineStore("server", () => {
     loaded.value = false;
     await load(true);
     if (nodeId.value === id && connOf(id) === "ok") {
-      pod.result({ id: "srv-node-recon", wcPath: null, title: `已连接${node.value?.name ?? ""}`, sub: `${node.value?.host}，${repos.value.length} 个仓库`, ttl: 4000 });
+      pod.result({ id: "srv-node-recon", wcPath: null, title: t("已连接{name}", { name: node.value?.name ?? "" }), sub: t("{host}，{n} 个仓库", { host: node.value?.host ?? "", n: repos.value.length }), ttl: 4000 });
     }
   }
   async function renameNode(name: string) {
@@ -1212,7 +1226,7 @@ export const useServerStore = defineStore("server", () => {
     nodes.value = await api.serverNodes();
     const { [n.id]: _gone, ...rest } = conn.value;
     conn.value = rest;
-    pod.result({ id: "srv-node-removed", wcPath: null, title: `已从 OpenSvn 里移除${n.name}`, sub: "服务器不受影响", ttl: 4000 });
+    pod.result({ id: "srv-node-removed", wcPath: null, title: t("已从 OpenSvn 里移除{name}", { name: n.name }), sub: t("服务器不受影响"), ttl: 4000 });
   }
 
   // ---------- connect a client with a repository account ----------
@@ -1234,17 +1248,17 @@ export const useServerStore = defineStore("server", () => {
       c.phase = "form";
       await ws.load();
       ws.select(o.dest);
-      pod.result({ id: "srv-checkout-ok", wcPath: null, title: "检出完成", sub: `${o.user} 的账号已交给 svn 保存` });
+      pod.result({ id: "srv-checkout-ok", wcPath: null, title: t("检出完成"), sub: t("{user} 的账号已交给 svn 保存", { user: o.user }) });
     } catch (e) {
       const err = toCommandError(e);
       c.phase = "form";
-      if (err.kind === "cancelled") pod.result({ id: "checkout-cancelled", wcPath: null, title: "已取消检出", sub: "已下载的文件已删除" });
+      if (err.kind === "cancelled") pod.result({ id: "checkout-cancelled", wcPath: null, title: t("已取消检出"), sub: t("已下载的文件已删除") });
       else
         pod.result({
           id: "srv-checkout-fail",
           wcPath: null,
           tone: "err",
-          title: err.kind === "auth_required" ? `${o.user} 的用户名或密码不对` : err.kind === "authz_denied" ? `${o.user} 没有读取这个地址的权限` : "检出失败",
+          title: err.kind === "auth_required" ? t("{user} 的用户名或密码不对", { user: o.user }) : err.kind === "authz_denied" ? t("{user} 没有读取这个地址的权限", { user: o.user }) : t("检出失败"),
           sub: err.message.split("\n")[0].slice(0, 120),
         });
     } finally {

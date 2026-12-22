@@ -5,6 +5,8 @@ import { LEVEL, usePodStore } from "../stores/pod";
 import { useServerStore } from "../stores/server";
 import { useVerifyStore, type Check } from "../stores/verify";
 import { checkPct, checkText } from "../utils/verify";
+import { t } from "../i18n";
+import { clauses } from "../i18n";
 
 const ID = "srv-verify";
 
@@ -34,12 +36,15 @@ export function useVerifyPod() {
     if (!c) return pod.clear(ID);
     const rest = hidden.value.length - 1;
     const fields = {
-      title: `${c.cancelling ? "正在取消检查" : "正在检查"} ${c.id === null ? c.repo : `${c.repo} 的备份`}`,
-      sub: `${checkText(c)}${rest ? `，另有 ${rest} 个` : ""}`,
+      title:
+        c.id === null
+          ? c.cancelling ? t("正在取消检查 {repo}", { repo: c.repo }) : t("正在检查 {repo}", { repo: c.repo })
+          : c.cancelling ? t("正在取消检查 {repo} 的备份", { repo: c.repo }) : t("正在检查 {repo} 的备份", { repo: c.repo }),
+      sub: rest ? clauses([checkText(c), t("另有 {n} 个", { n: rest })]) : checkText(c),
       progress: checkPct(c),
       buttons: [
-        { label: "查看", kind: "secondary" as const, run: () => view(c) },
-        { label: "取消", kind: "secondary" as const, run: () => void verify.cancel(c.node, c.repo), disabled: c.cancelling },
+        { label: t("查看"), kind: "secondary" as const, run: () => view(c) },
+        { label: t("取消"), kind: "secondary" as const, run: () => void verify.cancel(c.node, c.repo), disabled: c.cancelling },
       ],
     };
     const cur = pod.entries.find((e) => e.id === ID);
