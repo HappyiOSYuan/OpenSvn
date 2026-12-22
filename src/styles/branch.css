@@ -313,6 +313,8 @@ html.rm .cb.on .ic { animation: none; }
 :root:lang(en) .nd-dlg .fld { grid-template-columns: 62px minmax(0, 1fr); }
 html[lang="en"] .brs-row .lab { width: auto; }
 html[lang="en"] .h2-ctxbar { flex-wrap: wrap; height: auto; min-height: 36px; padding-block: 4px; }
-html[lang="en"] .brs-f .btn.pri { max-width: 260px; }
+html[lang="en"] .brs-f { flex-wrap: wrap; }
+html[lang="en"] .brs-f .btn.pri { max-width: 100%; }
 html[lang="en"] .brs-row { flex-wrap: wrap; row-gap: 6px; }
 html[lang="en"] .mg-rib .rt { flex-wrap: wrap; row-gap: 2px; }
+html[lang="en"] .mg-rib .ra { flex-wrap: wrap; }

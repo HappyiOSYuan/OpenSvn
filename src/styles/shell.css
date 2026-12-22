@@ -116,7 +116,8 @@ html.rm .page { animation: fadeIn 120ms linear both; }
 /* 提交页让开右侧提交说明栏（300 + 间距 8 = 308；960 为 252 + 8 = 260），时光机抽屉打开时让开抽屉宽度 */
 /* Where the drawer or the commit panel leaves too little room, the sentences in the bar give way, not its buttons. */
 .pod-wrap { container-type: inline-size; }
-.pod-in { max-width: calc(100cqw - 16px); }
+/* Its own width first (the pod is sized from it), capped by the room there is. */
+.pod-in { width: max-content; max-width: calc(100cqw - 16px); }
 .pod-in > :is(.pt, .ps) { min-width: 0; }
 .pod-in > .btn:not(.shrink) { flex-shrink: 0; }
 .pod-in > .btn.shrink { display: block; min-width: 0; line-height: 32px; overflow: hidden; text-overflow: ellipsis; }
