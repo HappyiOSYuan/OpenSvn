@@ -422,8 +422,7 @@ html.rm .fmenu.sub { animation: fFade 120ms linear both; }
 
 /* 改动视图：访达改名提示条 */
 .pairban { display: flex; align-items: center; gap: 10px; margin: 8px 8px 0; min-height: 52px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--background-warning); flex: none; }
-.pairban .pbi { width: 18px; height: 18px; color: var(--icon-warning); flex: none; }
-.pairban .pbt { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12.5px; color: var(--text); }
-.pairban .pbt b { font-weight: 600; }
-.pairban .pbt .mono { font: 11px var(--mono); color: var(--text-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 文字让位、按钮保持完整：长文件名在任意处折行 */
+.pairban .pb-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pairban .btn { flex: none; }
 .ws-row .from { font-size: 11.5px; color: var(--text-subtlest); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

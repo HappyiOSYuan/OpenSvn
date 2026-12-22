@@ -203,9 +203,9 @@ test("UI-65 有未保存的钩子改动时不能重启更新", async ({ openScen
   await row(page, "pre-lock").click();
   await editor(page, "pre-lock").fill("#!/bin/sh\n# 改到一半\n");
   await page.locator("[data-au-row]").click();
-  const panel = page.getByRole("dialog", { name: /更新说明/ });
+  const panel = page.getByRole("dialog", { name: /已准备好更新/ });
   await expect(panel).toContainText("钩子页有没保存的改动，现在重启会丢掉它们");
-  await expect(panel.getByRole("button", { name: "重启并更新" })).toHaveAttribute("aria-disabled", "true");
+  await expect(panel.getByRole("button", { name: "更新并重启" })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "放弃改动" }).click();
   await page.locator("[data-au-row]").click();

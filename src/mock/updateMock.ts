@@ -84,12 +84,27 @@ export function auInit(id: string | null): AuInit | null {
   return win ? { ...init, win: true } : init;
 }
 
+declare global {
+  interface Window {
+    __au?: (id: string) => void;
+  }
+}
+
 /** Whether the demo has an svn operation running (set by the scenario; restart then answers busy). */
 export const auDemo = { busy: false };
 
-export function createUpdateMock(current: string, init: AuInit | null): UpdateBridge {
+/**
+ * `prompt` (`?prompt=1`): the new-version dialog may pop up, and the preferences survive a reload.
+ * Without it the version counts as already announced, so the other scenarios are not covered by a dialog.
+ */
+export function createUpdateMock(current: string, init: AuInit | null, prompt = false): UpdateBridge {
   const listeners = new Set<(s: UpdateSnapshot) => void>();
-  let prefs: UpdatePrefs = { ...DEFAULT_UPDATE_PREFS, ...init?.prefs };
+  const KEY = "opensvn.mock.updatePrefs";
+  const saved = prompt ? (JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<UpdatePrefs>) : { update_prompted_version: TARGET };
+  let prefs: UpdatePrefs = { ...DEFAULT_UPDATE_PREFS, ...init?.prefs, ...saved };
+  const keep = () => {
+    if (prompt) localStorage.setItem(KEY, JSON.stringify(prefs));
+  };
   let state: UpdateState = init?.state ?? { kind: "idle" };
   const win = init?.win ?? false;
   const today = new Date();
@@ -117,6 +132,11 @@ export function createUpdateMock(current: string, init: AuInit | null): UpdateBr
     timer = null;
   };
   const total = (win ? 86.7 : 98.4) * MB;
+  // The UI tests move the state along: `window.__au("pan-ready")`.
+  window.__au = (id) => {
+    const next = auInit(id);
+    if (next) set(next.state);
+  };
 
   function startDownload() {
     stop();
@@ -150,11 +170,13 @@ export function createUpdateMock(current: string, init: AuInit | null): UpdateBr
     install: async () => (auDemo.busy ? { ok: false, busy: true } : { ok: true }),
     skip: async (version) => {
       prefs = { ...prefs, update_skipped_version: version };
+      keep();
       set({ kind: "up-to-date", checkedAt: Date.now() });
     },
     openRelease: async () => {},
     setPrefs: async (patch) => {
       prefs = { ...prefs, ...patch };
+      keep();
       emit();
       return prefs;
     },

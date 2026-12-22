@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  ExternalLink,
   ArrowUp,
   ChevronRight,
   CircleAlert,
@@ -165,7 +166,7 @@ function rowItems(r: Extract<Row, { t: "item" }>): FMenuItem[] {
     } else {
       items.push({ label: "预览", run: () => repo.setWide("pv") });
       items.push({ label: "快速查看", kb: "空格", run: () => quickLook(p) });
-      items.push({ label: "用默认应用打开", run: () => void repo.openWithApp(p) });
+      items.push({ label: "用默认程序打开", icon: ExternalLink, run: () => void repo.openWithApp([p]) });
       items.push({ label: "导出…", icon: FileDown, run: () => exportAt(p, true) });
       items.push({ label: "逐行追溯", run: () => repo.setWide("blame") });
       items.push({ sep: true });
@@ -179,6 +180,10 @@ function rowItems(r: Extract<Row, { t: "item" }>): FMenuItem[] {
     items.push({ label: "复制地址", icon: Link2, run: () => void repo.copyUrl(p) });
     items.push({ sep: true });
     items.push({ label: "改名…", icon: Pencil, kb: "Enter", ...dis, run: () => repo.startRename(p) });
+  }
+  if (multi) {
+    const files = paths.filter((x) => repo.itemRows.some((q) => q.path === x && q.e.kind === "file"));
+    if (files.length) items.push({ label: `用默认程序打开 ${files.length} 个文件`, icon: ExternalLink, run: () => void repo.openWithApp(files) });
   }
   items.push({ label: "移动到…", icon: FolderInput, ...dis, run: () => (repo.dlg = { kind: "move", paths, dest: null, copy: false }) });
   if (!multi && isBranchLayer(p)) items.push({ label: "新建分支或标签…", icon: GitBranchPlus, sub: `从 ${nameOf(p)} 复制，在服务器上完成`, run: () => (repo.dlg = { kind: "copy", path: p, as: "branch" }) });
@@ -286,7 +291,7 @@ function quickLook(at?: string) {
   for (const r of repo.itemRows) {
     if (r.e.kind === "dir") continue;
     if (r.path === (at ?? repo.sel)) index = items.length;
-    items.push({ id: r.path, name: r.e.name, remote: { url: repo.urlFor(r.path), rev: repo.past ? repo.rev : null }, source: repo.past && repo.rev != null ? `仓库 r${repo.rev}` : "仓库最新版本" });
+    items.push({ id: r.path, name: r.e.name, remote: { url: repo.urlFor(r.path), rev: repo.past ? repo.rev : null, headRev: repo.head }, source: repo.past && repo.rev != null ? `仓库 r${repo.rev}` : "仓库最新版本" });
   }
   void extras.quickLookOpen(items, index);
 }

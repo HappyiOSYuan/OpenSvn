@@ -44,10 +44,11 @@
 .drag-ghost .n { position: absolute; right: -8px; top: -8px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--pri); color: var(--on-pri); font: 700 11px/20px var(--ui); text-align: center; box-shadow: 0 0 0 2px var(--paper); }
 .drag-ghost.bad { color: var(--ink-2); }
 .dg-tip { position: fixed; z-index: 90; pointer-events: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12px; font-weight: 600; white-space: nowrap;
-  background: var(--pod); color: var(--pod-ink); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); animation: fadeIn 140ms var(--e-out) both; }
+  background: var(--surface-inverse); color: var(--text-on-inverse); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); animation: fadeIn 140ms var(--e-out) both; }
 .dg-tip .ic { width: 14px; height: 14px; }
-.dg-tip .ok-i { color: var(--pod-pri); display: inline-flex; }
-.dg-tip .no-i { color: var(--pod-err); display: inline-flex; }
+.dg-tip .ok-i { color: var(--text-brand-on-inverse); display: inline-flex; }
+.dg-tip .no-i { color: var(--text-danger-on-inverse); display: inline-flex; }
+html.solid .dg-tip { background: var(--surface-inverse-solid); }
 html.solid .drag-ghost, html.solid .dg-tip { -webkit-backdrop-filter: none; backdrop-filter: none; }
 html.solid .drag-ghost, html.solid .drag-ghost.multi::before, html.solid .drag-ghost.multi::after { background: var(--paper); }
 

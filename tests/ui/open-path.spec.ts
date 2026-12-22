@@ -1,7 +1,7 @@
-// 「用默认应用打开」走真实的主进程（electron/main.ts）；shell.openPath 和确认框换成记录用的假函数，不会打开任何外部程序。
+// 「用默认程序打开」走真实的主进程（electron/main.ts）；shell.openPath 和确认框换成记录用的假函数，不会打开任何外部程序。
 import { test, expect, _electron, type ElectronApplication, type Page } from "@playwright/test";
 import { build } from "esbuild";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ let page: Page;
 type Seen = { opened: string[]; asked: { message: string; detail?: string; buttons?: string[]; defaultId?: number; cancelId?: number }[]; answer: number };
 const seen = () => app.evaluate(() => (globalThis as unknown as { seen: Seen }).seen);
 const answer = (n: number) => app.evaluate((_e, v) => void ((globalThis as unknown as { seen: Seen }).seen.answer = v), n);
-const open = (target: string) => page.evaluate((p) => (window as unknown as { opensvn: { openPath(t: string): Promise<string> } }).opensvn.openPath(p), target);
+const open = (target: string) => page.evaluate((p) => (window as unknown as { opensvn: { openPath(t: string): Promise<string | null> } }).opensvn.openPath(p), target);
 const file = (name: string, mode = 0o644) => {
   const p = path.join(wc, name);
   writeFileSync(p, "x\n");
@@ -61,7 +61,7 @@ test.beforeEach(() => app.evaluate(() => {
   s.answer = 0;
 }));
 
-test("UI-71 工作副本里的普通文件能用默认应用打开，不弹确认框", async () => {
+test("UI-71 工作副本里的普通文件能用默认程序打开，不弹确认框", async () => {
   const doc = file("说明 文档.txt");
   expect(await open(doc)).toBe("");
   expect(await seen()).toMatchObject({ opened: [doc], asked: [] });
@@ -74,7 +74,7 @@ test("UI-72 目录、.app、相对路径、不存在的文件被拒绝并给出�
   expect(await seen()).toMatchObject({ opened: [], asked: [] });
 });
 
-test("UI-73 脚本和可执行文件先确认：默认取消，取消不算错误，确认后才打开", async () => {
+test("UI-73 脚本和可执行文件先确认：默认取消，取消返回 null，确认后才打开", async () => {
   const targets = [file("deploy.sh"), file("SETUP.EXE"), file("run.command")];
   if (process.platform !== "win32") {
     targets.push(file("runme", 0o755));
@@ -82,7 +82,7 @@ test("UI-73 脚本和可执行文件先确认：默认取消，取消不算错�
     symlinkSync(targets[0], path.join(wc, "readme.txt"));
     targets.push(path.join(wc, "readme.txt"));
   }
-  for (const target of targets) expect(await open(target), target).toBe("");
+  for (const target of targets) expect(await open(target), target).toBeNull();
   const first = await seen();
   expect(first.opened).toEqual([]);
   expect(first.asked).toHaveLength(targets.length);
@@ -100,4 +100,21 @@ test("UI-74 废纸篓目录在 macOS 上放行，里面的子目录不放行", a
   expect(await open(trash)).toBe("");
   expect(await open(path.dirname(trash))).not.toBe("");
   expect((await seen()).opened).toEqual([realpathSync(trash)]);
+});
+
+test("UI-125 临时副本文件夹里的文件打开前设为只读，工作副本里的文件不改", async () => {
+  const temp = await app.evaluate(({ app }) => app.getPath("temp"));
+  const openDir = path.join(temp, "opensvn-open");
+  mkdirSync(openDir, { recursive: true });
+  const sub = mkdtempSync(path.join(openDir, "uitest-"));
+  try {
+    const copy = path.join(sub, "a-r3.txt");
+    writeFileSync(copy, "x\n");
+    const own = file("own.txt");
+    for (const target of [copy, own]) expect(await open(target), target).toBe("");
+    expect(statSync(copy).mode & 0o222).toBe(0);
+    expect(statSync(own).mode & 0o200).not.toBe(0);
+  } finally {
+    rmSync(sub, { recursive: true, force: true });
+  }
 });

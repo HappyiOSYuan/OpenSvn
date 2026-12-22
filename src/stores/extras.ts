@@ -1,13 +1,13 @@
 import { defineStore } from "pinia";
 import { reactive, ref } from "vue";
 import { runWithAuth } from "../api/runWithAuth";
-import { openPath } from "../api/bridge";
 import { openTerminal, previewFile, quickLook, quickLookExport, settingsSet, terminalList, toCommandError } from "../api/svn";
 import type { FilePreview, TerminalId, TerminalList } from "../api/types";
 import type { Align } from "../utils/imageDiff";
 import { isMacPlatform } from "../utils/extras";
 import { useSettingsStore } from "./settings";
 import { usePodStore } from "./pod";
+import { useOpenFileStore } from "./openFile";
 
 const IMG_KEY = "opensvn.imageCompare";
 const goto = (to: string) => {
@@ -25,7 +25,7 @@ export interface QlItem {
   /** An absolute path on this computer. */
   local?: string;
   /** A repository file (fetched with svn export before it is shown). */
-  remote?: { url: string; rev: number | null };
+  remote?: { url: string; rev: number | null; /** The newest revision, to name the copy after when `rev` is null. */ headRev?: number | null };
   /** Where it comes from, as the panel says it: 工作副本 / r4611. */
   source: string;
 }
@@ -229,13 +229,9 @@ export const useExtrasStore = defineStore("extras", () => {
   /** The file the panel (or the system's panel) shows, opened with the default application. */
   async function openDefault(item: QlItem | undefined) {
     if (!item) return;
-    try {
-      const path = await localPath(item);
-      const msg = await openPath(path);
-      if (msg) pod.result({ wcPath: null, tone: "err", title: "没能打开", sub: msg, persistent: true });
-    } catch (e) {
-      pod.result({ wcPath: null, tone: "err", title: "没能打开", sub: toCommandError(e).message.split("\n")[0], persistent: true });
-    }
+    const open = useOpenFileStore().open;
+    if (item.local) await open([{ name: item.name, local: item.local }]);
+    else if (item.remote) await open([{ name: item.name, url: item.remote.url, rev: item.remote.rev ?? item.remote.headRev ?? null }]);
   }
 
   /** Image rows whose size or format changed (known once the comparison was opened): key = working copy + path. */

@@ -7,6 +7,8 @@ import { CloseIntent } from "./closeIntent";
 import { QUIT_CANCEL, QUIT_TITLE, QUIT_WAIT, quitText, type QuitTask } from "../src/utils/quitTasks";
 import { Core, type CoreReply } from "./core";
 import { decideOpen } from "./openPath";
+import { lockCopy, sweepCopies } from "./openTemp";
+import { Notifier } from "./notify";
 import { initUpdater, updaterCancelInstall, updaterWillQuit } from "./updater";
 
 const DEV_URL = "http://localhost:1420";
@@ -28,6 +30,7 @@ const WRITE_METHODS = new Set([
   "users_import_apply", "authz_copy_apply",
 ]);
 let writesRunning = 0;
+let notifier: Notifier;
 /** Exports, imports and test runs in flight: quitting cancels them, so the user is asked first. */
 const longTasks = new Set<QuitTask>();
 const LONG_METHODS: Record<string, QuitTask["op"]> = { repo_dump: "dump", repo_load: "load", server_schedule_run: "testrun" };
@@ -322,7 +325,7 @@ function windowsHasMica(): boolean {
 }
 
 /** Opaque window colour before the page paints (Windows without Mica). Keep equal to the .os-splash background (--surface-canvas) in index.html. */
-const SPLASH_BG = { light: "#DFE9F7", dark: "#0D131C" };
+const SPLASH_BG = { light: "#DFE9F7", dark: "#0f1017" };
 
 function windowOptions(): BrowserWindowConstructorOptions {
   const options: BrowserWindowConstructorOptions = {
@@ -423,18 +426,23 @@ function openExternal(url: string): void {
   }
 }
 
+/** Where the temporary copies of repository and history files are exported to before they are opened. */
+const openDir = (): string => path.join(app.getPath("temp"), "opensvn-open");
+
 function registerIpc(): void {
   ipcMain.handle("core:invoke", (_event, method: unknown, params: unknown): Promise<CoreReply> | CoreReply => {
     if (typeof method !== "string" || !METHODS.has(method)) {
       return { err: { kind: "other", code: null, message: `unknown method ${String(method)}` } };
     }
     const safeParams = params && typeof params === "object" ? params : {};
-    if (!WRITE_METHODS.has(method)) return core.invoke(method, safeParams);
+    const writes = WRITE_METHODS.has(method);
+    const run = () => notifier.track(method, safeParams, writes, () => core.invoke(method, safeParams));
+    if (!writes) return run();
     writesRunning += 1;
     const op = LONG_METHODS[method];
     const task: QuitTask | null = op ? { op, repo: String((safeParams as { repo?: unknown }).repo ?? "") } : null;
     if (task) longTasks.add(task);
-    return core.invoke(method, safeParams).finally(() => {
+    return run().finally(() => {
       writesRunning -= 1;
       if (task) longTasks.delete(task);
     });
@@ -449,14 +457,15 @@ function registerIpc(): void {
   // A few well-known folders (default places of a checkout or an export) and the folder "open with the default app" files go to.
   ipcMain.handle("app:path", (_event, name: unknown): string => {
     if (name === "home" || name === "desktop" || name === "documents" || name === "downloads") return app.getPath(name);
-    if (name === "open") return path.join(app.getPath("temp"), "opensvn-open");
+    if (name === "open") return openDir();
     return "";
   });
 
-  // Hands a file to the system (the default application). What is allowed is decided here, not by the page: see openPath.ts.
-  ipcMain.handle("shell:open-path", async (event, target: unknown): Promise<string> => {
+  // Hands a file to the system (the default application): "" = opened, null = the user cancelled, otherwise why not. What is allowed is decided here, not by the page: see openPath.ts.
+  ipcMain.handle("shell:open-path", async (event, target: unknown): Promise<string | null> => {
     const decision = decideOpen(target, { home: app.getPath("home"), platform: process.platform });
     if (decision.action === "reject") return decision.reason;
+    lockCopy(decision.path, openDir());
     if (decision.action === "confirm") {
       const options: MessageBoxOptions = {
         type: "warning",
@@ -468,7 +477,7 @@ function registerIpc(): void {
       };
       const parent = BrowserWindow.fromWebContents(event.sender);
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-      if (response !== 1) return "";
+      if (response !== 1) return null;
     }
     return shell.openPath(decision.path);
   });
@@ -577,7 +586,24 @@ void app.whenReady().then(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(`core:event:${event}`, payload);
   });
   core.start();
+  // The same id as the installer's shortcut, or Windows shows no notifications.
+  if (process.platform === "win32") app.setAppUserModelId("com.opensvn.app");
+  notifier = new Notifier({
+    core,
+    window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
+    show: () => {
+      mainWindow ??= createWindow();
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      app.focus({ steal: true });
+      mainWindow.focus();
+      return mainWindow;
+    },
+  });
+  notifier.registerIpc();
+  notifier.start();
   registerIpc();
+  sweepCopies(openDir());
   // A restart for an update is refused during other writes; the long tasks get the quit question instead.
   initUpdater({ isBusy: () => writesRunning > 0, blocksRestart: () => writesRunning > longTasks.size });
   mainWindow = createWindow();

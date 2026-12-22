@@ -11,7 +11,7 @@
 .btn:active { transform: scale(.97); }
 .btn:active::after { background: var(--state-2); opacity: 1; }
 /* 默认 = 描边（旧 .btn 默认是白底描边） */
-.btn:not(.pri):not(.primary):not(.ton):not(.red):not(.danger):not(.red-soft):not(.danger-soft):not(.ghost):not(.gbtn):not(.lk) { box-shadow: inset 0 0 0 1px var(--border); }
+.btn:not(.pri):not(.primary):not(.ton):not(.red):not(.danger):not(.red-soft):not(.danger-soft):not(.ghost):not(.gbtn):not(.lk):not(:where(.pod .btn)) { box-shadow: inset 0 0 0 1px var(--border); }
 .btn.out { box-shadow: inset 0 0 0 1px var(--border); }
 /* 主按钮 / 危险按钮：悬停、按下换实色（bold -> hovered -> pressed），不再叠白光 */
 .btn.pri, .btn.primary { background: var(--background-brand-bold); color: var(--text-on-brand); box-shadow: none; }
@@ -42,6 +42,10 @@
 .btn.loading { pointer-events: none; }
 .btn.active, .btn.filter-on { background: var(--background-selected); color: var(--text-selected); box-shadow: inset 0 0 0 1px var(--border-selected); }
 .btn.active .ic, .btn.filter-on .ic { color: var(--icon-selected); }
+/* 深色：次要按钮给看得见的边界（>= 3:1）。文字链接、图标按钮、状态舱和选中行工具条里的不加 */
+html.dark .btn:not(.pri):not(.primary):not(.red):not(.danger):not(.red-soft):not(.danger-soft):not(.warn-o):not(.warn-outline):not(.ghost):not(.gbtn):not(.lk):not(.ic):not(.icon):not(.active):not(.filter-on):not(:where(.pod .btn, .ws-ctx .btn, .rb-ctx .btn)),
+html.dark .gbtn:not(.ic):not(.icon):not(.on), html.dark .btn.ghost.edge, html.dark .xf-btn.out { box-shadow: inset 0 0 0 1px var(--border-bold); }
+html.dark .btn:is(.red-soft, .danger-soft):not(:where(.pod .btn)) { box-shadow: inset 0 0 0 1px var(--border-danger); }
 /* 玻璃上的按钮：状态层是光 */
 .gbtn { background: var(--glass-1); box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec); }
 .gbtn::after { background: var(--light); }
@@ -62,7 +66,11 @@ html.rm .ripple { display: none; }
 .seg > button[disabled] { color: var(--text-disabled); }
 .seg > button .ic { width: 14px; height: 14px; margin-right: 4px; vertical-align: -3px; color: currentColor; }
 .seg .knob { position: absolute; top: 2px; bottom: 2px; left: 0; width: 0; border-radius: 12px; background: var(--paper); box-shadow: var(--shadow-knob), 0 0 0 .5px var(--rim-2); transition: left 240ms var(--spring), width 240ms var(--spring); }
-html.dark .seg .knob { background: var(--line-2); }
+/* 深色分段控件：槽压到最深、选中格提亮并描边（侧栏切换、改动 / 全部文件、面板筛选同一套） */
+html.dark :is(.seg, .mode-sw, .vseg, .ap-seg, .xf-seg) { background: var(--seg-track); }
+html.dark :is(.seg, .mode-sw, .vseg, .xf-seg) .knob, html.dark .ap-seg button.on { background: var(--seg-on); box-shadow: inset 0 0 0 1px var(--border-bold), var(--shadow-knob); }
+/* 冲突预告里的选中格保留「我的 / 服务器的」底色，只补描边 */
+html.dark .upf-rh .seg[data-up] .knob { box-shadow: inset 0 0 0 1px var(--border-bold); }
 .seg.ready .knob { opacity: 1; }
 .seg:not(.ready) .knob { opacity: 0; transition: none; }
 
@@ -142,6 +150,9 @@ html.rm .cb.on .ic { animation: none; }
 .dlg { position: relative; width: 440px; max-width: 100%; max-height: calc(100vh - 48px); display: flex; flex-direction: column; border-radius: 22px; color: var(--ink);
   background: var(--glass-3s); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6);
   box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec), var(--shadow-f); }
+/* 深色：状态舱 < 弹窗 < 菜单，靠底色加亮沿分出高低 */
+html.dark .dlg { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 0 0 1px rgba(4, 5, 10, .78), inset 0 0 0 1px #373d59, inset 0 1px 0 rgba(208, 218, 255, .14), 0 24px 64px -12px rgba(2, 3, 7, .90), 0 8px 20px -4px rgba(2, 3, 7, .68); }
+html.dark .menu-pop { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 0 0 1px rgba(3, 4, 8, .88), inset 0 0 0 1px #4c557d, inset 0 1px 0 rgba(216, 224, 255, .20), 0 14px 36px -6px rgba(2, 3, 7, .88), 0 4px 12px rgba(2, 3, 7, .72); }
 html.solid .dlg, html.solid .menu-pop, html.solid .pod { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .dlg:focus { outline: none; }
 .dlg.w440 { width: 440px; } .dlg.w480 { width: 480px; } .dlg.w484 { width: 484px; } .dlg.w520 { width: 520px; } .dlg.w540 { width: 540px; }
@@ -182,6 +193,11 @@ html.rm .dlg-enter-active, html.rm .dlg-leave-active { transition-duration: 120m
   background: var(--glass-3); -webkit-backdrop-filter: blur(28px) saturate(1.7); backdrop-filter: blur(28px) saturate(1.7);
   box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec), var(--shadow-f); transform-origin: top right; }
 .menu-pop.ctx-menu { position: fixed; top: auto; right: auto; z-index: 60; min-width: 176px; transform-origin: top left; }
+/* 右键菜单和改动列表菜单（.cm）：只受窗口高度限制；放不下时滚动，底部浮一个向下箭头表示下面还有。 */
+.menu-pop.ctx-menu.cm { max-height: calc(100vh - 16px); overscroll-behavior: contain; }
+.menu-pop.cm > * { flex-shrink: 0; }
+.cm-more { position: sticky; bottom: -6px; display: grid; place-items: center; height: 24px; margin: -24px -6px -6px; pointer-events: none; color: var(--ink-2);
+  background: linear-gradient(to bottom, transparent, var(--elevation-surface-overlay) 65%); }
 .menu-pop.left { right: auto; left: 0; transform-origin: top left; }
 .side-menu-item { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 6px 10px; border: 0; background: transparent; border-radius: 10px; font: 13px var(--ui); color: var(--ink); text-align: left; position: relative; width: 100%; white-space: nowrap; }
 .side-menu-item:hover { background: var(--state); }

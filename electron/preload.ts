@@ -1,6 +1,16 @@
 // Preload: the only bridge between the sandboxed page and the main process.
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { IncomingItem, NotifyOpen, NotifyPrefs, NotifySnapshot } from "../src/api/notifyTypes";
 import type { UpdatePrefs, UpdateSnapshot } from "../src/api/updateTypes";
+
+/** Subscribe to one message channel of the main process. */
+function follow<T>(channel: string, cb: (payload: T) => void): () => void {
+  const listener = (_e: Electron.IpcRendererEvent, payload: T) => cb(payload);
+  ipcRenderer.on(channel, listener);
+  return () => {
+    ipcRenderer.removeListener(channel, listener);
+  };
+}
 
 /** Backend events the page may subscribe to. */
 const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress", "schedule-progress", "dump-progress"]);
@@ -30,6 +40,16 @@ contextBridge.exposeInMainWorld("opensvn", {
   openDialog: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:open", opts),
   /** The path of a file dropped into the window (the File object has no path any more). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
+  notify: {
+    getState: () => ipcRenderer.invoke("notify:get-state"),
+    setPrefs: (patch: Partial<NotifyPrefs>) => ipcRenderer.invoke("notify:set-prefs", patch),
+    test: () => ipcRenderer.invoke("notify:test"),
+    openSettings: () => ipcRenderer.invoke("notify:open-settings"),
+    takeOpen: () => ipcRenderer.invoke("notify:take-open"),
+    onState: (cb: (snapshot: NotifySnapshot) => void) => follow("notify:state", cb),
+    onItems: (cb: (items: IncomingItem[]) => void) => follow("notify:items", cb),
+    onOpen: (cb: (open: NotifyOpen) => void) => follow("notify:open", cb),
+  },
   update: {
     getState: () => ipcRenderer.invoke("update:get-state"),
     check: () => ipcRenderer.invoke("update:check"),
