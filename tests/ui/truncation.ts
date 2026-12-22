@@ -6,7 +6,8 @@ import type { Page } from "@playwright/test";
  * meant to end with an ellipsis), no button wraps its text, and none sticks out of the window.
  */
 export async function expectNoTruncation(page: Page, root = "body") {
-  const bad = await page.evaluate((selector) => {
+  // Measured until it holds: right after a resize the layout may still be settling.
+  const measure = () => page.evaluate((selector) => {
     const found: string[] = [];
     const scope = document.querySelector(selector);
     if (!scope) return [`missing ${selector}`];
@@ -34,5 +35,5 @@ export async function expectNoTruncation(page: Page, root = "body") {
     }
     return found;
   }, root);
-  expect(bad, "文字被截断或撑破布局").toEqual([]);
+  await expect.poll(measure, { message: "文字被截断或撑破布局", timeout: 3000 }).toEqual([]);
 }
