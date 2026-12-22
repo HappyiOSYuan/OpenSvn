@@ -499,10 +499,14 @@ app.on("will-quit", (event) => {
   event.preventDefault();
   quitting = true;
   const install = updaterWillQuit();
-  void core.stop().finally(() => {
-    install();
-    app.quit();
-  });
+  // setImmediate: with no backend running `stop()` resolves at once, and Electron ignores an
+  // `app.quit()` made while `will-quit` is still being handled; the app would then never exit.
+  void core.stop().finally(() =>
+    setImmediate(() => {
+      install();
+      app.quit();
+    }),
+  );
 });
 
 app.on("window-all-closed", () => {
