@@ -217,7 +217,7 @@ dpReset(baseName);
 rbReset(baseName);
 ahReset(baseName);
 const state = {
-  accounts: (baseName === "settings-accounts-empty" || baseName === "settings" || scenarioName === "login" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
+  accounts: (baseName === "settings-accounts-empty" || baseName === "settings" || scenarioName === "login" || scenarioName === "login-repo" || scenarioName === "login-add" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
   detection: detectionFor(scenarioName),
   status: initialStatus(baseName),
   pinned: (baseName.startsWith("up-pinned") || baseName === "up-latest" ? 4815 : null) as number | null,
@@ -475,6 +475,8 @@ const HOLD: Record<string, string[]> = {
   "rl-checking": ["svn_relocate_check"],
 };
 
+const LOGIN_REPO_DELAY: Record<string, number> = { repo_info: 100, repo_list: 200, repo_log: 300, repo_props: 1500 };
+
 function handler(cmd: string, payload: unknown): unknown {
   const a = (payload ?? {}) as Record<string, any>;
   if (HOLD[baseName]?.includes(cmd)) return never();
@@ -500,7 +502,22 @@ function handler(cmd: string, payload: unknown): unknown {
   };
   const dpOut = dpMock(cmd, a, dpEnv);
   if (dpOut !== undefined) return dpOut;
-  const rbOut = rbMock(cmd, a, { scenario: baseName, sleep, never, emit: (e, p) => emit(e, p), workspacePath: fx.workspaces[0].path });
+  const rbEnv = { scenario: baseName, sleep, never, emit: (e: string, p: unknown) => emit(e, p), workspacePath: fx.workspaces[0].path };
+  // login-repo: the repository browser behind a login. Checked on every request, and the answers arrive at different times.
+  const loginDelay = scenarioName === "login-repo" ? LOGIN_REPO_DELAY[cmd] : undefined;
+  if (loginDelay !== undefined) {
+    return sleep(loginDelay).then(() => {
+      if ((a.credentials as { password?: string } | null)?.password !== "demo-password") throw err("auth_required", "需要认证", { realm: REALM });
+      return rbMock(cmd, a, rbEnv);
+    });
+  }
+  // login-add: only the address typed into 「添加仓库」 wants a login, so the dialog opens on top of that one.
+  if (scenarioName === "login-add" && String(a.url).includes("/secure-repo") && (cmd === "repo_info" || cmd === "repo_bookmark_add")) {
+    if ((a.credentials as { password?: string } | null)?.password !== "demo-password") throw err("auth_required", "需要认证", { realm: REALM });
+    if (cmd === "repo_info") return { url: a.url };
+    return { bookmark: { id: a.url, url: a.url, start: "", start_url: a.url, name: a.name || "secure-repo", source: "manual", hidden: false, uuid: "x", workspaces: [] }, existed: false };
+  }
+  const rbOut = rbMock(cmd, a, rbEnv);
   if (rbOut !== undefined) return rbOut;
   switch (cmd) {
     case "svn_detect":
@@ -2397,6 +2414,10 @@ export async function runScenario(router: Router) {
       ui.checkout.phase = "running";
       ui.checkout.filesDone = 148;
       ui.checkout.currentFile = "src/modules/gateway/router/ChannelDispatchController.java";
+      break;
+    case "login-repo":
+    case "login-add":
+      await router.replace("/repo");
       break;
     case "login":
     case "login-saved":

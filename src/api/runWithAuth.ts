@@ -1,3 +1,4 @@
+import { loginFor, loginSucceeded, tick, trustFor, type Issued } from "./authSession";
 import { svnAuthList, svnTrustCert, toCommandError } from "./svn";
 import type { Credentials } from "./types";
 import { useAccessStore } from "../stores/access";
@@ -13,6 +14,7 @@ export function serverFromRealm(realm: string | null | undefined): string {
  * Run a network command; on `auth_required` ask for credentials and retry,
  * on `cert_untrusted` ask whether to trust the certificate (svn_trust_cert) and retry.
  * `fn` receives the credentials collected so far (undefined on the first attempt).
+ * Concurrent commands share one dialog per realm / certificate, and an accepted login is reused from memory (authSession.ts).
  * on `client_cert_required` / `client_cert_rejected` ask for a client certificate (it is saved, then the command runs again).
  * Rejects with the original CommandError when the user cancels or on any other failure.
  * `opts.action` is what the certificate dialog says is being done ("检出 clearing-core/trunk").
@@ -21,37 +23,42 @@ export async function runWithAuth<T>(fn: (credentials?: Credentials) => Promise<
   const ui = useUiStore();
   const access = useAccessStore();
   let certTries = 0;
-  let credentials: Credentials | undefined;
+  let used: Issued | null = null;
+  const startedAt = tick();
   for (let attempt = 0; attempt < 6; attempt++) {
+    const sentAt = tick();
     try {
-      return await fn(credentials);
+      const result = await fn(used?.credentials);
+      if (used) loginSucceeded(used);
+      return result;
     } catch (raw) {
       const err = toCommandError(raw);
       if (err.kind === "auth_required") {
-        const retrying = credentials !== undefined;
-        let savedUser = "";
-        if (!retrying && err.realm) {
-          try {
-            savedUser = (await svnAuthList()).find((a) => a.realm === err.realm)?.username ?? "";
-          } catch {
-            savedUser = "";
+        const realm = err.realm ?? "";
+        const next: Issued | null = await loginFor(realm, used, startedAt, async (username, wrong) => {
+          let savedUser = "";
+          if (!wrong && realm) {
+            try {
+              savedUser = (await svnAuthList()).find((a) => a.realm === realm)?.username ?? "";
+            } catch {
+              savedUser = "";
+            }
           }
-        }
-        const answered = await ui.requestAuth({
-          server: serverFromRealm(err.realm),
-          realm: err.realm ?? "",
-          username: credentials?.username,
-          error: retrying ? "用户名或密码错误" : "",
-          savedUser,
+          return ui.requestAuth({ server: serverFromRealm(realm), realm, username, error: wrong ? "用户名或密码错误" : "", savedUser });
         });
-        if (!answered) throw err;
-        credentials = answered;
+        if (!next) throw err;
+        used = next;
         continue;
       }
       if (err.kind === "cert_untrusted" && err.cert) {
-        const decision = await ui.requestCert(err.cert);
-        if (decision === "reject") throw err;
-        await svnTrustCert(err.cert.host, err.cert.fingerprint, decision === "permanent");
+        const info = err.cert;
+        const trusted = await trustFor(`${info.host}\n${info.fingerprint}`, startedAt, sentAt, async () => {
+          const decision = await ui.requestCert(info);
+          if (decision === "reject") return false;
+          await svnTrustCert(info.host, info.fingerprint, decision === "permanent");
+          return true;
+        });
+        if (!trusted) throw err;
         continue;
       }
       if ((err.kind === "client_cert_required" || err.kind === "client_cert_rejected") && err.server && certTries++ < 3) {
