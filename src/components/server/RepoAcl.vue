@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { CircleAlert, Database, File, Folder, History, Info, Key, KeyRound, Plus, ShieldCheck, Trash2, User, UserPlus, Users, X, Download } from "lucide-vue-next";
-import { computed, ref, watch } from "vue";
+import { CircleAlert, Database, Ellipsis, File, Folder, Globe, History, Info, Key, KeyRound, Plus, ShieldCheck, Trash2, User, UserPlus, Users, X, Download } from "lucide-vue-next";
+import { computed, nextTick, ref, watch } from "vue";
 import { parentOf, useServerStore, type Cell } from "../../stores/server";
 import { relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
@@ -21,11 +21,17 @@ const VIEWS = computed(() => [
   { value: "users" as const, label: u.value ? `用户 ${u.value.users.length}` : "用户" },
   { value: "groups" as const, label: u.value ? `组 ${u.value.groups.length}` : "组" },
 ]);
+// 账号和密码在 passwd，组在 authz 的 [groups]：按两个文件实际的共用情况分别说；权限规则跟右侧的范围走。
 const sharedNote = computed(() => {
-  const used = (sv.snapshot?.shared_by?.length ? sv.snapshot.shared_by : u.value?.authz.used_by) ?? [];
-  const pw = u.value?.passwd.used_by ?? [];
-  const names = used.length > 1 ? used : pw.length > 1 ? pw : [];
-  return names.length > 1 ? `这个文件也被 ${names.length} 个仓库使用：${names.join("、")}。改动会影响全部。` : "";
+  const groupsIn = (sv.snapshot?.shared_by?.length ? sv.snapshot.shared_by : u.value?.authz.used_by) ?? [];
+  const accountsIn = u.value?.passwd.used_by ?? [];
+  const say = (what: string, names: string[]) => `${what}由这 ${names.length} 个仓库共用：${names.join("、")}。`;
+  const scoped = "权限规则按右侧选的范围生效。";
+  const g = groupsIn.length > 1;
+  const a = accountsIn.length > 1;
+  if (g && a && [...groupsIn].sort().join("/") === [...accountsIn].sort().join("/")) return `${say("账号、密码和组", accountsIn)}改它们会影响全部；${scoped}`;
+  const parts = [a ? say("账号和密码", accountsIn) : "", g ? say("组", groupsIn) : ""].filter(Boolean);
+  return parts.length ? `${parts.join("")}改它们会影响共用的仓库${g ? `；${scoped}` : "。"}` : "";
 });
 
 async function guard(fn: () => Promise<unknown>, title: string) {
@@ -45,12 +51,41 @@ const delGroup = (g: string) => guard(() => sv.removeGroup(g), "没能删除组"
 // ---- 权限表 ----
 const selUser = computed(() => (sv.selPerson && !sv.selPerson.startsWith("@") && u.value?.users.some((x) => x.name === sv.selPerson) ? sv.selPerson : null));
 const rows = computed(() => sv.paths.map((p) => ({ p, depth: p === "/" ? 0 : p.split("/").length - 2 })));
-const gcount = (c: string) => (c === "*" ? "所有人" : `${u.value?.groups.find((g) => `@${g.name}` === c)?.members.length ?? 0} 人`);
+const readOnlyColumn = (c: string) => c.startsWith("&") || c.startsWith("~");
+const colSub = (c: string) => {
+  if (c === "*") return "所有人";
+  if (c.startsWith("@")) return `${u.value?.groups.find((g) => `@${g.name}` === c)?.members.length ?? 0} 人`;
+  if (readOnlyColumn(c)) return "在原文里改";
+  if (c === "$authenticated") return "登录的账号";
+  if (c === "$anonymous") return "匿名访问";
+  return "个人";
+};
+const scopeOpts = computed(() => [
+  { value: "repo" as const, label: `仅 ${sv.curRepo ?? ""}` },
+  { value: "all" as const, label: "所有仓库" },
+]);
+function setScope(v: string) {
+  sv.scope = v === "all" ? "all" : "repo";
+}
+/** Repositories that read this authz file: a `[/path]` rule applies to each. */
+const usedBy = computed(() => {
+  const used = sv.snapshot?.shared_by?.length ? sv.snapshot.shared_by : (u.value?.authz.used_by ?? []);
+  return used.length ? used : sv.repos.map((r) => r.name);
+});
+const hasGlobal = (p: string) => p !== "/" && !!sv.workParsed?.sections.some((s) => s.repo === null && s.path === p && s.rules.length);
+const rowItems = computed<PopItem[]>(() => [{ key: "move", label: `改成只对 ${sv.curRepo} 生效`, sub: "其他仓库不再用这一段的规则" }]);
+const moveRow = (p: string) => guard(() => sv.moveToRepo(p), "没能改成只对这个仓库生效");
+const tableEl = ref<HTMLElement | null>(null);
+async function ownColumn(name: string) {
+  sv.addPrincipal(name);
+  await nextTick();
+  tableEl.value?.querySelector(`th[data-col="${CSS.escape(name)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
 const morph = ref("");
 function cellItems(p: string, c: string): PopItem[] {
   const cur = sv.cellOf(p, c);
   const up = parentOf(p) ? sv.cellOf(parentOf(p) as string, c) : null;
-  const own = !cur.inh;
+  const own = sv.ownRule(p, c);
   const ITEMS: [string, string, string, string][] = [
     ["rw", "读写", "可以检出、提交", "1"],
     ["r", "只读", "可以检出、看历史，不能提交", "2"],
@@ -58,7 +93,12 @@ function cellItems(p: string, c: string): PopItem[] {
   ];
   const out: PopItem[] = [{ type: "head", label: `${c} 在 ${p}` }];
   for (const [k, l, s, h] of ITEMS) out.push({ key: k, label: l, sub: s, hint: h, on: own && (k === "no" ? cur.v === "" : cur.v === k) });
-  if (p !== "/") out.push({ type: "sep" }, { key: "inh", label: "跟随上级目录", sub: `${up?.from ?? "/"} 上是${up ? ({ rw: "读写", r: "只读", "": "无权限" } as Record<string, string>)[up.v] : "无权限"}，删除这一条`, hint: "0", on: !own });
+  // What applies once this view's own rule is gone: in one repository, a global rule at the same path comes first.
+  const global = sv.scope === "repo" ? sv.workParsed?.sections.find((s) => s.repo === null && s.path === p)?.rules.find((r) => r.principal === c) : undefined;
+  const NAMES: Record<string, string> = { rw: "读写", r: "只读", "": "无权限" };
+  if (global) {
+    if (own) out.push({ type: "sep" }, { key: "inh", label: "去掉本仓库的规则", sub: `改按所有仓库的规则：${NAMES[global.access]}`, hint: "0" });
+  } else if (p !== "/") out.push({ type: "sep" }, { key: "inh", label: "跟随上级目录", sub: `${up?.from ?? "/"} 上是${up ? NAMES[up.v] : "无权限"}，删除这一条`, hint: "0", on: !own });
   return out;
 }
 async function pickCell(p: string, c: string, k: string) {
@@ -223,26 +263,41 @@ watch(() => sv.selPerson, () => void sv.loadEffective());
     </template>
 
     <template v-else>
+      <div class="me-strip acl-scope">
+        <Seg :model-value="sv.scope" :options="scopeOpts" @update:model-value="(v) => setScope(String(v))" />
+        <span v-if="sv.scope === 'repo'">改动只写进 <span class="mono">[{{ sv.curRepo }}:/路径]</span>，带 <Globe class="ic xs" /> 的格子是所有仓库共用的规则。</span>
+        <span v-else>改动写进 <span class="mono">[/路径]</span>，对 {{ usedBy.length }} 个仓库生效：{{ usedBy.join("、") }}。</span>
+      </div>
       <div v-if="selUser" class="me-strip">
-        <User class="ic sm" /><span>右侧一列是 <b>{{ selUser }}</b> 的实际权限：{{ sv.groupsOf(selUser).map((g) => `@${g}`).join("、") || "不在任何组里" }}，同一路径的多条规则取最大，越具体的路径越优先。</span>
-        <span class="sp" /><span class="cmd-hint hide-min">svnauthz accessof</span>
+        <User class="ic sm" /><span>右侧一列是 <b>{{ selUser }}</b> 在 {{ sv.curRepo }} 的实际权限：{{ sv.groupsOf(selUser).map((g) => `@${g}`).join("、") || "不在任何组里" }}，同一路径的多条规则取最大，越具体的路径越优先。</span>
+        <span class="sp" />
+        <Btn v-if="!sv.columns.includes(selUser)" variant="out" size="xs" @click="ownColumn(selUser)"><UserPlus class="ic sm" />单独给 TA 设权限</Btn>
+        <span class="cmd-hint hide-min">svnauthz accessof</span>
       </div>
       <SvSkeleton v-if="!sv.snapshot" kind="matrix" />
-      <div v-else class="acl-scroll">
+      <div v-else ref="tableEl" class="acl-scroll">
         <table class="mx">
           <thead>
             <tr>
               <th>路径</th>
-              <th v-for="c in sv.columns" :key="c"><div class="who-h"><b>{{ c }}</b><span>{{ gcount(c) }}</span></div></th>
-              <th v-if="selUser" class="me"><div class="who-h"><b>{{ selUser }}</b><span>实际权限</span></div></th>
+              <th v-for="c in sv.columns" :key="c" :data-col="c"><div class="who-h"><b :title="c">{{ c }}</b><span>{{ colSub(c) }}</span></div></th>
+              <th v-if="selUser" class="me"><div class="who-h"><b :title="selUser">{{ selUser }}</b><span>实际权限</span></div></th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in rows" :key="r.p" :class="{ fresh: sv.freshPaths.includes(r.p) }">
-              <td><span class="path" :style="{ paddingLeft: `${r.depth * 16}px` }"><Database v-if="r.p === '/'" /><File v-else-if="/\.\w+$/.test(r.p)" /><Folder v-else />{{ r.p === "/" ? "/" : r.p.slice(r.p.lastIndexOf("/")) }}</span></td>
+              <td>
+                <div class="path-c">
+                  <span class="path" :title="r.p" :style="{ paddingLeft: `${Math.min(r.depth, 4) * 16}px` }"><Database v-if="r.p === '/'" /><File v-else-if="/\.\w+$/.test(r.p)" /><Folder v-else /><span class="ell">{{ r.p === "/" ? "/" : r.p.slice(r.p.lastIndexOf("/")) }}</span></span>
+                  <PopMenu v-if="hasGlobal(r.p)" :items="rowItems" :width="270" @pick="moveRow(r.p)">
+                    <template #default="{ toggle }"><Btn variant="ghost" size="xs" icon :title="`${r.p} 有所有仓库共用的规则`" :aria-label="`${r.p} 的更多操作`" @click="toggle"><Ellipsis class="ic sm" /></Btn></template>
+                  </PopMenu>
+                </div>
+              </td>
               <td v-for="c in sv.columns" :key="c">
-                <PopMenu :items="cellItems(r.p, c)" :width="260" @pick="(k) => pickCell(r.p, c, k)">
-                  <template #default="{ toggle, open }"><AclCell :cell="sv.cellOf(r.p, c)" :changed="sv.changedCell(r.p, c)" :open="open" :morph="morph === `${r.p}\u0000${c}`" @click="toggle" /></template>
+                <AclCell v-if="readOnlyColumn(c)" :cell="sv.cellOf(r.p, c)" :changed="sv.changedCell(r.p, c)" ro />
+                <PopMenu v-else :items="cellItems(r.p, c)" :width="260" @pick="(k) => pickCell(r.p, c, k)">
+                  <template #default="{ toggle, open }"><AclCell :cell="sv.cellOf(r.p, c)" :changed="sv.changedCell(r.p, c)" :open="open" :morph="morph === `${r.p}\u0000${c}`" :data-cell="`${r.p} ${c}`" @click="toggle" /></template>
                 </PopMenu>
               </td>
               <td v-if="selUser" class="me"><AclCell :cell="effCell(r.p)" ro /></td>
@@ -253,6 +308,7 @@ watch(() => sv.selPerson, () => void sv.loadEffective());
         <div class="mx-leg">
           <span class="l"><AclCell :cell="{ v: 'rw', inh: false, from: null }" ro /><AclCell :cell="{ v: 'r', inh: false, from: null }" ro /><AclCell :cell="{ v: '', inh: false, from: null }" ro />写明的规则</span>
           <span class="l"><AclCell :cell="{ v: 'r', inh: true, from: '/' }" ro />跟随上级目录</span>
+          <span v-if="sv.scope === 'repo'" class="l"><Globe class="ic xs" />来自所有仓库的规则</span>
           <span class="l"><i class="dot" style="background: var(--c-mod)" />改过，还没保存</span>
         </div>
       </div>

@@ -167,6 +167,7 @@ const METHODS = new Set([
   "authz_rollback",
   "authz_effective",
   "authz_apply_edits",
+  "authz_move_to_repo",
   "authz_protect_preview",
   "hook_status",
   "hook_preview",

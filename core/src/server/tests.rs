@@ -421,15 +421,235 @@ fn text_edits_keep_comments_and_other_sections() {
 #[test]
 fn locked_out_detection() {
     let users = vec!["zhou.mh".to_string()];
-    let locked = |t: &str| authz::locked_out(&parsed(t), &users);
-    assert!(locked("[groups]\nadmins =\n\n[/]\n@admins = rw\n"), "an empty group helps nobody");
-    assert!(locked("[groups]\nadmins = zhou.mh\n\n[/]\n@admins = r\n* = r\n"), "everybody read-only");
-    assert!(locked("[/]\n* =\n"));
-    assert!(!locked("[groups]\nadmins = zhou.mh\n\n[/]\n@admins = rw\n"));
-    assert!(!locked("[/]\n* = rw\n"));
-    assert!(!locked("[/]\n$authenticated = rw\n"));
-    assert!(!locked("[/]\n* = r\n\n[/trunk]\nzhou.mh = rw\n"), "write on one path is enough");
-    assert!(!locked("[groups]\na = x\ng = @a\n\n[/]\n@g = rw\n"), "nested group with a member");
+    let nobody = |t: &str| authz::nobody_writes(&parsed(t), &users);
+    assert!(nobody("[groups]\nadmins =\n\n[/]\n@admins = rw\n"), "an empty group helps nobody");
+    assert!(nobody("[groups]\nadmins = zhou.mh\n\n[/]\n@admins = r\n* = r\n"), "everybody read-only");
+    assert!(nobody("[/]\n* =\n"));
+    assert!(!nobody("[groups]\nadmins = zhou.mh\n\n[/]\n@admins = rw\n"));
+    assert!(!nobody("[/]\n* = rw\n"));
+    assert!(!nobody("[/]\n$authenticated = rw\n"));
+    assert!(!nobody("[/]\n* = r\n\n[/trunk]\nzhou.mh = rw\n"), "write on one path is enough");
+    assert!(!nobody("[groups]\na = x\ng = @a\n\n[/]\n@g = rw\n"), "nested group with a member");
+}
+
+#[test]
+fn lock_out_looks_at_every_repository_root_and_at_new_ones() {
+    let users = vec!["zhou.mh".to_string()];
+    let repos = vec!["a".to_string(), "b".to_string()];
+    let locked = |t: &str| authz::locked_repos(&parsed(t), &users, &repos);
+    assert!(locked("[/]\nzhou.mh = rw\n").is_empty());
+    // Only one repository has a section: the other one and new ones have no writer.
+    assert_eq!(locked("[a:/]\nzhou.mh = rw\n"), vec!["b", ""]);
+    // A repository section takes the writer away from that repository only.
+    assert_eq!(locked("[/]\nzhou.mh = rw\n\n[b:/]\nzhou.mh = r\n"), vec!["b"]);
+    assert_eq!(locked("[/]\n* = r\n\n[/trunk]\nzhou.mh = rw\n"), vec!["a", "b", ""]);
+    assert!(authz::locked_out(&parsed("[a:/]\nzhou.mh = rw\n"), &users, &repos));
+
+    let more = |old: &str, new: &str| authz::locks_more(&parsed(old), &parsed(new), &users, &repos);
+    let open = "[/]\nzhou.mh = rw\n";
+    assert!(more(open, "[a:/]\nzhou.mh = rw\n"), "new repositories lose their writer");
+    assert!(more(open, "[/]\nzhou.mh = rw\n\n[b:/]\nzhou.mh =\n"));
+    // A repository that was read-only on purpose does not block later changes.
+    let archived = "[/]\nzhou.mh = rw\n\n[b:/]\nzhou.mh = r\n";
+    assert!(!more(archived, &format!("{archived}\n[a:/trunk]\n* = r\n")));
+    assert!(more(open, "[/]\n* = r\n"), "nobody can write anywhere");
+}
+
+const SCOPED_AUTHZ: &str = "[groups]\ndev = d1, d2\nops = o1, d2\n\n[/]\n@dev = r\n@ops = r\n\n[/trunk]\n# shared\n@dev = rw\n\n[proj:/trunk]\n@ops = rw\n\n[/tags]\n@dev = rw\n* = r\n\n[proj:/tags]\n* = r\n";
+
+#[test]
+fn a_global_section_moves_to_one_repository() {
+    // No repository section yet: the header is renamed, comments stay.
+    let plain = "[groups]\ndev = d1\n\n[/]\n* = r\n\n[/trunk]\n# shared\n@dev = rw\n";
+    let moved = authz::move_to_repo(plain, "proj", "/trunk").unwrap();
+    assert_eq!(moved.text, plain.replace("[/trunk]", "[proj:/trunk]"));
+    assert!(moved.changed.is_empty());
+
+    // Merged: the repository's own rules win, the others are kept.
+    let moved = authz::move_to_repo(SCOPED_AUTHZ, "proj", "/trunk").unwrap();
+    let p = parsed(&moved.text);
+    assert!(!p.sections.iter().any(|s| s.repo.is_none() && s.path == "/trunk"));
+    let own = p.sections.iter().find(|s| s.repo.as_deref() == Some("proj") && s.path == "/trunk").unwrap();
+    let rules: Vec<(&str, &str)> = own.rules.iter().map(|r| (r.principal.as_str(), r.access.as_str())).collect();
+    assert_eq!(rules, vec![("@ops", "rw"), ("@dev", "rw")]);
+    // d1 and d2 keep what they had; nobody changed.
+    assert_eq!(moved.changed, vec![]);
+    assert_eq!(authz::effective(&p, Some("d1"), "proj", "/trunk").access, "rw");
+    assert_eq!(authz::effective(&p, Some("d1"), "other", "/trunk").access, "r", "other repositories lose the rule");
+
+    // `*` in the repository section already hid the global rules: they are not revived.
+    let moved = authz::move_to_repo(SCOPED_AUTHZ, "proj", "/tags").unwrap();
+    assert!(moved.changed.is_empty(), "{:?}", moved.changed);
+    assert_eq!(authz::effective(&parsed(&moved.text), Some("d1"), "proj", "/tags").access, "r");
+
+    // A widening merge is reported.
+    let two = "[groups]\nops = o1\n\n[/x]\no1 = rw\n\n[proj:/x]\n@ops = r\n";
+    let moved = authz::move_to_repo(two, "proj", "/x").unwrap();
+    assert_eq!(moved.changed, vec![authz::AccessChange { user: "o1".into(), before: "r".into(), after: "rw".into() }]);
+
+    assert!(authz::move_to_repo(SCOPED_AUTHZ, "proj", "/nothing").is_err());
+}
+
+#[test]
+fn removing_an_account_takes_its_own_rules_only() {
+    let text = "[/]\n# c\nbob = rw\n~bob = r\n\n[proj:/x]\nbob = r\n\n[/y]\nbobby = r\nbob =\n";
+    assert_eq!(authz::remove_principal(text, "bob"), "[/]\n# c\n~bob = r\n\n[/y]\nbobby = r\n");
+
+    let f = fixture();
+    repos::ensure_node_conf(&f.env).unwrap();
+    users::add_user(&f.env, "bob", Some("pw-bob-1")).unwrap();
+    users::add_user(&f.env, "root1", Some(ADMIN_PW)).unwrap();
+    let base = "[groups]\nadmins = root1, bob\n\n[/]\n@admins = rw\nbob = rw\n\n[proj:/trunk]\nbob = r\n";
+    authz::save_text(&f.env, base, SaveOptions { base_sha: None, check_lockout: true }).unwrap();
+    let before = authz::backups(&f.env).unwrap().len();
+    users::remove_user(&f.env, "bob").unwrap();
+    let after = authz::read_current(&f.env).unwrap().0;
+    assert_eq!(after, "[groups]\nadmins = root1\n\n[/]\n@admins = rw\n");
+    assert_eq!(authz::backups(&f.env).unwrap().len(), before + 1, "one backup for groups and rules");
+}
+
+/// `effective` follows svn's own order: the deepest path first; at one path `[repo:/path]`
+/// before `[/path]`. Compared with `svnauthz accessof` when it is installed.
+#[test]
+fn effective_agrees_with_svnauthz_on_repository_and_global_sections() {
+    let text = "[groups]\ndev = d1, d2\n\n[/trunk]\n@dev = rw\nd2 = rw\n\n[proj:/trunk]\n@dev = r\n\n[proj:/]\nd1 = rw\nx = r\n\n[/]\n* = r\nd1 =\n\n[/trunk/a]\nx = rw\n";
+    let p = parsed(text);
+    let cases = [
+        ("d1", "proj", "/trunk", "r"),
+        ("d1", "other", "/trunk", "rw"),
+        ("d1", "proj", "/", "rw"),
+        ("d1", "other", "/", "r"),
+        ("x", "proj", "/trunk", "r"),
+        ("x", "proj", "/trunk/a/b", "rw"),
+        ("d2", "proj", "/trunk/a", "r"),
+    ];
+    let tool = super::tools::find(&super::node::LocalNode::new(), "svnauthz", false).map(|t| t.path).or_else(|| {
+        ["/opt/homebrew/opt/subversion/libexec/svn-tools/svnauthz", "/usr/lib/subversion/svnauthz"]
+            .into_iter()
+            .find(|p| Path::new(p).exists())
+            .map(str::to_string)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("authz");
+    std::fs::write(&file, text).unwrap();
+    for (user, repo, path, want) in cases {
+        assert_eq!(authz::effective(&p, Some(user), repo, path).access, want, "{user} {repo} {path}");
+        if let Some(tool) = &tool {
+            let out = Command::new(tool)
+                .args(["accessof", "--username", user, "--repository", repo, "--path", path])
+                .arg(&file)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            assert_eq!(if said == "no" { "" } else { said.as_str() }, want, "svnauthz {user} {repo} {path}: {said}");
+        }
+    }
+}
+
+// ------------------------------------------------------------------ login needed or not allowed
+
+/// `svn` with its own configuration directory: no keychain, no access to the user's saved logins.
+fn isolated(config: &Path, user: Option<(&str, &str)>, args: &[&str]) -> (bool, String) {
+    let mut cmd = Command::new(tool("svn"));
+    cmd.env("LC_ALL", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" })
+        .arg("--non-interactive")
+        .arg("--config-dir")
+        .arg(config)
+        .args(["--config-option", "config:auth:password-stores="])
+        .args(["--config-option", "servers:global:store-passwords=yes"]);
+    if let Some((u, p)) = user {
+        cmd.args(["--username", u, "--password", p]);
+    }
+    let out = cmd.args(args).output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+fn kind_of(stderr: &str) -> ErrorKind {
+    crate::svn::error::CommandError::from(crate::svn::executor::SvnError::CommandFailed(stderr.into())).kind
+}
+
+/// Put `password` into the cache entry svn made (builds without plain-text storage keep only the name).
+fn cache_password(config: &Path, password: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(config.join("auth").join("svn.simple")) else { return false };
+    let mut done = false;
+    for file in entries.flatten().map(|e| e.path()) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        if !text.contains("K 8\npassword\n") {
+            let entry = format!("K 8\npasstype\nV 6\nsimple\nK 8\npassword\nV {}\n{password}\n", password.len());
+            std::fs::write(&file, entry + &text).unwrap();
+        }
+        done = true;
+    }
+    done
+}
+
+#[tokio::test]
+async fn refused_reads_ask_for_a_login_only_when_one_could_help() {
+    if super::tools::find(&super::node::LocalNode::new(), "svnserve", false).is_none() {
+        return;
+    }
+    let f = fixture();
+    repos::create(&f.env, "proj", true).unwrap();
+    for (u, p) in [("alice", "pw-alice"), ("bob", "pw-bob")] {
+        users::add_user(&f.env, u, Some(p)).unwrap();
+    }
+    // bob may read everything but /branches.
+    let rules = "[/]\nalice = rw\nbob = rw\n\n[/branches]\nbob =\n";
+    authz::save_text(&f.env, rules, SaveOptions { base_sha: None, check_lockout: true }).unwrap();
+    f.manager.start(&f.env).unwrap();
+    let closed = format!("{}/branches", url(&f.env, "proj"));
+    let open = format!("{}/trunk", url(&f.env, "proj"));
+    let conf = f.env.repo_path("proj").join("conf").join("svnserve.conf");
+    let passwd = f.env.passwd_path().to_string_lossy().into_owned();
+    let authz_file = f.env.authz_path().to_string_lossy().into_owned();
+    for anon in ["none", "read"] {
+        std::fs::write(
+            &conf,
+            format!("[general]\nanon-access = {anon}\nauth-access = write\npassword-db = {passwd}\nauthz-db = {authz_file}\nrealm = opensvn-test-{}-{anon}\n", f.env.cfg.port),
+        )
+        .unwrap();
+        for command in ["info", "list"] {
+            let fresh = tempfile::tempdir().unwrap();
+            // Nothing to log in with, a wrong password, an unknown account: ask for a login.
+            for user in [None, Some(("alice", "wrong")), Some(("ghost", "pw"))] {
+                let (ok, err) = isolated(fresh.path(), user, &[command, "--no-auth-cache", &closed]);
+                assert!(!ok);
+                assert_eq!(kind_of(&err), ErrorKind::AuthRequired, "anon={anon} {command} {user:?}: {err}");
+            }
+            // The right password, no read access; then the same from the saved login.
+            let cache = tempfile::tempdir().unwrap();
+            let bob = Some(("bob", "pw-bob"));
+            let (ok, err) = isolated(cache.path(), bob, &["mkdir", "-m", "m", &format!("{open}/{anon}-{command}")]);
+            assert!(ok, "{err}");
+            let mut attempts = vec![isolated(cache.path(), bob, &[command, "--no-auth-cache", &closed])];
+            if cache_password(cache.path(), "pw-bob") {
+                attempts.push(isolated(cache.path(), None, &[command, &closed]));
+            }
+            for (ok, err) in attempts {
+                assert!(!ok);
+                // Another svn may word this differently; then it stays "log in".
+                if err.contains("svn: E170001: Authorization failed") {
+                    assert_eq!(kind_of(&err), ErrorKind::AuthzDenied, "anon={anon} {command}: {err}");
+                } else if !err.contains("E210004") {
+                    assert_eq!(kind_of(&err), ErrorKind::AuthRequired, "anon={anon} {command}: {err}");
+                }
+            }
+        }
+        // The repository browser's listing: also when `list` only says "Malformed network data".
+        let own = tempfile::tempdir().unwrap();
+        let mut session = crate::svn::net::NetSession::from_credentials(Some(&crate::svn::net::Credentials {
+            username: "bob".into(),
+            password: "pw-bob".into(),
+            remember: false,
+        }));
+        session.args.push("--config-dir".into());
+        session.args.push(own.path().to_string_lossy().into_owned());
+        let failed = crate::repo::browse::list(&session, &closed, None).await.unwrap_err();
+        let error = crate::svn::error::CommandError::from(failed);
+        if cfg!(target_os = "macos") {
+            assert_eq!(error.kind, ErrorKind::AuthzDenied, "anon={anon}: {}", error.message);
+        }
+    }
 }
 
 #[test]

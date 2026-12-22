@@ -31,7 +31,7 @@ import {
   svnImportPreview,
   toCommandError,
 } from "../api/svn";
-import type { BlameLine, CommandError, ImportPreview, RepoBookmark, RepoCat, RepoEditResult, RepoEntry, RepoInfo, RepoProp, SvnLogEntry } from "../api/types";
+import type { BlameLine, CommandError, Credentials, ImportPreview, RepoBookmark, RepoCat, RepoEditResult, RepoEntry, RepoInfo, RepoProp, SvnLogEntry } from "../api/types";
 import { copyText } from "../utils/clipboard";
 import { checkName, nameOf, parentOf, joinPath } from "../utils/files";
 import { copyMessage, firstLine, groupKeyOf, groupLabelOf, isRejection, isStale, sortEntries, urlOf } from "../utils/repo";
@@ -109,7 +109,7 @@ export interface Rejection {
 }
 
 export type Dlg =
-  | { kind: "bm-add" }
+  | { kind: "bm-add"; url?: string }
   | { kind: "bm-del"; id: string }
   | { kind: "delete"; paths: string[] }
   | { kind: "move"; paths: string[]; dest: string | null; copy: boolean }
@@ -277,6 +277,42 @@ export const useRepoStore = defineStore("repo", () => {
   const rootError = ref<CommandError | null>(null);
 
   const root = computed(() => current.value?.url ?? "");
+
+  /** The account picked with "换个账号登录", per repository root; memory only. */
+  const switched = new Map<string, Credentials>();
+  /**
+   * `runWithAuth`, sending the picked account from the first attempt: svn would otherwise use its
+   * saved login again, and the server does not ask for another one when that login only lacks a permission.
+   */
+  async function net<T>(fn: (c?: Credentials) => Promise<T>): Promise<T> {
+    const key = root.value;
+    return runWithAuth(async (c) => {
+      const picked = c ? undefined : switched.get(key);
+      try {
+        return await fn(c ?? picked);
+      } catch (e) {
+        const err = toCommandError(e);
+        if (!picked) throw e;
+        if (err.kind === "auth_required") switched.delete(key);
+        throw err.kind === "authz_denied" ? { ...err, account: picked.username } : e;
+      }
+    });
+  }
+  async function switchAccount() {
+    const key = root.value;
+    const server = urlFor(dir.value).match(/^([a-z+]+:\/\/)(?:[^@/]*@)?([^/]+)/i);
+    const picked = await ui.requestAuth({ server: server ? server[1] + server[2] : key, realm: "", username: "" });
+    if (!picked || key !== root.value) return;
+    switched.set(key, picked);
+    me.value = picked.username;
+    for (const k of Object.keys(dirs)) delete dirs[k];
+    for (const k of Object.keys(open)) delete open[k];
+    for (const k of Object.keys(details)) delete details[k];
+    sel.value = null;
+    multi.value = [];
+    await loadHead();
+    await readDir(dir.value);
+  }
   const past = computed(() => rev.value !== null && rev.value !== head.value);
   const at = computed(() => (past.value ? rev.value : null));
   const urlFor = (p: string) => urlOf(root.value, p);
@@ -343,14 +379,14 @@ export const useRepoStore = defineStore("repo", () => {
     }, 150);
     try {
       const url = urlFor(p);
-      const list = await runWithAuth((c) => repoListAt(url, at.value, c));
+      const list = await net((c) => repoListAt(url, at.value, c));
       if (g !== gen.value) return;
       d.items = sortEntries(list);
       d.phase = "ready";
       d.refreshing = false;
       if (past.value) {
         try {
-          const now = await runWithAuth((c) => repoListAt(url, null, c));
+          const now = await net((c) => repoListAt(url, null, c));
           const names = new Set(now.map((x) => x.name));
           d.gone = new Set(d.items.filter((x) => !names.has(x.name)).map((x) => x.name));
         } catch {
@@ -391,7 +427,7 @@ export const useRepoStore = defineStore("repo", () => {
     if (!b) return;
     const g = gen.value;
     try {
-      const info = await runWithAuth((c) => repoInfo(b.url, null, c));
+      const info = await net((c) => repoInfo(b.url, null, c));
       if (g === gen.value) head.value = info.revision;
     } catch {
       /* the directory read shows the error */
@@ -535,7 +571,7 @@ export const useRepoStore = defineStore("repo", () => {
     if (force || d.logPhase === "idle") {
       d.logPhase = "loading";
       try {
-        const log = await runWithAuth((c) => repoLog(url, { rev: at.value, limit: d.logLimit, credentials: c }));
+        const log = await net((c) => repoLog(url, { rev: at.value, limit: d.logLimit, credentials: c }));
         if (g !== gen.value) return;
         d.log = log;
         d.logMore = log.length >= d.logLimit;
@@ -553,7 +589,7 @@ export const useRepoStore = defineStore("repo", () => {
     if (!force && d.propsPhase !== "idle") return;
     d.propsPhase = "loading";
     try {
-      const list = await runWithAuth((c) => repoProps(urlFor(p), at.value, c));
+      const list = await net((c) => repoProps(urlFor(p), at.value, c));
       if (g !== gen.value) return;
       d.props = list;
       d.propsPhase = "ready";
@@ -568,7 +604,7 @@ export const useRepoStore = defineStore("repo", () => {
     d.catPhase = "loading";
     const isImg = /\.(png|jpe?g|gif|webp|svg)$/i.test(p);
     try {
-      const cat = await runWithAuth((c) => repoCat(urlFor(p), at.value, isImg ? IMAGE_MAX : PREVIEW_MAX, c));
+      const cat = await net((c) => repoCat(urlFor(p), at.value, isImg ? IMAGE_MAX : PREVIEW_MAX, c));
       if (g !== gen.value) return;
       d.cat = cat;
       d.catPhase = "ready";
@@ -589,7 +625,7 @@ export const useRepoStore = defineStore("repo", () => {
     if (d.blamePhase === "loading" || d.blamePhase === "ready") return;
     d.blamePhase = "loading";
     try {
-      const lines = await runWithAuth((c) => repoBlame(urlFor(p), at.value, c));
+      const lines = await net((c) => repoBlame(urlFor(p), at.value, c));
       if (g !== gen.value) return;
       d.blame = lines;
       d.blamePhase = "ready";
@@ -633,7 +669,7 @@ export const useRepoStore = defineStore("repo", () => {
       pastDate.value = "";
     } else {
       try {
-        const info = await runWithAuth((c) => repoInfo(root.value, next, c));
+        const info = await net((c) => repoInfo(root.value, next, c));
         pastDate.value = info.last_changed_date ?? "";
       } catch {
         pastDate.value = "";
@@ -713,7 +749,7 @@ export const useRepoStore = defineStore("repo", () => {
   }): Promise<RepoEditResult | null> {
     const id = pod.task({ id: "repo-run", wcPath: null, title: spec.running, sub: spec.cmd });
     try {
-      const res = await runWithAuth(spec.call);
+      const res = await net(spec.call);
       pod.clear(id);
       const after = typeof spec.after === "function" ? spec.after(res) : spec.after;
       await afterChange(res, after);
@@ -983,7 +1019,7 @@ export const useRepoStore = defineStore("repo", () => {
     dlg.value = null;
     const id = pod.task({ id: "repo-run", wcPath: null, title: `正在给 ${nameOf(path)} 加锁`, sub: "svn lock URL" });
     try {
-      await runWithAuth((c) => repoLock(urlFor(path), comment, steal, c));
+      await net((c) => repoLock(urlFor(path), comment, steal, c));
       pod.clear(id);
       await readDir(parentOf(path), { force: true, quiet: true });
       void loadDetail(path, true);
@@ -1002,7 +1038,7 @@ export const useRepoStore = defineStore("repo", () => {
     dlg.value = null;
     const id = pod.task({ id: "repo-run", wcPath: null, title: `正在给 ${nameOf(path)} 解锁`, sub: force ? "svn unlock --force URL" : "svn unlock URL" });
     try {
-      await runWithAuth((c) => repoUnlock(urlFor(path), force, c));
+      await net((c) => repoUnlock(urlFor(path), force, c));
       pod.clear(id);
       await readDir(parentOf(path), { force: true, quiet: true });
       void loadDetail(path, true);
@@ -1048,7 +1084,7 @@ export const useRepoStore = defineStore("repo", () => {
       pod.progress(id, o.files ? Math.min(99, Math.round((n / o.files) * 100)) : null, `${file}　${n} / ${o.files}`);
     });
     try {
-      const res = await runWithAuth((c) => svnImport(o.local, urlFor(to), o.msg, o.noIgnore, c));
+      const res = await net((c) => svnImport(o.local, urlFor(to), o.msg, o.noIgnore, c));
       off?.();
       pod.clear(id);
       await afterChange({ revision: res.revision, urls: [urlFor(to)] }, { select: to, reload: [o.dest] });
@@ -1093,7 +1129,7 @@ export const useRepoStore = defineStore("repo", () => {
       pod.progress(id, null, `${p.line.replace(/^\S+\s+/, "").split("/").pop() ?? ""}　${p.files_done ?? 0} 个文件`);
     });
     try {
-      const res = await runWithAuth((c) => svnExport(o.url, o.dest, { rev: o.rev, ignoreExternals: o.ignoreExternals, credentials: c }));
+      const res = await net((c) => svnExport(o.url, o.dest, { rev: o.rev, ignoreExternals: o.ignoreExternals, credentials: c }));
       off();
       pod.clear(id);
       pod.result({
@@ -1121,7 +1157,7 @@ export const useRepoStore = defineStore("repo", () => {
     const dest = `${base}${base.includes("\\") ? "\\" : "/"}${Date.now()}${base.includes("\\") ? "\\" : "/"}${name}`;
     const id = pod.task({ id: "repo-run", wcPath: null, title: `正在下载 ${name}`, sub: "svn export" });
     try {
-      await runWithAuth((c) => svnExport(`${urlFor(p)}`, dest, { rev: at.value, credentials: c }));
+      await net((c) => svnExport(`${urlFor(p)}`, dest, { rev: at.value, credentials: c }));
       pod.clear(id);
       const err = await openPath(dest);
       if (err) pod.result({ wcPath: null, tone: "err", persistent: true, title: `没能打开 ${name}`, sub: err });
@@ -1262,6 +1298,7 @@ export const useRepoStore = defineStore("repo", () => {
     toggle,
     refresh,
     retryRoot,
+    switchAccount,
     select,
     clearMulti,
     detailOf,

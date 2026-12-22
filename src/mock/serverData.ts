@@ -9,6 +9,7 @@ import type {
   CreatedCredential,
   AdminRepoInfo,
   AuthzBackup,
+  AuthzMoved,
   AuthzParsed,
   AuthzRule,
   AuthzSection,
@@ -286,7 +287,8 @@ function parseAuthz(text: string): AuthzParsed {
     if (sec) {
       if (sec[1] === "groups") cur = "groups";
       else {
-        cur = { repo: null, path: sec[1], rules: [], line: no };
+        const m = sec[1].match(/^([^/:]+):(\/.*)$/);
+        cur = { repo: m ? m[1] : null, path: m ? m[2] : sec[1], rules: [], line: no };
         out.sections.push(cur);
       }
       return;
@@ -311,7 +313,7 @@ function writeAuthz(p: AuthzParsed): string {
   const L = ["[groups]", ...p.groups.map((g) => `${g.name} = ${g.members.join(", ")}`), ""];
   for (const sc of p.sections) {
     if (!sc.rules.length) continue;
-    L.push(`[${sc.path}]`, ...sc.rules.map((r) => `${r.principal} = ${r.access}`.replace(/ $/, "")), "");
+    L.push(`[${sc.repo ? `${sc.repo}:` : ""}${sc.path}]`, ...sc.rules.map((r) => `${r.principal} = ${r.access}`.replace(/ $/, "")), "");
   }
   while (L[L.length - 1] === "") L.pop();
   return `${L.join("\n")}\n`;
@@ -482,6 +484,12 @@ function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise
     case "users_remove":
       live.users.users = live.users.users.filter((u) => u.name !== a.name);
       live.users.groups.forEach((g) => (g.members = g.members.filter((m) => m !== a.name)));
+      {
+        const p = parseAuthz(live.authz);
+        p.groups.forEach((g) => (g.members = g.members.filter((m) => m !== a.name)));
+        p.sections.forEach((x) => (x.rules = x.rules.filter((r) => r.principal !== a.name)));
+        live.authz = writeAuthz(p);
+      }
       return null;
     case "users_group_add":
       live.users.groups.push({ name: a.name, members: [] });
@@ -506,19 +514,30 @@ function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise
       return parseAuthz(a.text);
     case "authz_apply_edits": {
       const p = parseAuthz(a.baseText ?? live.authz);
-      for (const e of a.edits as { path: string; rules: AuthzRule[] | null }[]) {
-        const at = p.sections.findIndex((x) => x.path === e.path);
+      for (const e of a.edits as { repo: string | null; path: string; rules: AuthzRule[] | null }[]) {
+        const at = p.sections.findIndex((x) => x.path === e.path && x.repo === e.repo);
         if (e.rules === null) {
           if (at >= 0) p.sections.splice(at, 1);
         } else if (at >= 0) p.sections[at].rules = e.rules;
-        else p.sections.push({ repo: null, path: e.path, rules: e.rules, line: 0 });
+        else p.sections.push({ repo: e.repo, path: e.path, rules: e.rules, line: 0 });
       }
       // Sections keep their place in the file; new ones go to the end (as the real backend does).
       return writeAuthz(p);
     }
+    case "authz_move_to_repo": {
+      const p = parseAuthz(a.text);
+      const global = p.sections.find((x) => x.repo === null && x.path === a.path);
+      if (!global) throw err("not_found", "没有这一段");
+      const own = p.sections.find((x) => x.repo === a.repo && x.path === a.path);
+      if (own) {
+        own.rules.push(...global.rules.filter((r) => !own.rules.some((o) => o.principal === r.principal || o.principal === "*")));
+        p.sections.splice(p.sections.indexOf(global), 1);
+      } else global.repo = a.repo;
+      return { text: writeAuthz(p), changed: [] } satisfies AuthzMoved;
+    }
     case "authz_preview": {
       const parsed = parseAuthz(a.text);
-      const root = parsed.sections.find((x) => x.path === "/");
+      const root = parsed.sections.find((x) => x.repo === null && x.path === "/");
       const locked = !root || !root.rules.some((r) => r.access === "rw" && !r.principal.startsWith("~"));
       const changedSince = has("srv-acl-review-other") && live.seq === 1;
       return {
@@ -528,6 +547,7 @@ function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise
         validate_output: parsed.errors[0]?.message ?? null,
         valid: parsed.errors.length === 0,
         locked_out: locked,
+        locked_repos: locked ? [""] : [],
         changed_since_read: changedSince,
         current_sha256: DEMO_SHA + live.seq,
         new_sha256: DEMO_SHA + (live.seq + 1),
@@ -551,8 +571,8 @@ function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise
       const p = parseAuthz(live.authz);
       const groups = live.users.users.find((u) => u.name === a.user)?.groups.map((g) => `@${g}`) ?? [];
       for (let path: string | null = a.path; path; path = parent(path)) {
-        const sec = p.sections.find((x) => x.path === path);
-        const hit = sec?.rules.filter((r) => [...groups, a.user, "*"].includes(r.principal)) ?? [];
+        const mine = (repo: string | null) => p.sections.find((x) => x.path === path && x.repo === repo)?.rules.filter((r) => [...groups, a.user, "*"].includes(r.principal)) ?? [];
+        const hit = mine(a.repo ?? null).length ? mine(a.repo ?? null) : mine(null);
         if (hit.length) return { user: a.user ?? null, repo: a.repo ?? "", path: a.path, access: hit.reduce((m, r) => (RANK[r.access] > RANK[m] ? r.access : m), "" as AuthzRule["access"]), section: path, matched: hit };
       }
       return { user: a.user ?? null, repo: a.repo ?? "", path: a.path, access: "", section: null, matched: [] };
@@ -561,9 +581,9 @@ function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise
       const p = parseAuthz(a.baseText ?? live.authz);
       const target: string = a.target;
       const upsert = (path: string, rules: AuthzRule[]) => {
-        const at = p.sections.findIndex((x) => x.path === path);
+        const at = p.sections.findIndex((x) => x.path === path && x.repo === (a.repo ?? null));
         if (at >= 0) p.sections[at].rules = rules;
-        else p.sections.push({ repo: null, path, rules, line: 0 });
+        else p.sections.push({ repo: a.repo ?? null, path, rules, line: 0 });
       };
       const restricted: string[] = a.restrictedGroups ?? [];
       upsert(target, [rule(`@${a.adminGroup}`, "rw"), ...restricted.map((g) => rule(`@${g}`, "r"))]);
