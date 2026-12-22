@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { ChevronRight, Database, Folder } from "lucide-vue-next";
 import { computed, onMounted, reactive } from "vue";
 import { runWithAuth } from "../../api/runWithAuth";
@@ -66,17 +67,17 @@ const rows = computed<R[]>(() => {
 </script>
 
 <template>
-  <div class="dpick-rb" role="tree" aria-label="选择目录">
+  <div class="dpick-rb" role="tree" :aria-label="t('选择目录')">
     <div class="dr">
-      <button type="button" :class="['dp', { on: model === '' }]" :disabled="blockedBy('')" @click="model = ''"><Database />仓库根目录</button>
+      <button type="button" :class="['dp', { on: model === '' }]" :disabled="blockedBy('')" @click="model = ''"><Database />{{ t('仓库根目录') }}</button>
     </div>
     <div v-for="r in rows" :key="r.path" class="dr" :style="{ paddingLeft: `${r.depth * 16}px` }" role="treeitem" :aria-expanded="r.open">
-      <button type="button" :class="['tg', { open: r.open }]" tabindex="-1" :aria-label="r.open ? '收起' : '展开'" @click="toggle(r.path)"><ChevronRight /></button>
+      <button type="button" :class="['tg', { open: r.open }]" tabindex="-1" :aria-label="r.open ? t('收起') : t('展开')" @click="toggle(r.path)"><ChevronRight /></button>
       <button type="button" :class="['dp', { on: model === r.path }]" :disabled="blockedBy(r.path)" @click="model = r.path">
-        <Folder />{{ nameOf(r.path) }}<span v-if="home === r.path" class="here">现在在这里</span>
+        <Folder />{{ nameOf(r.path) }}<span v-if="home === r.path" class="here">{{ t('现在在这里') }}</span>
       </button>
     </div>
-    <div v-if="kids['']?.phase === 'loading'" class="none">正在读取…</div>
-    <div v-else-if="kids['']?.phase === 'error'" class="none">没能读取目录</div>
+    <div v-if="kids['']?.phase === 'loading'" class="none">{{ t('正在读取…') }}</div>
+    <div v-else-if="kids['']?.phase === 'error'" class="none">{{ t('没能读取目录') }}</div>
   </div>
 </template>

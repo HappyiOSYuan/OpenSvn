@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { Check, Layers, LayersPlus, Search, TriangleAlert, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { MAX_NAME, skipText, useClStore } from "../../stores/changelist";
@@ -134,13 +135,13 @@ async function pick(e: Entry) {
 <template>
   <Teleport to="body">
     <Transition name="pop">
-      <div v-if="open" ref="root" class="menu-pop ctx-menu pk-pop" role="dialog" aria-label="移到分组" :style="{ left: pos.x + 'px', top: pos.y + 'px' }" @contextmenu.prevent>
+      <div v-if="open" ref="root" class="menu-pop ctx-menu pk-pop" role="dialog" :aria-label="t('移到分组')" :style="{ left: pos.x + 'px', top: pos.y + 'px' }" @contextmenu.prevent>
         <label class="field-in">
           <Search class="ic sm" aria-hidden="true" />
-          <input ref="input" v-model="q" type="text" placeholder="筛选，或输入新分组的名称" aria-label="筛选，或输入新分组的名称" :maxlength="MAX_NAME" @keydown="onKey" />
-          <button v-if="q" type="button" class="ws-clr" aria-label="清除" @click="q = ''; input?.focus()"><X class="ic xs" /></button>
+          <input ref="input" v-model="q" type="text" :placeholder="t('筛选，或输入新分组的名称')" :aria-label="t('筛选，或输入新分组的名称')" :maxlength="MAX_NAME" @keydown="onKey" />
+          <button v-if="q" type="button" class="ws-clr" :aria-label="t('清除')" @click="q = ''; input?.focus()"><X class="ic xs" /></button>
         </label>
-        <div class="m-h">移到分组{{ ids.length > 1 ? `（${ids.length} 个文件）` : "" }}</div>
+        <div class="m-h">{{ ids.length > 1 ? t("移到分组（{n} 个文件）", { n: ids.length }) : t("移到分组") }}</div>
         <template v-for="(en, i) in entries" :key="en.kind + (en.name ?? '')">
           <template v-if="en.kind === 'group'">
             <button type="button" :class="['side-menu-item', { hi: hi === i }]" :disabled="en.disabled" @mouseenter="hi = i" @click="pick(en)">
@@ -149,21 +150,21 @@ async function pick(e: Entry) {
             </button>
           </template>
           <template v-else-if="en.kind === 'new'">
-            <div v-if="trimmed && !groups.length" class="pk-none">没有叫「{{ trimmed }}」的分组</div>
+            <div v-if="trimmed && !groups.length" class="pk-none">{{ t('没有叫「{trimmed}」的分组', { trimmed }) }}</div>
             <div class="m-sep" />
             <button type="button" :class="['side-menu-item', { hi: hi === i }]" :disabled="en.disabled" @mouseenter="hi = i" @click="pick(en)">
-              <LayersPlus class="ic" /><span class="m-t"><span>{{ trimmed && !exact ? `新建分组「${trimmed}」` : "新建分组…" }}</span></span>
+              <LayersPlus class="ic" /><span class="m-t"><span>{{ trimmed && !exact ? t("新建分组「{trimmed}」", { trimmed }) : t("新建分组…") }}</span></span>
             </button>
           </template>
           <button v-else type="button" :class="['side-menu-item', { hi: hi === i }]" @mouseenter="hi = i" @click="pick(en)">
-            <X class="ic" /><span class="m-t"><span>移出分组</span><span class="m-s">文件回到未分组，内容不变</span></span>
+            <X class="ic" /><span class="m-t"><span>{{ t('移出分组') }}</span><span class="m-s">{{ t('文件回到未分组，内容不变') }}</span></span>
           </button>
         </template>
         <div v-if="why.length" class="cl-pk-note">
           <TriangleAlert class="ic" />
-          <span>{{ okIds.length ? `会跳过 ${skipText(why)}：` : `${skipText(why)}不能放进分组：` }}svn 的分组只能放已加入版本控制的文件，一个文件只能在一个分组里。</span>
+          <span>{{ okIds.length ? t("会跳过 {list}：svn 的分组只能放已加入版本控制的文件，一个文件只能在一个分组里。", { list: skipText(why) }) : t("{list}不能放进分组：svn 的分组只能放已加入版本控制的文件，一个文件只能在一个分组里。", { list: skipText(why) }) }}</span>
         </div>
-        <div class="pk-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 移入</span><span><kbd>Esc</kbd> 关闭</span></div>
+        <div class="pk-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> {{ t('选择', { ctx: 'kbd' }) }}</span><span><kbd>Enter</kbd> {{ t('移入', { ctx: 'kbd' }) }}</span><span><kbd>Esc</kbd> {{ t('关闭') }}</span></div>
       </div>
     </Transition>
   </Teleport>

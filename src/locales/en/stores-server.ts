@@ -185,7 +185,7 @@ const table: Record<string, string> = {
   "{host}，{n} 个仓库": "{host}, {n} {n|repository|repositories}",
   "已从 OpenSvn 里移除{name}": "Removed {name} from OpenSvn",
   "服务器不受影响": "The server is not affected",
-  "检出完成": "Checkout finished",
+  "检出完成": "Checkout complete",
   "{user} 的账号已交给 svn 保存": "svn saved the account of {user}",
   "已取消检出": "Checkout canceled",
   "已下载的文件已删除": "The downloaded files were deleted",

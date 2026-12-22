@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { ArrowLeft, X } from "lucide-vue-next";
 import Btn from "../ui/Btn.vue";
 import { useTmStore } from "../../stores/timemachine";
@@ -10,12 +11,12 @@ const tm = useTmStore();
 
 <template>
   <div class="tm-h step">
-    <Btn variant="ghost" size="sm" icon title="返回" :disabled="disabled" @click="tm.back()"><ArrowLeft /></Btn>
+    <Btn variant="ghost" size="sm" icon :title="t('返回')" :disabled="disabled" @click="tm.back()"><ArrowLeft /></Btn>
     <div class="tm-ht">
       <h3 class="trunc">{{ title }}</h3>
       <div v-if="sub" class="tm-hs trunc">{{ sub }}</div>
     </div>
     <span class="tm-sp" />
-    <Btn variant="ghost" size="sm" icon title="关闭" :disabled="disabled" @click="tm.close()"><X /></Btn>
+    <Btn variant="ghost" size="sm" icon :title="t('关闭')" :disabled="disabled" @click="tm.close()"><X /></Btn>
   </div>
 </template>

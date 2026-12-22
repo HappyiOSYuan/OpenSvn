@@ -308,3 +308,6 @@ html.rm .cb.on .ic { animation: none; }
 .nd-pop.fx { position: fixed; z-index: 70; top: auto; left: auto; }
 
 .dry .fr .mg-sk-r { margin-left: auto; }
+
+/* English labels are wider than the two-character Chinese ones. */
+:root:lang(en) .nd-dlg .fld { grid-template-columns: 62px minmax(0, 1fr); }

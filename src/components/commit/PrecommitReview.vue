@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, listText, clauses } from "../../i18n";
 import { Bug, ChevronRight, FileUp, HardDrive, KeyRound, Plus, ShieldAlert } from "lucide-vue-next";
 import { computed, nextTick, ref } from "vue";
 import type { PcFinding } from "../../stores/commit";
@@ -66,8 +67,8 @@ const entries = computed<Entry[]>(() => {
   return out;
 });
 
-const KIND_LABEL = { secret: "疑似密钥", debug: "调试代码", large: "大文件", unadded: "可能漏加" } as const;
-const title = computed(() => `提交前检查${props.handled ? "还有" : "发现"} ${props.findings.length} 处提醒`);
+const KIND_LABEL = { get secret() { return t("疑似密钥"); }, get debug() { return t("调试代码"); }, get large() { return t("大文件"); }, get unadded() { return t("可能漏加"); } } as const;
+const title = computed(() => (props.handled ? t("提交前检查还有 {n} 处提醒", { n: props.findings.length }) : t("提交前检查发现 {n} 处提醒", { n: props.findings.length })));
 const sub = computed(() => {
   const files = new Set(props.findings.map((f) => f.file));
   const merged = entries.value.some((e) => e.type === "group");
@@ -76,24 +77,24 @@ const sub = computed(() => {
       .map((k) => [k, props.findings.filter((f) => f.kind === k).length] as const)
       .filter(([, n]) => n > 0)
       .map(([k, n]) => `${KIND_LABEL[k]} ${n}`);
-    return `涉及 ${files.size} 个文件（${parts.join("，")}），按风险排序，同文件多处已合并`;
+    return t("涉及 {files} 个文件（{kinds}），按风险排序，同文件多处已合并", { files: files.size, kinds: clauses(parts) });
   }
-  return props.narrow ? "本机规则扫描结果，仅作提醒，确认无误后仍可提交" : "以下结果由本机规则扫描生成，仅作提醒，确认无误后仍可提交";
+  return props.narrow ? t("本机规则扫描结果，仅作提醒，确认无误后仍可提交") : t("以下结果由本机规则扫描生成，仅作提醒，确认无误后仍可提交");
 });
-const meta = computed(() => (props.narrow ? `${props.scope}，目标 ${props.branch}` : `${props.scope}，提交到 ${props.branch}`));
+const meta = computed(() => (props.narrow ? t("{scope}，目标 {branch}", { scope: props.scope, branch: props.branch }) : t("{scope}，提交到 {branch}", { scope: props.scope, branch: props.branch })));
 const metaText = computed(() => (props.branch ? meta.value : props.scope));
 
 const base = (p: string) => splitPath(p).name;
 const dirOf = (p: string) => splitPath(p).dir;
-const lineText = (f: PcFinding) => (f.line != null ? `第 ${f.line} 行` : "");
+const lineText = (f: PcFinding) => (f.line != null ? t("第 {line} 行", { line: f.line }) : "");
 const lineList = (items: PcFinding[]) => {
   const ls = items.map((i) => i.line).filter((n): n is number => n != null);
-  return ls.length > 6 ? `第 ${ls.slice(0, 5).join("、")} 行等 ${ls.length} 处` : `第 ${ls.join("、")} 行`;
+  return ls.length > 6 ? t("第 {lines} 行等 {n} 处", { lines: listText(ls.slice(0, 5).map(String)), n: ls.length }) : t("第 {lines} 行", { lines: listText(ls.map(String)) });
 };
 const trimCode = (s: string | null) => (s ?? "").trim();
 const isBusy = (f: PcFinding) => props.busy.includes(f.id);
 const desc = (f: PcFinding) =>
-  f.kind === "secret" ? "新增行疑似写死密钥" : f.kind === "debug" ? "新增行包含调试输出" : f.kind === "large" ? "单个新增文件超过 5 MB 提醒阈值" : "";
+  f.kind === "secret" ? t("新增行疑似写死密钥") : f.kind === "debug" ? t("新增行包含调试输出") : f.kind === "large" ? t("单个新增文件超过 5 MB 提醒阈值") : "";
 
 async function afterAction() {
   await nextTick();
@@ -125,7 +126,7 @@ function onAdd(f: PcFinding) {
             <span class="pk-file mono">{{ base(e.file) }}</span>
             <span class="pk-dir mono trunc">{{ dirOf(e.file) }}</span>
             <span class="grow" />
-            <span class="pk-cnt">{{ e.items.length }} 处</span>
+            <span class="pk-cnt">{{ t('{n} 处', { n: e.items.length }) }}</span>
           </component>
           <div :class="['pk-fold', { open: e.kind === 'secret' || groupOpen[e.key] }]" :inert="e.kind !== 'secret' && !groupOpen[e.key]">
             <div class="pk-fold-in">
@@ -133,12 +134,12 @@ function onAdd(f: PcFinding) {
                 <div v-for="h in e.items" :key="h.id" class="pk-hit">
                   <span class="pk-ln">{{ lineText(h) }}</span>
                   <span :class="['pk-code trunc', { err: h.kind === 'secret' }]" :title="trimCode(h.excerpt)">{{ trimCode(h.excerpt) }}</span>
-                  <button type="button" class="pk-link" @click="emit('locate', h)">查看位置</button>
+                  <button type="button" class="pk-link" @click="emit('locate', h)">{{ t('查看位置') }}</button>
                 </div>
               </div>
             </div>
           </div>
-          <div v-if="e.kind !== 'secret' && !groupOpen[e.key]" class="pk-lines">{{ lineList(e.items) }}（点击展开逐行定位）</div>
+          <div v-if="e.kind !== 'secret' && !groupOpen[e.key]" class="pk-lines">{{ t('{n}（点击展开逐行定位）', { n: lineList(e.items) }) }}</div>
         </div>
 
         <!-- one reminder -->
@@ -150,11 +151,11 @@ function onAdd(f: PcFinding) {
             <span :class="['pk-file trunc', { mono: e.f.kind !== 'large' }]" :title="e.f.file">{{ e.f.kind === "large" ? e.f.file : base(e.f.file) }}</span>
             <span v-if="e.f.kind === 'secret' || e.f.kind === 'debug'" class="pk-loc">{{ lineText(e.f) }}</span>
             <span v-else-if="e.f.kind === 'large'" class="pk-loc mono">{{ formatSize(e.f.size ?? 0) }}</span>
-            <span v-else class="pk-loc">同目录未加入</span>
+            <span v-else class="pk-loc">{{ t('同目录未加入') }}</span>
             <span class="grow" />
-            <button v-if="e.f.kind === 'secret' || e.f.kind === 'debug'" type="button" class="pk-link" @click="emit('locate', e.f)">查看位置</button>
-            <Btn v-else-if="e.f.kind === 'large'" size="xs" :disabled="isBusy(e.f)" @click="onUncheck(e.f)">取消勾选</Btn>
-            <Btn v-else size="xs" :disabled="isBusy(e.f)" @click="onAdd(e.f)"><Plus class="ic xs" />加入</Btn>
+            <button v-if="e.f.kind === 'secret' || e.f.kind === 'debug'" type="button" class="pk-link" @click="emit('locate', e.f)">{{ t('查看位置') }}</button>
+            <Btn v-else-if="e.f.kind === 'large'" size="xs" :disabled="isBusy(e.f)" @click="onUncheck(e.f)">{{ t('取消勾选') }}</Btn>
+            <Btn v-else size="xs" :disabled="isBusy(e.f)" @click="onAdd(e.f)"><Plus class="ic xs" />{{ t('加入') }}</Btn>
           </div>
           <div class="pk-bot">
             <template v-if="e.f.kind === 'secret' || e.f.kind === 'debug'">
@@ -162,7 +163,7 @@ function onAdd(f: PcFinding) {
               <span class="pk-desc">{{ desc(e.f) }}</span>
             </template>
             <span v-else-if="e.f.kind === 'large'" class="pk-desc">{{ desc(e.f) }}</span>
-            <span v-else class="pk-desc mono trunc">与 {{ base(e.f.sibling ?? "") }} 同在 {{ dirOf(e.f.file) || "工作副本根目录" }}</span>
+            <span v-else class="pk-desc mono trunc">{{ t('与 {name} 同在 {dir}', { name: base(e.f.sibling ?? ""), dir: dirOf(e.f.file) || t("工作副本根目录") }) }}</span>
           </div>
         </div>
       </template>
@@ -171,8 +172,8 @@ function onAdd(f: PcFinding) {
     <template #footer>
       <span class="pk-meta trunc">{{ metaText }}</span>
       <div class="pk-acts">
-        <Btn data-autofocus @click="emit('close')">返回修改</Btn>
-        <Btn variant="warn-o" :disabled="fileCount === 0" @click="emit('force')">仍要提交 {{ fileCount }} 个文件</Btn>
+        <Btn data-autofocus @click="emit('close')">{{ t('返回修改') }}</Btn>
+        <Btn variant="warn-o" :disabled="fileCount === 0" @click="emit('force')">{{ t('仍要提交 {fileCount} 个文件', { fileCount }) }}</Btn>
       </div>
     </template>
   </PrecommitModal>

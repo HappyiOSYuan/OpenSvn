@@ -508,7 +508,7 @@ export const useBranchStore = defineStore("branch", () => {
 
   /** Full sentences for each kind: the word cannot be slotted into an English one. */
   const byKind = <V,>(tag: V, branch: V): V => (nb.kind === "tag" ? tag : branch);
-  const kindWord = computed(() => byKind(t("标签"), t("分支")));
+  const kindWord = computed(() => byKind(t("标签", { ctx: "kind" }), t("分支", { ctx: "kind" })));
   const nbMissing = computed(() => !!repo.value && (nb.kind === "branch" ? !repo.value.has_branches_dir : !repo.value.has_tags_dir));
   const defaultParent = computed(() => {
     const dir = nb.kind === "branch" ? "branches" : "tags";

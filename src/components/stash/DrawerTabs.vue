@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { ArchiveRestore, Package, X } from "lucide-vue-next";
 import { computed } from "vue";
 import { useStashStore } from "../../stores/stash";
@@ -10,8 +11,8 @@ import Seg from "../ui/Seg.vue";
 const tm = useTmStore();
 const st = useStashStore();
 const options = computed(() => [
-  { value: "tm" as const, label: `时光机${tm.list.length ? " " + tm.list.length : ""}` },
-  { value: "stash" as const, label: `贮藏${st.count ? " " + st.count : ""}` },
+  { value: "tm" as const, label: tm.list.length ? t("时光机 {n}", { n: tm.list.length }) : t("时光机") },
+  { value: "stash" as const, label: st.count ? t("贮藏 {n}", { n: st.count }) : t("贮藏") },
 ]);
 function pick(t: "tm" | "stash") {
   if (t !== tm.tab) void st.openTab(t);
@@ -20,9 +21,9 @@ function pick(t: "tm" | "stash") {
 
 <template>
   <div class="tm-h">
-    <Seg class="dtab" :options="options" :model-value="tm.tab" aria-label="时光机或贮藏" @update:model-value="pick" />
+    <Seg class="dtab" :options="options" :model-value="tm.tab" :aria-label="t('时光机或贮藏')" @update:model-value="pick" />
     <span class="tm-sp" />
-    <Btn variant="ghost" size="sm" icon title="关闭" @click="tm.close()"><X /></Btn>
+    <Btn variant="ghost" size="sm" icon :title="t('关闭')" @click="tm.close()"><X /></Btn>
   </div>
-  <div class="dr-sub"><component :is="tm.tab === 'stash' ? Package : ArchiveRestore" class="ic" /><span>{{ tm.tab === "stash" ? "把一部分改动挪开，以后再拿回来" : "OpenSvn 自动存的，退回到操作之前" }}</span></div>
+  <div class="dr-sub"><component :is="tm.tab === 'stash' ? Package : ArchiveRestore" class="ic" /><span>{{ tm.tab === "stash" ? t("把一部分改动挪开，以后再拿回来") : t("OpenSvn 自动存的，退回到操作之前") }}</span></div>
 </template>
