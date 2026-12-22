@@ -99,6 +99,7 @@ const table: Record<string, string> = {
   "无法连接下载服务器，请检查网络": "Cannot reach the download server. Check your network",
   "下载服务器返回 {status}": "The download server returned {status}",
   "下载中断，网络可能断开了": "The download was interrupted. The network may be down",
+  "写入下载文件失败：{reason}": "Couldn’t write the downloaded file: {reason}",
   "这个版本没有提供 {file}": "This release has no {file}",
   "这个版本没有 {arch} 的更新包": "This release has no package for {arch}",
   "没有可用的更新包": "No update package is available",

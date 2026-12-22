@@ -14,7 +14,6 @@ build/core-bin/
 .sop/
 .agents/
 AGENTS.md
-.claude/worktrees/
 
 # Screenshot baselines and reports (npm run visual:update / visual)
 tests/visual/baseline/
