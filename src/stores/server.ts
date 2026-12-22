@@ -56,6 +56,8 @@ export type SrvDialog =
   | { kind: "userCreated"; cred: CreatedCredential; groups: string[] }
   | { kind: "userReset"; user: string }
   | { kind: "userDel"; user: string }
+  | { kind: "userDisable"; user: string }
+  | { kind: "userEnable"; user: string }
   | { kind: "groupAdd" }
   | { kind: "connect"; user: string; password?: string }
   | { kind: "review"; rollback?: { id: string; time: number | null } }
@@ -120,7 +122,18 @@ export const useServerStore = defineStore("server", () => {
   const setupDone = ref(localStorage.getItem(SETUP_KEY) === "1");
   /** Seconds svnserve has been up, ticking from the last status read. */
   const dlg = ref<SrvDialog | null>(null);
-  const tab = ref<RepoTab>("info");
+  const tabNow = ref<RepoTab>("info");
+  /** Set by the hooks page: false = it has unsaved work and calls `go` itself if the user lets it. */
+  let tabGuard: ((go: () => void) => boolean) | null = null;
+  const tab = computed<RepoTab>({
+    get: () => tabNow.value,
+    set: (v) => {
+      if (v === tabNow.value) return;
+      if (tabNow.value === "hook" && tabGuard && !tabGuard(() => (tabNow.value = v))) return;
+      tabNow.value = v;
+    },
+  });
+  const guardTab = (fn: (go: () => void) => boolean) => void (tabGuard = fn);
   const newRepoName = ref<string | null>(null);
   const swapKey = ref(0);
 
@@ -1240,7 +1253,7 @@ export const useServerStore = defineStore("server", () => {
   }
 
   return {
-    nodes, nodeId, node, isRemote, conn, connOf, nodeConn, connError, fixErr, useNode, setConn, noteErr, failPod, hasFix,
+    guardTab, nodes, nodeId, node, isRemote, conn, connOf, nodeConn, connError, fixErr, useNode, setConn, noteErr, failPod, hasFix,
     scan, formSeed, addNode, editNode, cancelScan, backToForm, retryScan, trustHostKey, refuseHostKey, reconnect, renameNode, removeNode, resetNodeState,
     tools, status, repos, loaded, loadError, starting, setupDone, dlg, tab, newRepoName, swapKey,
     localState, toolPath, svnVersion, canManageRepos,

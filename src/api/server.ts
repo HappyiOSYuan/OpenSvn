@@ -4,6 +4,13 @@ import { invoke, listen, type UnlistenFn } from "./bridge";
 import { toCommandError } from "./svn";
 import type {
   CommandError,
+  AccountState,
+  NoteKind,
+  Notes,
+  UserAccess,
+  VerifyProgress,
+  VerifyReport,
+  VerifyStatus,
   AdminRepo,
   AdminRepoInfo,
   AdminRepoUrls,
@@ -19,7 +26,18 @@ import type {
   BackupEntry,
   BackupProgress,
   CreatedCredential,
+  HookBackup,
+  HookChanged,
+  HookCheck,
   HookConfig,
+  HookContent,
+  HookFilePreview,
+  HookFiles,
+  HookMessageConfig,
+  HookMessageStatus,
+  HookRulesConfig,
+  HookRulesStatus,
+  HookSaveResult,
   HookPreview,
   HookSelftest,
   HookStatus,
@@ -116,6 +134,23 @@ export const usersGroupRemove = (node: string, name: string) => call<void>("user
 export const usersGroupSetMembers = (node: string, name: string, members: string[]) =>
   call<void>("users_group_set_members", { node, name, members });
 
+// ---- accounts across repositories, notes ----
+/** Rejects "authz_locked_out" when a repository would have no account left that can write. */
+export const userDisable = (node: string, name: string) => call<AccountState>("user_disable", { node, name });
+export const userEnable = (node: string, name: string) => call<AccountState>("user_enable", { node, name });
+export const userAccess = (node: string, name: string) => call<UserAccess>("user_access", { node, name });
+export const notesGet = (node: string) => call<Notes>("notes_get", { node });
+/** An empty text removes the note. */
+export const noteSet = (node: string, kind: NoteKind, name: string, text: string) => call<Notes>("note_set", { node, kind, name, text });
+
+// ---- repository checks (svnadmin verify) ----
+/** Resolves when the check is over; rejects "cancelled" or "server_busy". Progress comes as `verify-progress`. */
+export const repoVerify = (node: string, repo: string) => call<VerifyReport>("repo_verify", { node, repo });
+export const backupVerify = (node: string, repo: string, id: string) => call<VerifyReport>("backup_verify", { node, repo, id });
+export const verifyCancel = (node: string, repo: string) => call<{ cancelled: boolean }>("verify_cancel", { node, repo });
+export const verifyStatus = (node: string) => call<VerifyStatus>("verify_status", { node });
+export const onVerifyProgress = (cb: (p: VerifyProgress) => void): Promise<UnlistenFn> => listen<VerifyProgress>("verify-progress", cb);
+
 // ---- authz ----
 export const authzGet = (node: string) => call<AuthzSnapshot>("authz_get", { node });
 export const authzParse = (text: string) => call<AuthzParsed>("authz_parse", { text });
@@ -152,6 +187,30 @@ export const hookSelftest = (node: string, repo: string) => call<HookSelftest>("
 /** Scripts to 755 and the config to 644 (it holds no passwords); returns the new status. */
 export const hookFixPermissions = (node: string, repo: string) => call<HookStatus>("hook_fix_permissions", { node, repo });
 export const hookUninstall = (node: string, repo: string) => call<HookStatus>("hook_uninstall", { node, repo });
+
+// ---- hooks directory ----
+export const hookFiles = (node: string, repo: string) => call<HookFiles>("hook_files", { node, repo });
+export const hookFileRead = (node: string, repo: string, name: string) => call<HookContent>("hook_file_read", { node, repo, name });
+export const hookFileCheck = (node: string, repo: string, name: string, content: string) => call<HookCheck>("hook_file_check", { node, repo, name, content });
+export const hookFilePreview = (node: string, repo: string, name: string, content: string) => call<HookFilePreview>("hook_file_preview", { node, repo, name, content });
+/** `baseSha256` null: the file must not exist yet. Rejects "authz_changed" when it changed since it was read. */
+export const hookFileSave = (node: string, repo: string, name: string, content: string, baseSha256: string | null) =>
+  call<HookSaveResult>("hook_file_save", { node, repo, name, content, baseSha256 });
+export const hookFileBackups = (node: string, repo: string, name: string) => call<HookBackup[]>("hook_file_backups", { node, repo, name });
+export const hookFileRestore = (node: string, repo: string, name: string, id: string) => call<HookContent>("hook_file_restore", { node, repo, name, id });
+export const hookEnable = (node: string, repo: string, name: string) => call<HookFiles>("hook_enable", { node, repo, name });
+export const hookDisable = (node: string, repo: string, name: string) => call<HookFiles>("hook_disable", { node, repo, name });
+// ---- commit rules (pre-commit) and success message (post-commit) ----
+export const hookRulesGet = (node: string, repo: string) => call<HookRulesStatus>("hook_rules_get", { node, repo });
+export const hookRulesSave = (node: string, repo: string, config: HookRulesConfig, confirmOverwrite = false) =>
+  call<HookChanged<HookRulesStatus>>("hook_rules_save", { node, repo, config, confirmOverwrite });
+export const hookRulesRemove = (node: string, repo: string, confirmOverwrite = false) =>
+  call<HookChanged<HookRulesStatus>>("hook_rules_remove", { node, repo, confirmOverwrite });
+export const hookMessageGet = (node: string, repo: string) => call<HookMessageStatus>("hook_message_get", { node, repo });
+export const hookMessageSave = (node: string, repo: string, config: HookMessageConfig, confirmOverwrite = false) =>
+  call<HookChanged<HookMessageStatus>>("hook_message_save", { node, repo, config, confirmOverwrite });
+export const hookMessageRemove = (node: string, repo: string, confirmOverwrite = false) =>
+  call<HookChanged<HookMessageStatus>>("hook_message_remove", { node, repo, confirmOverwrite });
 
 // ---- backups ----
 export const backupList = (node: string, repo?: string) => call<BackupEntry[]>("backup_list", { node, repo: repo ?? null });

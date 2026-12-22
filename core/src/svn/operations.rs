@@ -10,6 +10,7 @@ use super::diff::{parse_diff_output, stats, DiffFile, DiffStat};
 use super::executor::{execute_svn, execute_svn_stream, CancelHandle, SvnError};
 use super::precommit::{self, PrecommitReport};
 use super::net::NetSession;
+use super::postcommit::{self, PostCommit};
 use super::parser::{parse_blame_xml, parse_info_xml, parse_log_xml, parse_status_updates_xml, parse_status_xml};
 use super::store::percent_decode;
 use super::types::{SvnInfo, SvnLogEntry, SvnStatus};
@@ -1197,6 +1198,9 @@ pub struct CommitResult {
     /// Committing a changelist: files with changes still in it afterwards.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changelist_remaining: Option<u32>,
+    /// `server_message` / `post_commit_warning`.
+    #[serde(flatten)]
+    pub post_commit: PostCommit,
 }
 
 /// Where a running commit is, parsed from svn's own output.
@@ -1341,7 +1345,7 @@ pub async fn commit_cancellable(
         .find_map(|l| l.trim().strip_prefix("Committed revision "))
         .and_then(|r| r.trim_end_matches('.').parse::<u64>().ok())
         .ok_or_else(|| SvnError::CommandFailed("没有可提交的更改".into()))?;
-    Ok(CommitResult { revision, changelist_remaining: None })
+    Ok(CommitResult { revision, changelist_remaining: None, post_commit: postcommit::parse(&output) })
 }
 
 #[cfg(test)]

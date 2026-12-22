@@ -247,6 +247,7 @@ pub fn delete(env: &Env, repo: &str, id: &str) -> NodeResult<()> {
     if !super::env::valid_repo_name(repo) || !valid_backup_id(id) {
         return Err(CommandError::with_kind(ErrorKind::InvalidName, "备份名无效"));
     }
+    let _checking = super::verify::guard_change(env, repo, Some(id), "删除")?;
     let dest = repo_backup_dir(env, repo).join(id);
     let meta = meta_path(env, repo, id);
     if !env.node.exists(&dest) && !env.node.exists(&meta) {
@@ -258,6 +259,7 @@ pub fn delete(env: &Env, repo: &str, id: &str) -> NodeResult<()> {
     if env.node.exists(&meta) {
         env.node.remove_file(&meta)?;
     }
+    let _ = super::verify::forget_backup(env, repo, id);
     Ok(())
 }
 
@@ -269,8 +271,12 @@ pub fn prune_scheduled(env: &Env, repo: &str, keep: u32) -> NodeResult<u32> {
     let mut removed = 0;
     let scheduled: Vec<BackupEntry> = list_repo(env, repo).into_iter().filter(|b| b.how != "manual").collect();
     for old in scheduled.iter().skip(keep as usize) {
-        delete(env, repo, &old.id)?;
-        removed += 1;
+        match delete(env, repo, &old.id) {
+            Ok(()) => removed += 1,
+            // Being checked right now: the next run removes it.
+            Err(e) if e.kind == ErrorKind::ServerBusy => {}
+            Err(e) => return Err(e),
+        }
     }
     Ok(removed)
 }
@@ -310,6 +316,8 @@ pub fn restore(
         return Err(CommandError::other("这份备份没有完成，不能用来恢复"));
     }
     let _busy = BusyGuard::take(env, repo, &current)?;
+    let _checking_repo = super::verify::guard_change(env, repo, None, "恢复")?;
+    let _checking_backup = super::verify::guard_change(env, repo, Some(id), "恢复")?;
     let remote = !env.node.is_local();
     if remote && super::remote::svnserve_serves(env, &current) {
         return Err(super::remote::busy_error());

@@ -162,10 +162,17 @@ pub fn parse_svnserve_conf(text: &str) -> HashMap<String, String> {
     map
 }
 
-fn conf_of(env: &Env, repo_path: &Path) -> HashMap<String, String> {
+pub fn conf_of(env: &Env, repo_path: &Path) -> HashMap<String, String> {
     env.read_text(&repo_path.join("conf").join("svnserve.conf"))
         .map(|t| parse_svnserve_conf(&t))
         .unwrap_or_default()
+}
+
+/// A file named in a repository's `svnserve.conf`: relative names start at its `conf` directory.
+pub fn resolve_conf_path(repo_path: &Path, value: &str) -> PathBuf {
+    let p = Path::new(value);
+    let resolved = if p.is_absolute() { p.to_path_buf() } else { repo_path.join("conf").join(p) };
+    normalize(&resolved)
 }
 
 /// Repositories whose `svnserve.conf` has `key` (`password-db` / `authz-db`) pointing at `target`.
@@ -177,9 +184,7 @@ pub fn shared_users(env: &Env, key: &str, target: &Path) -> Vec<String> {
         .filter(|name| {
             let repo = env.repo_path(name);
             let Some(value) = conf_of(env, &repo).get(key).cloned() else { return false };
-            let p = Path::new(&value);
-            let resolved = if p.is_absolute() { p.to_path_buf() } else { repo.join("conf").join(p) };
-            normalize(&resolved) == target
+            resolve_conf_path(&repo, &value) == target
         })
         .collect()
 }
@@ -296,8 +301,10 @@ pub fn delete(env: &Env, name: &str, confirm: &str, backup_first: bool) -> NodeR
         return Err(CommandError::with_kind(ErrorKind::ConfirmMismatch, "输入的仓库名和要删除的不一致，没有删除"));
     }
     let path = require_repo(env, name)?;
+    let _checking = super::verify::guard_change(env, name, None, "删除")?;
     if env.node.is_local() {
         env.node.trash(&path)?;
+        forget(env, name);
         return Ok(DeleteResult { backup: None });
     }
     let backup = if backup_first {
@@ -307,7 +314,14 @@ pub fn delete(env: &Env, name: &str, confirm: &str, backup_first: bool) -> NodeR
         None
     };
     env.node.remove_dir_all(&path)?;
+    forget(env, name);
     Ok(DeleteResult { backup })
+}
+
+/// The note and check result of a deleted repository (the repository is gone either way).
+fn forget(env: &Env, name: &str) {
+    let _ = super::notes::forget(env, super::notes::Kind::Repo, name);
+    let _ = super::verify::forget_repo(env, name);
 }
 
 #[cfg(test)]

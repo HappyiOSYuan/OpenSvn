@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import type { CommandError, PrecommitFinding, SvnProgress } from "../api/types";
+import type { PostCommitInfo } from "../utils/postCommit";
 
 const DRAFT_PREFIX = "opensvn.draft.";
 
@@ -28,6 +29,8 @@ export const useCommitStore = defineStore("commit", () => {
   const progress = ref<SvnProgress | null>(null);
   const error = ref<CommandError | null>(null);
   const historyOpen = ref(false);
+  /** What the server's post-commit said, by transfer session (shown on the "已提交" card). */
+  const postCommit = ref<Record<string, PostCommitInfo>>({});
 
   // ---- pre-commit check ----
   const stage = ref<PcStage>("idle");
@@ -108,6 +111,7 @@ export const useCommitStore = defineStore("commit", () => {
     progress,
     error,
     historyOpen,
+    postCommit,
     stage,
     findings,
     removed,

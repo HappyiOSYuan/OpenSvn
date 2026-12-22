@@ -100,7 +100,13 @@ export const useUiStore = defineStore("ui", () => {
   const requestCert = certQueue.ask;
   const answerCert = certQueue.answer;
 
-  const sidebarCompact = ref(false);
+  // ---- sidebar: the user's choice; below 1100px it is a rail whatever this says ----
+  const SIDEBAR_KEY = "opensvn.sidebar.collapsed";
+  const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_KEY) === "1");
+  function toggleSidebar() {
+    sidebarCollapsed.value = !sidebarCollapsed.value;
+    localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed.value ? "1" : "0");
+  }
 
   return {
     checkout,
@@ -112,6 +118,7 @@ export const useUiStore = defineStore("ui", () => {
     cert,
     requestCert,
     answerCert,
-    sidebarCompact,
+    sidebarCollapsed,
+    toggleSidebar,
   };
 });

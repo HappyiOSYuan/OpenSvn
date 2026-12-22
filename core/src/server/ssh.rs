@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -636,6 +636,87 @@ pub async fn exec_raw(
     Err(unreachable_error("连接已断开"))
 }
 
+/// Marks the first line a cancellable command prints: the process id to end.
+const PID_MARK: &str = "OPENSVN-PID ";
+/// How long a terminated process gets before it is killed outright.
+const KILL_GRACE: Duration = Duration::from_secs(5);
+
+/// Like `exec_once`, but `cancel` ends the process on the server: closing the channel alone
+/// would leave it running. `command` must print `PID_MARK<pid>` first and `exec` the program.
+async fn exec_cancellable(
+    params: &SshParams,
+    command: &str,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    on_line: &mut dyn FnMut(&str),
+) -> Result<RawOutput, CommandError> {
+    let lease = session(params, false).await?;
+    let mut channel = lease.handle.channel_open_session().await.map_err(unreachable_error)?;
+    let wrapped = format!("sh -c {}", sh_quote(command));
+    channel.exec(true, wrapped.into_bytes()).await.map_err(unreachable_error)?;
+    channel.eof().await.map_err(unreachable_error)?;
+    let (mut stdout, mut stderr, mut pending) = (Vec::new(), Vec::new(), Vec::new());
+    let mut status: Option<i32> = None;
+    let mut pid: Option<u32> = None;
+    // When the process was told to stop, and whether `kill -9` followed.
+    let mut stopping: Option<(Instant, bool)> = None;
+    let started = Instant::now();
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    loop {
+        tokio::select! {
+            msg = channel.wait() => match msg {
+                Some(russh::ChannelMsg::Data { data }) => {
+                    pending.extend_from_slice(&data);
+                    while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+                        let raw: Vec<u8> = pending.drain(..=pos).collect();
+                        let line = String::from_utf8_lossy(&raw[..raw.len() - 1]).trim_end_matches('\r').to_string();
+                        match line.strip_prefix(PID_MARK).filter(|_| pid.is_none()) {
+                            Some(n) => pid = n.trim().parse().ok(),
+                            None => {
+                                stdout.extend_from_slice(&raw);
+                                on_line(&line);
+                            }
+                        }
+                    }
+                }
+                Some(russh::ChannelMsg::ExtendedData { data, .. }) => stderr.extend_from_slice(&data),
+                Some(russh::ChannelMsg::ExitStatus { exit_status }) => status = Some(exit_status as i32),
+                Some(russh::ChannelMsg::ExitSignal { .. }) => status = status.or(Some(-1)),
+                Some(russh::ChannelMsg::Close) | None => break,
+                _ => {}
+            },
+            _ = tick.tick() => {
+                let timed_out = started.elapsed() > timeout;
+                if !timed_out && !cancel.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let signal = match stopping {
+                    None => "TERM",
+                    Some((at, false)) if at.elapsed() > KILL_GRACE => "KILL",
+                    Some((at, true)) if at.elapsed() > KILL_GRACE => break,
+                    Some(_) => continue,
+                };
+                if let Some(pid) = pid {
+                    let kill = format!("sh -c {}", sh_quote(&format!("kill -{signal} {pid}")));
+                    let _ = exec_once(&lease.handle, &kill, None, Duration::from_secs(10), &mut |_| {}).await;
+                    stopping = Some((Instant::now(), signal == "KILL"));
+                }
+            }
+        }
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Err(super::node::cancelled_error());
+    }
+    if stopping.is_some() {
+        return Err(CommandError::with_kind(ErrorKind::Timeout, "远程命令运行超时"));
+    }
+    if !pending.is_empty() {
+        stdout.extend_from_slice(&pending);
+        on_line(String::from_utf8_lossy(&pending).trim_end_matches('\r'));
+    }
+    Ok(RawOutput { status: status.unwrap_or(-1), stdout, stderr })
+}
+
 // ------------------------------------------------------------------ SshNode
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -1004,13 +1085,7 @@ impl Node for SshNode {
         timeout: Duration,
         on_line: &mut dyn FnMut(&str),
     ) -> NodeResult<RunOutput> {
-        let mut command = format!("LC_ALL={} {}", self.locale(), sh_quote(&rp(program)));
-        for a in args {
-            command.push(' ');
-            // A remote path built on a Windows computer has `\` in it.
-            let arg = if cfg!(windows) && a.starts_with('/') { a.replace('\\', "/") } else { a.clone() };
-            command.push_str(&sh_quote(&arg));
-        }
+        let command = format!("LC_ALL={} {}", self.locale(), command_line(program, args));
         let raw = self.raw(&command, stdin, timeout, on_line)?;
         Ok(RunOutput {
             status: raw.status,
@@ -1018,4 +1093,36 @@ impl Node for SshNode {
             stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
         })
     }
+
+    fn run_cancellable(
+        &self,
+        program: &Path,
+        args: &[String],
+        timeout: Duration,
+        cancel: &AtomicBool,
+        on_line: &mut dyn FnMut(&str),
+    ) -> NodeResult<RunOutput> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(super::node::cancelled_error());
+        }
+        let command = format!("echo \"{PID_MARK}$$\"; LC_ALL={} exec {}", self.locale(), command_line(program, args));
+        let raw = block(exec_cancellable(&self.params, &command, timeout, cancel, on_line))?;
+        Ok(RunOutput {
+            status: raw.status,
+            stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
+        })
+    }
+}
+
+/// The program and its arguments, quoted for the remote shell.
+fn command_line(program: &Path, args: &[String]) -> String {
+    let mut command = sh_quote(&rp(program));
+    for a in args {
+        command.push(' ');
+        // A remote path built on a Windows computer has `\` in it.
+        let arg = if cfg!(windows) && a.starts_with('/') { a.replace('\\', "/") } else { a.clone() };
+        command.push_str(&sh_quote(&arg));
+    }
+    command
 }

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { CircleAlert, Database, Ellipsis, File, Folder, Globe, History, Info, Key, KeyRound, Plus, ShieldCheck, Trash2, User, UserPlus, Users, X, Download } from "lucide-vue-next";
 import { computed, nextTick, ref, watch } from "vue";
+import { avHue, avTxt } from "../../utils/avatar";
+import { usePeopleStore } from "../../stores/people";
 import { parentOf, useServerStore, type Cell } from "../../stores/server";
 import { relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
@@ -11,12 +13,6 @@ import PopMenu, { type PopItem } from "./PopMenu.vue";
 
 const sv = useServerStore();
 const u = computed(() => sv.users);
-const avHue = (s: string) => {
-  let h = 0;
-  for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return [20, 60, 140, 200, 250, 290, 330][h % 7];
-};
-const avTxt = (s: string) => s.replace(/[^a-z]/gi, " ").trim().split(/\s+/).map((x) => x[0]).join("").slice(0, 2).toUpperCase() || s.slice(0, 2).toUpperCase();
 const VIEWS = computed(() => [
   { value: "users" as const, label: u.value ? `用户 ${u.value.users.length}` : "用户" },
   { value: "groups" as const, label: u.value ? `组 ${u.value.groups.length}` : "组" },
@@ -176,6 +172,25 @@ const bakItems = computed<PopItem[]>(() => [
 ]);
 const pickBak = (id: string) => void sv.openReview({ id, time: sv.backupsAuthz.find((b) => b.id === id)?.time ?? null });
 watch(() => sv.selPerson, () => void sv.loadEffective());
+
+// 从「账号与权限」跳过来：权限表读好后选中那个账号，只滚动账号列表
+const people = usePeopleStore();
+const listEl = ref<HTMLElement | null>(null);
+watch(
+  () => [people.jump, sv.curRepo, !!sv.users, !!sv.snapshot] as const,
+  async () => {
+    const j = people.jump;
+    if (!j || j.repo !== sv.curRepo || !sv.users || !sv.snapshot) return;
+    people.jump = null;
+    sv.peopleView = "users";
+    if (sv.selPerson !== j.user) sv.selectPerson(j.user);
+    await nextTick();
+    const list = listEl.value;
+    const row = list?.querySelector<HTMLElement>(".pu.cur");
+    if (list && row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 40;
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -188,13 +203,14 @@ watch(() => sv.selPerson, () => void sv.loadEffective());
         <UserPlus v-if="sv.peopleView === 'users'" class="ic" /><Plus v-else class="ic" />
       </Btn>
     </div>
-    <div class="pl-scroll">
+    <div ref="listEl" class="pl-scroll">
       <SvSkeleton v-if="!u" kind="people" />
       <template v-else-if="sv.peopleView === 'users'">
-        <div v-for="x in u?.users ?? []" :key="x.name" :class="['pu', { cur: sv.selPerson === x.name }]">
+        <div v-for="x in u?.users ?? []" :key="x.name" :class="['pu', { cur: sv.selPerson === x.name, disabled: x.disabled }]">
           <div class="pu-r" role="button" tabindex="0" @click="sv.selectPerson(x.name)" @keydown.enter="sv.selectPerson(x.name)">
             <span class="sv-av" :style="{ '--ah': avHue(x.name) }">{{ avTxt(x.name) }}</span>
             <span class="pu-t"><b>{{ x.name }}</b><span>{{ x.groups.length ? x.groups.map((g) => `@${g}`).join("、") : "不在任何组里" }}</span></span>
+            <span v-if="x.disabled" class="tag sm neu">已停用</span>
           </div>
           <div class="pu-x"><div><div class="pu-xi">
             <div class="pu-g">

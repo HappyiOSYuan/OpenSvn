@@ -37,6 +37,9 @@ export function useUpdatePod() {
   watch(() => [up.state.kind, (up.state as { version?: string }).version, pod.page] as const, remindReady, { immediate: true });
 
   // 被拦下的重启：忙完后提醒一次
+  let unsaved = false;
+  watch(() => up.busyOp?.unsaved, (v) => v !== undefined && (unsaved = v), { immediate: true });
+  watch(() => up.busyOp && !up.busyOp.unsaved, (v) => v && (unsaved = false));
   watch(
     () => up.busyOp === null,
     async (idle) => {
@@ -54,7 +57,7 @@ export function useUpdatePod() {
         id,
         wcPath: null,
         icon: CircleCheck,
-        title: done ? `${done.title}，可以重启更新了` : "操作完成，可以重启更新了",
+        title: unsaved ? "改动处理完了，可以重启更新了" : done ? `${done.title}，可以重启更新了` : "操作完成，可以重启更新了",
         sub: `更新到 ${version}`,
         buttons: [
           { label: "稍后", kind: "secondary", run: () => pod.clear(id) },

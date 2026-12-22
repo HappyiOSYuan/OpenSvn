@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::svn::error::CommandError;
@@ -94,6 +94,20 @@ pub trait Node: Send + Sync {
         timeout: Duration,
         on_line: &mut dyn FnMut(&str),
     ) -> NodeResult<RunOutput>;
+    /// Like `run`, but setting `cancel` ends the program itself (not only the waiting for it);
+    /// the call then fails with `ErrorKind::Cancelled`.
+    fn run_cancellable(
+        &self,
+        program: &Path,
+        args: &[String],
+        timeout: Duration,
+        cancel: &AtomicBool,
+        on_line: &mut dyn FnMut(&str),
+    ) -> NodeResult<RunOutput>;
+}
+
+pub fn cancelled_error() -> CommandError {
+    CommandError::with_kind(crate::svn::error::ErrorKind::Cancelled, "已取消")
 }
 
 fn io_err(what: &str, path: &Path, e: std::io::Error) -> CommandError {
@@ -279,96 +293,127 @@ impl Node for LocalNode {
         timeout: Duration,
         on_line: &mut dyn FnMut(&str),
     ) -> NodeResult<RunOutput> {
-        let mut cmd = Command::new(program);
-        cmd.args(args);
-        #[cfg(unix)]
-        {
-            // Same locale rule as the svn executor: the tools must speak UTF-8.
-            #[cfg(target_os = "macos")]
-            cmd.env("LC_ALL", "en_US.UTF-8");
-            #[cfg(not(target_os = "macos"))]
-            cmd.env("LC_ALL", "C.UTF-8");
-        }
-        cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| CommandError::other(format!("无法运行 {}：{e}", program.display())))?;
-        if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            let data = data.to_vec();
-            std::thread::spawn(move || {
-                let _ = pipe.write_all(&data);
-            });
-        }
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
-        let stdout = child.stdout.take();
-        let out_thread = std::thread::spawn(move || {
-            let mut collected = Vec::new();
-            if let Some(mut out) = stdout {
-                let mut buf = [0u8; 8192];
-                let mut pending: Vec<u8> = Vec::new();
-                while let Ok(n) = out.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    collected.extend_from_slice(&buf[..n]);
-                    pending.extend_from_slice(&buf[..n]);
-                    while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
-                        let raw: Vec<u8> = pending.drain(..=pos).collect();
-                        let line = String::from_utf8_lossy(&raw[..raw.len() - 1]).trim_end_matches('\r').to_string();
-                        let _ = tx.send(line);
-                    }
-                }
-                if !pending.is_empty() {
-                    let _ = tx.send(String::from_utf8_lossy(&pending).trim_end_matches('\r').to_string());
-                }
-            }
-            collected
+        run_local(program, args, stdin, timeout, None, on_line)
+    }
+
+    fn run_cancellable(
+        &self,
+        program: &Path,
+        args: &[String],
+        timeout: Duration,
+        cancel: &AtomicBool,
+        on_line: &mut dyn FnMut(&str),
+    ) -> NodeResult<RunOutput> {
+        run_local(program, args, None, timeout, Some(cancel), on_line)
+    }
+}
+
+fn run_local(
+    program: &Path,
+    args: &[String],
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+    on_line: &mut dyn FnMut(&str),
+) -> NodeResult<RunOutput> {
+    let cancelled = || cancel.is_some_and(|c| c.load(Ordering::SeqCst));
+    if cancelled() {
+        return Err(cancelled_error());
+    }
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    #[cfg(unix)]
+    {
+        // Same locale rule as the svn executor: the tools must speak UTF-8.
+        #[cfg(target_os = "macos")]
+        cmd.env("LC_ALL", "en_US.UTF-8");
+        #[cfg(not(target_os = "macos"))]
+        cmd.env("LC_ALL", "C.UTF-8");
+    }
+    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| CommandError::other(format!("无法运行 {}：{e}", program.display())))?;
+    if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let data = data.to_vec();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&data);
         });
-        let stderr = child.stderr.take();
-        let err_thread = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut err) = stderr {
-                let _ = err.read_to_end(&mut buf);
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let stdout = child.stdout.take();
+    let out_thread = std::thread::spawn(move || {
+        let mut collected = Vec::new();
+        if let Some(mut out) = stdout {
+            let mut buf = [0u8; 8192];
+            let mut pending: Vec<u8> = Vec::new();
+            while let Ok(n) = out.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                collected.extend_from_slice(&buf[..n]);
+                pending.extend_from_slice(&buf[..n]);
+                while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+                    let raw: Vec<u8> = pending.drain(..=pos).collect();
+                    let line = String::from_utf8_lossy(&raw[..raw.len() - 1]).trim_end_matches('\r').to_string();
+                    let _ = tx.send(line);
+                }
             }
-            buf
-        });
-        let started = Instant::now();
-        let status = loop {
-            while let Ok(line) = rx.try_recv() {
-                on_line(&line);
+            if !pending.is_empty() {
+                let _ = tx.send(String::from_utf8_lossy(&pending).trim_end_matches('\r').to_string());
             }
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {}
-                Err(e) => return Err(CommandError::other(format!("无法等待 {}：{e}", program.display()))),
-            }
-            if started.elapsed() > timeout {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(CommandError::with_kind(
-                    crate::svn::error::ErrorKind::Timeout,
-                    format!("{} 运行超时", program.display()),
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        };
-        let stdout = out_thread.join().unwrap_or_default();
+        }
+        collected
+    });
+    let stderr = child.stderr.take();
+    let err_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut err) = stderr {
+            let _ = err.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let started = Instant::now();
+    let status = loop {
         while let Ok(line) = rx.try_recv() {
             on_line(&line);
         }
-        let stderr = err_thread.join().unwrap_or_default();
-        Ok(RunOutput {
-            status: status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
-        })
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => return Err(CommandError::other(format!("无法等待 {}：{e}", program.display()))),
+        }
+        if cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(cancelled_error());
+        }
+        if started.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CommandError::with_kind(
+                crate::svn::error::ErrorKind::Timeout,
+                format!("{} 运行超时", program.display()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    let stdout = out_thread.join().unwrap_or_default();
+    while let Ok(line) = rx.try_recv() {
+        on_line(&line);
     }
+    let stderr = err_thread.join().unwrap_or_default();
+    Ok(RunOutput {
+        status: status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    })
 }
 
 /// Run without watching the output line by line.

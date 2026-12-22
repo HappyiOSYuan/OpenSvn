@@ -854,6 +854,11 @@ function placeKnob() {
 }
 watch([tab, changedN, path, narrow], () => void nextTick(placeKnob), { flush: "post" });
 onMounted(() => void nextTick(placeKnob));
+/** 干净状态的「查看全部文件」：「只看有改动」开着的话先关掉，否则那边还是空的。 */
+function viewAllFiles() {
+  files.setPref(path.value, "onlyChanged", false);
+  setTabView("all");
+}
 async function fixAllPairs() {
   for (const c of [...pairList.value]) await files.fixRename(path.value, c.missing, c.untracked);
 }
@@ -944,9 +949,10 @@ async function fixAllPairs() {
 
     <!-- 干净 -->
     <section v-else-if="allItems.length === 0" class="paper ws-full">
-      <EmptyState title="工作副本是干净的" desc="没有未提交的修改、新增或冲突文件。" tone="ok">
+      <EmptyState title="工作副本是干净的" desc="没有未提交的修改、新增或冲突文件。这里只显示改动过的文件。" tone="ok">
         <template #icon><CircleCheck /></template>
         <template v-if="snap?.revision != null" #meta><span class="tag neu mono">当前版本 r{{ snap.revision }}</span></template>
+        <Btn variant="out" @click="viewAllFiles"><FolderOpen class="ic sm" />查看全部文件</Btn>
         <Btn variant="out" @click="router.push('/history')"><History class="ic sm" />查看历史</Btn>
       </EmptyState>
     </section>

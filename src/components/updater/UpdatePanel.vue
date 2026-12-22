@@ -193,13 +193,13 @@ watch(phase, (p) => {
               </div>
             </template>
             <template v-else-if="phase === 'ready'">
-              <div v-if="busy" class="note warn"><TriangleAlert /><span>{{ busy.text }}，现在重启会把它打断。完成后，状态舱会再提醒你。</span></div>
+              <div v-if="busy" class="note warn"><TriangleAlert /><span>{{ busy.text }}，{{ busy.unsaved ? "现在重启会丢掉它们。保存或放弃后，状态舱会再提醒你。" : "现在重启会把它打断。完成后，状态舱会再提醒你。" }}</span></div>
               <div v-else-if="isWin" class="note"><Info /><span>OpenSvn 会关闭并运行安装程序，装好后自动重新打开。安装程序没有签名，Windows 可能提示「Windows 已保护你的电脑」：点「更多信息」，再点「仍要运行」。</span></div>
               <div v-else class="note"><Info /><span>OpenSvn 会关闭，换成新版本后自动重新打开。{{ autoQuit ? "不着急的话，下次退出时也会自动装好。" : "" }}</span></div>
               <div class="au-btns">
                 <button type="button" class="btn lk mute sm" @click="skip">跳过这个版本</button><span class="sp" />
                 <button type="button" class="btn out" @click="later">稍后</button>
-                <button type="button" :class="['btn', 'pri', { dis: !!busy }]" :aria-disabled="!!busy" :title="busy ? '正在进行 svn 操作，完成后再重启' : undefined" @click="restart"><RotateCw />重启并更新</button>
+                <button type="button" :class="['btn', 'pri', { dis: !!busy }]" :aria-disabled="!!busy" :title="busy ? (busy.unsaved ? '钩子页有没保存的改动，保存或放弃后再重启' : '正在进行 svn 操作，完成后再重启') : undefined" @click="restart"><RotateCw />重启并更新</button>
               </div>
             </template>
             <template v-else>
