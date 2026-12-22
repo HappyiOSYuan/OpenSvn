@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CircleAlert, CircleCheck, Clock, FolderOpen, LoaderCircle, Play, RefreshCw, ShieldAlert, Square, Trash2 } from "lucide-vue-next";
+import { CircleAlert, CircleCheck, Clock, Download, FolderOpen, LoaderCircle, Play, RefreshCw, ShieldAlert, Square, Trash2 } from "lucide-vue-next";
 import { computed, watch } from "vue";
 import { useRouter } from "vue-router";
 import { revealInFolder } from "../../api/bridge";
@@ -12,9 +12,11 @@ import NoteEdit from "./NoteEdit.vue";
 import VerifyError from "./VerifyError.vue";
 import { usePeopleStore } from "../../stores/people";
 import { useVerifyStore } from "../../stores/verify";
+import { useDumpStore } from "../../stores/dump";
 import { checkedAt, checkPct, checkText, failedText } from "../../utils/verify";
 
 const sv = useServerStore();
+const dumps = useDumpStore();
 const r = computed(() => sv.repoInfo);
 
 const router = useRouter();
@@ -110,6 +112,12 @@ const rel = (p: string | null) => (p ? p.replace(/^(\.\.\/)+/, "").replace(/^\.\
           <div class="kvr"><span>登录用户</span><span>{{ AUTH[r.auth_access ?? ""] ?? r.auth_access ?? "默认" }}</span><span /></div>
           <div class="kvr"><span>账号文件</span><span class="mono">{{ rel(r.password_db) || "conf/passwd" }}</span><span /></div>
           <div class="kvr"><span>权限文件</span><span class="mono">{{ rel(r.authz_db) || "未配置（不使用权限文件）" }}</span><span /></div>
+        </div>
+      </div>
+      <div class="paper">
+        <div class="danger-r">
+          <span class="t"><b>导出仓库</b><span>把版本历史保存为可迁移的导出文件（dump），适合换服务器或归档；不包含钩子、权限和用户设置。</span></span>
+          <Btn variant="out" size="sm" @click="dumps.dlg = { kind: 'export', node: sv.nodeId, repo: r.name }"><Download class="ic sm" />导出仓库…</Btn>
         </div>
       </div>
       <div class="paper">

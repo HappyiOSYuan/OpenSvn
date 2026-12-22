@@ -374,6 +374,11 @@ const mkHookFiles = (cfg: HookConfig): HookPreview["files"] => [
   { name: "opensvn-merge-guard.conf", role: "config", content: ["# 只允许管理员合并：由 OpenSvn 管理", `ADMINS="${cfg.admins.join(" ")}"`, `TARGETS="${cfg.protected.join(" ")}"`, `MESSAGE="${cfg.message}"`].join("\n") },
 ];
 
+/** A repository an import made (demo). */
+export function addDemoRepo(node: string, repo: AdminRepo) {
+  (node === "local" ? live.repos : opsRepos).push(repo);
+}
+
 /** The demo answer of a server-management method, or `undefined` when it is not one. */
 export function serverMock(cmd: string, a: Record<string, any>): unknown | Promise<unknown> {
   const fromHooks = hookMock(cmd, a, { scenario, guard: () => live.hook.installed, err });

@@ -26,6 +26,18 @@ import type {
   BackupEntry,
   BackupProgress,
   CreatedCredential,
+  DumpJob,
+  DumpParams,
+  DumpProgress,
+  DumpResult,
+  FilePlace,
+  LoadCheck,
+  LoadParams,
+  ScheduleLastRun,
+  SchedulePlan,
+  SchedulePreview,
+  ScheduleProgress,
+  ScheduleStatus,
   HookBackup,
   HookChanged,
   HookCheck,
@@ -229,3 +241,22 @@ export const onBackupProgress = (cb: (p: BackupProgress) => void): Promise<Unlis
   });
 export const onScheduledBackup = (cb: (r: ScheduledBackupResult) => void): Promise<UnlistenFn> =>
   listen<ScheduledBackupResult>("server-backup", cb);
+
+// ---- scheduled backup on the server (SSH nodes) ----
+export const scheduleGet = (node: string) => call<ScheduleStatus>("server_schedule_get", { node });
+export const schedulePreview = (node: string, plan: SchedulePlan) => call<SchedulePreview>("server_schedule_preview", { node, ...plan });
+export const scheduleSave = (node: string, plan: SchedulePlan) => call<ScheduleStatus>("server_schedule_save", { node, ...plan });
+export const scheduleRemove = (node: string) => call<ScheduleStatus>("server_schedule_remove", { node });
+/** Resolves when the run is over. Progress comes as `schedule-progress`. */
+export const scheduleRun = (node: string) => call<ScheduleLastRun | null>("server_schedule_run", { node });
+export const scheduleCancel = (node: string) => call<{ cancelled: boolean }>("server_schedule_cancel", { node });
+export const scheduleLog = (node: string) => call<string>("server_schedule_log", { node });
+export const onScheduleProgress = (cb: (p: ScheduleProgress) => void): Promise<UnlistenFn> => listen<ScheduleProgress>("schedule-progress", cb);
+
+// ---- repository export / import ----
+export const repoDump = (node: string, params: DumpParams) => call<DumpResult>("repo_dump", { node, ...params });
+export const repoLoad = (node: string, params: LoadParams) => call<AdminRepo>("repo_load", { node, ...params });
+export const repoLoadCheck = (node: string, source: FilePlace, path: string) => call<LoadCheck>("repo_load_check", { node, source, path });
+export const dumpStatus = (node: string) => call<{ jobs: DumpJob[] }>("dump_status", { node });
+export const dumpCancel = (node: string, repo: string) => call<{ cancelled: boolean }>("dump_cancel", { node, repo });
+export const onDumpProgress = (cb: (p: DumpProgress) => void): Promise<UnlistenFn> => listen<DumpProgress>("dump-progress", cb);

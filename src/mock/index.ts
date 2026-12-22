@@ -33,6 +33,7 @@ import * as cld from "./clData";
 import * as brd from "./branchData";
 import { serverMock } from "./serverData";
 import { peopleMock } from "./peopleMock";
+import { dumpMock } from "./dumpData";
 import { filesMock } from "./filesData";
 import { runServerScenario } from "./serverScenarios";
 import { AC_CLEAN, runAcScenario } from "./acScenarios";
@@ -487,6 +488,8 @@ function handler(cmd: string, payload: unknown): unknown {
   if (ah !== undefined) return ah;
   const people = peopleMock(cmd, a, (e, p) => emit(e, p));
   if (people !== undefined) return people;
+  const dumped = dumpMock(cmd, a, (e, p) => void emit(e, p));
+  if (dumped !== undefined) return dumped;
   const server = serverMock(cmd, a);
   if (server !== undefined) return server;
   const files = filesMock(cmd, a);
@@ -1217,7 +1220,8 @@ export function installMock() {
       revealInFolder: async () => {},
       appPath: async (n: string) => (n === "desktop" ? "/Users/linzhiyuan/Desktop" : n === "open" ? "/tmp/opensvn-open" : "/Users/linzhiyuan"),
       openPath: async () => "",
-      openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : "/Users/linzhiyuan/Workspace"),
+      openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : o?.filters?.some((f) => f.extensions.includes("dump")) ? (window.__dumpPick ?? "/Users/linzhiyuan/Downloads/payment-core.dump") : "/Users/linzhiyuan/Workspace"),
+      savePath: async (o: { defaultPath?: string }) => o.defaultPath ?? null,
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
       update: createUpdateMock(APP_VERSION, auInit(params.get("update") ?? (baseName.startsWith("au-") ? baseName.slice(3) : null))),
     };
