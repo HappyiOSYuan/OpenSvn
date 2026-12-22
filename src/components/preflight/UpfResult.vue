@@ -3,7 +3,9 @@ import { Archive, CircleCheck, FolderOpen, GitMerge, TriangleAlert, Undo2 } from
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { appPath, openPath } from "../../api/bridge";
+import { toCommandError } from "../../api/svn";
 import { platformName } from "../../platform";
+import { usePodStore } from "../../stores/pod";
 import { useNarrow } from "../../composables/useNarrow";
 import { useTmStore } from "../../stores/timemachine";
 import { useUpfStore } from "../../stores/upf";
@@ -15,6 +17,7 @@ import "../../styles/preflight.css";
 
 /** 更新完成后的结果说明：每个两边都改过的文件落在哪里、为什么；撤销这次更新。 */
 const upf = useUpfStore();
+const pod = usePodStore();
 const tm = useTmStore();
 const router = useRouter();
 const narrow = useNarrow();
@@ -69,8 +72,14 @@ function goConflicts() {
 /** macOS 的废纸篓是 ~/.Trash，直接打开；Windows 的回收站没有普通路径，不给这个按钮。 */
 const canTrash = computed(() => platformName.value === "macos");
 async function showTrash() {
-  const home = await appPath("home");
-  if (home) await openPath(`${home}/.Trash`);
+  const failed = (sub: string) => pod.result({ wcPath: null, tone: "err", title: `没能打开${trashName()}`, sub, persistent: true });
+  try {
+    const home = await appPath("home");
+    const msg = home ? await openPath(`${home}/.Trash`) : "找不到个人文件夹";
+    if (msg) failed(msg);
+  } catch (e) {
+    failed(toCommandError(e).message.split("\n")[0]);
+  }
 }
 function undo() {
   const id = res.value?.snapshot_id;
