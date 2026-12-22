@@ -253,13 +253,13 @@ impl Walk<'_> {
 /// What `svn import` of `local` will take and what it will skip under `rules`.
 pub fn preview_with(local: &Path, rules: &[String], source: &str, no_ignore: bool) -> Result<ImportPreview, SvnError> {
     if !local.exists() {
-        return Err(SvnError::PathNotFound(format!("找不到 {}", local.display())));
+        return Err(SvnError::PathNotFound(tr!("找不到 {path}", path = local.display())));
     }
     let mut w = Walk { rules, no_ignore, totals: Counts::default(), skipped: Vec::new() };
     let mut top: Vec<TopItem> = Vec::new();
     if local.is_dir() {
         let mut names: Vec<_> = std::fs::read_dir(local)
-            .map_err(|e| SvnError::CommandFailed(format!("无法读取 {}：{e}", local.display())))?
+            .map_err(|e| SvnError::CommandFailed(tr!("无法读取 {path}：{e}", path = local.display(), e)))?
             .flatten()
             .collect();
         names.sort_by_key(|e| e.file_name());
@@ -337,7 +337,7 @@ pub async fn import(
 ) -> Result<ImportResult, SvnError> {
     check_url(url)?;
     if !Path::new(local).exists() {
-        return Err(SvnError::PathNotFound(format!("找不到 {local}")));
+        return Err(SvnError::PathNotFound(tr!("找不到 {local}", local)));
     }
     let file = message_file(message)?;
     let path = file.path().to_string_lossy().into_owned();
@@ -356,7 +356,7 @@ pub async fn import(
         })
         .await
         .map_err(map_edit_error)?;
-    let revision = committed_revision(&output).ok_or_else(|| SvnError::CommandFailed("svn 没有报告新版本号".into()))?;
+    let revision = committed_revision(&output).ok_or_else(|| SvnError::CommandFailed(tr!("svn 没有报告新版本号")))?;
     Ok(ImportResult { revision, files, post_commit: crate::svn::postcommit::parse(&output) })
 }
 
@@ -389,10 +389,10 @@ pub async fn export(
 ) -> Result<ExportResult, SvnError> {
     let is_url = src.contains("://");
     if src.trim().is_empty() || dest.trim().is_empty() {
-        return Err(SvnError::InvalidArguments("来源和保存位置不能为空".into()));
+        return Err(SvnError::InvalidArguments(tr!("来源和保存位置不能为空")));
     }
     if !is_url && revision.is_some() {
-        return Err(SvnError::InvalidArguments("导出工作副本里的文件不能指定版本".into()));
+        return Err(SvnError::InvalidArguments(tr!("导出工作副本里的文件不能指定版本")));
     }
     let dest_path = Path::new(dest);
     let mut existed_empty_dir = false;
@@ -400,17 +400,17 @@ pub async fn export(
         if dest_path.is_dir() {
             let empty = std::fs::read_dir(dest_path).map(|mut r| r.next().is_none()).unwrap_or(false);
             if !empty {
-                return Err(SvnError::DestNotEmpty(format!("{dest} 不是空目录，换一个位置")));
+                return Err(SvnError::DestNotEmpty(tr!("{dest} 不是空目录，换一个位置", dest)));
             }
             existed_empty_dir = true;
         } else {
             return Err(SvnError::Structured(Box::new(
-                crate::svn::error::CommandError::with_kind(crate::svn::error::ErrorKind::TargetExists, format!("{dest} 已经存在"))
+                crate::svn::error::CommandError::with_kind(crate::svn::error::ErrorKind::TargetExists, tr!("{dest} 已经存在", dest))
                     .with_file(|f| f.target = Some(dest.to_string())),
             )));
         }
     } else if let Some(parent) = dest_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| SvnError::CommandFailed(format!("无法创建 {}：{e}", parent.display())))?;
+        std::fs::create_dir_all(parent).map_err(|e| SvnError::CommandFailed(tr!("无法创建 {path}：{e}", path = parent.display(), e)))?;
     }
     let target = if is_url {
         target_at(src, revision)

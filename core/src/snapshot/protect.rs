@@ -49,7 +49,7 @@ pub async fn revert(env: &Env, wc: &str, files: &[String], skip: bool) -> Result
         return Ok(None);
     }
     let planned = capture::plan_revert(wc, files).await?;
-    let title = format!("还原 {} 个文件", count_files(&planned));
+    let title = tr!("还原 {n} 个文件", n = count_files(&planned));
     let (_, id) = run_protected(env, wc, "revert", title, planned, false, ops::revert(wc, files), |_, _| true).await?;
     Ok(id)
 }
@@ -67,7 +67,7 @@ pub async fn delete_unversioned_with(
         return Ok(None);
     }
     let planned = capture::plan_unversioned(wc, files);
-    let title = format!("删除 {} 个未跟踪文件", count_files(&planned));
+    let title = tr!("删除 {n} 个未跟踪文件", n = count_files(&planned));
     let (_, id) = run_protected(
         env,
         wc,
@@ -86,13 +86,13 @@ pub async fn delete_unversioned(env: &Env, wc: &str, files: &[String], skip: boo
     delete_unversioned_with(env, wc, files, |p| trash::delete(p).map_err(|e| e.to_string()), skip).await
 }
 
-fn accept_title(accept: &str) -> Option<&'static str> {
+fn accept_title(accept: &str) -> Option<String> {
     match accept {
-        "mine-full" => Some("整个文件用我的"),
-        "theirs-full" => Some("整个文件用服务器的"),
-        "base" => Some("整个文件回到基础版本"),
-        "mine-conflict" => Some("冲突块全用我的"),
-        "theirs-conflict" => Some("冲突块全用服务器的"),
+        "mine-full" => Some(tr!("整个文件用我的")),
+        "theirs-full" => Some(tr!("整个文件用服务器的")),
+        "base" => Some(tr!("整个文件回到基础版本")),
+        "mine-conflict" => Some(tr!("冲突块全用我的")),
+        "theirs-conflict" => Some(tr!("冲突块全用服务器的")),
         _ => None,
     }
 }
@@ -114,7 +114,7 @@ pub async fn resolve_with(
         env,
         wc,
         "conflict",
-        title.to_string(),
+        title,
         planned,
         false,
         conflict::resolve_with(wc, files, accept, trash),
@@ -148,18 +148,18 @@ pub async fn resolve_blocks(
     }
     let all = |side: &str| !choices.is_empty() && choices.iter().all(|c| c.choice == side);
     let title = if all("mine") {
-        "冲突块全用我的"
+        tr!("冲突块全用我的")
     } else if all("theirs") {
-        "冲突块全用服务器的"
+        tr!("冲突块全用服务器的")
     } else {
-        "逐块选择后保存"
+        tr!("逐块选择后保存")
     };
     let planned = capture::plan_conflicted(wc, &[file.to_string()]).await?;
     let (_, id) = run_protected(
         env,
         wc,
         "conflict",
-        title.to_string(),
+        title,
         planned,
         false,
         conflict::resolve_blocks(wc, file, fingerprint, choices),
@@ -179,8 +179,8 @@ pub async fn resolve_tree_with(
 ) -> Result<(TreeResolveResult, Option<String>), SvnError> {
     check_targets(&[file.to_string()])?;
     let title = match choice {
-        "accept_delete" => Some("接受服务器的删除"),
-        "use_theirs" => Some("改用服务器新增的文件"),
+        "accept_delete" => Some(tr!("接受服务器的删除")),
+        "use_theirs" => Some(tr!("改用服务器新增的文件")),
         _ => None,
     };
     let Some(title) = title.filter(|_| !skip) else {
@@ -191,7 +191,7 @@ pub async fn resolve_tree_with(
         env,
         wc,
         "tree_conflict",
-        title.to_string(),
+        title,
         planned,
         false,
         conflict::resolve_tree_with(wc, file, choice, trash),
@@ -230,7 +230,7 @@ pub async fn update(
         env,
         wc,
         "update",
-        "更新".to_string(),
+        tr!("更新"),
         planned,
         true,
         ops::update(wc, revision, net, cancel, on_line),
@@ -240,7 +240,7 @@ pub async fn update(
             if result.changed == 0 && result.revision == from_rev {
                 return false;
             }
-            manifest.title = format!("更新到 r{}", result.revision);
+            manifest.title = tr!("更新到 r{revision}", revision = result.revision);
             manifest.update = Some(UpdateInfo {
                 from_rev,
                 to_rev: result.revision,
@@ -321,7 +321,7 @@ pub async fn update_with_choices_with(
                 continue;
             }
             std::fs::remove_file(&full)
-                .map_err(|e| SvnError::CommandFailed(format!("无法移除 {file}：{e}")))?;
+                .map_err(|e| SvnError::CommandFailed(tr!("无法移除 {file}：{e}", file, e)))?;
         }
         let mut plain = 0u32;
         let result = ops::update(wc, Some(revision), net, cancel, |line| {
@@ -344,7 +344,7 @@ pub async fn update_with_choices_with(
                     let full = root.join(file);
                     if full.is_file() {
                         std::fs::write(&full, bytes)
-                            .map_err(|e| SvnError::CommandFailed(format!("无法写回 {file}：{e}")))?;
+                            .map_err(|e| SvnError::CommandFailed(tr!("无法写回 {file}：{e}", file, e)))?;
                         write_props(wc, file, props).await?;
                     }
                 }
@@ -355,7 +355,7 @@ pub async fn update_with_choices_with(
                 Ok(None) => {}
                 Ok(Some(false)) => notes.push(ChoiceNote {
                     path: file.clone(),
-                    message: "svn 不能自动采用本地版本，冲突保留，请在冲突界面处理".into(),
+                    message: tr!("svn 不能自动采用本地版本，冲突保留，请在冲突界面处理"),
                 }),
                 Err(SvnError::Cancelled) => return Err(SvnError::Cancelled),
                 Err(e) => notes.push(ChoiceNote { path: file.clone(), message: e.to_string() }),
@@ -397,7 +397,7 @@ pub async fn update_with_choices_with(
         env,
         wc,
         "update",
-        "更新".to_string(),
+        tr!("更新"),
         planned,
         true,
         op,
@@ -406,7 +406,7 @@ pub async fn update_with_choices_with(
             if result.changed == 0 && result.revision == from_rev {
                 return false;
             }
-            manifest.title = format!("更新到 r{}", result.revision);
+            manifest.title = tr!("更新到 r{revision}", revision = result.revision);
             manifest.update = Some(UpdateInfo {
                 from_rev,
                 to_rev: result.revision,
@@ -464,8 +464,8 @@ async fn write_props(wc: &str, file: &str, props: &[(String, String)]) -> Result
         if now.iter().any(|(n, v)| n == name && v == value) {
             continue;
         }
-        let tmp = tempfile::NamedTempFile::new().map_err(|e| SvnError::CommandFailed(format!("无法创建临时文件：{e}")))?;
-        std::fs::write(tmp.path(), value).map_err(|e| SvnError::CommandFailed(format!("无法写入临时文件：{e}")))?;
+        let tmp = tempfile::NamedTempFile::new().map_err(|e| SvnError::CommandFailed(tr!("无法创建临时文件：{e}", e)))?;
+        std::fs::write(tmp.path(), value).map_err(|e| SvnError::CommandFailed(tr!("无法写入临时文件：{e}", e)))?;
         let path = tmp.path().to_string_lossy().into_owned();
         crate::svn::executor::execute_svn(&["propset", name, "-F", path.as_str(), "--", target.as_str()], Some(wc)).await?;
     }

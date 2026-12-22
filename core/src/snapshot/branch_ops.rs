@@ -37,7 +37,7 @@ impl From<SvnError> for Failed {
 }
 
 fn has_conflicts_error(n: usize, doing: &str) -> SvnError {
-    SvnError::HasConflicts(format!("工作副本里有 {n} 个冲突还没解决，解决后才能{doing}"))
+    SvnError::HasConflicts(tr!("工作副本里有 {n} 个冲突还没解决，解决后才能{doing}", n, doing))
 }
 
 // ---- switch -----------------------------------------------------------------------
@@ -58,7 +58,7 @@ pub async fn switch(
     let entries = ops::status(wc).await?;
     let conflicts = conflict_count(&entries);
     if conflicts > 0 {
-        return Err(has_conflicts_error(conflicts, "切换").into());
+        return Err(has_conflicts_error(conflicts, &tr!("切换")).into());
     }
     if skip {
         return Ok((br::switch(wc, url, rev, net, cancel, on_line).await?, None));
@@ -66,7 +66,7 @@ pub async fn switch(
     let before = ops::info(wc).await?;
     let planned = capture::plan_update(wc).await?;
     let local_changed = planned.iter().filter(|p| p.node == "file").count() as u32;
-    let cap = capture::begin(env, wc, "switch", format!("切换到 {}", label_of(url)), planned).await?;
+    let cap = capture::begin(env, wc, "switch", tr!("切换到 {name}", name = label_of(url)), planned).await?;
     let info = |to_rev: u64, incomplete: bool| SwitchInfo {
         from_url: before.url.clone(),
         from_rev: before.revision,
@@ -89,7 +89,7 @@ pub async fn switch(
                 || ops::info(wc).await.map(|i| i.url.trim_end_matches('/') != before.url.trim_end_matches('/')).unwrap_or(false);
             if moved {
                 let id = capture::finish(env, wc, cap, |m| {
-                    m.title = format!("切换到 {}（没有完成）", label_of(url));
+                    m.title = tr!("切换到 {name}（没有完成）", name = label_of(url));
                     m.switch = Some(info(0, true));
                     true
                 });
@@ -131,20 +131,20 @@ pub async fn switch_undo(
 ) -> Result<SwitchUndoResult, Failed> {
     let (dir, mut manifest) = load(&env.config_dir, wc, id)?;
     let Some(info) = manifest.switch.clone().filter(|_| manifest.kind == "switch") else {
-        return Err(SvnError::Refused("这不是一条切换快照".into()).into());
+        return Err(SvnError::Refused(tr!("这不是一条切换快照")).into());
     };
     if manifest.undone {
-        return Err(SvnError::Refused("这次切换已经撤销过了".into()).into());
+        return Err(SvnError::Refused(tr!("这次切换已经撤销过了")).into());
     }
     if list_manifests(&env.config_dir, wc).into_iter().find(|(_, m)| m.kind == "switch").map(|(_, m)| m.id).as_deref()
         != Some(id)
     {
-        return Err(SvnError::Refused("只能撤销最近一次切换".into()).into());
+        return Err(SvnError::Refused(tr!("只能撤销最近一次切换")).into());
     }
     let entries = ops::status(wc).await?;
     let conflicts = conflict_count(&entries);
     if conflicts > 0 {
-        return Err(has_conflicts_error(conflicts, "撤销切换").into());
+        return Err(has_conflicts_error(conflicts, &tr!("撤销切换")).into());
     }
     let mut overwrite: Vec<String> = Vec::new();
     let mut kept: Vec<RestoreFileResult> = Vec::new();
@@ -163,7 +163,7 @@ pub async fn switch_undo(
     let new_snapshot_id = save_current(env, wc, &overwrite).await?;
     let back = br::switch(wc, &info.from_url, Some(info.from_rev), net, cancel, on_line).await?;
     let refuse: HashMap<String, String> =
-        back.conflicts.iter().map(|c| (norm(c), "撤销切换时这个文件出现冲突，没有写回".to_string())).collect();
+        back.conflicts.iter().map(|c| (norm(c), tr!("撤销切换时这个文件出现冲突，没有写回"))).collect();
     let mut files = apply(wc, &dir, todo, &refuse, cancel).await;
     let cancelled = files.iter().any(|r| r.status == "cancelled");
     if !cancelled {
@@ -235,7 +235,7 @@ pub async fn merge(
         incomplete,
         targets: Vec::new(),
     };
-    let cap = capture::begin(env, wc, "merge", format!("合并 {} 前", label_of(source_url)), Vec::new()).await?;
+    let cap = capture::begin(env, wc, "merge", tr!("合并 {name} 前", name = label_of(source_url)), Vec::new()).await?;
     match br::merge_run(wc, source_url, revs, net, cancel, on_line).await {
         Ok(parsed) => {
             let id = capture::finish(env, wc, cap, |m| {
@@ -250,7 +250,7 @@ pub async fn merge(
                 || ops::status(wc).await.map(|e| e.iter().any(|s| s.status_code != "unversioned")).unwrap_or(true);
             if touched {
                 let id = capture::finish(env, wc, cap, |m| {
-                    m.title = format!("合并 {} 前（没有完成）", label_of(source_url));
+                    m.title = tr!("合并 {name} 前（没有完成）", name = label_of(source_url));
                     m.merge = Some(info(true));
                     true
                 });
@@ -282,17 +282,17 @@ pub struct MergeUndoResult {
 pub async fn merge_undo(env: &Env, wc: &str, id: &str) -> Result<MergeUndoResult, SvnError> {
     let (dir, mut manifest) = load(&env.config_dir, wc, id)?;
     let Some(info) = manifest.merge.clone().filter(|_| matches!(manifest.kind.as_str(), "merge" | "revert_commit")) else {
-        return Err(SvnError::Refused("这不是一条合并或撤销提交的快照".into()));
+        return Err(SvnError::Refused(tr!("这不是一条合并或撤销提交的快照")));
     };
     if manifest.undone {
-        return Err(SvnError::Refused("这次操作已经退回过了".into()));
+        return Err(SvnError::Refused(tr!("这次操作已经退回过了")));
     }
     let planned = capture::plan_all_changes(wc).await?;
     let reverted = planned.len() as u32;
     let new_snapshot_id = if planned.is_empty() {
         None
     } else {
-        let cap = capture::begin(env, wc, "restore", "撤销合并前的当前内容".to_string(), planned).await?;
+        let cap = capture::begin(env, wc, "restore", tr!("撤销合并前的当前内容"), planned).await?;
         capture::finish(env, wc, cap, |_| true)
     };
     execute_svn(&["revert", "-R", "--", "."], Some(wc)).await?;
@@ -308,7 +308,7 @@ pub async fn merge_undo(env: &Env, wc: &str, id: &str) -> Result<MergeUndoResult
         let outcome = if full.is_dir() { std::fs::remove_dir_all(&full) } else { std::fs::remove_file(&full) };
         match outcome {
             Ok(()) => removed.push(path),
-            Err(e) => failed.push(format!("{path}：{e}")),
+            Err(e) => failed.push(tr!("{path}：{e}", path, e)),
         }
     }
     let left = ops::status(wc).await?;

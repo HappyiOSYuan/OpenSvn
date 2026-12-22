@@ -20,7 +20,7 @@ pub fn check_depth(depth: &str) -> Result<&'static str, SvnError> {
         .iter()
         .copied()
         .find(|d| *d == depth)
-        .ok_or_else(|| SvnError::InvalidArguments(format!("未知的深度：{depth}（可用 empty、files、immediates、infinity）")))
+        .ok_or_else(|| SvnError::InvalidArguments(tr!("未知的深度：{depth}（可用 empty、files、immediates、infinity）", depth)))
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -70,7 +70,7 @@ pub async fn set_depth(
         // An excluded directory is not on disk: the working copy still knows it.
         let known = execute_svn(&["info", "--xml", "--", normalize_diff_target(&rel).as_str()], Some(wc)).await;
         if known.is_err() {
-            return Err(SvnError::PathNotFound(format!("找不到 {rel}")));
+            return Err(SvnError::PathNotFound(tr!("找不到 {rel}", rel)));
         }
     }
     if exclude {
@@ -80,7 +80,7 @@ pub async fn set_depth(
             return Err(SvnError::Structured(Box::new(
                 CommandError::with_kind(
                     ErrorKind::HasLocalChanges,
-                    format!("{rel} 里有 {n} 处没有提交的改动，排除会把它从本地删掉。先提交或还原这些改动，再排除"),
+                    tr!("{rel} 里有 {n} 处没有提交的改动，排除会把它从本地删掉。先提交或还原这些改动，再排除", rel, n),
                 )
                 .with_file(|f| {
                     f.items = items;

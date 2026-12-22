@@ -185,18 +185,18 @@ impl ImageSide {
 fn shrink(data: &[u8], format: &str, edge: u32) -> Result<(Vec<u8>, &'static str, u32, u32), CommandError> {
     let img = image::ImageReader::new(Cursor::new(data))
         .with_guessed_format()
-        .map_err(|e| CommandError::other(format!("无法读取图片：{e}")))?
+        .map_err(|e| CommandError::other(tr!("无法读取图片：{e}", e)))?
         .decode()
-        .map_err(|e| CommandError::other(format!("无法解码图片：{e}")))?;
+        .map_err(|e| CommandError::other(tr!("无法解码图片：{e}", e)))?;
     let small = img.resize(edge, edge, image::imageops::FilterType::Triangle);
     let (w, h) = (small.width(), small.height());
     let mut out = Vec::new();
     if format == "jpeg" {
         let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
-        small.to_rgb8().write_with_encoder(enc).map_err(|e| CommandError::other(format!("无法编码图片：{e}")))?;
+        small.to_rgb8().write_with_encoder(enc).map_err(|e| CommandError::other(tr!("无法编码图片：{e}", e)))?;
         Ok((out, "image/jpeg", w, h))
     } else {
-        small.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| CommandError::other(format!("无法编码图片：{e}")))?;
+        small.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| CommandError::other(tr!("无法编码图片：{e}", e)))?;
         Ok((out, "image/png", w, h))
     }
 }
@@ -270,7 +270,7 @@ impl<'de> Deserialize<'de> for Source {
             Raw::Url { url, rev } => Ok(Source::Url { url, rev }),
             Raw::Text(t) if t.eq_ignore_ascii_case("WORKING") => Ok(Source::Working),
             Raw::Text(t) if t.eq_ignore_ascii_case("BASE") => Ok(Source::Base),
-            Raw::Text(t) => t.trim_start_matches(['r', 'R']).parse().map(Source::Revision).map_err(|_| serde::de::Error::custom(format!("不认识的图片来源：{t}"))),
+            Raw::Text(t) => t.trim_start_matches(['r', 'R']).parse().map(Source::Revision).map_err(|_| serde::de::Error::custom(tr!("不认识的图片来源：{t}", t))),
         }
     }
 }

@@ -137,7 +137,7 @@ pub fn find(node: &dyn Node, name: &str, refresh: bool) -> Option<ToolInfo> {
 pub fn missing_error(name: &str) -> CommandError {
     CommandError::with_kind(
         ErrorKind::ToolMissing,
-        format!("找不到 {name}。服务端管理需要带服务端工具（svnadmin、svnserve、svnlook）的 Subversion 发行版。"),
+        tr!("找不到 {name}。服务端管理需要带服务端工具（svnadmin、svnserve、svnlook）的 Subversion 发行版。", name),
     )
 }
 
@@ -176,14 +176,14 @@ pub fn install_note(os: &str) -> InstallNote {
             method: "brew".into(),
             command: Some("brew install subversion".into()),
             url: None,
-            note: "用 Homebrew 安装 Subversion，会带上 svnadmin、svnserve、svnlook。安装在你自己的 Homebrew 目录，不需要管理员密码；OpenSvn 不会替你运行。".into(),
+            note: tr!("用 Homebrew 安装 Subversion，会带上 svnadmin、svnserve、svnlook。安装在你自己的 Homebrew 目录，不需要管理员密码；OpenSvn 不会替你运行。"),
         }
     } else {
         InstallNote {
             method: "official_packages".into(),
             command: None,
             url: Some("https://subversion.apache.org/packages.html".into()),
-            note: "找不到 svnserve。需要带服务端工具的 Subversion 发行版，请在官方 Apache Subversion 的二进制包页面选择。".into(),
+            note: tr!("找不到 svnserve。需要带服务端工具的 Subversion 发行版，请在官方 Apache Subversion 的二进制包页面选择。"),
         }
     }
 }
@@ -210,7 +210,7 @@ pub fn report(node: &dyn Node, refresh: bool) -> ToolsReport {
                 method: "package_manager".into(),
                 command: extra.fix_command,
                 url: None,
-                note: extra.fix_note.unwrap_or_else(|| "用系统的包管理器安装 subversion。".into()),
+                note: extra.fix_note.unwrap_or_else(|| tr!("用系统的包管理器安装 subversion。")),
             }
         }
     });

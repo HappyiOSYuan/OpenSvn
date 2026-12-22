@@ -137,7 +137,7 @@ pub async fn save(
 ) -> Result<SaveResult, SvnError> {
     check_targets(files)?;
     let name = match name.trim() {
-        "" => format!("贮藏 {}", stamp()),
+        "" => tr!("贮藏 {value}", value = stamp()),
         n => n.to_string(),
     };
     let root = Path::new(wc);
@@ -183,7 +183,7 @@ pub async fn save(
     let mut planned = tracked.clone();
     planned.extend(plan_unversioned(wc, &untracked));
     if planned.is_empty() {
-        return Err(SvnError::Refused("没有可以贮藏的改动".into()));
+        return Err(SvnError::Refused(tr!("没有可以贮藏的改动")));
     }
 
     // 1. Store. Nothing has been touched yet, so a failure here changes nothing.
@@ -219,13 +219,13 @@ pub async fn save(
             let full = root.join(&p.path);
             if full.is_file() {
                 std::fs::remove_file(&full)
-                    .map_err(|e| SvnError::CommandFailed(format!("无法移走新增文件 {}：{e}", p.path)))?;
+                    .map_err(|e| SvnError::CommandFailed(tr!("无法移走新增文件 {path}：{e}", path = p.path, e)))?;
             }
         }
         for path in &untracked {
             let full = root.join(path);
             let removed = if full.is_dir() { std::fs::remove_dir_all(&full) } else { std::fs::remove_file(&full) };
-            removed.map_err(|e| SvnError::CommandFailed(format!("无法移走未跟踪文件 {path}：{e}")))?;
+            removed.map_err(|e| SvnError::CommandFailed(tr!("无法移走未跟踪文件 {path}：{e}", path, e)))?;
         }
         Ok(())
     }
@@ -239,9 +239,7 @@ pub async fn save(
         }
         return Err(match error {
             SvnError::Cancelled => SvnError::Cancelled,
-            other => SvnError::SnapshotFailed(format!(
-                "贮藏没有完成：{other}。部分文件没能写回，它们的内容都在贮藏「{name}」里，可以取回"
-            )),
+            other => SvnError::SnapshotFailed(tr!("贮藏没有完成：{other}。部分文件没能写回，它们的内容都在贮藏「{name}」里，可以取回", other, name)),
         });
     }
     Ok(SaveResult { id: manifest.id, name, stashed: manifest.files.len() as u32, skipped })
@@ -325,7 +323,7 @@ pub fn list(env: &Env, wc: &str) -> Vec<StashSummary> {
 fn load_stash(env: &Env, wc: &str, id: &str) -> Result<(std::path::PathBuf, Manifest), SvnError> {
     let (dir, manifest) = load(&env.config_dir, wc, id)?;
     if manifest.kind != STASH_KIND {
-        return Err(SvnError::Refused("这不是一条贮藏".into()));
+        return Err(SvnError::Refused(tr!("这不是一条贮藏")));
     }
     Ok((dir, manifest))
 }
@@ -402,7 +400,7 @@ pub async fn preview(env: &Env, wc: &str, id: &str, file: &str, mode: &str) -> R
 
 pub fn delete(env: &Env, wc: &str, id: &str) -> Result<(), SvnError> {
     let (dir, _) = load_stash(env, wc, id)?;
-    std::fs::remove_dir_all(&dir).map_err(|e| SvnError::CommandFailed(format!("无法删除贮藏：{e}")))
+    std::fs::remove_dir_all(&dir).map_err(|e| SvnError::CommandFailed(tr!("无法删除贮藏：{e}", e)))
 }
 
 // ---- apply -------------------------------------------------------------------
@@ -487,7 +485,7 @@ pub async fn apply(
         let (status, message) = if stopped {
             ("cancelled", None)
         } else if check_targets(std::slice::from_ref(&entry.path)).is_err() {
-            ("failed", Some(format!("无效的文件路径：{}", entry.path)))
+            ("failed", Some(tr!("无效的文件路径：{path}", path = entry.path)))
         } else {
             match apply_one(wc, &dir, entry, overwrite.contains(&entry.path)).await {
                 Ok(()) => {
@@ -516,7 +514,7 @@ pub async fn apply(
         manifest.files.retain(|e| !gone.contains(&e.path.as_str()));
         remaining = manifest.files.len() as u32;
         if manifest.files.is_empty() {
-            std::fs::remove_dir_all(&dir).map_err(|e| snapshot_failed("无法删除贮藏", &e))?;
+            std::fs::remove_dir_all(&dir).map_err(|e| snapshot_failed(&tr!("无法删除贮藏"), &e))?;
             dropped = true;
         } else {
             manifest.bytes = manifest.files.iter().filter(|e| e.index.is_some()).map(|e| e.size).sum();

@@ -31,7 +31,7 @@ pub struct MessageConfig {
 pub fn validate(cfg: &MessageConfig) -> Result<MessageConfig, CommandError> {
     let message = cfg.message.replace("\r\n", "\n").trim().to_string();
     if message.is_empty() || message.chars().count() > 500 || message.contains('\0') {
-        return Err(bad("提交成功信息不能为空，最多 500 个字"));
+        return Err(bad(tr!("提交成功信息不能为空，最多 500 个字")));
     }
     Ok(MessageConfig { message })
 }
@@ -72,6 +72,7 @@ PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin
 export PATH
 "##;
 
+// i18n-ignore-start: script written to the server, the same in both languages
 const SH_BODY: &str = r##"REPOS="$1"
 REV="$2"
 HERE="${0%/*}"
@@ -105,6 +106,7 @@ fill '{repo}' "$NAME"
 fill '{author}' "$AUTHOR"
 printf '%s\n' "$TEXT" >&2
 "##;
+// i18n-ignore-end
 
 const CHAIN_SH: &str = r##"#!/bin/sh
 # OPENSVN-POST-MESSAGE-CHAIN
@@ -122,6 +124,7 @@ fi
 exec "$HERE/opensvn-post-message.sh" "$@"
 "##;
 
+// i18n-ignore-start: script written to the server, the same in both languages
 const PS1_TEXT: &str = r##"# OPENSVN-POST-MESSAGE
 # Written by OpenSvn. Do not edit; change the settings in OpenSvn and save again.
 param([string]$Repos, [string]$Rev, [string]$Txn)
@@ -172,6 +175,7 @@ $name = Split-Path -Leaf $Repos.TrimEnd('/', '\')
 $text = $conf.message.Replace('{rev}', $Rev).Replace('{repo}', $name).Replace('{author}', $author)
 Write-Err $text
 "##;
+// i18n-ignore-end
 
 const CHAIN_BAT: &str = "@echo off\r\n\
 rem OPENSVN-POST-MESSAGE-CHAIN\r\n\
@@ -257,6 +261,11 @@ fn modified(env: &Env, hooks_dir: &Path) -> Vec<String> {
     out
 }
 
+/// What a new form starts with; once saved it is the user's own text. `{rev}` is for the script.
+fn default_config() -> MessageConfig {
+    MessageConfig { message: tr!("提交成功，版本 {rev}。", rev = "{rev}") }
+}
+
 pub fn status(env: &Env, repo: &str) -> NodeResult<MessageStatus> {
     let hooks_dir = require_repo(env, repo)?.join("hooks");
     let platform = env.node.platform();
@@ -281,7 +290,7 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<MessageStatus> {
         installed,
         disabled: present && is_ours(env, &hooks_dir.join(hooks::disabled_name(chain))),
         config,
-        defaults: MessageConfig { message: "提交成功，版本 {rev}。".into() },
+        defaults: default_config(),
         files: [script, MESSAGE_CONF].iter().filter(|n| names.iter().any(|x| x == **n)).map(|n| n.to_string()).collect(),
         chained_original: hooks::chained_local(env, &names, "post-commit"),
         existing_post_commit: existing,

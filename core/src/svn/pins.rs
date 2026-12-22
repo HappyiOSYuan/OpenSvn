@@ -23,11 +23,11 @@ fn read(dir: &Path) -> BTreeMap<String, u64> {
 }
 
 fn write(dir: &Path, pins: &BTreeMap<String, u64>) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("无法创建配置目录：{e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| tr!("无法创建配置目录：{e}", e))?;
     let text = serde_json::to_string_pretty(pins).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!("{FILE}.tmp"));
-    std::fs::write(&tmp, text).map_err(|e| format!("无法写入 {FILE}：{e}"))?;
-    std::fs::rename(&tmp, dir.join(FILE)).map_err(|e| format!("无法写入 {FILE}：{e}"))
+    std::fs::write(&tmp, text).map_err(|e| tr!("无法写入 {FILE}：{e}", FILE, e))?;
+    std::fs::rename(&tmp, dir.join(FILE)).map_err(|e| tr!("无法写入 {FILE}：{e}", FILE, e))
 }
 
 pub fn get(dir: &Path, wc: &str) -> Option<u64> {

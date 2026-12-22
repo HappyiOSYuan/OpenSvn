@@ -458,7 +458,7 @@ fn write_capture(
     revisions: &std::collections::HashMap<String, InfoRevs>,
 ) -> Result<Capture, SvnError> {
     let files_dir = dir.join("files");
-    std::fs::create_dir_all(&files_dir).map_err(|e| snapshot_failed("无法创建快照目录", &e))?;
+    std::fs::create_dir_all(&files_dir).map_err(|e| snapshot_failed(&tr!("无法创建快照目录"), &e))?;
     let mut entries = Vec::new();
     let mut bytes = 0u64;
     let mut next_index = 0u32;
@@ -482,16 +482,16 @@ fn write_capture(
             changelist: p.changelist.clone(),
         };
         if let Some(source) = p.source.as_ref().filter(|s| s.is_file()) {
-            let size = std::fs::metadata(source).map_err(|e| snapshot_failed("无法读取文件", &e))?.len();
+            let size = std::fs::metadata(source).map_err(|e| snapshot_failed(&tr!("无法读取文件"), &e))?.len();
             entry.size = size;
             if size > env.max_file_bytes {
                 entry.stored = false;
             } else {
                 let data = std::fs::read(source)
-                    .map_err(|e| snapshot_failed(&format!("无法读取 {}", p.path), &e))?;
+                    .map_err(|e| snapshot_failed(&tr!("无法读取 {path}", path = p.path), &e))?;
                 let index = next_index;
                 std::fs::write(files_dir.join(index.to_string()), &data)
-                    .map_err(|e| snapshot_failed(&format!("无法写入快照 {}", p.path), &e))?;
+                    .map_err(|e| snapshot_failed(&tr!("无法写入快照 {path}", path = p.path), &e))?;
                 next_index += 1;
                 entry.index = Some(index);
                 entry.sha_before = Some(sha256_hex(&data));

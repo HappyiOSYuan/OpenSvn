@@ -58,7 +58,7 @@ fn build_regex(pattern: &str) -> Result<Regex, CommandError> {
         .multi_line(true)
         .size_limit(1 << 20)
         .build()
-        .map_err(|e| invalid(format!("正则写得不对：{}", first_line(&e.to_string()))))
+        .map_err(|e| invalid(tr!("正则写得不对：{value}", value = first_line(&e.to_string()))))
 }
 
 fn first_line(text: &str) -> String {
@@ -68,7 +68,7 @@ fn first_line(text: &str) -> String {
 /// The rule a manual setting stands for. Checks the regex and the address.
 pub fn manual_to_rule(manual: &ManualRule) -> Result<BugtraqRule, CommandError> {
     if !manual.url.contains("%BUGID%") {
-        return Err(invalid("地址里要有 %BUGID%，用来放问题单号"));
+        return Err(invalid(tr!("地址里要有 %BUGID%，用来放问题单号")));
     }
     let regex = match manual.format.as_str() {
         "hash" => r"#(\d+)\b".to_string(),
@@ -76,18 +76,18 @@ pub fn manual_to_rule(manual: &ManualRule) -> Result<BugtraqRule, CommandError> 
         "prefix" => {
             let prefix = manual.prefix.as_deref().map(str::trim).unwrap_or("");
             if prefix.is_empty() {
-                return Err(invalid("要填前缀"));
+                return Err(invalid(tr!("要填前缀")));
             }
             format!(r"\b({}-\d+)\b", regex::escape(&prefix.to_uppercase()))
         }
         "custom" => {
             let text = manual.regex.as_deref().map(str::trim).unwrap_or("");
             if text.is_empty() {
-                return Err(invalid("要填正则"));
+                return Err(invalid(tr!("要填正则")));
             }
             text.to_string()
         }
-        other => return Err(invalid(format!("不认识的格式：{other}"))),
+        other => return Err(invalid(tr!("不认识的格式：{other}", other))),
     };
     build_regex(&regex)?;
     Ok(BugtraqRule { url: manual.url.trim().to_string(), logregex: vec![regex], message: None, warn_if_no_issue: false })
@@ -228,7 +228,7 @@ fn compile(rule: &BugtraqRule) -> Result<Compiled, CommandError> {
     if patterns.is_empty() {
         match &rule.message {
             Some(m) if m.contains("%BUGID%") => patterns.push(message_regex(m)),
-            _ => return Err(invalid("规则里没有可用的正则")),
+            _ => return Err(invalid(tr!("规则里没有可用的正则"))),
         }
     }
     let first = build_regex(&patterns[0])?;
@@ -243,7 +243,7 @@ fn utf16_len(text: &str) -> usize {
 /// A rule with its regexes checked: `invalid_value` when one does not compile. For the rule dialog.
 pub fn validate(rule: &BugtraqRule) -> Result<(), CommandError> {
     if !rule.url.contains("%BUGID%") {
-        return Err(invalid("地址里要有 %BUGID%，用来放问题单号"));
+        return Err(invalid(tr!("地址里要有 %BUGID%，用来放问题单号")));
     }
     compile(rule).map(|_| ())
 }

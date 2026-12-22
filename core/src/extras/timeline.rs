@@ -360,7 +360,7 @@ pub async fn read_lane(
             let mut guard = 0usize;
             while !has_more && t > 0 && guard < 100_000 {
                 guard += 1;
-                let guard_conn = conn.lock().map_err(|_| SvnError::CommandFailed("历史缓存被占用".into()))?;
+                let guard_conn = conn.lock().map_err(|_| SvnError::CommandFailed(tr!("历史缓存被占用")))?;
                 let Some(rev) = cache_next(&guard_conn, &cur, t) else { break };
                 if points.len() >= limit {
                     has_more = true;

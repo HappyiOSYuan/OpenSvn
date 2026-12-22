@@ -160,19 +160,19 @@ fn build_install_hint(os: &str, has_brew: bool, distro: Option<&(String, Vec<Str
             method: "brew".into(),
             command: Some("brew install subversion".into()),
             url: None,
-            note: "检测到 Homebrew，可以一键安装 Subversion（不需要管理员密码）。".into(),
+            note: tr!("检测到 Homebrew，可以一键安装 Subversion（不需要管理员密码）。"),
         },
         "macos" => InstallHint {
             method: "homebrew_missing".into(),
             command: Some(HOMEBREW_INSTALL_COMMAND.into()),
             url: Some("https://brew.sh".into()),
-            note: "未检测到 Homebrew。请复制下面的官方安装命令到「终端」执行（需要管理员密码，所以不在应用内静默运行），装好后回来点「重新检测」。也可以改用 MacPorts。".into(),
+            note: tr!("未检测到 Homebrew。请复制下面的官方安装命令到「终端」执行（需要管理员密码，所以不在应用内静默运行），装好后回来点「重新检测」。也可以改用 MacPorts。"),
         },
         "windows" => InstallHint {
             method: "windows_tortoise".into(),
             command: None,
             url: Some("https://sliksvn.com/download/".into()),
-            note: "需要 svn 1.8 及以上的命令行工具，任意来源都可以。推荐安装 SlikSVN（免费、纯命令行）；已装 TortoiseSVN 的，重新运行安装程序并勾选「command line client tools」。装好后点「重新检测」，或手动指定 svn.exe。".into(),
+            note: tr!("需要 svn 1.8 及以上的命令行工具，任意来源都可以。推荐安装 SlikSVN（免费、纯命令行）；已装 TortoiseSVN 的，重新运行安装程序并勾选「command line client tools」。装好后点「重新检测」，或手动指定 svn.exe。"),
         },
         "linux" => {
             let command = distro.and_then(|(id, like)| linux_install_command(id, like));
@@ -181,9 +181,9 @@ fn build_install_hint(os: &str, has_brew: bool, distro: Option<&(String, Vec<Str
                 command: command.map(str::to_string),
                 url: None,
                 note: if command.is_some() {
-                    "请复制命令到终端执行（需要 sudo，所以应用不会代为执行），完成后点「重新检测」。".into()
+                    tr!("请复制命令到终端执行（需要 sudo，所以应用不会代为执行），完成后点「重新检测」。")
                 } else {
-                    "无法识别发行版，请使用系统的包管理器安装 subversion。".into()
+                    tr!("无法识别发行版，请使用系统的包管理器安装 subversion。")
                 },
             }
         }
@@ -191,7 +191,7 @@ fn build_install_hint(os: &str, has_brew: bool, distro: Option<&(String, Vec<Str
             method: "manual".into(),
             command: None,
             url: None,
-            note: "请安装 Subversion（svn 命令行客户端）后重新检测。".into(),
+            note: tr!("请安装 Subversion（svn 命令行客户端）后重新检测。"),
         },
     }
 }

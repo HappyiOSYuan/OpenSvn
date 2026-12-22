@@ -75,7 +75,7 @@ fn rejects_of(wc: &str, file: &str) -> Vec<String> {
 }
 
 fn patch_name(patch_file: &str) -> String {
-    Path::new(patch_file).file_name().and_then(|n| n.to_str()).unwrap_or("补丁").to_string()
+    Path::new(patch_file).file_name().and_then(|n| n.to_str()).unwrap_or(&tr!("补丁")).to_string()
 }
 
 /// Apply `patch_file` (strip level auto-detected when `strip` is None). The files it changes are
@@ -84,13 +84,13 @@ pub async fn apply(env: &Env, wc: &str, patch_file: &str, strip: Option<u32>, re
     let checked = pt::check(wc, patch_file, strip, reverse).await?;
     let preview = &checked.preview;
     if !preview.is_patch {
-        return Err(failed("这个文件不是补丁，里面没有找到差异内容"));
+        return Err(failed(tr!("这个文件不是补丁，里面没有找到差异内容")));
     }
     if preview.applicable == 0 {
         return Err(failed(if preview.missing > 0 {
-            "补丁里的文件在这个工作副本里都找不到，可能是给别的项目的"
+            tr!("补丁里的文件在这个工作副本里都找不到，可能是给别的项目的")
         } else {
-            "补丁里的每一处都打不上"
+            tr!("补丁里的每一处都打不上")
         }));
     }
     let existing: Vec<String> = preview
@@ -102,7 +102,7 @@ pub async fn apply(env: &Env, wc: &str, patch_file: &str, strip: Option<u32>, re
     let planned = capture::plan_current(wc, &existing).await?;
     let before: BTreeSet<String> = preview.files.iter().flat_map(|f| rejects_of(wc, &f.path)).collect();
     let name = patch_name(patch_file);
-    let title = if reverse { format!("撤掉补丁 {name}") } else { format!("应用补丁 {name}") };
+    let title = if reverse { tr!("撤掉补丁 {name}", name) } else { tr!("应用补丁 {name}", name) };
     let strip_used = checked.strip;
     let args = pt::patch_command(strip_used, reverse, false, patch_file);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -176,10 +176,10 @@ pub struct PatchUndone {
 pub async fn undo(env: &Env, wc: &str, id: &str) -> Result<PatchUndone, SvnError> {
     let (dir, mut manifest) = load(&env.config_dir, wc, id)?;
     let Some(info) = manifest.patch.clone().filter(|_| manifest.kind == "patch") else {
-        return Err(SvnError::Refused("这不是一条补丁快照".into()));
+        return Err(SvnError::Refused(tr!("这不是一条补丁快照")));
     };
     if manifest.undone {
-        return Err(SvnError::Refused("这个补丁已经撤销过了".into()));
+        return Err(SvnError::Refused(tr!("这个补丁已经撤销过了")));
     }
     let files: Vec<String> = info.touched.iter().filter(|p| !info.added_dirs.contains(p)).chain(info.added.iter()).map(|p| norm(p)).collect();
     let existing: Vec<String> = files.iter().filter(|p| Path::new(wc).join(p).is_file()).cloned().collect();
@@ -192,7 +192,7 @@ pub async fn undo(env: &Env, wc: &str, id: &str) -> Result<PatchUndone, SvnError
         let target = crate::svn::operations::normalize_diff_target(path);
         match execute_svn(&["revert", "--depth", "empty", "--", target.as_str()], Some(wc)).await {
             Ok(_) => reverted.push(path.clone()),
-            Err(e) => failed.push(format!("{path}：{e}")),
+            Err(e) => failed.push(tr!("{path}：{e}", path, e)),
         }
     }
     for path in info.added.iter().chain(info.rejects.iter()) {
@@ -200,7 +200,7 @@ pub async fn undo(env: &Env, wc: &str, id: &str) -> Result<PatchUndone, SvnError
         if check_targets(std::slice::from_ref(path)).is_ok() && full.is_file() {
             match std::fs::remove_file(&full) {
                 Ok(()) => removed.push(path.clone()),
-                Err(e) => failed.push(format!("{path}：{e}")),
+                Err(e) => failed.push(tr!("{path}：{e}", path, e)),
             }
         }
     }
@@ -236,7 +236,7 @@ pub fn clean_rejects_with(
         let name = file.rsplit('/').next().unwrap_or(file);
         let looks_right = is_any_reject(name);
         if !looks_right {
-            return Err(SvnError::Refused(format!("{file} 不是补丁留下的 .rej 文件，不删除")));
+            return Err(SvnError::Refused(tr!("{file} 不是补丁留下的 .rej 文件，不删除", file)));
         }
     }
     let (mut removed, mut failed) = (Vec::new(), Vec::new());
@@ -247,7 +247,7 @@ pub fn clean_rejects_with(
         }
         match remove(&full) {
             Ok(()) => removed.push(file.clone()),
-            Err(e) => failed.push(format!("{file}：{e}")),
+            Err(e) => failed.push(tr!("{file}：{e}", file, e)),
         }
     }
     Ok(RejectsCleaned { removed, failed })

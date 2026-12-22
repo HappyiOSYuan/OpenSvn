@@ -25,12 +25,12 @@ pub struct QuickLookPlan {
 /// `qlmanage -p <files>`: each file is its own argument (absolute paths never start with `-`).
 pub fn quick_look_plan(paths: &[String]) -> Result<QuickLookPlan, CommandError> {
     if paths.is_empty() {
-        return Err(CommandError::other("没有要快速查看的文件"));
+        return Err(CommandError::other(tr!("没有要快速查看的文件")));
     }
     let mut args = vec!["-p".to_string()];
     for p in paths {
         if !Path::new(p).is_absolute() {
-            return Err(CommandError::other(format!("需要完整路径：{p}")));
+            return Err(CommandError::other(tr!("需要完整路径：{p}", p)));
         }
         args.push(p.clone());
     }
@@ -45,11 +45,11 @@ pub struct QuickLooked {
 /// Show the files in the system's Quick Look panel (macOS). The panel is not waited for.
 pub fn quick_look(paths: Vec<String>) -> Result<QuickLooked, CommandError> {
     if std::env::consts::OS != "macos" {
-        return Err(CommandError::other("这个系统没有系统快速查看，请使用应用内的预览面板"));
+        return Err(CommandError::other(tr!("这个系统没有系统快速查看，请使用应用内的预览面板")));
     }
     for p in &paths {
         if !Path::new(p).exists() {
-            return Err(CommandError::with_kind(ErrorKind::NotFound, format!("文件不存在：{p}")));
+            return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("文件不存在：{p}", p)));
         }
     }
     let plan = quick_look_plan(&paths)?;
@@ -61,9 +61,9 @@ pub fn quick_look(paths: Vec<String>) -> Result<QuickLooked, CommandError> {
         .spawn()
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
-                CommandError::tool_not_found("没有找到 qlmanage，无法使用系统快速查看")
+                CommandError::tool_not_found(tr!("没有找到 qlmanage，无法使用系统快速查看"))
             } else {
-                CommandError::other(format!("没能打开快速查看：{e}"))
+                CommandError::other(tr!("没能打开快速查看：{e}", e))
             }
         })?;
     std::thread::spawn(move || {
@@ -83,7 +83,7 @@ fn temp_root() -> PathBuf {
 /// A fresh folder for one exported file.
 pub fn new_temp_dir() -> Result<PathBuf, CommandError> {
     let dir = temp_root().join(SEQ.fetch_add(1, Ordering::SeqCst).to_string());
-    std::fs::create_dir_all(&dir).map_err(|e| CommandError::other(format!("无法创建临时目录：{e}")))?;
+    std::fs::create_dir_all(&dir).map_err(|e| CommandError::other(tr!("无法创建临时目录：{e}", e)))?;
     Ok(dir)
 }
 
@@ -96,7 +96,7 @@ pub fn export_name(url: &str) -> String {
     let clean: String = decoded.chars().map(|c| if matches!(c, '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }).collect();
     let clean = clean.trim().trim_matches('.').to_string();
     if clean.is_empty() {
-        "文件".into()
+        tr!("文件")
     } else {
         clean
     }
@@ -152,15 +152,15 @@ pub fn looks_like_text(head: &[u8]) -> bool {
 pub fn preview_file(path: &str, max_bytes: Option<usize>) -> Result<FilePreview, CommandError> {
     use std::io::Read;
     let p = Path::new(path);
-    let meta = std::fs::metadata(p).map_err(|_| CommandError::with_kind(ErrorKind::NotFound, format!("文件不存在：{path}")))?;
+    let meta = std::fs::metadata(p).map_err(|_| CommandError::with_kind(ErrorKind::NotFound, tr!("文件不存在：{path}", path)))?;
     if !meta.is_file() {
-        return Err(CommandError::other(format!("不是文件：{path}")));
+        return Err(CommandError::other(tr!("不是文件：{path}", path)));
     }
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let limit = max_bytes.unwrap_or(DEFAULT_TEXT_BYTES).clamp(1024, MAX_TEXT_BYTES);
-    let mut file = std::fs::File::open(p).map_err(|e| CommandError::other(format!("无法读取：{e}")))?;
+    let mut file = std::fs::File::open(p).map_err(|e| CommandError::other(tr!("无法读取：{e}", e)))?;
     let mut head = Vec::new();
-    file.by_ref().take(limit as u64 + 4).read_to_end(&mut head).map_err(|e| CommandError::other(format!("无法读取：{e}")))?;
+    file.by_ref().take(limit as u64 + 4).read_to_end(&mut head).map_err(|e| CommandError::other(tr!("无法读取：{e}", e)))?;
     let format = detect_format(&head);
     let mut out = FilePreview { kind: "other".into(), path: path.to_string(), name: name.clone(), size: meta.len(), mime: None, text: None, truncated: false };
     if head.starts_with(b"%PDF") || name.to_ascii_lowercase().ends_with(".pdf") {

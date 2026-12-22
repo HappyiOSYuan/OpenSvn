@@ -45,11 +45,11 @@ pub fn is_repo(env: &Env, path: &Path) -> bool {
 
 pub fn require_repo(env: &Env, name: &str) -> NodeResult<PathBuf> {
     if !valid_repo_name(name) {
-        return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("仓库名无效：{name}")));
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("仓库名无效：{name}", name)));
     }
     let path = env.repo_path(name);
     if !is_repo(env, &path) {
-        return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有仓库 {name}")));
+        return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有仓库 {name}", name)));
     }
     Ok(path)
 }
@@ -102,7 +102,7 @@ pub struct TreeEntry {
 pub fn tree(env: &Env, repo: &str, path: &str) -> NodeResult<Vec<TreeEntry>> {
     let repo_path = require_repo(env, repo)?;
     if path.contains(['\n', '\r']) || path.split('/').any(|c| c == "..") {
-        return Err(CommandError::with_kind(ErrorKind::InvalidName, format!("路径无效：{path}")));
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("路径无效：{path}", path)));
     }
     let base = format!("/{}", path.trim_matches('/'));
     let repo_text = repo_path.to_string_lossy().into_owned();
@@ -113,7 +113,7 @@ pub fn tree(env: &Env, repo: &str, path: &str) -> NodeResult<Vec<TreeEntry>> {
         if text.contains("E160013") || text.contains("File not found") {
             return Ok(vec![]);
         }
-        return Err(CommandError::other(format!("svnlook 失败：{text}")));
+        return Err(CommandError::other(tr!("svnlook 失败：{text}", text)));
     }
     let prefix = if base == "/" { String::new() } else { base.clone() };
     let mut entries: Vec<TreeEntry> = out
@@ -236,13 +236,16 @@ pub fn ensure_node_conf(env: &Env) -> NodeResult<()> {
     Ok(())
 }
 
-pub const LAYOUT_MESSAGE: &str = "OpenSvn：创建标准目录 trunk、branches、tags";
+/// The commit message of the standard folders, in the language of the moment the repository is made.
+pub fn layout_message() -> String {
+    tr!("OpenSvn：创建标准目录 trunk、branches、tags")
+}
 
 pub fn create(env: &Env, name: &str, standard_layout: bool) -> NodeResult<RepoSummary> {
     if !valid_repo_name(name) {
         return Err(CommandError::with_kind(
             ErrorKind::InvalidName,
-            "仓库名只能用字母、数字、- _ .，不能以 . 开头，也不能叫 conf",
+            tr!("仓库名只能用字母、数字、- _ .，不能以 . 开头，也不能叫 conf"),
         ));
     }
     let root = env.root();
@@ -250,7 +253,7 @@ pub fn create(env: &Env, name: &str, standard_layout: bool) -> NodeResult<RepoSu
     // Names that differ only in case are the same directory on macOS and Windows.
     let existing = env.node.list_dir(&root)?;
     if existing.iter().any(|e| e.name.eq_ignore_ascii_case(name)) {
-        return Err(CommandError::with_kind(ErrorKind::DuplicateName, format!("已经有叫 {name} 的仓库或目录")));
+        return Err(CommandError::with_kind(ErrorKind::DuplicateName, tr!("已经有叫 {name} 的仓库或目录", name)));
     }
     ensure_node_conf(env)?;
     let path = env.repo_path(name);
@@ -263,12 +266,12 @@ pub fn create(env: &Env, name: &str, standard_layout: bool) -> NodeResult<RepoSu
         let result = if super::tools::find(env.node.as_ref(), "svnmucc", false).is_some() {
             env.run_tool_ok(
                 "svnmucc",
-                &["--non-interactive", "-m", LAYOUT_MESSAGE, "mkdir", &trunk, "mkdir", &branches, "mkdir", &tags],
+                &["--non-interactive", "-m", &layout_message(), "mkdir", &trunk, "mkdir", &branches, "mkdir", &tags],
             )
             .map(|_| ())
         } else {
             let svn = crate::svn::executor::configured_svn_executable();
-            let args: Vec<String> = ["--non-interactive", "mkdir", "-m", LAYOUT_MESSAGE, &trunk, &branches, &tags]
+            let args: Vec<String> = ["--non-interactive", "mkdir", "-m", &layout_message(), &trunk, &branches, &tags]
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
@@ -276,7 +279,7 @@ pub fn create(env: &Env, name: &str, standard_layout: bool) -> NodeResult<RepoSu
             if out.success() {
                 Ok(())
             } else {
-                Err(CommandError::other(format!("svn mkdir 失败：{}", out.failure_text())))
+                Err(CommandError::other(tr!("svn mkdir 失败：{error}", error = out.failure_text())))
             }
         };
         if let Err(e) = result {
@@ -298,12 +301,12 @@ pub struct DeleteResult {
 /// (`backup_first`, on by default) and then remove it. `confirm` must be the repository's name.
 pub fn delete(env: &Env, name: &str, confirm: &str, backup_first: bool) -> NodeResult<DeleteResult> {
     if confirm != name {
-        return Err(CommandError::with_kind(ErrorKind::ConfirmMismatch, "输入的仓库名和要删除的不一致，没有删除"));
+        return Err(CommandError::with_kind(ErrorKind::ConfirmMismatch, tr!("输入的仓库名和要删除的不一致，没有删除")));
     }
     let path = require_repo(env, name)?;
-    let _checking = super::verify::guard_change(env, name, None, "删除")?;
-    super::dump::ensure_idle(env, name, "删除")?;
-    let _scheduled = super::cron::hold(env, name, "删除")?;
+    let _checking = super::verify::guard_change(env, name, None, &tr!("删除"))?;
+    super::dump::ensure_idle(env, name, &tr!("删除"))?;
+    let _scheduled = super::cron::hold(env, name, &tr!("删除"))?;
     if env.node.is_local() {
         env.node.trash(&path)?;
         forget(env, name);
