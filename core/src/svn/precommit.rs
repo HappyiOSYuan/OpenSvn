@@ -267,7 +267,7 @@ fn find_hardcoded_value(line: &str) -> Option<SecretHit> {
 
 fn secret_hit(line: &str) -> Option<SecretHit> {
     if line.contains("-----BEGIN") && line.contains("PRIVATE KEY-----") {
-        return Some(SecretHit { rule: "私钥".into(), value: None });
+        return Some(SecretHit { rule: tr!("私钥"), value: None });
     }
     find_access_key(line).or_else(|| find_prefixed_token(line)).or_else(|| find_hardcoded_value(line))
 }

@@ -117,7 +117,7 @@ pub fn ext_tool_validate(command: String, kind: String) -> Result<(), CommandErr
     let kind = match kind.as_str() {
         "diff" => Kind::Diff,
         "merge" => Kind::Merge,
-        other => return Err(CommandError::other(format!("kind 只能是 diff 或 merge：{other}"))),
+        other => return Err(CommandError::other(tr!("kind 只能是 diff 或 merge：{other}", other))),
     };
     ext_tools::validate_custom(&command, kind)
 }
@@ -170,7 +170,7 @@ pub async fn ext_tool_diff(
         let file = ext_tools::write_readonly(&dir, &ext_tools::titled_name(&target, &label), &bytes.unwrap_or_default())?;
         Ok((file.to_string_lossy().into_owned(), format!("{name} ({label})")))
     };
-    let wc_side = (working.to_string_lossy().into_owned(), format!("{name} (工作副本)"));
+    let wc_side = (working.to_string_lossy().into_owned(), tr!("{name} (工作副本)", name));
     let (left, right) = match (rev, rev_a) {
         (_, Some(a)) => {
             let left = side(format!("r{a}"), call.finish(cat_at(&path, &call.session, &url, a).await).await?)?;
@@ -237,10 +237,10 @@ pub async fn ext_tool_merge(ctx: &Ctx, path: String, target: String, tool: Optio
         .find(|e| e.path.trim_start_matches("./") == target.trim_start_matches("./"))
         .filter(|e| e.conflict_kinds.iter().any(|k| k == "text") || e.conflict_kind.as_deref() == Some("text"));
     let Some(entry) = entry else {
-        return Err(SvnError::Refused(format!("{target} 没有文本冲突，不能用外部工具三方合并")).into());
+        return Err(SvnError::Refused(tr!("{target} 没有文本冲突，不能用外部工具三方合并", target)).into());
     };
     let Some((base, mine, theirs)) = ext_tools::classify_conflict_files(&target, &entry.conflict_files) else {
-        return Err(SvnError::Refused(format!("找不到 {target} 的基础、我的、服务器的三份文件，不能三方合并")).into());
+        return Err(SvnError::Refused(tr!("找不到 {target} 的基础、我的、服务器的三份文件，不能三方合并", target)).into());
     };
     let full = |rel: &str| Path::new(&path).join(rel).to_string_lossy().into_owned();
     let name = target.rsplit('/').next().unwrap_or(&target).to_string();
@@ -249,13 +249,13 @@ pub async fn ext_tool_merge(ctx: &Ctx, path: String, target: String, tool: Optio
         mine: full(&mine),
         theirs: full(&theirs),
         merged: full(&target),
-        left_title: format!("{name} (我的)"),
-        right_title: format!("{name} (服务器的)"),
+        left_title: tr!("{name} (我的)", name),
+        right_title: tr!("{name} (服务器的)", name),
         ..Vars::default()
     };
     for file in [&vars.base, &vars.mine, &vars.theirs] {
         if !Path::new(file).is_file() {
-            return Err(SvnError::Refused(format!("{file} 不见了，不能三方合并")).into());
+            return Err(SvnError::Refused(tr!("{file} 不见了，不能三方合并", file)).into());
         }
     }
     let settings = settings_of(ctx);
@@ -269,7 +269,7 @@ pub async fn ext_tool_merge(ctx: &Ctx, path: String, target: String, tool: Optio
         p.status = "modified".into();
         p.conflict_kind = None;
     }
-    let cap = capture::begin(&env, &path, "extmerge", format!("用 {} 解决 {target}", launch.tool_name), planned).await?;
+    let cap = capture::begin(&env, &path, "extmerge", tr!("用 {tool_name} 解决 {target}", tool_name = launch.tool_name, target), planned).await?;
     let before = crate::svn::conflict::sha256_hex(&std::fs::read(&vars.merged).unwrap_or_default());
     let run = launch.clone();
     let waited = tokio::task::spawn_blocking(move || ext_tools::run_and_wait(&run)).await;
@@ -303,7 +303,7 @@ pub async fn ext_tool_try(command: String, kind: String) -> Result<Opened, Comma
     let kind = match kind.as_str() {
         "diff" => Kind::Diff,
         "merge" => Kind::Merge,
-        other => return Err(CommandError::other(format!("kind 只能是 diff 或 merge：{other}"))),
+        other => return Err(CommandError::other(tr!("kind 只能是 diff 或 merge：{other}", other))),
     };
     ext_tools::validate_custom(&command, kind)?;
     let dir = ext_tools::new_temp_dir()?;
@@ -312,22 +312,22 @@ pub async fn ext_tool_try(command: String, kind: String) -> Result<Opened, Comma
             ext_tools::write_readonly(&dir, name, text.as_bytes())?
         } else {
             let f = dir.join(name);
-            std::fs::write(&f, text).map_err(|e| CommandError::other(format!("无法写入临时文件：{e}")))?;
+            std::fs::write(&f, text).map_err(|e| CommandError::other(tr!("无法写入临时文件：{e}", e)))?;
             f
         };
         Ok(file.to_string_lossy().into_owned())
     };
-    let left = put("示例 (左).txt", "第一行\n第二行\n第三行\n", true)?;
-    let right = put("示例 (右).txt", "第一行\n第二行改过\n第三行\n第四行\n", true)?;
+    let left = put(&tr!("示例 (左).txt"), &tr!("第一行\n第二行\n第三行\n"), true)?;
+    let right = put(&tr!("示例 (右).txt"), &tr!("第一行\n第二行改过\n第三行\n第四行\n"), true)?;
     let vars = Vars {
         left: left.clone(),
         right: right.clone(),
-        left_title: "示例 (左)".into(),
-        right_title: "示例 (右)".into(),
-        base: put("示例 base.txt", "第一行\n第二行\n第三行\n", true)?,
-        mine: put("示例 mine.txt", "第一行\n第二行改过\n第三行\n", true)?,
-        theirs: put("示例 theirs.txt", "第一行\n第二行\n第三行\n第四行\n", true)?,
-        merged: put("示例 merged.txt", "第一行\n第二行改过\n第三行\n第四行\n", false)?,
+        left_title: tr!("示例 (左)"),
+        right_title: tr!("示例 (右)"),
+        base: put(&tr!("示例 base.txt"), &tr!("第一行\n第二行\n第三行\n"), true)?,
+        mine: put(&tr!("示例 mine.txt"), &tr!("第一行\n第二行改过\n第三行\n"), true)?,
+        theirs: put(&tr!("示例 theirs.txt"), &tr!("第一行\n第二行\n第三行\n第四行\n"), true)?,
+        merged: put(&tr!("示例 merged.txt"), &tr!("第一行\n第二行改过\n第三行\n第四行\n"), false)?,
     };
     let launch = ext_tools::build_custom_command(&command, kind, &vars)?;
     let started = launch.clone();

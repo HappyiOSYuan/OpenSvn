@@ -63,7 +63,7 @@ pub struct KeychainStore;
 impl KeychainStore {
     fn entry(account: &str) -> Result<keyring::Entry, CommandError> {
         keyring::Entry::new(KEYCHAIN_SERVICE, account)
-            .map_err(|e| CommandError::other(format!("无法使用系统钥匙串：{e}")))
+            .map_err(|e| CommandError::other(tr!("无法使用系统钥匙串：{e}", e)))
     }
 }
 
@@ -75,7 +75,7 @@ impl SecretStore for KeychainStore {
     fn set(&self, account: &str, secret: &str) -> Result<(), CommandError> {
         Self::entry(account)?
             .set_password(secret)
-            .map_err(|e| CommandError::other(format!("无法写入系统钥匙串：{e}")))
+            .map_err(|e| CommandError::other(tr!("无法写入系统钥匙串：{e}", e)))
     }
 
     fn delete(&self, account: &str) {
@@ -169,16 +169,16 @@ pub fn known_fingerprint(dir: &Path, host: &str, port: u16) -> Option<Fingerprin
 pub fn trust_host(dir: &Path, host: &str, port: u16, fp: &Fingerprint) -> Result<(), CommandError> {
     let host = host.trim().to_ascii_lowercase();
     if host.is_empty() || fp.sha256.trim().is_empty() || fp.algo.trim().is_empty() {
-        return Err(CommandError::other("指纹信息不完整"));
+        return Err(CommandError::other(tr!("指纹信息不完整")));
     }
     let mut file = read_known(dir);
     file.hosts.retain(|k| !(k.host == host && k.port == port));
     file.hosts.push(KnownHost { host, port, algo: fp.algo.clone(), sha256: fp.sha256.clone() });
-    std::fs::create_dir_all(dir).map_err(|e| CommandError::other(format!("无法创建配置目录：{e}")))?;
+    std::fs::create_dir_all(dir).map_err(|e| CommandError::other(tr!("无法创建配置目录：{e}", e)))?;
     let text = serde_json::to_string_pretty(&file).map_err(|e| CommandError::other(e.to_string()))?;
     let tmp = dir.join(format!("{KNOWN_HOSTS_FILE}.tmp"));
-    std::fs::write(&tmp, text).map_err(|e| CommandError::other(format!("无法保存信任的主机：{e}")))?;
-    std::fs::rename(&tmp, dir.join(KNOWN_HOSTS_FILE)).map_err(|e| CommandError::other(format!("无法保存信任的主机：{e}")))
+    std::fs::write(&tmp, text).map_err(|e| CommandError::other(tr!("无法保存信任的主机：{e}", e)))?;
+    std::fs::rename(&tmp, dir.join(KNOWN_HOSTS_FILE)).map_err(|e| CommandError::other(tr!("无法保存信任的主机：{e}", e)))
 }
 
 fn algo_label(algo: &Algorithm) -> String {
@@ -335,18 +335,18 @@ impl ConnectFailure {
 }
 
 fn unreachable_error(reason: impl std::fmt::Display) -> CommandError {
-    CommandError::with_kind(ErrorKind::SshUnreachable, format!("连不上服务器：{reason}"))
+    CommandError::with_kind(ErrorKind::SshUnreachable, tr!("连不上服务器：{reason}", reason))
 }
 
 pub fn host_unknown_error(host: &str, fp: &Fingerprint) -> CommandError {
-    CommandError::with_kind(ErrorKind::SshHostUnknown, format!("第一次连接 {host}，需要先确认它的指纹"))
+    CommandError::with_kind(ErrorKind::SshHostUnknown, tr!("第一次连接 {host}，需要先确认它的指纹", host))
         .with_remote(|r| r.fingerprint = Some(fp.clone()))
 }
 
 pub fn host_changed_error(host: &str, old: &Fingerprint, new: &Fingerprint) -> CommandError {
     CommandError::with_kind(
         ErrorKind::SshHostChanged,
-        format!("{host} 的主机指纹和之前信任的不一样。可能是服务器重装了，也可能有人冒充，已停止连接，没有尝试登录。"),
+        tr!("{host} 的主机指纹和之前信任的不一样。可能是服务器重装了，也可能有人冒充，已停止连接，没有尝试登录。", host),
     )
     .with_remote(|r| {
         r.fingerprint = Some(new.clone());
@@ -385,14 +385,14 @@ pub async fn connect_transport(params: &SshParams) -> Result<Transport, ConnectF
         _ => {}
     }
     match result {
-        Err(_) => Err(ConnectFailure::Error(Box::new(unreachable_error("连接超时（10 秒没有回应）")))),
+        Err(_) => Err(ConnectFailure::Error(Box::new(unreachable_error(tr!("连接超时（10 秒没有回应）"))))),
         Ok(Err(e)) => Err(ConnectFailure::Error(Box::new(unreachable_error(e)))),
         Ok(Ok(handle)) => {
             let fingerprint = seen
                 .lock()
                 .ok()
                 .and_then(|s| s.clone())
-                .ok_or_else(|| ConnectFailure::Error(Box::new(unreachable_error("没有收到服务器的主机密钥"))))?;
+                .ok_or_else(|| ConnectFailure::Error(Box::new(unreachable_error(tr!("没有收到服务器的主机密钥")))))?;
             Ok(Transport { handle, fingerprint })
         }
     }
@@ -407,7 +407,7 @@ pub async fn authenticate(handle: &mut Handle<Client>, params: &SshParams) -> Re
     let secret = params.secret().filter(|s| !s.is_empty());
     let accepted = if params.auth == "password" {
         let Some(password) = secret else {
-            return Err(auth_failed("没有保存这个节点的登录密码，请在节点设置里填写"));
+            return Err(auth_failed(tr!("没有保存这个节点的登录密码，请在节点设置里填写")));
         };
         handle
             .authenticate_password(params.user.clone(), password)
@@ -417,13 +417,13 @@ pub async fn authenticate(handle: &mut Handle<Client>, params: &SshParams) -> Re
     } else {
         let path = expand_home(&params.key_path);
         if !Path::new(&path).is_file() {
-            return Err(auth_failed(format!("找不到密钥文件：{path}")));
+            return Err(auth_failed(tr!("找不到密钥文件：{path}", path)));
         }
         let key = russh::keys::load_secret_key(&path, secret.as_deref()).map_err(|_| {
             if secret.is_some() {
-                auth_failed("密钥口令不对，或这种密钥格式暂不支持")
+                auth_failed(tr!("密钥口令不对，或这种密钥格式暂不支持"))
             } else {
-                auth_failed("这把密钥有口令，请在节点设置里填写密钥口令；也可能是密钥格式暂不支持")
+                auth_failed(tr!("这把密钥有口令，请在节点设置里填写密钥口令；也可能是密钥格式暂不支持"))
             }
         })?;
         let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
@@ -436,9 +436,9 @@ pub async fn authenticate(handle: &mut Handle<Client>, params: &SshParams) -> Re
     if accepted {
         Ok(())
     } else if params.auth == "password" {
-        Err(auth_failed("服务器拒绝了登录：用户名或密码不对"))
+        Err(auth_failed(tr!("服务器拒绝了登录：用户名或密码不对")))
     } else {
-        Err(auth_failed("服务器拒绝了登录：这把密钥没有授权给该用户，或密钥口令不对"))
+        Err(auth_failed(tr!("服务器拒绝了登录：这把密钥没有授权给该用户，或密钥口令不对")))
     }
 }
 
@@ -608,7 +608,7 @@ async fn exec_once(
     };
     if tokio::time::timeout(timeout, work).await.is_err() {
         let _ = channel.close().await;
-        return Err(CommandError::with_kind(ErrorKind::Timeout, "远程命令运行超时"));
+        return Err(CommandError::with_kind(ErrorKind::Timeout, tr!("远程命令运行超时")));
     }
     if !pending.is_empty() {
         on_line(String::from_utf8_lossy(&pending).trim_end_matches('\r'));
@@ -633,7 +633,7 @@ pub async fn exec_raw(
             Err(e) => return Err(e),
         }
     }
-    Err(unreachable_error("连接已断开"))
+    Err(unreachable_error(tr!("连接已断开")))
 }
 
 /// Marks the first line a cancellable command prints: the process id to end.
@@ -708,7 +708,7 @@ async fn exec_cancellable(
         return Err(super::node::cancelled_error());
     }
     if stopping.is_some() {
-        return Err(CommandError::with_kind(ErrorKind::Timeout, "远程命令运行超时"));
+        return Err(CommandError::with_kind(ErrorKind::Timeout, tr!("远程命令运行超时")));
     }
     if !pending.is_empty() {
         stdout.extend_from_slice(&pending);
@@ -750,7 +750,7 @@ async fn exec_stream(
                         sent.fetch_add(n as u64, Ordering::SeqCst);
                     }
                     Err(e) => {
-                        *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("读取来源文件失败：{e}"));
+                        *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(tr!("读取来源文件失败：{e}", e));
                         // No end of file: the program is killed instead of seeing a short input.
                         return;
                     }
@@ -785,7 +785,7 @@ async fn exec_stream(
                         if slot.is_none() {
                             match to.write_all(&data) {
                                 Ok(()) => received += data.len() as u64,
-                                Err(e) => *slot = Some(format!("写入文件失败：{e}")),
+                                Err(e) => *slot = Some(tr!("写入文件失败：{e}", e)),
                             }
                         }
                     }
@@ -842,10 +842,10 @@ async fn exec_stream(
         return Err(CommandError::other(e));
     }
     if let Some(to) = output {
-        to.flush().map_err(|e| CommandError::other(format!("写入文件失败：{e}")))?;
+        to.flush().map_err(|e| CommandError::other(tr!("写入文件失败：{e}", e)))?;
     }
     said.extend_from_slice(&pending_err);
-    let Some(status) = status else { return Err(unreachable_error("传输过程中连接断开")) };
+    let Some(status) = status else { return Err(unreachable_error(tr!("传输过程中连接断开"))) };
     Ok(RunOutput { status, stdout: String::new(), stderr: String::from_utf8_lossy(&said).into_owned() })
 }
 
@@ -901,7 +901,7 @@ impl SshNode {
         if out.success() {
             Ok(())
         } else {
-            Err(CommandError::other(format!("服务器上无法运行命令：{}", out.failure_text())))
+            Err(CommandError::other(tr!("服务器上无法运行命令：{error}", error = out.failure_text())))
         }
     }
 
@@ -938,7 +938,7 @@ impl SshNode {
         if text.contains("Permission denied") || text.contains("Operation not permitted") || text.contains("Read-only file system") {
             return self.permission_error(path, write);
         }
-        CommandError::other(format!("{what}：{path}（{}）", if text.is_empty() { format!("退出码 {}", out.status) } else { text }))
+        CommandError::other(tr!("{what}：{path}（{value}）", what, path, value = if text.is_empty() { tr!("退出码 {status}", status = out.status) } else { text }))
     }
 
     /// `remote_permission`: which path, and the command to run by hand (never run here).
@@ -958,18 +958,18 @@ impl SshNode {
             }
         }
         let user = self.user();
-        let verb = if write { "写入" } else { "读取" };
+        let verb = if write { tr!("写入") } else { tr!("读取") };
         let (command, note) = if group == "svn" {
             (
                 format!("sudo usermod -aG svn {}", sh_arg(user)),
-                "加入 svn 组后，需要重新登录服务器才生效；还要确认这个组对目录有写权限。OpenSvn 不会替你执行 sudo。".to_string(),
+                tr!("加入 svn 组后，需要重新登录服务器才生效；还要确认这个组对目录有写权限。OpenSvn 不会替你执行 sudo。"),
             )
         } else if write {
-            (format!("sudo chown {} {}", sh_arg(user), sh_arg(&target)), "需要在服务器上用管理员权限执行，OpenSvn 不会替你执行 sudo。".to_string())
+            (format!("sudo chown {} {}", sh_arg(user), sh_arg(&target)), tr!("需要在服务器上用管理员权限执行，OpenSvn 不会替你执行 sudo。"))
         } else {
-            (format!("sudo chmod o+rX {}", sh_arg(&target)), "需要在服务器上用管理员权限执行，OpenSvn 不会替你执行 sudo。".to_string())
+            (format!("sudo chmod o+rX {}", sh_arg(&target)), tr!("需要在服务器上用管理员权限执行，OpenSvn 不会替你执行 sudo。"))
         };
-        CommandError::with_kind(ErrorKind::RemotePermission, format!("{user} 没有权限{verb}：{target}"))
+        CommandError::with_kind(ErrorKind::RemotePermission, tr!("{user} 没有权限{verb}：{target}", user, verb, target))
             .with_remote(|r| {
                 r.path = Some(target.clone());
                 r.fix_command = Some(command);
@@ -995,7 +995,7 @@ impl SshNode {
             let cmd = format!("mkdir -p {} && cp -p {} {}", sh_quote(&backups), sh_quote(&p), sh_quote(&target));
             let out = self.sh(&cmd)?;
             if !out.success() {
-                return Err(self.fail("无法备份", &p, &out, true));
+                return Err(self.fail(&tr!("无法备份"), &p, &out, true));
             }
         }
         // 2. the content, through stdin, to a temporary file next to the target.
@@ -1007,13 +1007,13 @@ impl SshNode {
         if raw.status != 0 {
             let out = RunOutput { status: raw.status, stdout: String::new(), stderr: String::from_utf8_lossy(&raw.stderr).into_owned() };
             cleanup(self);
-            return Err(self.fail("无法写入", &p, &out, true));
+            return Err(self.fail(&tr!("无法写入"), &p, &out, true));
         }
         // The temporary file must be complete before it replaces anything.
         let size = self.sh(&format!("wc -c < {}", sh_quote(&tmp)))?;
         if size.stdout.trim().parse::<usize>().ok() != Some(data.len()) {
             cleanup(self);
-            return Err(CommandError::other(format!("写到服务器上的临时文件不完整，没有改动：{p}")));
+            return Err(CommandError::other(tr!("写到服务器上的临时文件不完整，没有改动：{p}", p)));
         }
         // 4. same inode, owner and mode when the file exists; a new file is moved into place.
         let replace = if existed {
@@ -1024,11 +1024,11 @@ impl SshNode {
         let out = self.sh(&replace)?;
         if !out.success() {
             cleanup(self);
-            return Err(self.fail("无法写入", &p, &out, true));
+            return Err(self.fail(&tr!("无法写入"), &p, &out, true));
         }
         // 5. read it back.
         if self.read(path)? != data {
-            return Err(CommandError::other(format!("写入后重新读取的内容和预期不一致：{p}")));
+            return Err(CommandError::other(tr!("写入后重新读取的内容和预期不一致：{p}", p)));
         }
         Ok(())
     }
@@ -1079,7 +1079,7 @@ impl Node for SshNode {
         let raw = self.raw(&format!("cat {}", sh_quote(&p)), None, super::node::RUN_TIMEOUT, &mut |_| {})?;
         if raw.status != 0 {
             let out = RunOutput { status: raw.status, stdout: String::new(), stderr: String::from_utf8_lossy(&raw.stderr).into_owned() };
-            return Err(self.fail("无法读取", &p, &out, false));
+            return Err(self.fail(&tr!("无法读取"), &p, &out, false));
         }
         Ok(raw.stdout)
     }
@@ -1092,7 +1092,7 @@ impl Node for SshNode {
         let p = rp(path);
         let out = self.sh(&format!("ls -1Ap {}", sh_quote(&p)))?;
         if !out.success() {
-            return Err(self.fail("无法读取目录", &p, &out, false));
+            return Err(self.fail(&tr!("无法读取目录"), &p, &out, false));
         }
         let mut entries: Vec<DirEntry> = out
             .stdout
@@ -1113,7 +1113,7 @@ impl Node for SshNode {
         if out.success() {
             Ok(())
         } else {
-            Err(self.fail("无法创建目录", &p, &out, true))
+            Err(self.fail(&tr!("无法创建目录"), &p, &out, true))
         }
     }
 
@@ -1123,20 +1123,20 @@ impl Node for SshNode {
         if out.success() {
             Ok(())
         } else {
-            Err(self.fail("无法删除", &p, &out, true))
+            Err(self.fail(&tr!("无法删除"), &p, &out, true))
         }
     }
 
     fn remove_dir_all(&self, path: &Path) -> NodeResult<()> {
         let p = rp(path);
         if !Self::safe_to_remove(&p) {
-            return Err(CommandError::other(format!("拒绝删除这个路径：{p}")));
+            return Err(CommandError::other(tr!("拒绝删除这个路径：{p}", p)));
         }
         let out = self.sh(&format!("rm -rf {}", sh_quote(&p)))?;
         if out.success() {
             Ok(())
         } else {
-            Err(self.fail("无法删除", &p, &out, true))
+            Err(self.fail(&tr!("无法删除"), &p, &out, true))
         }
     }
 
@@ -1146,7 +1146,7 @@ impl Node for SshNode {
         if out.success() {
             Ok(())
         } else {
-            Err(self.fail("无法移动", &f, &out, true))
+            Err(self.fail(&tr!("无法移动"), &f, &out, true))
         }
     }
 
@@ -1159,7 +1159,7 @@ impl Node for SshNode {
         if out.success() {
             Ok(())
         } else {
-            Err(self.fail("无法写入", &t, &out, true))
+            Err(self.fail(&tr!("无法写入"), &t, &out, true))
         }
     }
 
@@ -1169,7 +1169,7 @@ impl Node for SshNode {
         if out.success() {
             Ok(())
         } else {
-            Err(self.fail("无法复制", &f, &out, true))
+            Err(self.fail(&tr!("无法复制"), &f, &out, true))
         }
     }
 
@@ -1192,7 +1192,7 @@ impl Node for SshNode {
         if out.success() {
             Ok(())
         } else {
-            Err(self.fail("无法设置权限", &p, &out, true))
+            Err(self.fail(&tr!("无法设置权限"), &p, &out, true))
         }
     }
 
@@ -1206,7 +1206,7 @@ impl Node for SshNode {
     }
 
     fn trash(&self, path: &Path) -> NodeResult<()> {
-        Err(CommandError::other(format!("服务器没有废纸篓，不能移到废纸篓：{}", rp(path))))
+        Err(CommandError::other(tr!("服务器没有废纸篓，不能移到废纸篓：{value}", value = rp(path))))
     }
 
     fn run(

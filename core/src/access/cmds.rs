@@ -21,7 +21,7 @@ use crate::svn::operations;
 
 fn decode<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, CommandError> {
     let params = if params.is_null() { serde_json::json!({}) } else { params };
-    serde_json::from_value(params).map_err(|e| CommandError::other(format!("参数无效：{e}")))
+    serde_json::from_value(params).map_err(|e| CommandError::other(tr!("参数无效：{e}", e)))
 }
 
 fn encode<T: Serialize>(result: Result<T, CommandError>) -> Result<Value, CommandError> {
@@ -330,7 +330,7 @@ pub async fn history_search(ctx: &Ctx, req: SearchRequest) -> Result<HistorySear
     let whole_repo = req.scope.as_deref() == Some("repo");
     if let Some(s) = req.scope.as_deref() {
         if s != "repo" && s != "path" {
-            return Err(CommandError::with_kind(ErrorKind::InvalidValue, "scope 只能是 path 或 repo"));
+            return Err(CommandError::with_kind(ErrorKind::InvalidValue, tr!("scope 只能是 path 或 repo")));
         }
     }
     let spec = SearchSpec {
@@ -421,7 +421,7 @@ pub fn bugtraq_validate(rules: Option<BugtraqRule>, manual: Option<ManualRule>) 
     let rule = match (rules, manual) {
         (Some(r), _) => r,
         (None, Some(m)) => bugtraq::manual_to_rule(&m)?,
-        (None, None) => return Err(CommandError::with_kind(ErrorKind::InvalidValue, "没有给出规则")),
+        (None, None) => return Err(CommandError::with_kind(ErrorKind::InvalidValue, tr!("没有给出规则"))),
     };
     bugtraq::validate(&rule)?;
     Ok(rule)

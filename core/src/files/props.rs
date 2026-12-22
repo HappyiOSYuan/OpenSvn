@@ -28,7 +28,7 @@ fn check_name(name: &str) -> Result<(), SvnError> {
     if ok {
         Ok(())
     } else {
-        Err(SvnError::InvalidName(format!("无效的属性名：{name}（只能含字母、数字、下划线、冒号、点和连字符）")))
+        Err(SvnError::InvalidName(tr!("无效的属性名：{name}（只能含字母、数字、下划线、冒号、点和连字符）", name)))
     }
 }
 
@@ -37,11 +37,11 @@ fn check_name(name: &str) -> Result<(), SvnError> {
 fn check_value(name: &str, value: &str, target: &str) -> Result<(), SvnError> {
     match name {
         "svn:eol-style" if !matches!(value, "native" | "LF" | "CRLF" | "CR") => Err(invalid_value(
-            format!("svn:eol-style 只能是 native、LF、CRLF 或 CR，不能是“{value}”"),
+            tr!("svn:eol-style 只能是 native、LF、CRLF 或 CR，不能是“{value}”", value),
             target,
         )),
         "svn:executable" | "svn:needs-lock" if value != "*" => {
-            Err(invalid_value(format!("{name} 的值要写成 *（星号），不能是“{value}”"), target))
+            Err(invalid_value(tr!("{name} 的值要写成 *（星号），不能是“{value}”", name, value), target))
         }
         _ => Ok(()),
     }
@@ -75,7 +75,7 @@ pub async fn set(env: &Env, wc: &str, target: &str, name: &str, value: &str) -> 
         execute_svn(&["propset", name, "-F", tmp.as_str(), "--", t.as_str()], Some(wc)).await
     };
     let (_, snapshot_id) =
-        run_protected(env, wc, "prop", format!("修改属性 {name}"), vec![planned(wc, &rel)], false, op, |_, _| true).await?;
+        run_protected(env, wc, "prop", tr!("修改属性 {name}", name), vec![planned(wc, &rel)], false, op, |_, _| true).await?;
     Ok(PropResult { snapshot_id })
 }
 
@@ -87,6 +87,6 @@ pub async fn delete(env: &Env, wc: &str, target: &str, name: &str) -> Result<Pro
     let t = normalize_diff_target(&rel);
     let op = async { execute_svn(&["propdel", name, "--", t.as_str()], Some(wc)).await };
     let (_, snapshot_id) =
-        run_protected(env, wc, "prop", format!("删除属性 {name}"), vec![planned(wc, &rel)], false, op, |_, _| true).await?;
+        run_protected(env, wc, "prop", tr!("删除属性 {name}", name), vec![planned(wc, &rel)], false, op, |_, _| true).await?;
     Ok(PropResult { snapshot_id })
 }

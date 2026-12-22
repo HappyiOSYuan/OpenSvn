@@ -89,7 +89,7 @@ pub fn parse_repo_info(xml: &str) -> Result<RepoInfo, SvnError> {
         Ev::End { .. } => {}
     })?;
     if !seen {
-        return Err(SvnError::ParseError("svn info 没有返回内容".into()));
+        return Err(SvnError::ParseError(tr!("svn info 没有返回内容")));
     }
     Ok(info)
 }
@@ -278,7 +278,7 @@ pub async fn blame(net: &NetSession, url: &str, revision: Option<u64>) -> Result
     check_url(url)?;
     let target = target_at(url, revision);
     let name = url.trim_end_matches('/').rsplit('/').next().unwrap_or(url);
-    let binary = || SvnError::Binary(format!("{name} 是二进制文件，无法逐行追溯"));
+    let binary = || SvnError::Binary(tr!("{name} 是二进制文件，无法逐行追溯", name));
     let args = net.build(&["cat"], &[target.as_str()]);
     let text = net.run(&args, None).await.map_err(|e| match &e {
         SvnError::CommandFailed(t) if t.to_ascii_lowercase().contains("binary file") => binary(),

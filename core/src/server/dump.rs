@@ -169,7 +169,7 @@ pub fn ensure_idle(env: &Env, repo: &str, verb: &str) -> NodeResult<()> {
     if jobs().iter().any(|e| e.job.running && e.job.node == env.cfg.id && e.repo_path == path) {
         return Err(CommandError::with_kind(
             ErrorKind::ServerBusy,
-            format!("仓库 {repo} 正在导出或导入，不能{verb}。请等它完成或先取消。"),
+            tr!("仓库 {repo} 正在导出或导入，不能{verb}。请等它完成或先取消。", repo, verb),
         ));
     }
     Ok(())
@@ -194,10 +194,10 @@ impl Running {
             return Err(super::node::cancelled_error());
         }
         if jobs.iter().any(|e| e.job.running && e.job.node == node && e.repo_path == repo_path) {
-            return Err(CommandError::with_kind(ErrorKind::ServerBusy, format!("仓库 {repo} 正在导出或导入，请等它完成")));
+            return Err(CommandError::with_kind(ErrorKind::ServerBusy, tr!("仓库 {repo} 正在导出或导入，请等它完成", repo)));
         }
         if op == "dump" && jobs.iter().any(|e| e.job.running && e.job.op == "dump" && e.job.path == path && e.job.place == place) {
-            return Err(CommandError::with_kind(ErrorKind::ServerBusy, "另一个导出正在写这个文件"));
+            return Err(CommandError::with_kind(ErrorKind::ServerBusy, tr!("另一个导出正在写这个文件")));
         }
         jobs.retain(|e| !(e.job.node == node && e.repo_path == repo_path));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -279,23 +279,23 @@ fn on_server(env: &Env, place: &str) -> NodeResult<bool> {
     match place {
         "local" => Ok(false),
         "server" => Ok(!env.node.is_local()),
-        _ => Err(CommandError::other("位置只能是 local 或 server")),
+        _ => Err(CommandError::other(tr!("位置只能是 local 或 server"))),
     }
 }
 
 fn file_path(server: bool, path: &str) -> NodeResult<String> {
     if path.contains(['\n', '\r', '\0']) {
-        return Err(CommandError::other("文件路径无效"));
+        return Err(CommandError::other(tr!("文件路径无效")));
     }
     if server {
         if !path.starts_with('/') || path.ends_with('/') {
-            return Err(CommandError::other("请填服务器上的完整文件路径（以 / 开头）"));
+            return Err(CommandError::other(tr!("请填服务器上的完整文件路径（以 / 开头）")));
         }
         return Ok(path.to_string());
     }
     let path = super::config::expand_home(path);
     if !Path::new(&path).is_absolute() {
-        return Err(CommandError::other("请填完整的文件路径"));
+        return Err(CommandError::other(tr!("请填完整的文件路径")));
     }
     Ok(path)
 }
@@ -338,7 +338,7 @@ fn random_hex(len: usize) -> String {
 
 /// Make the empty temporary file; fails when something is already there.
 fn create_partial(env: &Env, server: bool, partial: &str) -> NodeResult<()> {
-    let failed = |why: String| CommandError::other(format!("无法写入 {partial}：{why}"));
+    let failed = |why: String| CommandError::other(tr!("无法写入 {partial}：{why}", partial, why));
     if !server {
         return File::options().write(true).create_new(true).open(partial).map(|_| ()).map_err(|e| failed(e.to_string()));
     }
@@ -365,20 +365,20 @@ pub fn dump(env: &Env, p: &DumpParams, progress: ProgressFn) -> NodeResult<DumpR
         .run_tool_ok("svnlook", &["youngest", &repo_text])?
         .trim()
         .parse()
-        .map_err(|_| CommandError::other("读不到仓库的版本号"))?;
+        .map_err(|_| CommandError::other(tr!("读不到仓库的版本号")))?;
     let (from, to) = (p.from.unwrap_or(0), p.to.unwrap_or(youngest));
     if from > to || to > youngest {
-        return Err(CommandError::other(format!("版本范围无效：仓库现在是 r{youngest}")));
+        return Err(CommandError::other(tr!("版本范围无效：仓库现在是 r{youngest}", youngest)));
     }
     // A name of its own: `<path>.partial` may be a file of the user's.
     let partial = format!("{path}.{}.partial", random_hex(6));
     let exists = |file: &str| if server { env.node.exists(Path::new(file)) } else { Path::new(file).exists() };
     let is_dir = if server { env.node.is_dir(Path::new(&path)) } else { Path::new(&path).is_dir() };
     if is_dir {
-        return Err(CommandError::other(format!("这是一个目录，请填文件名：{path}")));
+        return Err(CommandError::other(tr!("这是一个目录，请填文件名：{path}", path)));
     }
     if exists(&path) && !p.overwrite {
-        return Err(CommandError::with_kind(ErrorKind::DuplicateName, format!("文件已经存在：{path}")));
+        return Err(CommandError::with_kind(ErrorKind::DuplicateName, tr!("文件已经存在：{path}", path)));
     }
     let svnadmin = tools::require(env.node.as_ref(), "svnadmin")?.path;
     let mut args: Vec<String> = vec![svnadmin, "dump".into(), repo_text, "-r".into(), format!("{from}:{to}")];
@@ -394,18 +394,18 @@ pub fn dump(env: &Env, p: &DumpParams, progress: ProgressFn) -> NodeResult<DumpR
     // From here on the file is ours, to rename or to remove.
     let outcome = dump_into(env, &mut job, args, server, &partial, progress).and_then(|(out, bytes)| {
         if !out.success() {
-            return Err(CommandError::other(format!("导出没有完成：{}", short(&out.stderr))));
+            return Err(CommandError::other(tr!("导出没有完成：{value}", value = short(&out.stderr))));
         }
         // Looked at again: a file may have appeared while the export ran.
         if exists(&path) && !p.overwrite {
-            return Err(CommandError::with_kind(ErrorKind::DuplicateName, format!("文件已经存在：{path}")));
+            return Err(CommandError::with_kind(ErrorKind::DuplicateName, tr!("文件已经存在：{path}", path)));
         }
         let bytes = if server {
             let size = server_size(env, &partial).unwrap_or(0);
             env.node.rename(Path::new(&partial), Path::new(&path))?;
             size
         } else {
-            std::fs::rename(&partial, &path).map_err(|e| CommandError::other(format!("无法保存 {path}：{e}")))?;
+            std::fs::rename(&partial, &path).map_err(|e| CommandError::other(tr!("无法保存 {path}：{e}", path, e)))?;
             bytes
         };
         let warnings = out.stderr.lines().filter(|l| l.starts_with("WARNING")).take(20).map(str::to_string).collect();
@@ -476,7 +476,7 @@ fn dump_into(
             out
         })?
     } else {
-        let mut file = File::options().write(true).open(partial).map_err(|e| CommandError::other(format!("无法写入 {partial}：{e}")))?;
+        let mut file = File::options().write(true).open(partial).map_err(|e| CommandError::other(tr!("无法写入 {partial}：{e}", partial, e)))?;
         let io = Streams { input: None, output: Some(&mut file) };
         let program = args[0].clone();
         let shared = std::cell::RefCell::new((job, progress));
@@ -496,7 +496,7 @@ fn dump_into(
                 job.report("run", Some(revision.get()), Some(n), *progress);
             },
         )?;
-        file.sync_all().map_err(|e| CommandError::other(format!("无法写入 {partial}：{e}")))?;
+        file.sync_all().map_err(|e| CommandError::other(tr!("无法写入 {partial}：{e}", partial, e)))?;
         let (job, progress) = shared.into_inner();
         job.report("run", Some(revision.get()), Some(bytes), progress);
         out
@@ -565,11 +565,11 @@ fn compression(head: &[u8]) -> Option<&'static str> {
 fn read_head(head: &[u8]) -> Head {
     let mut found = Head::default();
     if let Some(kind) = compression(head) {
-        found.problem = Some((Problem::Compressed, format!("这是 {kind} 压缩过的文件，请先解压再导入")));
+        found.problem = Some((Problem::Compressed, tr!("这是 {kind} 压缩过的文件，请先解压再导入", kind)));
         return found;
     }
     if !head.starts_with(b"SVN-fs-dump-format-version:") {
-        found.problem = Some((Problem::NotDump, "这不是 svnadmin 的导出（dump）文件".into()));
+        found.problem = Some((Problem::NotDump, tr!("这不是 svnadmin 的导出（dump）文件")));
         return found;
     }
     let field = |headers: &[(String, String)], name: &str| headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
@@ -598,7 +598,7 @@ fn read_head(head: &[u8]) -> Head {
         if !root_props && (action != "add" || !parent_known || older) {
             found.problem = Some((
                 Problem::Incremental,
-                format!("这是增量导出：第一个版本是 r{rev}，内容依赖更早的版本，不能单独导入。请用完整的导出文件。"),
+                tr!("这是增量导出：第一个版本是 r{rev}，内容依赖更早的版本，不能单独导入。请用完整的导出文件。", rev),
             ));
             break;
         }
@@ -638,26 +638,26 @@ fn loaded_revision(line: &str) -> Option<u64> {
 fn load_error(stderr: &str, bypassed: bool) -> CommandError {
     let text = short(stderr);
     if bypassed && text.contains("bypass-prop-validation") && (text.contains("accept option") || text.contains("invalid option")) {
-        return CommandError::other("服务器上的 svnadmin 版本太旧，没有“跳过属性检查”这个参数（--bypass-prop-validation）");
+        return CommandError::other(tr!("服务器上的 svnadmin 版本太旧，没有“跳过属性检查”这个参数（--bypass-prop-validation）"));
     }
     if !bypassed && (text.contains("E125005") || text.contains("bypass-prop-validation")) {
         return CommandError::with_kind(
             ErrorKind::LoadPropInvalid,
-            format!("导出文件里有不规范的属性（换行符或编码），导入没有完成。可以跳过属性检查后重试。\n{text}"),
+            tr!("导出文件里有不规范的属性（换行符或编码），导入没有完成。可以跳过属性检查后重试。\n{text}", text),
         );
     }
-    CommandError::other(format!("导入没有完成：{text}"))
+    CommandError::other(tr!("导入没有完成：{text}", text))
 }
 
 /// Read the beginning of the source and its size.
 fn inspect_source(env: &Env, server: bool, path: &str) -> NodeResult<(Vec<u8>, u64)> {
-    let unreadable = |why: String| CommandError::with_kind(ErrorKind::NotFound, format!("读不到文件 {path}：{why}"));
+    let unreadable = |why: String| CommandError::with_kind(ErrorKind::NotFound, tr!("读不到文件 {path}：{why}", path, why));
     let mut head = Vec::new();
     if server {
         let io = Streams { input: None, output: Some(&mut head) };
         let out = sh_stream(
             env,
-            "[ -f \"$1\" ] || { echo 不是文件 >&2; exit 1; }; exec head -c \"$2\" \"$1\"",
+            "[ -f \"$1\" ] || { exit 3; }; exec head -c \"$2\" \"$1\"",
             vec![path.to_string(), HEAD_BYTES.to_string()],
             io,
             &AtomicBool::new(false),
@@ -665,14 +665,14 @@ fn inspect_source(env: &Env, server: bool, path: &str) -> NodeResult<(Vec<u8>, u
             &mut |_| {},
         )?;
         if !out.success() {
-            return Err(unreadable(out.failure_text()));
+            return Err(unreadable(if out.status == 3 { tr!("不是文件") } else { out.failure_text() }));
         }
         let size = server_size(env, path).unwrap_or(0);
         Ok((head, size))
     } else {
         let meta = std::fs::metadata(path).map_err(|e| unreadable(e.to_string()))?;
         if !meta.is_file() {
-            return Err(unreadable("不是文件".into()));
+            return Err(unreadable(tr!("不是文件")));
         }
         File::open(path)
             .and_then(|f| f.take(HEAD_BYTES as u64).read_to_end(&mut head))
@@ -700,7 +700,7 @@ pub fn load(env: &Env, p: &LoadParams, progress: ProgressFn) -> NodeResult<LoadR
     let outcome = (|| {
         env.node.write_atomic(&target.join(MARKER), token.as_bytes())?;
         // The server's scheduled backup must not copy a half loaded repository.
-        let _hold = super::cron::hold(env, &p.repo, "导入")?;
+        let _hold = super::cron::hold(env, &p.repo, &tr!("导入"))?;
         job.report("start", None, None, progress);
         let mut args: Vec<String> = vec!["load".into(), target.to_string_lossy().into_owned()];
         args.push(if p.new_uuid { "--ignore-uuid".into() } else { "--force-uuid".into() });
@@ -727,7 +727,7 @@ pub fn load(env: &Env, p: &LoadParams, progress: ProgressFn) -> NodeResult<LoadR
                 &mut |_| {},
             )?
         } else {
-            let mut file = File::open(&path).map_err(|e| CommandError::other(format!("读不到 {path}：{e}")))?;
+            let mut file = File::open(&path).map_err(|e| CommandError::other(tr!("读不到 {path}：{e}", path, e)))?;
             let io = Streams { input: Some(&mut file), output: None };
             env.node.run_stream(
                 Path::new(&svnadmin),
@@ -768,9 +768,9 @@ fn remove_half_made(env: &Env, target: &Path, token: &str, mut error: CommandErr
         let shown = env.shown(target);
         // Not "cancelled" any more: the page would report success and drop the sentence.
         if error.kind == ErrorKind::Cancelled {
-            error = CommandError::other(format!("导入已取消，但没能删除这次新建的半成品仓库，请手动检查：{shown}"));
+            error = CommandError::other(tr!("导入已取消，但没能删除这次新建的半成品仓库，请手动检查：{shown}", shown));
         } else {
-            error.message = format!("{}\n没能删除这次新建的半成品仓库，请手动检查：{shown}", error.message);
+            error.message = tr!("{message}\n没能删除这次新建的半成品仓库，请手动检查：{shown}", message = error.message, shown);
         }
     }
     error

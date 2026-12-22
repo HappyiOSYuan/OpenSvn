@@ -268,7 +268,7 @@ pub async fn svn_copy_in_wc(ctx: &Ctx, path: String, from: String, to: String) -
 
 fn decode<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, CommandError> {
     let params = if params.is_null() { serde_json::json!({}) } else { params };
-    serde_json::from_value(params).map_err(|e| CommandError::other(format!("参数无效：{e}")))
+    serde_json::from_value(params).map_err(|e| CommandError::other(tr!("参数无效：{e}", e)))
 }
 
 fn encode<T: serde::Serialize>(result: Result<T, CommandError>) -> Result<Value, CommandError> {

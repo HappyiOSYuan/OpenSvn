@@ -24,11 +24,11 @@ pub struct HunkReverted {
 }
 
 fn stale(file: &str) -> SvnError {
-    SvnError::Structured(Box::new(CommandError::stale_diff(format!("{file} 在显示差异之后又改过，差异已过期"))))
+    SvnError::Structured(Box::new(CommandError::stale_diff(tr!("{file} 在显示差异之后又改过，差异已过期", file))))
 }
 
 fn failed(file: &str, detail: &str) -> SvnError {
-    SvnError::Structured(Box::new(CommandError::patch_failed(format!("没能还原 {file} 的这一处：{detail}"))))
+    SvnError::Structured(Box::new(CommandError::patch_failed(tr!("没能还原 {file} 的这一处：{detail}", file, detail))))
 }
 
 /// The change that `svn patch` would make, checked without writing: one file updated, nothing rejected.
@@ -47,15 +47,15 @@ pub async fn revert_hunk(
     check_targets(&[target.to_string()])?;
     let full = std::path::Path::new(wc).join(target);
     if !full.is_file() {
-        return Err(SvnError::Refused(format!("{target} 不是文件，只有修改过的文本文件能按处还原")));
+        return Err(SvnError::Refused(tr!("{target} 不是文件，只有修改过的文本文件能按处还原", target)));
     }
     let entry = super::restore::status_of(wc, target).await;
     match entry {
         Some(e) if e.status_code == "modified" && e.conflict_kind.is_none() => {}
-        _ => return Err(SvnError::Refused(format!("{target} 不是修改过的文本文件，不能按处还原"))),
+        _ => return Err(SvnError::Refused(tr!("{target} 不是修改过的文本文件，不能按处还原", target))),
     }
     if file_looks_binary(&full) {
-        return Err(SvnError::Binary(format!("{target} 是二进制文件，不能按处还原")));
+        return Err(SvnError::Binary(tr!("{target} 是二进制文件，不能按处还原", target)));
     }
     if diffplus::fingerprint_of(&full).as_deref() != Some(fingerprint) {
         return Err(stale(target));
@@ -69,17 +69,17 @@ pub async fn revert_hunk(
         .prefix("opensvn-hunk-")
         .suffix(".patch")
         .tempfile()
-        .map_err(|e| SvnError::Refused(format!("无法创建临时补丁：{e}")))?;
-    std::fs::write(file.path(), patch.as_bytes()).map_err(|e| SvnError::Refused(format!("无法写入临时补丁：{e}")))?;
+        .map_err(|e| SvnError::Refused(tr!("无法创建临时补丁：{e}", e)))?;
+    std::fs::write(file.path(), patch.as_bytes()).map_err(|e| SvnError::Refused(tr!("无法写入临时补丁：{e}", e)))?;
     let patch_path = file.path().to_string_lossy().into_owned();
     let dry = pt::patch_command(0, true, true, &patch_path);
     let refs: Vec<&str> = dry.iter().map(String::as_str).collect();
     if !clean_dry_run(&execute_svn(&refs, Some(wc)).await?) {
-        return Err(failed(target, "和文件现在的内容对不上"));
+        return Err(failed(target, &tr!("和文件现在的内容对不上")));
     }
     let planned = capture::plan_revert(wc, &[target.to_string()]).await?;
     let line = if group.new_count > 0 { group.new_start } else { group.new_start.saturating_sub(1).max(1) };
-    let title = format!("还原 1 处改动（{target} 第 {line} 行）");
+    let title = tr!("还原 1 处改动（{target} 第 {line} 行）", target, line);
     let real = pt::patch_command(0, true, false, &patch_path);
     let refs: Vec<&str> = real.iter().map(String::as_str).collect();
     let (_, snapshot_id) = run_protected(env, wc, "hunk", title, planned, true, async { execute_svn(&refs, Some(wc)).await }, |_, _| true).await?;

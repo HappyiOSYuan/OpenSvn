@@ -32,11 +32,11 @@ pub fn parse_expected_format(text: &str) -> Option<u32> {
 }
 
 /// The svn versions that use a working copy format, as the design shows them.
-pub fn svn_versions_for_format(format: u32) -> Option<&'static str> {
+pub fn svn_versions_for_format(format: u32) -> Option<String> {
     match format {
-        0..=12 => Some("1.6 及更早"),
-        29 | 30 => Some("1.7"),
-        31 => Some("1.8 到 1.14"),
+        0..=12 => Some(tr!("1.6 及更早")),
+        29 | 30 => Some("1.7".to_string()),
+        31 => Some(tr!("1.8 到 1.14")),
         _ => None,
     }
 }
@@ -65,7 +65,7 @@ pub fn annotate(error: &mut CommandError, text: &str) {
     let details = AccessExtra {
         wc_format,
         expected_format: expected,
-        wc_svn_version: wc_format.and_then(svn_versions_for_format).map(str::to_string),
+        wc_svn_version: wc_format.and_then(svn_versions_for_format),
         svn_version,
         ..AccessExtra::default()
     };
@@ -107,8 +107,8 @@ pub struct WcFormat {
 /// Compare the format of the working copy at `path` with what the local svn works with. Reads two
 /// small files; svn is not run, so this is cheap enough for every workspace in the sidebar.
 pub fn check(path: &str) -> Result<WcFormat, CommandError> {
-    let root = wc_root_of(Path::new(path)).ok_or_else(|| CommandError::with_kind(ErrorKind::NotWorkingCopy, format!("不是工作副本：{path}")))?;
-    let format = read_format(&root).ok_or_else(|| CommandError::other("读不出工作副本的格式"))?;
+    let root = wc_root_of(Path::new(path)).ok_or_else(|| CommandError::with_kind(ErrorKind::NotWorkingCopy, tr!("不是工作副本：{path}", path)))?;
+    let format = read_format(&root).ok_or_else(|| CommandError::other(tr!("读不出工作副本的格式")))?;
     let svn_version = local_svn_version();
     let expected = svn_version.as_deref().and_then(format_for_svn_version);
     let state = match expected {
@@ -121,7 +121,7 @@ pub fn check(path: &str) -> Result<WcFormat, CommandError> {
         format,
         expected_format: expected,
         svn_version,
-        wc_svn_version: svn_versions_for_format(format).map(str::to_string),
+        wc_svn_version: svn_versions_for_format(format),
         state,
     })
 }
@@ -173,7 +173,7 @@ fn upgrade_error(error: SvnError, format: Option<u32>) -> CommandError {
     let locked = matches!(&error, SvnError::CommandFailed(text) if text.contains("E155004"));
     let mut failure = CommandError::from(error);
     if locked || failure.kind == ErrorKind::Locked {
-        let old = format.and_then(svn_versions_for_format).map(str::to_string);
+        let old = format.and_then(svn_versions_for_format);
         failure = failure.with_access(|a| {
             a.wc_format = format;
             a.wc_svn_version = old;
@@ -227,8 +227,8 @@ mod tests {
 
     #[test]
     fn format_tables() {
-        assert_eq!(svn_versions_for_format(10), Some("1.6 及更早"));
-        assert_eq!(svn_versions_for_format(31), Some("1.8 到 1.14"));
+        assert_eq!(svn_versions_for_format(10), Some("1.6 及更早".to_string()));
+        assert_eq!(svn_versions_for_format(31), Some("1.8 到 1.14".to_string()));
         assert_eq!(svn_versions_for_format(32), None);
         assert_eq!(format_for_svn_version("1.14.5"), Some(31));
         assert_eq!(format_for_svn_version("1.7.22"), Some(29));

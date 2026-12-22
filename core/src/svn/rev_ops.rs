@@ -135,7 +135,7 @@ async fn log_of(wc: &str, root: &str, revision: u64, net: &NetSession) -> Option
 pub async fn revert_precheck(wc: &str, revisions: &[u64], net: &NetSession) -> Result<RevertPrecheck, SvnError> {
     let revs = newest_first(revisions);
     if revs.is_empty() {
-        return Err(SvnError::InvalidArguments("没有选中任何提交".into()));
+        return Err(SvnError::InvalidArguments(tr!("没有选中任何提交")));
     }
     let base = br::merge_precheck(wc).await?;
     let info = ops::info(wc).await?;
@@ -176,21 +176,17 @@ pub async fn revert_precheck(wc: &str, revisions: &[u64], net: &NetSession) -> R
 }
 
 fn rev_list_text(revs: &[u64]) -> String {
-    revs.iter().map(|r| format!("r{r}")).collect::<Vec<_>>().join("、")
+    crate::i18n::list(&revs.iter().map(|r| format!("r{r}")).collect::<Vec<_>>())
 }
 
 /// Only the conditions that do not depend on the working copy being clean (a preview is fine
 /// with local changes around).
 pub fn check_revisions_exist(check: &RevertPrecheck) -> Result<(), SvnError> {
     if !check.not_updated.is_empty() {
-        return Err(SvnError::NotInWorkingCopy(format!(
-            "{} 还没更新到本地，先更新到 r{} 再撤销",
-            rev_list_text(&check.not_updated),
-            check.not_updated.iter().max().copied().unwrap_or(0)
-        )));
+        return Err(SvnError::NotInWorkingCopy(tr!("{value} 还没更新到本地，先更新到 r{value2} 再撤销", value = rev_list_text(&check.not_updated), value2 = check.not_updated.iter().max().copied().unwrap_or(0))));
     }
     if !check.branch_creation.is_empty() {
-        return Err(SvnError::Refused(format!("{} 是创建分支或标签的提交，不能撤销", rev_list_text(&check.branch_creation))));
+        return Err(SvnError::Refused(tr!("{value} 是创建分支或标签的提交，不能撤销", value = rev_list_text(&check.branch_creation))));
     }
     Ok(())
 }
@@ -198,16 +194,13 @@ pub fn check_revisions_exist(check: &RevertPrecheck) -> Result<(), SvnError> {
 pub fn check_revertable(check: &RevertPrecheck) -> Result<(), SvnError> {
     check_revisions_exist(check)?;
     if check.conflicts > 0 {
-        return Err(SvnError::NotClean(format!("工作副本里有 {} 个冲突，解决后才能撤销", check.conflicts)));
+        return Err(SvnError::NotClean(tr!("工作副本里有 {conflicts} 个冲突，解决后才能撤销", conflicts = check.conflicts)));
     }
     if check.local_changes > 0 {
-        return Err(SvnError::NotClean(format!("工作副本有 {} 个本地改动，提交或贮藏后才能撤销", check.local_changes)));
+        return Err(SvnError::NotClean(tr!("工作副本有 {local_changes} 个本地改动，提交或贮藏后才能撤销", local_changes = check.local_changes)));
     }
     if check.mixed_revisions {
-        return Err(SvnError::MixedRevisions(format!(
-            "工作副本里的版本不一致（r{} 到 r{}），先更新再撤销",
-            check.min_rev, check.max_rev
-        )));
+        return Err(SvnError::MixedRevisions(tr!("工作副本里的版本不一致（r{min_rev} 到 r{max_rev}），先更新再撤销", min_rev = check.min_rev, max_rev = check.max_rev)));
     }
     Ok(())
 }
@@ -245,10 +238,10 @@ pub async fn revert_preview(wc: &str, revisions: &[u64], net: &NetSession) -> Re
 pub fn revert_message(commits: &[(u64, String)]) -> String {
     match commits {
         [] => String::new(),
-        [(rev, summary)] if summary.is_empty() => format!("撤销 r{rev}"),
-        [(rev, summary)] => format!("撤销 r{rev}：{summary}"),
+        [(rev, summary)] if summary.is_empty() => tr!("撤销 r{rev}", rev),
+        [(rev, summary)] => tr!("撤销 r{rev}：{summary}", rev, summary),
         many => {
-            let head = format!("撤销 {}", many.iter().map(|(r, _)| format!("r{r}")).collect::<Vec<_>>().join("、"));
+            let head = tr!("撤销 {names}", names = crate::i18n::list(&many.iter().map(|(r, _)| format!("r{r}")).collect::<Vec<_>>()));
             let lines: Vec<String> = many
                 .iter()
                 .map(|(r, s)| if s.is_empty() { format!("r{r}") } else { format!("r{r} {s}") })
@@ -475,7 +468,7 @@ pub async fn plan_restore(
     net: &NetSession,
 ) -> Result<(RestoreOptions, RestoreAction), SvnError> {
     if !matches!(mode, "" | "current" | "original") {
-        return Err(SvnError::InvalidArguments(format!("无效的恢复方式：{mode}")));
+        return Err(SvnError::InvalidArguments(tr!("无效的恢复方式：{mode}", mode)));
     }
     let options = restore_options(wc, target, revision, net).await?;
     let info = ops::info(wc).await?;
@@ -484,7 +477,7 @@ pub async fn plan_restore(
     let is_dir = options.node_kind == "dir";
     let action = match options.kind.as_str() {
         "absent" => {
-            return Err(SvnError::PathNotFound(format!("{} 在 r{revision} 还不存在，没有可以恢复的内容", options.target)));
+            return Err(SvnError::PathNotFound(tr!("{target} 在 r{revision} 还不存在，没有可以恢复的内容", target = options.target, revision)));
         }
         "normal" if is_dir => RestoreAction::MergeDir {
             source: url_of(&info, &repo_path_of(&wc_path, &options.target)),
@@ -509,11 +502,11 @@ pub async fn plan_restore(
     };
     if matches!(action, RestoreAction::Copy { .. }) && options.exists_now {
         let name = options.target.rsplit('/').next().unwrap_or(&options.target).to_string();
-        return Err(structured(ErrorKind::TargetExists, format!("原位置已经有一个 {name}，先改名或移走它")));
+        return Err(structured(ErrorKind::TargetExists, tr!("原位置已经有一个 {name}，先改名或移走它", name)));
     }
     if let RestoreAction::MergeDir { base, .. } = &action {
         if revision >= *base {
-            return Err(SvnError::Refused(format!("整个目录只能恢复到比现在（r{base}）更旧的版本")));
+            return Err(SvnError::Refused(tr!("整个目录只能恢复到比现在（r{base}）更旧的版本", base)));
         }
     }
     Ok((options, action))
@@ -569,12 +562,12 @@ pub async fn check_dir_restorable(wc: &str, dir: &str) -> Result<(), SvnError> {
         })
         .count();
     if changed > 0 {
-        return Err(SvnError::NotClean(format!("{dir} 里有 {changed} 个本地改动，提交或贮藏后才能恢复整个目录")));
+        return Err(SvnError::NotClean(tr!("{dir} 里有 {changed} 个本地改动，提交或贮藏后才能恢复整个目录", dir, changed)));
     }
     let sub = if dir_n.is_empty() { None } else { Some(dir_n.as_str()) };
     let (min, max) = br::revision_span_of(wc, sub).await?;
     if min != max {
-        return Err(SvnError::MixedRevisions(format!("{dir} 里的版本不一致（r{min} 到 r{max}），先更新再恢复")));
+        return Err(SvnError::MixedRevisions(tr!("{dir} 里的版本不一致（r{min} 到 r{max}），先更新再恢复", dir, min, max)));
     }
     Ok(())
 }
@@ -582,7 +575,7 @@ pub async fn check_dir_restorable(wc: &str, dir: &str) -> Result<(), SvnError> {
 /// A conflicted file cannot be overwritten blindly.
 pub fn check_file_restorable(entries: &[SvnStatus], dest: &str) -> Result<(), SvnError> {
     if status_by_path(entries, dest).is_some_and(|e| e.status_code == "conflicted" || e.conflict_kind.is_some()) {
-        return Err(SvnError::HasConflicts(format!("{dest} 有冲突没有解决，解决后才能恢复")));
+        return Err(SvnError::HasConflicts(tr!("{dest} 有冲突没有解决，解决后才能恢复", dest)));
     }
     Ok(())
 }
@@ -788,7 +781,7 @@ pub async fn compare_file_ext(
         Side::Working => {
             let status = ops::status(wc).await?;
             if status_by_path(&status, &rel).is_some_and(|e| e.status_code == "conflicted" || e.conflict_kind.is_some()) {
-                return Err(SvnError::HasConflicts(format!("{rel} 有冲突，比较结果没有意义，先解决冲突")));
+                return Err(SvnError::HasConflicts(tr!("{rel} 有冲突，比较结果没有意义，先解决冲突", rel)));
             }
             let a = rev_a.to_string();
             let path = normalize_diff_target(&rel);

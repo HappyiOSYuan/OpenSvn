@@ -82,7 +82,7 @@ impl Env {
         if out.success() {
             Ok(out.stdout)
         } else {
-            Err(CommandError::other(format!("{tool} 失败：{}", out.failure_text())))
+            Err(CommandError::other(tr!("{tool} 失败：{error}", tool, error = out.failure_text())))
         }
     }
 

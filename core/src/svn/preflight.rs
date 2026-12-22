@@ -381,7 +381,7 @@ pub async fn preflight_diff(
             result.path = file.to_string();
             Ok(result)
         }
-        other => Err(SvnError::InvalidArguments(format!("未知的一侧：{other}（只能是 local 或 server）"))),
+        other => Err(SvnError::InvalidArguments(tr!("未知的一侧：{other}（只能是 local 或 server）", other))),
     }
 }
 
@@ -419,7 +419,7 @@ pub fn check_choices(
     for (file, choice) in choices {
         check_targets(std::slice::from_ref(file))?;
         if !matches!(choice.as_str(), "local" | "server" | "later") {
-            return Err(SvnError::InvalidArguments(format!("未知的选择：{choice}（只能是 local、server 或 later）")));
+            return Err(SvnError::InvalidArguments(tr!("未知的选择：{choice}（只能是 local、server 或 later）", choice)));
         }
         out.insert(norm(file), choice.clone());
     }

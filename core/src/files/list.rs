@@ -341,7 +341,7 @@ pub async fn list_dir(
         .filter(|r| matches!(r.item.as_str(), "unversioned" | "ignored"))
         .map(|r| r.item.clone());
     if raws.is_empty() && !root.join(&dir).is_dir() {
-        return Err(SvnError::PathNotFound(format!("目录不存在：{dir}")));
+        return Err(SvnError::PathNotFound(tr!("目录不存在：{dir}", dir)));
     }
     if let Some(status) = untracked_own {
         return Ok(list_untracked(root, &dir, &status));

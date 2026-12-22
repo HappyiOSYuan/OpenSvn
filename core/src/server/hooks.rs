@@ -23,7 +23,6 @@ pub const CONF_NAME: &str = "opensvn-merge-guard.conf";
 pub const CHAIN_MARKER: &str = "OPENSVN-MERGE-GUARD-CHAIN";
 pub const SELFTEST_MARKER: &str = "OPENSVN-SELFTEST";
 pub const RESULT_PREFIX: &str = "OPENSVN-SELFTEST-RESULT:";
-pub const DEFAULT_MESSAGE: &str = "只有管理员可以把分支合并到受保护的目录。请联系管理员合并。";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HookConfig {
@@ -36,8 +35,9 @@ pub struct HookConfig {
     pub message: String,
 }
 
+/// What a new form starts with; once saved it is the user's own text.
 fn default_message() -> String {
-    DEFAULT_MESSAGE.to_string()
+    tr!("只有管理员可以把分支合并到受保护的目录。请联系管理员合并。")
 }
 
 pub(super) fn bad(message: impl Into<String>) -> CommandError {
@@ -50,31 +50,31 @@ pub fn validate(cfg: &HookConfig) -> Result<HookConfig, CommandError> {
     for a in &cfg.admins {
         let a = a.trim();
         if a.is_empty() || a.len() > 64 || !a.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | '-')) {
-            return Err(bad("管理员名单里只能写字母、数字和 . _ @ -"));
+            return Err(bad(tr!("管理员名单里只能写字母、数字和 . _ @ -")));
         }
         if !admins.iter().any(|x| x == a) {
             admins.push(a.to_string());
         }
     }
     if admins.is_empty() {
-        return Err(bad("管理员名单不能为空"));
+        return Err(bad(tr!("管理员名单不能为空")));
     }
     let mut protected: Vec<String> = Vec::new();
     for p in &cfg.protected {
         let path = super::authz::protect_path(p)?;
         if path.len() > 300 || path.chars().any(char::is_control) {
-            return Err(bad(format!("受保护的路径无效：{p}")));
+            return Err(bad(tr!("受保护的路径无效：{p}", p)));
         }
         if !protected.contains(&path) {
             protected.push(path);
         }
     }
     if protected.is_empty() {
-        return Err(bad("至少要有一个受保护的目录"));
+        return Err(bad(tr!("至少要有一个受保护的目录")));
     }
     let message = cfg.message.trim().to_string();
     if message.is_empty() || message.chars().count() > 500 || message.contains('\0') {
-        return Err(bad("拒绝说明不能为空，最多 500 个字"));
+        return Err(bad(tr!("拒绝说明不能为空，最多 500 个字")));
     }
     Ok(HookConfig { admins, protected, message })
 }
@@ -150,6 +150,7 @@ pub fn parse_windows_conf(text: &str) -> Option<(HookConfig, String)> {
     ))
 }
 
+// i18n-ignore-start: script written to the server, the same in both languages
 const GUARD_SH_TEXT: &str = r##"#!/bin/sh
 # OPENSVN-MERGE-GUARD
 # Written by OpenSvn. Do not edit; change the settings in OpenSvn and install again.
@@ -269,6 +270,7 @@ if [ "$VERDICT" = "reject" ]; then
 fi
 exit 0
 "##;
+// i18n-ignore-end
 
 const CHAIN_SH_TEXT: &str = r##"#!/bin/sh
 # OPENSVN-MERGE-GUARD-CHAIN
@@ -292,6 +294,7 @@ const OLD_GUARDS: [&str; 2] = [
 /// Without a UTF-8 locale svnlook writes a Chinese path as `{U+9879}...`, which matches no
 /// protected path. Added after the line that reads the config.
 const GUARD_SH_LOCALE_HEAD: &str = "# Hooks start without a locale; svnlook needs a UTF-8 one for paths beyond ASCII.\n";
+// i18n-ignore-start: script written to the server, the same in both languages
 const GUARD_SH_LOCALE_CHECK: &str = r##"case "${LC_ALL:-}" in
   *[Uu][Tt][Ff]*) ;;
   *)
@@ -302,7 +305,9 @@ const GUARD_SH_LOCALE_CHECK: &str = r##"case "${LC_ALL:-}" in
     ;;
 esac
 "##;
+// i18n-ignore-end
 
+// i18n-ignore-start: script written to the server, the same in both languages
 const GUARD_PS1_PATH_CHECK: &str = r##"
 # A code page that cannot carry a path leaves {U+....}, ?\nnn or U+FFFD: refuse rather than miss it.
 if ((($protected -join '') -match '[^\x00-\x7F]') -and ($changed.Text -match '\{U\+[0-9A-Fa-f]{4,}\}|\?\\\d{3}|\uFFFD')) {
@@ -310,6 +315,7 @@ if ((($protected -join '') -match '[^\x00-\x7F]') -and ($changed.Text -match '\{
   exit 1
 }
 "##;
+// i18n-ignore-end
 
 /// `text` with `added` right after `anchor`.
 fn inserted(text: &str, anchor: &str, added: &str) -> String {
@@ -319,6 +325,7 @@ fn inserted(text: &str, anchor: &str, added: &str) -> String {
 /// The merge check script this version installs.
 pub fn guard_text(platform: &str) -> String {
     if platform == "windows" {
+        // i18n-ignore: matches a line of the script above
         let anchor = "svnlook 运行失败）。为安全起见，这次提交被拒绝。'\n  exit 1\n}\n";
         format!("\u{feff}{}", inserted(GUARD_PS1_TEXT, anchor, GUARD_PS1_PATH_CHECK))
     } else {
@@ -377,6 +384,7 @@ rem (kept as pre-commit.local.*). Any one refusing refuses the commit.\r\n\
     )
 }
 
+// i18n-ignore-start: script written to the server, the same in both languages
 const GUARD_PS1_TEXT: &str = r##"# OPENSVN-MERGE-GUARD
 # Written by OpenSvn. Do not edit; change the settings in OpenSvn and install again.
 param([string]$Repos, [string]$Txn)
@@ -460,6 +468,7 @@ if ($verdict -eq 'reject') {
 }
 exit 0
 "##;
+// i18n-ignore-end
 
 const CHAIN_BAT_TEXT: &str = "@echo off\r\n\
 rem OPENSVN-MERGE-GUARD-CHAIN\r\n\
@@ -554,9 +563,7 @@ pub(super) fn existing_hook(env: &Env, hooks: &std::path::Path, stem: &str, mark
 pub(super) fn check_can_chain(env: &Env, hooks: &std::path::Path, stem: &str, marker: &str) -> NodeResult<()> {
     if let Some((_, ext)) = existing_hook(env, hooks, stem, marker) {
         if env.node.exists(&hooks.join(format!("{stem}.local{ext}"))) {
-            return Err(CommandError::other(format!(
-                "hooks 目录里已经有 {stem}.local{ext}，OpenSvn 不会覆盖它。请先处理这个文件再安装。"
-            )));
+            return Err(CommandError::other(tr!("hooks 目录里已经有 {stem}.local{ext}，OpenSvn 不会覆盖它。请先处理这个文件再安装。", stem, ext)));
         }
     }
     Ok(())
@@ -929,15 +936,15 @@ fn find_result(text: &str) -> Option<String> {
 fn static_check(env: &Env, repo: &str, notes: &mut Vec<String>) -> NodeResult<bool> {
     let st = status(env, repo)?;
     if !st.installed {
-        notes.push("合并检查没有安装，或配置文件读不到。".into());
+        notes.push(tr!("合并检查没有安装，或配置文件读不到。"));
         return Ok(false);
     }
     let hooks = env.repo_path(repo).join("hooks");
     let conf_ok = env.read_text(&hooks.join(CONF_NAME)).is_ok();
-    notes.push(if conf_ok { "配置文件可以读取。".into() } else { "配置文件读不到。".into() });
+    notes.push(if conf_ok { tr!("配置文件可以读取。") } else { tr!("配置文件读不到。") });
     let guard = if env.node.platform() == "windows" { GUARD_PS1 } else { GUARD_SH };
     let guard_ok = env.node.exists(&hooks.join(guard));
-    notes.push(if guard_ok { "合并检查脚本在位。".into() } else { "合并检查脚本不在。".into() });
+    notes.push(if guard_ok { tr!("合并检查脚本在位。") } else { tr!("合并检查脚本不在。") });
     Ok(conf_ok && guard_ok)
 }
 
@@ -946,7 +953,7 @@ pub fn selftest(env: &Env, repo: &str) -> NodeResult<SelftestReport> {
     let st = status(env, repo)?;
     let mut notes = Vec::new();
     let Some(cfg) = st.config.clone().filter(|_| st.installed) else {
-        notes.push("合并检查没有安装，没有可自检的内容。".into());
+        notes.push(tr!("合并检查没有安装，没有可自检的内容。"));
         return Ok(SelftestReport { method: "static".into(), ok: false, cases: vec![], notes });
     };
     let have_mucc = super::tools::find(env.node.as_ref(), "svnmucc", false).is_some();
@@ -958,9 +965,9 @@ pub fn selftest(env: &Env, repo: &str) -> NodeResult<SelftestReport> {
     });
     let (Some(target), true) = (target, have_mucc) else {
         notes.push(if have_mucc {
-            "受保护的目录在仓库里还不存在，没法发测试事务，只做了静态检查。".into()
+            tr!("受保护的目录在仓库里还不存在，没法发测试事务，只做了静态检查。")
         } else {
-            "找不到 svnmucc，没法发测试事务，只做了静态检查。".into()
+            tr!("找不到 svnmucc，没法发测试事务，只做了静态检查。")
         });
         let ok = static_check(env, repo, &mut notes)?;
         return Ok(SelftestReport { method: "static".into(), ok, cases: vec![], notes });
@@ -972,9 +979,9 @@ pub fn selftest(env: &Env, repo: &str) -> NodeResult<SelftestReport> {
     }
     let admin = cfg.admins[0].clone();
     let plan = [
-        ("普通账号合并到受保护目录", plain.clone(), "svn:mergeinfo", "/branches/opensvn-selftest:1", "reject"),
-        ("管理员合并到受保护目录", admin, "svn:mergeinfo", "/branches/opensvn-selftest:1", "allow"),
-        ("普通账号一般提交", plain, "opensvn:selftest", "1", "allow"),
+        (tr!("普通账号合并到受保护目录"), plain.clone(), "svn:mergeinfo", "/branches/opensvn-selftest:1", "reject"),
+        (tr!("管理员合并到受保护目录"), admin, "svn:mergeinfo", "/branches/opensvn-selftest:1", "allow"),
+        (tr!("普通账号一般提交"), plain, "opensvn:selftest", "1", "allow"),
     ];
     let mut cases = Vec::new();
     for (name, user, prop, value, expected) in plan {
@@ -987,12 +994,12 @@ pub fn selftest(env: &Env, repo: &str) -> NodeResult<SelftestReport> {
         let actual = find_result(&text);
         let mut detail = None;
         if out.success() {
-            detail = Some("自检提交居然成功了，说明合并检查没有运行，仓库里多了一个版本。".to_string());
+            detail = Some(tr!("自检提交居然成功了，说明合并检查没有运行，仓库里多了一个版本。"));
         } else if actual.is_none() {
             detail = Some(out.failure_text());
         }
         cases.push(SelftestCase {
-            name: name.into(),
+            name,
             ok: actual.as_deref() == Some(expected) && !out.success(),
             user,
             expected: expected.into(),

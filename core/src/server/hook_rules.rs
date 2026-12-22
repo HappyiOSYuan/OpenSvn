@@ -33,7 +33,7 @@ pub struct MessageRule {
 
 impl Default for MessageRule {
     fn default() -> Self {
-        MessageRule { enabled: false, min_chars: 5, message: "请写提交说明（至少 5 个字）。".into() }
+        MessageRule { enabled: false, min_chars: 5, message: tr!("请写提交说明（至少 5 个字）。") }
     }
 }
 
@@ -50,7 +50,7 @@ pub struct TicketRule {
 
 impl Default for TicketRule {
     fn default() -> Self {
-        TicketRule { enabled: false, format: "{KEY}-{n}".into(), regex: false, message: "提交说明里要写单号，例如 PROJ-123。".into() }
+        TicketRule { enabled: false, format: "{KEY}-{n}".into(), regex: false, message: tr!("提交说明里要写单号，例如 PROJ-123。") }
     }
 }
 
@@ -64,7 +64,7 @@ pub struct SizeRule {
 
 impl Default for SizeRule {
     fn default() -> Self {
-        SizeRule { enabled: false, max_bytes: 10 * 1024 * 1024, message: "有文件超过大小上限，不能提交：".into() }
+        SizeRule { enabled: false, max_bytes: 10 * 1024 * 1024, message: tr!("有文件超过大小上限，不能提交：") }
     }
 }
 
@@ -79,7 +79,7 @@ pub struct ExtensionRule {
 
 impl Default for ExtensionRule {
     fn default() -> Self {
-        ExtensionRule { enabled: false, extensions: vec![], message: "这些类型的文件不能提交：".into() }
+        ExtensionRule { enabled: false, extensions: vec![], message: tr!("这些类型的文件不能提交：") }
     }
 }
 
@@ -95,7 +95,7 @@ pub struct RulesConfig {
 fn refusal(text: &str) -> Result<String, CommandError> {
     let text = text.replace("\r\n", "\n").trim().to_string();
     if text.is_empty() || text.chars().count() > MAX_TEXT || text.contains('\0') {
-        return Err(bad("拒绝说明不能为空，最多 500 个字"));
+        return Err(bad(tr!("拒绝说明不能为空，最多 500 个字")));
     }
     Ok(text)
 }
@@ -104,24 +104,24 @@ fn refusal(text: &str) -> Result<String, CommandError> {
 pub fn validate(cfg: &RulesConfig) -> Result<RulesConfig, CommandError> {
     let mut c = cfg.clone();
     if !(c.require_message.enabled || c.ticket.enabled || c.max_file_size.enabled || c.forbidden_extensions.enabled) {
-        return Err(bad("至少要启用一条规则；要全部关掉请卸载提交规则"));
+        return Err(bad(tr!("至少要启用一条规则；要全部关掉请卸载提交规则")));
     }
     if c.require_message.enabled {
         if !(1..=1000).contains(&c.require_message.min_chars) {
-            return Err(bad("最少字数要在 1 到 1000 之间"));
+            return Err(bad(tr!("最少字数要在 1 到 1000 之间")));
         }
         c.require_message.message = refusal(&c.require_message.message)?;
     }
     if c.ticket.enabled {
         let f = &c.ticket.format;
         if f.trim().is_empty() || f.chars().count() > 200 || f.chars().any(char::is_control) {
-            return Err(bad("单号格式不能为空，只能写一行，最多 200 个字"));
+            return Err(bad(tr!("单号格式不能为空，只能写一行，最多 200 个字")));
         }
         c.ticket.message = refusal(&c.ticket.message)?;
     }
     if c.max_file_size.enabled {
         if c.max_file_size.max_bytes == 0 || c.max_file_size.max_bytes > i64::MAX as u64 {
-            return Err(bad("文件大小上限要大于 0"));
+            return Err(bad(tr!("文件大小上限要大于 0")));
         }
         c.max_file_size.message = refusal(&c.max_file_size.message)?;
     }
@@ -132,7 +132,7 @@ pub fn validate(cfg: &RulesConfig) -> Result<RulesConfig, CommandError> {
             continue;
         }
         if e.len() > 32 || !e.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '+' | '-' | '~')) {
-            return Err(bad(format!("扩展名无效：{e}")));
+            return Err(bad(tr!("扩展名无效：{e}", e)));
         }
         if !list.contains(&e) {
             list.push(e);
@@ -141,7 +141,7 @@ pub fn validate(cfg: &RulesConfig) -> Result<RulesConfig, CommandError> {
     c.forbidden_extensions.extensions = list;
     if c.forbidden_extensions.enabled {
         if c.forbidden_extensions.extensions.is_empty() || c.forbidden_extensions.extensions.len() > 100 {
-            return Err(bad("禁止的扩展名要写 1 到 100 个"));
+            return Err(bad(tr!("禁止的扩展名要写 1 到 100 个")));
         }
         c.forbidden_extensions.message = refusal(&c.forbidden_extensions.message)?;
     }
@@ -174,7 +174,7 @@ pub fn ticket_pattern(rule: &TicketRule) -> String {
 }
 
 fn check_pattern(env: &Env, pattern: &str) -> NodeResult<()> {
-    let invalid = |why: &str| Err(bad(format!("单号格式的正则表达式无效：{why}")));
+    let invalid = |why: &str| Err(bad(tr!("单号格式的正则表达式无效：{why}", why)));
     let out = if env.node.platform() == "windows" {
         let script = format!(
             "try {{ [void][regex]::new([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{}'))) }} catch {{ exit 2 }}; exit 0",
@@ -189,7 +189,7 @@ fn check_pattern(env: &Env, pattern: &str) -> NodeResult<()> {
             if c == '\\' {
                 match chars.next() {
                     Some(n) if n.is_ascii_alphanumeric() && !"wWsSbB".contains(n) => {
-                        return invalid(&format!("不支持 \\{n}，数字请写 [0-9]"));
+                        return invalid(&tr!("不支持 \\{n}，数字请写 [0-9]", n));
                     }
                     _ => {}
                 }
@@ -320,6 +320,7 @@ PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin
 export PATH
 "##;
 
+// i18n-ignore-start: script written to the server, the same in both languages
 const RULES_SH_BODY: &str = r##"set -f
 REPOS="$1"
 TXN="$2"
@@ -411,7 +412,9 @@ if [ -n "$REASONS" ]; then
 fi
 exit 0
 "##;
+// i18n-ignore-end
 
+// i18n-ignore-start: script written to the server, the same in both languages
 const RULES_PS1_TEXT: &str = r##"# OPENSVN-COMMIT-RULES
 # Written by OpenSvn. Do not edit; change the settings in OpenSvn and save again.
 param([string]$Repos, [string]$Txn)
@@ -491,6 +494,7 @@ if ($reasons.Count -gt 0) {
 }
 exit 0
 "##;
+// i18n-ignore-end
 
 pub fn script_name(platform: &str) -> &'static str {
     if platform == "windows" {

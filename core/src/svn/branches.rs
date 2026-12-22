@@ -439,21 +439,21 @@ const FORBIDDEN_NAME_CHARS: &[char] = &['\\', ':', '*', '?', '"', '<', '>', '|']
 
 /// Check a branch / tag name (`/` allowed: it makes sub-directories).
 pub fn validate_name(name: &str) -> Result<(), SvnError> {
-    let bad = |why: &str| Err(SvnError::InvalidName(format!("名称无效：{why}")));
+    let bad = |why: &str| Err(SvnError::InvalidName(tr!("名称无效：{why}", why)));
     if name.trim().is_empty() {
-        return bad("不能为空");
+        return bad(&tr!("不能为空"));
     }
     if name.chars().any(|c| c.is_whitespace()) {
-        return bad("不能包含空格");
+        return bad(&tr!("不能包含空格"));
     }
     if let Some(c) = name.chars().find(|c| FORBIDDEN_NAME_CHARS.contains(c) || c.is_control()) {
-        return bad(&format!("不能包含 {c}"));
+        return bad(&tr!("不能包含 {c}", c));
     }
     if name.starts_with('/') || name.ends_with('/') || name.contains("//") {
-        return bad("不能以 / 开头或结尾，也不能有连续的 /");
+        return bad(&tr!("不能以 / 开头或结尾，也不能有连续的 /"));
     }
     if name.split('/').any(|p| p == "." || p == "..") {
-        return bad("不能包含 . 或 .. 目录");
+        return bad(&tr!("不能包含 . 或 .. 目录"));
     }
     Ok(())
 }
@@ -496,7 +496,7 @@ pub async fn create(
         None => validate_name(&last_name(to_url))?,
     }
     if message.trim().is_empty() {
-        return Err(SvnError::InvalidArguments("说明不能为空".into()));
+        return Err(SvnError::InvalidArguments(tr!("说明不能为空")));
     }
     let rev = from_rev.trim();
     let rev = if rev.eq_ignore_ascii_case("head") || rev.is_empty() {
@@ -504,22 +504,22 @@ pub async fn create(
     } else if rev.chars().all(|c| c.is_ascii_digit()) {
         rev.to_string()
     } else {
-        return Err(SvnError::InvalidArguments(format!("无效的版本：{from_rev}")));
+        return Err(SvnError::InvalidArguments(tr!("无效的版本：{from_rev}", from_rev)));
     };
     // Already there? Only a clean "does not exist" lets the copy go on.
     let existing = net.build(&["info", "--xml"], &[peg_safe(to_url).as_str()]);
     match net.run(&existing, None).await {
         Ok(_) => {
-            return Err(SvnError::DuplicateName(format!("已经有叫 {} 的分支或标签", name.map(str::to_string).unwrap_or_else(|| last_name(to_url)))))
+            return Err(SvnError::DuplicateName(tr!("已经有叫 {value} 的分支或标签", value = name.map(str::to_string).unwrap_or_else(|| last_name(to_url)))))
         }
         Err(SvnError::CommandFailed(text)) if is_not_found(&text) => {}
         Err(other) => return Err(other),
     }
     let mut file = tempfile::NamedTempFile::new()
-        .map_err(|e| SvnError::CommandFailed(format!("无法创建临时文件：{e}")))?;
+        .map_err(|e| SvnError::CommandFailed(tr!("无法创建临时文件：{e}", e)))?;
     file.write_all(message.as_bytes())
         .and_then(|_| file.flush())
-        .map_err(|e| SvnError::CommandFailed(format!("无法写入临时文件：{e}")))?;
+        .map_err(|e| SvnError::CommandFailed(tr!("无法写入临时文件：{e}", e)))?;
     let message_path = file.path().to_string_lossy().into_owned();
     let mut verb = vec!["copy", "--encoding", "UTF-8", "-F", message_path.as_str()];
     if parents {
@@ -536,7 +536,7 @@ pub async fn create(
         .lines()
         .find_map(|l| l.trim().strip_prefix("Committed revision "))
         .and_then(|r| r.trim_end_matches('.').parse::<u64>().ok())
-        .ok_or_else(|| SvnError::CommandFailed("svn 没有报告新版本号".into()))?;
+        .ok_or_else(|| SvnError::CommandFailed(tr!("svn 没有报告新版本号")))?;
     cache_forget(to_url);
     Ok(CreateResult { revision, url: to_url.trim_end_matches('/').to_string(), post_commit: postcommit::parse(&output) })
 }
@@ -657,13 +657,10 @@ pub async fn merge_precheck(wc: &str) -> Result<MergePrecheck, SvnError> {
 /// Refuse a merge into a working copy that is not clean or mixes revisions.
 pub fn check_mergeable(check: &MergePrecheck) -> Result<(), SvnError> {
     if check.local_changes > 0 {
-        return Err(SvnError::NotClean(format!("工作副本有 {} 个本地改动，提交或贮藏后才能合并", check.local_changes)));
+        return Err(SvnError::NotClean(tr!("工作副本有 {local_changes} 个本地改动，提交或贮藏后才能合并", local_changes = check.local_changes)));
     }
     if check.mixed_revisions {
-        return Err(SvnError::MixedRevisions(format!(
-            "工作副本里的版本不一致（r{} 到 r{}），先更新再合并",
-            check.min_rev, check.max_rev
-        )));
+        return Err(SvnError::MixedRevisions(tr!("工作副本里的版本不一致（r{min_rev} 到 r{max_rev}），先更新再合并", min_rev = check.min_rev, max_rev = check.max_rev)));
     }
     Ok(())
 }
@@ -827,9 +824,9 @@ pub fn merge_message(source_url: &str, revs: &[SvnLogEntry]) -> String {
     let label = label_of(source_url);
     let first_line = |m: &str| m.lines().next().unwrap_or("").trim().to_string();
     let head = match revs.len() {
-        0 => format!("合并 {label}"),
-        1..=5 => format!("合并 {label} 的 {}", revs.iter().map(|r| format!("r{}", r.revision)).collect::<Vec<_>>().join("、")),
-        n => format!("合并 {label} 的 {n} 个版本（r{} 到 r{}）", revs[0].revision, revs[n - 1].revision),
+        0 => tr!("合并 {label}", label),
+        1..=5 => tr!("合并 {label} 的 {names}", label, names = crate::i18n::list(&revs.iter().map(|r| format!("r{}", r.revision)).collect::<Vec<_>>())),
+        n => tr!("合并 {label} 的 {n} 个版本（r{revision} 到 r{revision2}）", label, n, revision = revs[0].revision, revision2 = revs[n - 1].revision),
     };
     if revs.is_empty() {
         return head;

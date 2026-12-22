@@ -55,7 +55,7 @@ fn same_url(a: &str, b: &str) -> bool {
 pub async fn check(config_dir: &Path, wc: &str, new_url: &str, net: &NetSession) -> Result<RelocateCheck, SvnError> {
     let new_url = new_url.trim();
     if new_url.is_empty() || !new_url.contains("://") {
-        return Err(SvnError::InvalidArguments("请输入完整的新地址（例如 https://svn.example.com/repos/project/trunk）".into()));
+        return Err(SvnError::InvalidArguments(tr!("请输入完整的新地址（例如 https://svn.example.com/repos/project/trunk）")));
     }
     let current = ops::info(wc).await?;
     let target = peg_safe(new_url);
@@ -82,9 +82,9 @@ pub async fn check(config_dir: &Path, wc: &str, new_url: &str, net: &NetSession)
         });
     }
     let reason = if !same_repository {
-        Some("新地址是另一个仓库（仓库标识不同），不能用来改地址。要换仓库请重新检出".to_string())
+        Some(tr!("新地址是另一个仓库（仓库标识不同），不能用来改地址。要换仓库请重新检出"))
     } else if !path_matches {
-        Some("新地址指向的位置和工作副本现在的位置不一致，只能改服务器部分，仓库里的路径要保持不变".to_string())
+        Some(tr!("新地址指向的位置和工作副本现在的位置不一致，只能改服务器部分，仓库里的路径要保持不变"))
     } else {
         None
     };
@@ -134,7 +134,7 @@ pub async fn relocate(
     let checked = check(config_dir, wc, new_url, net).await?;
     if !checked.same_repository {
         return Err(SvnError::UuidMismatch(
-            checked.reason.unwrap_or_else(|| "新地址是另一个仓库（仓库标识不同）".into()),
+            checked.reason.unwrap_or_else(|| tr!("新地址是另一个仓库（仓库标识不同）")),
         ));
     }
     if !checked.path_matches {
@@ -144,8 +144,8 @@ pub async fn relocate(
     let mut outcomes = vec![RelocateOutcome { path: wc.to_string(), ok: true, error: None }];
     for path in others {
         let outcome = match checked.others.iter().find(|o| o.path.trim_end_matches(['/', '\\']) == path.trim_end_matches(['/', '\\'])) {
-            None => Err(SvnError::InvalidArguments("这个工作副本不在同一台服务器的已登记列表里".into())),
-            Some(o) if !o.uuid_match => Err(SvnError::UuidMismatch("这个工作副本属于另一个仓库（仓库标识不同），没有改".into())),
+            None => Err(SvnError::InvalidArguments(tr!("这个工作副本不在同一台服务器的已登记列表里"))),
+            Some(o) if !o.uuid_match => Err(SvnError::UuidMismatch(tr!("这个工作副本属于另一个仓库（仓库标识不同），没有改"))),
             Some(o) => relocate_one(&o.path, &checked.old_root, &checked.new_root, net).await,
         };
         outcomes.push(match outcome {

@@ -32,21 +32,21 @@ pub fn valid_group_name(name: &str) -> bool {
 
 /// A password svnserve's config reader keeps as typed.
 pub fn check_password(password: &str) -> Result<(), CommandError> {
-    let bad = |why: &str| Err(CommandError::with_kind(ErrorKind::InvalidName, format!("密码{why}")));
+    let bad = |why: &str| Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("密码{why}", why)));
     if password.is_empty() {
-        return bad("不能为空");
+        return bad(&tr!("不能为空"));
     }
     if password.len() > 128 {
-        return bad("太长（最多 128 个字符）");
+        return bad(&tr!("太长（最多 128 个字符）"));
     }
     if password != password.trim() {
-        return bad("开头和结尾不能有空格");
+        return bad(&tr!("开头和结尾不能有空格"));
     }
     if password.chars().any(char::is_control) {
-        return bad("不能含有换行或控制字符");
+        return bad(&tr!("不能含有换行或控制字符"));
     }
     if password.contains("%(") {
-        return bad("不能含有 %(，svn 会把它当成变量展开");
+        return bad(&tr!("不能含有 %(，svn 会把它当成变量展开"));
     }
     Ok(())
 }
@@ -56,7 +56,7 @@ pub fn generate_password() -> NodeResult<String> {
     let limit = 256 - (256 % PASSWORD_ALPHABET.len());
     while out.len() < PASSWORD_LENGTH {
         let mut buf = [0u8; 32];
-        getrandom::fill(&mut buf).map_err(|e| CommandError::other(format!("无法生成随机密码：{e}")))?;
+        getrandom::fill(&mut buf).map_err(|e| CommandError::other(tr!("无法生成随机密码：{e}", e)))?;
         for b in buf {
             if (b as usize) < limit && out.len() < PASSWORD_LENGTH {
                 out.push(PASSWORD_ALPHABET[b as usize % PASSWORD_ALPHABET.len()] as char);
@@ -214,7 +214,7 @@ pub(crate) fn write_passwd(env: &Env, text: &str) -> NodeResult<Option<String>> 
         env.node.set_private(&path)?;
     }
     if env.read_text(&path)? != text {
-        return Err(CommandError::other("保存后重新读取的内容和预期不一致，请检查 conf/passwd"));
+        return Err(CommandError::other(tr!("保存后重新读取的内容和预期不一致，请检查 conf/passwd")));
     }
     Ok(backup)
 }
@@ -236,7 +236,7 @@ pub fn find_account(env: &Env, name: &str) -> NodeResult<(String, bool)> {
 }
 
 fn no_user(name: &str) -> CommandError {
-    CommandError::with_kind(ErrorKind::NotFound, format!("没有用户 {name}"))
+    CommandError::with_kind(ErrorKind::NotFound, tr!("没有用户 {name}", name))
 }
 
 // ------------------------------------------------------------------ disable and enable
@@ -252,7 +252,7 @@ pub struct AccountState {
 /// Disable an account: its passwd line becomes a comment; groups and rules stay.
 pub fn disable(env: &Env, name: &str) -> NodeResult<AccountState> {
     let settings = access::repo_settings(env)?;
-    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other("passwd 锁已损坏"))?;
+    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other(tr!("passwd 锁已损坏")))?;
     let text = read_passwd(env)?;
     let existing = find_name(&text, name).ok_or_else(|| no_user(name))?;
     let new_text = set_enabled(&text, &existing, false);
@@ -261,10 +261,7 @@ pub fn disable(env: &Env, name: &str) -> NodeResult<AccountState> {
         if !lost.is_empty() {
             return Err(CommandError::with_kind(
                 ErrorKind::AuthzLockedOut,
-                format!(
-                    "停用 {existing} 后，这些仓库没有任何启用的账号能写入 /：{}。请先让别的账号对它有读写权限。",
-                    lost.join("、")
-                ),
+                tr!("停用 {existing} 后，这些仓库没有任何启用的账号能写入 /：{names}。请先让别的账号对它有读写权限。", existing, names = crate::i18n::list(&lost)),
             ));
         }
         write_passwd(env, &new_text)?;
@@ -275,7 +272,7 @@ pub fn disable(env: &Env, name: &str) -> NodeResult<AccountState> {
 /// Bring a disabled account back with the password it had.
 pub fn enable(env: &Env, name: &str) -> NodeResult<AccountState> {
     let settings = access::repo_settings(env)?;
-    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other("passwd 锁已损坏"))?;
+    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other(tr!("passwd 锁已损坏")))?;
     let text = read_passwd(env)?;
     let existing = find_name(&text, name).ok_or_else(|| no_user(name))?;
     // With an active line of the same name already there, bringing back the other would make two.
@@ -362,7 +359,7 @@ pub fn add_user(env: &Env, name: &str, password: Option<&str>) -> NodeResult<Cre
     if !valid_user_name(name) {
         return Err(CommandError::with_kind(
             ErrorKind::InvalidName,
-            "用户名只能用字母、数字和 . _ @ -，并以字母或数字开头",
+            tr!("用户名只能用字母、数字和 . _ @ -，并以字母或数字开头"),
         ));
     }
     let password = match password {
@@ -372,10 +369,10 @@ pub fn add_user(env: &Env, name: &str, password: Option<&str>) -> NodeResult<Cre
         }
         None => generate_password()?,
     };
-    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other("passwd 锁已损坏"))?;
+    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other(tr!("passwd 锁已损坏")))?;
     let text = read_passwd(env)?;
     if find_name(&text, name).is_some() {
-        return Err(CommandError::with_kind(ErrorKind::DuplicateName, format!("用户 {name} 已经存在")));
+        return Err(CommandError::with_kind(ErrorKind::DuplicateName, tr!("用户 {name} 已经存在", name)));
     }
     write_passwd(env, &set_user(&text, name, Some(&password)))?;
     Ok(Credential { name: name.to_string(), password })
@@ -389,7 +386,7 @@ pub fn reset_password(env: &Env, name: &str, password: Option<&str>) -> NodeResu
         }
         None => generate_password()?,
     };
-    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other("passwd 锁已损坏"))?;
+    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other(tr!("passwd 锁已损坏")))?;
     let text = read_passwd(env)?;
     let existing = find_name(&text, name).ok_or_else(|| no_user(name))?;
     write_passwd(env, &set_user(&text, &existing, Some(&password)))?;
@@ -399,7 +396,7 @@ pub fn reset_password(env: &Env, name: &str, password: Option<&str>) -> NodeResu
 /// Remove the account and take the user out of every group.
 pub fn remove_user(env: &Env, name: &str) -> NodeResult<()> {
     {
-        let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other("passwd 锁已损坏"))?;
+        let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other(tr!("passwd 锁已损坏")))?;
         let text = read_passwd(env)?;
         let existing = find_name(&text, name).ok_or_else(|| no_user(name))?;
         write_passwd(env, &set_user(&text, &existing, None))?;
@@ -443,11 +440,11 @@ fn change_authz(env: &Env, f: impl FnOnce(&str) -> NodeResult<String>) -> NodeRe
 
 pub fn add_group(env: &Env, name: &str) -> NodeResult<()> {
     if !valid_group_name(name) {
-        return Err(CommandError::with_kind(ErrorKind::InvalidName, "组名只能用字母、数字和 . _ -，并以字母或数字开头"));
+        return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("组名只能用字母、数字和 . _ -，并以字母或数字开头")));
     }
     change_authz(env, |text| {
         if authz::parse(text).groups.iter().any(|g| g.name == name) {
-            return Err(CommandError::with_kind(ErrorKind::DuplicateName, format!("组 {name} 已经存在")));
+            return Err(CommandError::with_kind(ErrorKind::DuplicateName, tr!("组 {name} 已经存在", name)));
         }
         Ok(authz::set_group(text, name, Some(&[])))
     })
@@ -457,7 +454,7 @@ pub fn remove_group(env: &Env, name: &str) -> NodeResult<()> {
     change_authz(env, |text| {
         let parsed = authz::parse(text);
         if !parsed.groups.iter().any(|g| g.name == name) {
-            return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有组 {name}")));
+            return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有组 {name}", name)));
         }
         let reference = format!("@{name}");
         let mut used: Vec<String> = Vec::new();
@@ -471,13 +468,13 @@ pub fn remove_group(env: &Env, name: &str) -> NodeResult<()> {
         }
         for g in &parsed.groups {
             if g.name != name && g.members.contains(&reference) {
-                used.push(format!("组 {}", g.name));
+                used.push(tr!("组 {name}", name = g.name));
             }
         }
         if !used.is_empty() {
             return Err(CommandError::with_kind(
                 ErrorKind::InUse,
-                format!("组 {name} 还在被使用：{}。先去掉这些引用再删除。", used.join("、")),
+                tr!("组 {name} 还在被使用：{names}。先去掉这些引用再删除。", name, names = crate::i18n::list(&used)),
             ));
         }
         Ok(authz::set_group(text, name, None))
@@ -490,7 +487,7 @@ pub fn set_members(env: &Env, name: &str, members: &[String]) -> NodeResult<()> 
     change_authz(env, |text| {
         let parsed = authz::parse(text);
         let Some(group) = parsed.groups.iter().find(|g| g.name == name) else {
-            return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有组 {name}")));
+            return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有组 {name}", name)));
         };
         let mut clean: Vec<String> = Vec::new();
         for m in members {
@@ -500,10 +497,10 @@ pub fn set_members(env: &Env, name: &str, members: &[String]) -> NodeResult<()> 
             }
             if let Some(sub) = m.strip_prefix('@') {
                 if !parsed.groups.iter().any(|g| g.name == sub) || sub == name {
-                    return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有组 {sub}")));
+                    return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有组 {sub}", sub)));
                 }
             } else if !group.members.contains(&m) && !names.contains(&m) {
-                return Err(CommandError::with_kind(ErrorKind::NotFound, format!("没有用户 {m}")));
+                return Err(CommandError::with_kind(ErrorKind::NotFound, tr!("没有用户 {m}", m)));
             }
             clean.push(m);
         }

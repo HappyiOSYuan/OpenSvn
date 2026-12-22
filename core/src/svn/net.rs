@@ -131,14 +131,14 @@ pub fn trust_cert(
 ) -> Result<(), String> {
     let host = host.trim().to_ascii_lowercase();
     if host.is_empty() || fingerprint.trim().is_empty() {
-        return Err("主机或证书指纹不能为空".into());
+        return Err(tr!("主机或证书指纹不能为空"));
     }
     if let Ok(mut list) = SESSION_TRUST.lock() {
         list.retain(|(h, _)| *h != host);
         list.push((host.clone(), fingerprint.trim().to_string()));
     }
     if permanent {
-        let dir = config_dir.ok_or("无法确定配置目录")?;
+        let dir = config_dir.ok_or(tr!("无法确定配置目录"))?;
         store::add_trusted_cert(dir, &host, fingerprint.trim())?;
     }
     Ok(())

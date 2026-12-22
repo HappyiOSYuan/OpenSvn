@@ -150,11 +150,11 @@ pub fn take_lines(pending: &mut Vec<u8>, mut each: impl FnMut(&str)) {
 }
 
 pub fn cancelled_error() -> CommandError {
-    CommandError::with_kind(crate::svn::error::ErrorKind::Cancelled, "已取消")
+    CommandError::with_kind(crate::svn::error::ErrorKind::Cancelled, tr!("已取消"))
 }
 
 fn io_err(what: &str, path: &Path, e: std::io::Error) -> CommandError {
-    CommandError::other(format!("{what}：{}（{e}）", path.display()))
+    CommandError::other(tr!("{what}：{path}（{e}）", what, path = path.display(), e))
 }
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -199,11 +199,11 @@ impl Node for LocalNode {
     }
 
     fn read(&self, path: &Path) -> NodeResult<Vec<u8>> {
-        std::fs::read(path).map_err(|e| io_err("无法读取", path, e))
+        std::fs::read(path).map_err(|e| io_err(&tr!("无法读取"), path, e))
     }
 
     fn write_atomic(&self, path: &Path, data: &[u8]) -> NodeResult<()> {
-        let dir = path.parent().ok_or_else(|| CommandError::other("路径无效"))?;
+        let dir = path.parent().ok_or_else(|| CommandError::other(tr!("路径无效")))?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let tmp = dir.join(format!(".{name}.opensvn-tmp-{}", TEMP_COUNTER.fetch_add(1, Ordering::SeqCst)));
         let result = (|| {
@@ -218,14 +218,14 @@ impl Node for LocalNode {
         })();
         result.map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            io_err("无法写入", path, e)
+            io_err(&tr!("无法写入"), path, e)
         })
     }
 
     fn list_dir(&self, path: &Path) -> NodeResult<Vec<DirEntry>> {
         let mut out = Vec::new();
-        for entry in std::fs::read_dir(path).map_err(|e| io_err("无法读取目录", path, e))? {
-            let entry = entry.map_err(|e| io_err("无法读取目录", path, e))?;
+        for entry in std::fs::read_dir(path).map_err(|e| io_err(&tr!("无法读取目录"), path, e))? {
+            let entry = entry.map_err(|e| io_err(&tr!("无法读取目录"), path, e))?;
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
             out.push(DirEntry { name: entry.file_name().to_string_lossy().into_owned(), is_dir });
         }
@@ -234,23 +234,23 @@ impl Node for LocalNode {
     }
 
     fn mkdir_all(&self, path: &Path) -> NodeResult<()> {
-        std::fs::create_dir_all(path).map_err(|e| io_err("无法创建目录", path, e))
+        std::fs::create_dir_all(path).map_err(|e| io_err(&tr!("无法创建目录"), path, e))
     }
 
     fn remove_file(&self, path: &Path) -> NodeResult<()> {
-        std::fs::remove_file(path).map_err(|e| io_err("无法删除", path, e))
+        std::fs::remove_file(path).map_err(|e| io_err(&tr!("无法删除"), path, e))
     }
 
     fn remove_dir_all(&self, path: &Path) -> NodeResult<()> {
-        std::fs::remove_dir_all(path).map_err(|e| io_err("无法删除", path, e))
+        std::fs::remove_dir_all(path).map_err(|e| io_err(&tr!("无法删除"), path, e))
     }
 
     fn rename(&self, from: &Path, to: &Path) -> NodeResult<()> {
-        std::fs::rename(from, to).map_err(|e| io_err("无法移动", from, e))
+        std::fs::rename(from, to).map_err(|e| io_err(&tr!("无法移动"), from, e))
     }
 
     fn copy_file(&self, from: &Path, to: &Path) -> NodeResult<()> {
-        std::fs::copy(from, to).map(|_| ()).map_err(|e| io_err("无法复制", from, e))
+        std::fs::copy(from, to).map(|_| ()).map_err(|e| io_err(&tr!("无法复制"), from, e))
     }
 
     fn set_executable(&self, path: &Path) -> NodeResult<()> {
@@ -258,7 +258,7 @@ impl Node for LocalNode {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-                .map_err(|e| io_err("无法设置权限", path, e))?;
+                .map_err(|e| io_err(&tr!("无法设置权限"), path, e))?;
         }
         #[cfg(not(unix))]
         let _ = path;
@@ -283,7 +283,7 @@ impl Node for LocalNode {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-                .map_err(|e| io_err("无法设置权限", path, e))?;
+                .map_err(|e| io_err(&tr!("无法设置权限"), path, e))?;
         }
         #[cfg(not(unix))]
         let _ = (path, mode);
@@ -295,7 +295,7 @@ impl Node for LocalNode {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-                .map_err(|e| io_err("无法设置权限", path, e))?;
+                .map_err(|e| io_err(&tr!("无法设置权限"), path, e))?;
         }
         #[cfg(not(unix))]
         let _ = path;
@@ -320,12 +320,12 @@ impl Node for LocalNode {
 
     fn trash(&self, path: &Path) -> NodeResult<()> {
         if let Some(dir) = &self.trash_dir {
-            std::fs::create_dir_all(dir).map_err(|e| io_err("无法创建目录", dir, e))?;
+            std::fs::create_dir_all(dir).map_err(|e| io_err(&tr!("无法创建目录"), dir, e))?;
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let target = dir.join(format!("{name}-{}", TEMP_COUNTER.fetch_add(1, Ordering::SeqCst)));
-            return std::fs::rename(path, &target).map_err(|e| io_err("无法移动", path, e));
+            return std::fs::rename(path, &target).map_err(|e| io_err(&tr!("无法移动"), path, e));
         }
-        trash::delete(path).map_err(|e| CommandError::other(format!("无法移到废纸篓：{}（{e}）", path.display())))
+        trash::delete(path).map_err(|e| CommandError::other(tr!("无法移到废纸篓：{path}（{e}）", path = path.display(), e)))
     }
 
     fn run(
@@ -397,7 +397,7 @@ fn stream_local(
     let mut cmd = command(program, args);
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| CommandError::other(format!("无法运行 {}：{e}", program.display())))?;
+    let mut child = cmd.spawn().map_err(|e| CommandError::other(tr!("无法运行 {path}：{e}", path = program.display(), e)))?;
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let moved = AtomicU64::new(0);
     let broken = AtomicBool::new(false);
@@ -485,7 +485,7 @@ fn stream_local(
                 Ok(Some(status)) => break status.code().unwrap_or(-1),
                 Ok(None) => {}
                 Err(e) => {
-                    failure = Some(CommandError::other(format!("无法等待 {}：{e}", program.display())));
+                    failure = Some(CommandError::other(tr!("无法等待 {path}：{e}", path = program.display(), e)));
                 }
             }
             if cancel.load(Ordering::SeqCst) || broken.load(Ordering::SeqCst) || failure.is_some() {
@@ -504,10 +504,10 @@ fn stream_local(
             return Err(cancelled_error());
         }
         if let Some(e) = read_failed {
-            return Err(CommandError::other(format!("读取来源文件失败：{e}")));
+            return Err(CommandError::other(tr!("读取来源文件失败：{e}", e)));
         }
         if let Some(e) = write_failed.filter(|_| data_out) {
-            return Err(CommandError::other(format!("写入文件失败：{e}")));
+            return Err(CommandError::other(tr!("写入文件失败：{e}", e)));
         }
         if let Some(e) = failure {
             return Err(e);
@@ -533,7 +533,7 @@ fn run_local(
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
-        .map_err(|e| CommandError::other(format!("无法运行 {}：{e}", program.display())))?;
+        .map_err(|e| CommandError::other(tr!("无法运行 {path}：{e}", path = program.display(), e)))?;
     if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
         let data = data.to_vec();
         std::thread::spawn(move || {
@@ -581,7 +581,7 @@ fn run_local(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
-            Err(e) => return Err(CommandError::other(format!("无法等待 {}：{e}", program.display()))),
+            Err(e) => return Err(CommandError::other(tr!("无法等待 {path}：{e}", path = program.display(), e))),
         }
         if cancelled() {
             let _ = child.kill();
@@ -593,7 +593,7 @@ fn run_local(
             let _ = child.wait();
             return Err(CommandError::with_kind(
                 crate::svn::error::ErrorKind::Timeout,
-                format!("{} 运行超时", program.display()),
+                tr!("{path} 运行超时", path = program.display()),
             ));
         }
         std::thread::sleep(Duration::from_millis(15));

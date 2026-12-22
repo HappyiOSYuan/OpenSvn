@@ -31,7 +31,7 @@ pub(crate) fn clean_rel(path: &str) -> Result<String, SvnError> {
         || text.split('/').any(|p| p == ".." || p.is_empty())
         || text.contains(':') && text.as_bytes().get(1) == Some(&b':');
     if bad {
-        return Err(SvnError::InvalidArguments(format!("无效的文件路径：{path}")));
+        return Err(SvnError::InvalidArguments(tr!("无效的文件路径：{path}", path)));
     }
     Ok(text.to_string())
 }
@@ -40,7 +40,7 @@ pub(crate) fn clean_rel(path: &str) -> Result<String, SvnError> {
 pub(crate) fn clean_item(path: &str) -> Result<String, SvnError> {
     let rel = clean_rel(path)?;
     if rel == "." {
-        return Err(SvnError::InvalidArguments("不能对工作副本的根目录执行这个操作".into()));
+        return Err(SvnError::InvalidArguments(tr!("不能对工作副本的根目录执行这个操作")));
     }
     Ok(rel)
 }
@@ -191,9 +191,9 @@ impl LockBuilder {
 pub(crate) fn temp_file_with(text: &str) -> Result<tempfile::NamedTempFile, SvnError> {
     use std::io::Write;
     let mut temp =
-        tempfile::NamedTempFile::new().map_err(|e| SvnError::CommandFailed(format!("无法创建临时文件：{e}")))?;
+        tempfile::NamedTempFile::new().map_err(|e| SvnError::CommandFailed(tr!("无法创建临时文件：{e}", e)))?;
     temp.write_all(text.as_bytes())
         .and_then(|_| temp.flush())
-        .map_err(|e| SvnError::CommandFailed(format!("无法写入临时文件：{e}")))?;
+        .map_err(|e| SvnError::CommandFailed(tr!("无法写入临时文件：{e}", e)))?;
     Ok(temp)
 }
