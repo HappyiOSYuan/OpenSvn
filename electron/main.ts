@@ -1,9 +1,10 @@
 // Electron main process: window, native dialogs, and the `opensvn-core` backend process.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type BrowserWindowConstructorOptions, type OpenDialogOptions, type SaveDialogOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Core, type CoreReply } from "./core";
+import { decideOpen } from "./openPath";
 import { initUpdater, updaterBeforeQuit } from "./updater";
 
 const DEV_URL = "http://localhost:1420";
@@ -406,12 +407,24 @@ function registerIpc(): void {
     return "";
   });
 
-  // Hands one file that OpenSvn exported to the temp folder to the system (the default application). Nothing else is opened.
-  ipcMain.handle("shell:open-path", async (_event, target: unknown): Promise<string> => {
-    if (typeof target !== "string" || !path.isAbsolute(target)) return "路径无效";
-    const root = path.join(app.getPath("temp"), "opensvn-open") + path.sep;
-    if (!path.resolve(target).startsWith(root)) return "只能打开 OpenSvn 导出到临时目录的文件";
-    return shell.openPath(target);
+  // Hands a file to the system (the default application). What is allowed is decided here, not by the page: see openPath.ts.
+  ipcMain.handle("shell:open-path", async (event, target: unknown): Promise<string> => {
+    const decision = decideOpen(target, { home: app.getPath("home"), platform: process.platform });
+    if (decision.action === "reject") return decision.reason;
+    if (decision.action === "confirm") {
+      const options: MessageBoxOptions = {
+        type: "warning",
+        message: `要打开“${path.basename(decision.path)}”吗？`,
+        detail: `这是可执行或脚本类文件，打开它就等于运行它。请确认你信任它的来源。\n\n${decision.path}`,
+        buttons: ["取消", "仍然打开"],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      if (response !== 1) return "";
+    }
+    return shell.openPath(decision.path);
   });
 
   // Writes the text to the one file the user picks in the save dialog; nothing else is ever written.

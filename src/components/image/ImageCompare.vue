@@ -8,6 +8,7 @@ import { imageVersions, toCommandError } from "../../api/svn";
 import type { ImageSide, ImageSource, ImageVersions } from "../../api/types";
 import { openContextMenuAt } from "../../composables/useContextMenu";
 import { useExtrasStore, type ImageMode, type ImageZoom } from "../../stores/extras";
+import { usePodStore } from "../../stores/pod";
 import { bytesOf, formatName, plain } from "../../utils/extras";
 import { computeDiff, loadImage, rgbOf, SUBTLE, type Align } from "../../utils/imageDiff";
 import { openPath } from "../../api/bridge";
@@ -35,6 +36,7 @@ const props = defineProps<{
 const src = defineModel<boolean>("src");
 
 const ex = useExtrasStore();
+const pod = usePodStore();
 
 const data = ref<ImageVersions | null>(null);
 const err = ref("");
@@ -358,11 +360,18 @@ const mismatch = computed(() => !!(B.value?.format_mismatch || A.value?.format_m
 
 // ---- outside ----
 async function openDefault() {
-  if (props.openAbs) {
-    await openPath(props.openAbs);
-  } else if (props.path && props.target) {
+  let target = props.openAbs;
+  if (!target && props.path && props.target) {
     const sep = props.path.includes("\\") && !props.path.includes("/") ? "\\" : "/";
-    await openPath(props.path + sep + props.target);
+    target = props.path + sep + props.target;
+  }
+  if (!target) return;
+  const failed = (sub: string) => pod.result({ wcPath: null, tone: "err", title: "没能打开", sub, persistent: true });
+  try {
+    const msg = await openPath(target);
+    if (msg) failed(msg);
+  } catch (e) {
+    failed(toCommandError(e).message.split("\n")[0]);
   }
 }
 async function setExternal() {
