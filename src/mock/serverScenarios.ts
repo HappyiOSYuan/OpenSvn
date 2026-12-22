@@ -78,6 +78,17 @@ export const serverScenarios: { name: string; board: string; theme?: "light" | "
   { name: "srv-hook-loading", board: "服务端：钩子读取中（骨架，对照 srv-hook）" },
   { name: "srv-bak-loading", board: "服务端：备份读取中（骨架，对照 srv-bak）" },
   { name: "srv-node-perm", board: "服务端：连接失败，没有权限读 conf（node-perm）" },
+  { name: "srv-people", board: "服务端：账号与权限" },
+  { name: "srv-people-dark", board: "服务端：账号与权限（深色）", theme: "dark" },
+  { name: "srv-people-small", board: "服务端：账号与权限（最小窗口）", size: [960, 600] },
+  { name: "srv-people-stress", board: "服务端：账号与权限（200 账号、60 仓库、最长内容）" },
+  { name: "srv-people-empty", board: "服务端：账号与权限，没有账号" },
+  { name: "srv-people-error", board: "服务端：账号与权限读取失败" },
+  { name: "srv-people-loading", board: "服务端：账号与权限读取中" },
+  { name: "srv-verify", board: "服务端：仓库检查" },
+  { name: "srv-verify-dark", board: "服务端：仓库检查（深色）", theme: "dark" },
+  { name: "srv-verify-small", board: "服务端：仓库检查（最小窗口）", size: [960, 600] },
+  { name: "srv-verify-slow", board: "服务端：仓库检查，检查一直进行中" },
 ];
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
@@ -119,6 +130,8 @@ async function runRemoteScenario(router: Router, name: string) {
 }
 
 export async function runServerScenario(router: Router, name: string) {
+  const page = name.match(/^srv-(people|verify)/)?.[1];
+  if (page) return void (await router.push(`/server/local/${page}`));
   if (name.startsWith("srv-remote") || name.startsWith("srv-node-")) return runRemoteScenario(router, name);
   const sv = useServerStore();
   if (name.endsWith("-loading")) {

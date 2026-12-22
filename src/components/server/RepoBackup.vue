@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { ArchiveRestore, CalendarClock, Copy, CircleAlert, CircleCheck, DatabaseBackup, Ellipsis, Folder, FolderOpen, HardDriveUpload, History, LoaderCircle, Trash2 } from "lucide-vue-next";
-import { computed, ref } from "vue";
+import { ArchiveRestore, CalendarClock, Copy, CircleAlert, CircleCheck, DatabaseBackup, Ellipsis, ChevronDown, ChevronRight, Folder, FolderOpen, HardDriveUpload, History, LoaderCircle, RefreshCw, ShieldCheck, Square, Trash2 } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
+import { useVerifyStore } from "../../stores/verify";
+import { checkedAt, checkPct, checkText } from "../../utils/verify";
+import VerifyError from "./VerifyError.vue";
 import { openDialog, revealInFolder } from "../../api/bridge";
 import { platformName } from "../../platform";
 import { useServerStore } from "../../stores/server";
@@ -13,6 +16,30 @@ import PopMenu from "./PopMenu.vue";
 import SvSkeleton from "./SvSkeleton.vue";
 
 const sv = useServerStore();
+// 每份完整备份可以单独检查；同一个仓库和它的备份一次只能查一个
+const verify = useVerifyStore();
+watch(
+  () => [sv.nodeId, sv.curRepo],
+  () => {
+    verify.listen();
+    void verify.refresh(sv.nodeId).catch(() => {});
+  },
+  { immediate: true },
+);
+const why = computed(() => (sv.curRepo ? verify.blockedWhy(sv.nodeId, sv.curRepo) : ""));
+const rows = computed(() => {
+  const repo = sv.curRepo ?? "";
+  const c = verify.checkOf(sv.nodeId, repo);
+  return sv.backups.map((b) => ({ b, run: c?.id === b.id ? c : null, result: verify.resultOf(sv.nodeId, repo, b.id) }));
+});
+const openErr = ref(new Set<string>());
+function toggleErr(id: string) {
+  const next = new Set(openErr.value);
+  if (!next.delete(id)) next.add(id);
+  openErr.value = next;
+}
+const startCheck = (id: string) => sv.curRepo && void verify.start(sv.nodeId, sv.curRepo, id);
+const cancelCheck = () => sv.curRepo && void verify.cancel(sv.nodeId, sv.curRepo);
 const sched = computed(() => sv.node?.schedule);
 const finder = computed(() => (platformName.value === "windows" ? "资源管理器" : "访达"));
 const SCHED = [
@@ -110,24 +137,41 @@ async function saveDir() {
     </div>
     <div style="flex: 1; overflow: auto">
       <table class="tbl">
-        <thead><tr><th>时间</th><th class="r">版本</th><th class="r">大小</th><th class="hide-min">方式</th><th>状态</th><th class="r" /></tr></thead>
+        <thead><tr><th>时间</th><th class="r">版本</th><th class="r hide-min">大小</th><th class="hide-min">方式</th><th>复制</th><th>完整性检查</th><th class="r" /></tr></thead>
         <tbody>
           <tr v-if="running" class="run">
-            <td>现在</td><td class="r num" /><td class="r num" /><td class="hide-min">手动</td>
-            <td><span class="st-ok" style="color: var(--pri-ink)"><LoaderCircle class="ic spin" />正在复制{{ runText ? `：${runText.slice(0, 40)}` : "" }}</span></td><td />
+            <td>现在</td><td class="r num" /><td class="r num hide-min" /><td class="hide-min">手动</td>
+            <td><span class="st-ok" style="color: var(--pri-ink)"><LoaderCircle class="ic spin" />正在复制{{ runText ? `：${runText.slice(0, 40)}` : "" }}</span></td><td /><td />
           </tr>
           <SvSkeleton v-if="!sv.backupsLoaded" kind="backups" />
-          <tr v-for="b in sv.backups" :key="b.id" :class="{ new: sv.freshBackup === b.id, dim: !b.ok }">
+          <template v-for="{ b, run, result } in rows" :key="b.id">
+          <tr :class="{ new: sv.freshBackup === b.id, dim: !b.ok, run: !!run }" :data-backup="b.id">
             <td>{{ when(b.time) }}</td>
             <td class="r num">{{ b.ok && b.revision != null ? `r${b.revision}` : "" }}</td>
-            <td class="r num">{{ b.ok ? formatBytes(b.size_bytes) : "" }}</td>
+            <td class="r num hide-min">{{ b.ok ? formatBytes(b.size_bytes) : "" }}</td>
             <td class="hide-min">{{ HOW[b.how] ?? "手动" }}</td>
             <td>
               <span v-if="b.ok" class="st-ok"><CircleCheck class="ic" />完整</span>
               <span v-else class="st-bad" role="button" style="cursor: pointer" @click="sv.dlg = { kind: 'bakWhy', entry: b }"><CircleAlert class="ic" />没有完成：{{ (b.error ?? "").split("\n")[0].slice(0, 24) }}</span>
             </td>
+            <td>
+              <span v-if="!b.ok" class="vf-muted">备份未完成</span>
+              <div v-else-if="run" class="prog-wrap">
+                <div class="prog-meta"><span>{{ run.cancelling ? "正在取消" : checkText(run) }}</span><span v-if="checkPct(run) !== null">{{ checkPct(run) }}%</span></div>
+                <div :class="['prog-track', { ind: checkPct(run) === null }]"><div class="prog-fill" :style="{ width: `${checkPct(run) ?? 30}%` }" /></div>
+              </div>
+              <span v-else-if="result?.ok" class="st-ok"><CircleCheck class="ic" />完好（{{ checkedAt(result) }}）</span>
+              <button v-else-if="result" type="button" class="vf-bad" :aria-expanded="openErr.has(b.id)" @click="toggleErr(b.id)">
+                <CircleAlert class="ic" /><span>有问题{{ result.failed_revisions.length ? `（r${result.failed_revisions[0]}${result.failed_revisions.length > 1 ? " 等" : ""}）` : "" }}</span><ChevronDown v-if="openErr.has(b.id)" class="ic" /><ChevronRight v-else class="ic" />
+              </button>
+              <span v-else class="vf-muted">未检查</span>
+            </td>
             <td class="r">
               <span class="row-acts">
+                <template v-if="b.ok">
+                  <Btn v-if="run" variant="red-soft" size="xs" :disabled="run.cancelling" @click="cancelCheck"><Square class="ic" />取消</Btn>
+                  <span v-else :title="why"><Btn variant="out" size="xs" :disabled="!!why" @click="startCheck(b.id)"><RefreshCw v-if="result" class="ic" /><ShieldCheck v-else class="ic" />{{ result ? "重检" : "检查备份" }}</Btn></span>
+                </template>
                 <Btn v-if="b.ok" variant="out" size="xs" @click="sv.dlg = { kind: 'restore', entry: b }"><ArchiveRestore class="ic" />恢复…</Btn>
                 <PopMenu :items="moreItems" align="right" :width="220" @pick="(k) => onMore(b, k)">
                   <template #default="{ toggle }"><Btn variant="ghost" size="xs" icon title="更多" aria-label="更多" @click="toggle"><Ellipsis class="ic" /></Btn></template>
@@ -135,6 +179,10 @@ async function saveDir() {
               </span>
             </td>
           </tr>
+          <tr v-if="result && !result.ok && !run && openErr.has(b.id)" class="vf-detail">
+            <td colspan="7"><VerifyError :title="`备份 ${when(b.time)} 校验失败（svnadmin verify 原文）`" :result="result" /></td>
+          </tr>
+          </template>
         </tbody>
       </table>
       <div v-if="sv.backupsLoaded && !sv.backups.length && !running" class="li"><span class="t"><span>这个仓库还没有备份。点「立即备份」做第一份。</span></span></div>

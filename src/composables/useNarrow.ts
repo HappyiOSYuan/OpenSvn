@@ -1,6 +1,6 @@
 import { onBeforeUnmount, ref } from "vue";
 
-/** True below 1100px: the sidebar is an icon rail and pages use their compact layout. */
+/** True below 1100px: pages use their compact layout and the sidebar is always an icon rail. The rail the user chose on a wide window does not count here. */
 export function useNarrow() {
   const mq = window.matchMedia("(max-width: 1099px)");
   const narrow = ref(mq.matches);

@@ -32,6 +32,7 @@ import { scenarios } from "./scenarios";
 import * as cld from "./clData";
 import * as brd from "./branchData";
 import { serverMock } from "./serverData";
+import { peopleMock } from "./peopleMock";
 import { filesMock } from "./filesData";
 import { runServerScenario } from "./serverScenarios";
 import { AC_CLEAN, runAcScenario } from "./acScenarios";
@@ -484,6 +485,8 @@ function handler(cmd: string, payload: unknown): unknown {
   if (ex !== undefined) return ex;
   const ah = ahMock(cmd, a, { scenario: baseName, sleep, never, emit: (e, p) => emit(e, p), err, workspacePath: fx.workspaces[0].path });
   if (ah !== undefined) return ah;
+  const people = peopleMock(cmd, a, (e, p) => emit(e, p));
+  if (people !== undefined) return people;
   const server = serverMock(cmd, a);
   if (server !== undefined) return server;
   const files = filesMock(cmd, a);

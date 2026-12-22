@@ -55,3 +55,8 @@ export async function appPath(name: "home" | "desktop" | "documents" | "download
 export async function openPath(target: string): Promise<string> {
   return bridge().openPath(target);
 }
+
+/** macOS: the window buttons move in while the sidebar is collapsed to its rail. */
+export function setSidebarRail(rail: boolean): void {
+  window.opensvn?.setSidebarRail?.(rail);
+}
