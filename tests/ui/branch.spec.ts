@@ -37,3 +37,19 @@ test("UI-78 合并：「只挑几个」在左并默认选中，只勾最新一�
   await page.getByRole("button", { name: /^合并 1 个版本$/ }).click();
   await expect(page.getByText("已合并 1 个版本")).toBeVisible();
 });
+
+test("UI-78 合并：「只挑几个」的版本一行一个竖着排，不横向滚动，看得到提交说明", async ({ openScenario }) => {
+  const page = await openScenario("mg-panel");
+  const list = page.getByLabel("可以合并的版本");
+  const rows = list.getByRole("checkbox");
+  await expect(rows).toHaveCount(5);
+  const boxes = await rows.evaluateAll((els) => els.map((e) => ({ x: e.getBoundingClientRect().x, y: e.getBoundingClientRect().y })));
+  for (let i = 1; i < boxes.length; i++) {
+    expect(boxes[i].x).toBe(boxes[0].x);
+    expect(boxes[i].y).toBeGreaterThan(boxes[i - 1].y);
+  }
+  expect(await list.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+  const message = rows.first().locator(".rm");
+  await expect(message).toBeInViewport();
+  expect((await message.boundingBox())!.width).toBeGreaterThan(80);
+});
