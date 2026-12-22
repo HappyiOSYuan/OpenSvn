@@ -8,6 +8,7 @@ import QuitTasks from "./components/layout/QuitTasks.vue";
 import TransferPanel from "./components/transfer/TransferPanel.vue";
 import { useTransferStore } from "./stores/transfer";
 import UpdatePanel from "./components/updater/UpdatePanel.vue";
+import { useUpdatePrompt } from "./composables/useUpdatePrompt";
 import UpfHost from "./components/preflight/UpfHost.vue";
 import QuickLookPanel from "./components/quicklook/QuickLookPanel.vue";
 import { usePodStore } from "./stores/pod";
@@ -27,6 +28,7 @@ const settings = useSettingsStore();
 const pod = usePodStore();
 const repoStore = useRepoStore();
 const transfer = useTransferStore();
+useUpdatePrompt();
 onMounted(() => void transfer.listen());
 onBeforeUnmount(() => transfer.stopListening());
 

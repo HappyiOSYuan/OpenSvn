@@ -15,6 +15,7 @@ import {
   buildInstallScript,
   checkReplaceLocation,
   isNewer,
+  mergeUpdatePrefs,
   parseUpdateYml,
   pickMacZip,
   plistString,
@@ -210,24 +211,14 @@ class Updater {
 
   private loadPrefs(): void {
     try {
-      const raw = JSON.parse(readFileSync(this.prefsFile, "utf8")) as Partial<UpdatePrefs>;
-      this.prefs = {
-        update_auto_check: raw.update_auto_check !== false,
-        update_auto_download: raw.update_auto_download !== false,
-        update_install_on_quit: raw.update_install_on_quit !== false,
-        update_skipped_version: typeof raw.update_skipped_version === "string" ? raw.update_skipped_version : "",
-      };
+      this.prefs = mergeUpdatePrefs(DEFAULT_UPDATE_PREFS, JSON.parse(readFileSync(this.prefsFile, "utf8")));
     } catch {
       /* first run or unreadable: defaults */
     }
   }
 
   setPrefs(patch: Partial<UpdatePrefs>): UpdatePrefs {
-    const next = { ...this.prefs };
-    if (typeof patch.update_auto_check === "boolean") next.update_auto_check = patch.update_auto_check;
-    if (typeof patch.update_auto_download === "boolean") next.update_auto_download = patch.update_auto_download;
-    if (typeof patch.update_install_on_quit === "boolean") next.update_install_on_quit = patch.update_install_on_quit;
-    if (typeof patch.update_skipped_version === "string") next.update_skipped_version = patch.update_skipped_version;
+    const next = mergeUpdatePrefs(this.prefs, patch);
     this.prefs = next;
     try {
       writeFileSync(this.prefsFile, JSON.stringify(next, null, 2));

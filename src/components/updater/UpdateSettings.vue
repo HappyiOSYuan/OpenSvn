@@ -23,6 +23,8 @@ const autoCheck = computed<"on" | "off">(() => (up.prefs.update_auto_check ? "on
 const autoDl = computed<"auto" | "notify">(() => (up.prefs.update_auto_download ? "auto" : "notify"));
 const onQuit = computed<"on" | "off">(() => (up.prefs.update_install_on_quit ? "on" : "off"));
 
+const popup = computed<"on" | "off">(() => (up.prefs.update_popup_prompt ? "on" : "off"));
+
 const lastText = computed(() => (up.manualChecking ? "正在连接 GitHub…" : up.lastCheckedAt ? `上次检查：${fmtLastCheck(up.lastCheckedAt)}` : "还没有检查过"));
 
 /** 版本行下面的一行结果；检查中不出。 */
@@ -90,6 +92,18 @@ function link() {
       <Transition name="st-sub">
         <div v-if="autoCheck === 'off'" class="st-subrow">
           <div class="st-subrow-in"><div class="st-sub"><Info />关掉以后，可以随时在上面点「检查更新」</div></div>
+        </div>
+      </Transition>
+      <div class="st-row">
+        <div>
+          <div class="st-l">发现新版本时弹出提醒</div>
+          <div class="st-sub">每个新版本只主动弹出一次；正在提交、更新或输入文字时会等做完再弹</div>
+        </div>
+        <Seg :model-value="popup" :options="onOff" aria-label="发现新版本时弹出提醒" @update:model-value="up.setPrefs({ update_popup_prompt: $event === 'on' })" />
+      </div>
+      <Transition name="st-sub">
+        <div v-if="popup === 'off'" class="st-subrow">
+          <div class="st-subrow-in"><div class="st-sub"><Info />关掉以后，有新版本时只在侧栏底部显示小标签，不会主动弹出提醒窗口。</div></div>
         </div>
       </Transition>
       <div class="st-row">

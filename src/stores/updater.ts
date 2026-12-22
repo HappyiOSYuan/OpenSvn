@@ -35,6 +35,8 @@ export const useUpdaterStore = defineStore("updater", () => {
 
   // ---- notes panel and restart guard ----
   const panelOpen = ref(false);
+  /** The dialog popped up by itself: it takes the focus without picking a button. */
+  const autoOpened = ref(false);
   /** The user pressed "重启并更新" while an svn operation ran: the panel warns, and the pod tells when it is done. */
   const blocked = ref(false);
 
@@ -121,7 +123,30 @@ export const useUpdaterStore = defineStore("updater", () => {
     const next = await bridge()?.setPrefs(patch);
     if (next) prefs.value = next;
   }
-  const openPanel = () => (panelOpen.value = true);
+  /** The version the dialog would pop up for now; "" when there is nothing to pop up. */
+  const promptVersion = computed(() => {
+    const s = state.value;
+    if (!enabled.value || !version.value || skipped.value) return "";
+    // With automatic download "available" only lasts until the download starts: wait for "ready".
+    const due = s.kind === "ready" || (s.kind === "available" && !prefs.value.update_auto_download) || (s.kind === "error" && s.errorKind === "location");
+    return due ? version.value : "";
+  });
+  function markPrompted() {
+    const v = promptVersion.value;
+    if (v && prefs.value.update_prompted_version !== v) void setPrefs({ update_prompted_version: v });
+  }
+  /** Opened by the user (sidebar label, settings, status pod). */
+  function openPanel() {
+    autoOpened.value = false;
+    panelOpen.value = true;
+    markPrompted();
+  }
+  /** Popped up by itself (useUpdatePrompt). */
+  function popUp() {
+    autoOpened.value = true;
+    panelOpen.value = true;
+    markPrompted();
+  }
   const closePanel = () => {
     panelOpen.value = false;
   };
@@ -154,5 +179,5 @@ export const useUpdaterStore = defineStore("updater", () => {
     return r;
   }
 
-  return { state, prefs, current, enabled, lastCheckError, release, lastCheckedAt, platform, manualChecking, manualResult, panelOpen, blocked, version, skipped, row, hasUpdate, busyOp, init, check, checkNow, download, cancel, restart, skip, openRelease, setPrefs, openPanel, closePanel };
+  return { state, prefs, current, enabled, lastCheckError, release, lastCheckedAt, platform, manualChecking, manualResult, panelOpen, autoOpened, promptVersion, popUp, markPrompted, blocked, version, skipped, row, hasUpdate, busyOp, init, check, checkNow, download, cancel, restart, skip, openRelease, setPrefs, openPanel, closePanel };
 });

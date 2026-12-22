@@ -1230,7 +1230,7 @@ export function installMock() {
       openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : o?.filters?.some((f) => f.extensions.includes("dump")) ? (window.__dumpPick ?? "/Users/linzhiyuan/Downloads/payment-core.dump") : "/Users/linzhiyuan/Workspace"),
       savePath: async (o: { defaultPath?: string }) => o.defaultPath ?? null,
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
-      update: createUpdateMock(APP_VERSION, auInit(params.get("update") ?? (baseName.startsWith("au-") ? baseName.slice(3) : null))),
+      update: createUpdateMock(APP_VERSION, auInit(params.get("update") ?? (baseName.startsWith("au-") ? baseName.slice(3) : null)), params.get("prompt") === "1"),
     };
   }
 }

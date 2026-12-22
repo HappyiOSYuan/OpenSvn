@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMoreBelow } from "../composables/useMoreBelow";
 import {
   ExternalLink,
   ArchiveRestore,
@@ -572,6 +573,7 @@ interface MenuItem {
 }
 const menu = ref<{ x: number; y: number; right: boolean; w?: number; items: MenuItem[] } | null>(null);
 const menuEl = ref<HTMLElement | null>(null);
+const { more: menuMore, measure: measureMenu } = useMoreBelow(menuEl);
 function closeMenu() {
   menu.value = null;
 }
@@ -594,8 +596,10 @@ watch(menu, async (m, old) => {
     // keep it inside the window
     const el = menuEl.value;
     if (el && menu.value) {
-      const r = el.getBoundingClientRect();
-      menu.value = { ...menu.value, x: Math.max(8, Math.min(menu.value.x, window.innerWidth - r.width - 8)), y: Math.max(8, Math.min(menu.value.y, window.innerHeight - r.height - 8)) };
+      // not getBoundingClientRect: the entering menu is still scaled down
+      menu.value = { ...menu.value, x: Math.max(8, Math.min(menu.value.x, window.innerWidth - el.offsetWidth - 8)), y: Math.max(8, Math.min(menu.value.y, window.innerHeight - el.offsetHeight - 8)) };
+      el.scrollTop = 0;
+      measureMenu();
     }
   } else if (!m && old) {
     pod.popOverlay();
@@ -1109,7 +1113,7 @@ async function fixAllPairs() {
   <!-- 菜单 -->
   <Teleport to="body">
     <Transition name="pop">
-      <div v-if="menu" ref="menuEl" :class="['menu-pop', 'ctx-menu', 'ws-menu', { right: menu.right }]" role="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px', ...(menu.w ? { width: menu.w + 'px' } : {}) }" @contextmenu.prevent>
+      <div v-if="menu" ref="menuEl" :class="['menu-pop', 'ctx-menu', 'ws-menu', 'cm', { right: menu.right }]" role="menu" @scroll="measureMenu" :style="{ left: menu.x + 'px', top: menu.y + 'px', ...(menu.w ? { width: menu.w + 'px' } : {}) }" @contextmenu.prevent>
         <template v-for="(it, i) in menu.items" :key="i">
           <div v-if="it.sep" class="m-sep" role="separator" />
           <button v-else type="button" :class="['side-menu-item', { red: it.danger }]" role="menuitem" :disabled="it.disabled" @click="runMenu(it)">
@@ -1117,6 +1121,7 @@ async function fixAllPairs() {
             <span class="m-t">{{ it.label }}<span v-if="it.sub" class="m-s">{{ it.sub }}</span></span>
           </button>
         </template>
+        <div v-if="menuMore" class="cm-more" aria-hidden="true"><ChevronDown class="ic sm" /></div>
       </div>
     </Transition>
   </Teleport>
