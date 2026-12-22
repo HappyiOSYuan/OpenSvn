@@ -28,6 +28,7 @@ import { useTmStore } from "../stores/timemachine";
 import { plat } from "../utils/conflict";
 import { auInit, createUpdateMock } from "./updateMock";
 import { isPrecommit, precommitDiff, precommitFindings, precommitStatus } from "./precommitData";
+import { createNotifyMock } from "./notifyMock";
 import { scenarios } from "./scenarios";
 import * as cld from "./clData";
 import * as brd from "./branchData";
@@ -257,6 +258,7 @@ const state = {
   cancelRequested: false,
 };
 
+const notifyDemo = createNotifyMock(() => state.workspaces);
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
 async function emit(event: string, payload: unknown) {
   await Promise.resolve();
@@ -919,7 +921,7 @@ function handler(cmd: string, payload: unknown): unknown {
           if (baseName === "history-loading-more" && a.before) return never();
           return filterLog(a);
         case "svn_incoming_log":
-          return state.incoming ? (upf.isUpf(baseName) ? upf.incomingLog : fx.incomingLog) : [];
+          return [...notifyDemo.commitsOf(String(a.path)), ...(state.incoming ? (upf.isUpf(baseName) ? upf.incomingLog : fx.incomingLog) : [])];
         case "svn_blame":
           return fx.blame;
         case "svn_revision_files":
@@ -1230,6 +1232,7 @@ export function installMock() {
       openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : o?.filters?.some((f) => f.extensions.includes("dump")) ? (window.__dumpPick ?? "/Users/linzhiyuan/Downloads/payment-core.dump") : "/Users/linzhiyuan/Workspace"),
       savePath: async (o: { defaultPath?: string }) => o.defaultPath ?? null,
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
+      notify: notifyDemo.bridge,
       update: createUpdateMock(APP_VERSION, auInit(params.get("update") ?? (baseName.startsWith("au-") ? baseName.slice(3) : null)), params.get("prompt") === "1"),
     };
   }

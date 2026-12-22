@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ArrowDownToLine,
+  Bell,
   ChevronDown,
   Download,
   Files,
@@ -39,6 +40,7 @@ import { fileManagerName } from "../../utils/conflict";
 import { useAccessStore } from "../../stores/access";
 import { useCmdlogStore } from "../../stores/cmdlog";
 import { useExtrasStore } from "../../stores/extras";
+import { useIncomingStore } from "../../stores/incoming";
 import { useBranchStore } from "../../stores/branch";
 import { useUptoStore } from "../../stores/upto";
 import "../../styles/aftercommit.css";
@@ -70,6 +72,7 @@ const upto = useUptoStore();
 const mg = useMergeStore();
 const cmdlog = useCmdlogStore();
 const extras = useExtrasStore();
+const incoming = useIncomingStore();
 
 /** Right-click on a working copy card: terminal, folder, path, and its command log. */
 function wcMenu(e: MouseEvent, w: { path: string; name: string }) {
@@ -78,6 +81,7 @@ function wcMenu(e: MouseEvent, w: { path: string; name: string }) {
     { label: "在终端中打开", icon: Terminal, run: () => void extras.openInTerminal(w.path, w.path) },
     { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(w.path) },
     { label: "复制路径", icon: Copy, run: () => void navigator.clipboard.writeText(w.path) },
+    { label: "新提交通知", icon: Bell, sepBefore: true, sub: incoming.menuHint(w.path), checked: incoming.watches(w.path), run: () => void incoming.toggle(w.path, w.name) },
     { label: "命令记录", sub: "只看这个工作副本", icon: ScrollText, sepBefore: true, run: () => (cmdlog.openFor({ wc: w.path }), void router.push("/log")) },
   ]);
 }
@@ -134,22 +138,26 @@ const taskText = (path: string) => pod.busyByPath[path];
 
 const cf = useConflictStore();
 /** Leaving a working copy with unsaved conflict choices asks first. */
-const leaving = ref<{ to: string; files: number } | null>(null);
-function selectWc(path: string) {
+const leaving = ref<{ to: string; files: number; then?: () => void } | null>(null);
+function selectWc(path: string, then?: () => void) {
   const from = ws.currentPath;
   const unsaved = from && from !== path ? cf.unsavedOf(from).length : 0;
   if (unsaved) {
-    leaving.value = { to: path, files: unsaved };
+    leaving.value = { to: path, files: unsaved, then };
     return;
   }
   go(path);
+  then?.();
 }
+// 新提交通知的「查看」「更新」换工作副本时，走同一套询问。
+incoming.useSwitcher(selectWc);
 function confirmLeave() {
   const l = leaving.value;
   leaving.value = null;
   if (!l) return;
   if (ws.currentPath) cf.discard(ws.currentPath);
   go(l.to);
+  l.then?.();
 }
 function go(path: string) {
   ws.select(path);
