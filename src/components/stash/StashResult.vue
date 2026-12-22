@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import LogLink from "../ui/LogLink.vue";
 import { ArrowLeft, CircleAlert, CircleCheck, TriangleAlert, X } from "lucide-vue-next";
 import { computed } from "vue";
@@ -12,16 +13,16 @@ const st = useStashStore();
 const tm = useTmStore();
 const r = computed(() => st.result!);
 const partial = computed(() => r.value.files.length > 0);
-const retryLabel = computed(() => (partial.value ? `重试 ${r.value.retry.length} 个文件` : "重试"));
+const retryLabel = computed(() => (partial.value ? t("重试 {n} 个文件", { n: r.value.retry.length }) : t("重试")));
 </script>
 
 <template>
   <div class="tm-step">
     <div class="tm-h step">
-      <Btn variant="ghost" size="sm" icon title="返回" @click="st.back()"><ArrowLeft /></Btn>
-      <div class="tm-ht"><h3 class="trunc">取回「{{ st.detail?.name ?? st.current?.name }}」</h3></div>
+      <Btn variant="ghost" size="sm" icon :title="t('返回')" @click="st.back()"><ArrowLeft /></Btn>
+      <div class="tm-ht"><h3 class="trunc">{{ t('取回「{name}」', { name: st.detail?.name ?? st.current?.name ?? "" }) }}</h3></div>
       <span class="tm-sp" />
-      <Btn variant="ghost" size="sm" icon title="关闭" @click="tm.close()"><X /></Btn>
+      <Btn variant="ghost" size="sm" icon :title="t('关闭')" @click="tm.close()"><X /></Btn>
     </div>
     <div class="tm-scroll tm-pad">
       <div class="res">
@@ -42,7 +43,7 @@ const retryLabel = computed(() => (partial.value ? `重试 ${r.value.retry.lengt
       </div>
     </div>
     <div class="tm-f">
-      <Btn variant="out" size="sm" @click="st.dismissResult()">关闭</Btn>
+      <Btn variant="out" size="sm" @click="st.dismissResult()">{{ t('关闭') }}</Btn>
       <Btn variant="primary" size="sm" :disabled="st.busy !== ''" :loading="st.busy !== ''" @click="st.retryResult()">{{ retryLabel }}</Btn>
     </div>
   </div>

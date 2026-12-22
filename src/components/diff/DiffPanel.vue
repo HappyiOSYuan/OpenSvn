@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { T } from "../../i18n/T";
+import { t, listText } from "../../i18n";
 import { CircleAlert, Eye, File as FileIcon, FileQuestionMark, FileWarning, FileX, Folder, GitMerge, Info, RefreshCw, Space } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 import { runWithAuth } from "../../api/runWithAuth";
@@ -48,7 +50,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ loaded: [diff: DiffFile | null]; resolve: [] }>();
 
-const ACTION_LABEL = { added: "新增", modified: "修改", deleted: "删除" } as const;
+const ACTION_LABEL = { get added() { return t("新增"); }, get modified() { return t("修改", { ctx: "status" }); }, get deleted() { return t("删除", { ctx: "status" }); } } as const;
 const ACTION_CLASS = { added: "add", modified: "mod", deleted: "del" } as const;
 
 const settings = useSettingsStore();
@@ -74,13 +76,13 @@ const imgSides = computed<{ left: ImageSource; right: ImageSource; ll: string; r
   const url = (rev: number | null) => (props.baseUrl ? { url: `${props.baseUrl.replace(/\/+$/, "")}/${props.file}`, rev } : null);
   if (props.compare) {
     const { a, b } = props.compare;
-    return { left: a, right: b, ll: `r${a}`, rl: b === "WORKING" ? "工作副本" : `r${b}` };
+    return { left: a, right: b, ll: `r${a}`, rl: b === "WORKING" ? t("工作副本") : `r${b}` };
   }
   if (props.revision != null) {
     const r = props.revision;
     return { left: url(r - 1) ?? r - 1, right: url(r) ?? r, ll: `r${r - 1}`, rl: `r${r}` };
   }
-  return { left: "BASE", right: "WORKING", ll: props.baseRev != null ? `r${props.baseRev}` : "基础版本", rl: props.untracked ? "工作副本（新增）" : "工作副本" };
+  return { left: "BASE", right: "WORKING", ll: props.baseRev != null ? `r${props.baseRev}` : t("基础版本"), rl: props.untracked ? t("工作副本（新增）") : t("工作副本") };
 });
 const imgAbs = computed(() => (props.path ? `${props.path.replace(/[/\\]+$/, "")}/${props.file}` : ""));
 watch(svgSrc, () => void load());
@@ -158,22 +160,22 @@ const stripText = computed(() => {
   const n = diff.value?.hidden_lines ?? 0;
   if (!optsOn.value || n <= 0 || diff.value?.whitespace_only) return null;
   const { ignore_space: sp, ignore_eol: eol } = opts.value;
-  if (sp && eol) return { head: "已忽略空白和换行符差异：", n, tail: "只改了空白或换行符，没有显示。提交时仍会带上。" };
-  if (sp) return { head: "已忽略空白差异：", n, tail: "只改了缩进或行尾空格，没有显示。提交时仍会带上。" };
-  return { head: "已忽略换行符差异：另外 ", n, tail: "只改了换行符，没有显示。提交时仍会带上。" };
+  if (sp && eol) return { head: t("已忽略空白和换行符差异："), n, tail: t("只改了空白或换行符，没有显示。提交时仍会带上。") };
+  if (sp) return { head: t("已忽略空白差异："), n, tail: t("只改了缩进或行尾空格，没有显示。提交时仍会带上。") };
+  return { head: t("已忽略换行符差异：另外 "), n, tail: t("只改了换行符，没有显示。提交时仍会带上。") };
 });
 function showAll() {
   void settings.setDiffOptions({ ignore_space: false, ignore_eol: false });
 }
 const eol = computed(() => (diff.value && !optsOn.value && diff.value.eol_mostly ? eolSummary(diff.value) : null));
-const eolWay = computed(() => (eol.value?.from === "CRLF" ? "CRLF 变成了 LF" : eol.value?.from === "LF" ? "LF 变成了 CRLF" : "换行符变了"));
+const eolWay = computed(() => (eol.value?.from === "CRLF" ? t("CRLF 变成了 LF") : eol.value?.from === "LF" ? t("LF 变成了 CRLF") : t("换行符变了")));
 
 // ---- 还原这一处 ----
 const revertProp = computed(() => {
   if (!props.hunk || !diff.value?.fingerprint || !diff.value.changes?.length) return null;
   return {
-    rev: props.baseRev != null ? `r${props.baseRev}` : "基准版本",
-    why: optsOn.value ? "忽略空白时显示的不是文件真实的样子，不能按处还原。先在「差异选项」里关掉。" : undefined,
+    rev: props.baseRev != null ? `r${props.baseRev}` : t("基准版本"),
+    why: optsOn.value ? t("忽略空白时显示的不是文件真实的样子，不能按处还原。先在「差异选项」里关掉。") : undefined,
   };
 });
 async function onRevert(g: number) {
@@ -216,72 +218,72 @@ watch(
       <template #source>
         <DiffSkeleton v-if="loading && !diff" :mode="mode" :compact="compact" :rows="compact ? 8 : 18" />
         <div v-else-if="diff && diff.hunks.length" class="dp-wrap"><DiffView :diff="diff" :mode="mode" :compact="compact" :base-label="baseLabel" :invisible="settings.showInvisible" :ignored="ignored" :leaving="leaving" /></div>
-        <div v-else class="dp-ph"><p>{{ error ? error.message : "文本没有差异" }}</p></div>
+        <div v-else class="dp-ph"><p>{{ error ? error.message : t("文本没有差异") }}</p></div>
       </template>
     </ImageCompare>
     <div v-else-if="conflict" class="dp-card red">
       <div class="dp-ic"><GitMerge class="ic" /></div>
       <div class="dp-t">
         <h4>{{ conflict.title }}</h4>
-        <p>{{ conflict.desc ?? "更新时，服务器的改动和你的本地改动落在同一处。先解决冲突，这个文件才能提交。" }}</p>
-        <Btn variant="primary" size="sm" @click="emit('resolve')">去解决</Btn>
+        <p>{{ conflict.desc ?? t("更新时，服务器的改动和你的本地改动落在同一处。先解决冲突，这个文件才能提交。") }}</p>
+        <Btn variant="primary" size="sm" @click="emit('resolve')">{{ t('去解决') }}</Btn>
       </div>
     </div>
     <div v-else-if="missing" class="dp-card">
       <div class="dp-ic"><FileX class="ic" /></div>
       <div class="dp-t">
-        <h4>磁盘上没有这个文件</h4>
-        <p>svn 还记着它，但它被移走或删掉了。还原会从基础版本取回；要从版本库删掉它，用提交里的「缺失」分组。</p>
+        <h4>{{ t('磁盘上没有这个文件') }}</h4>
+        <p>{{ t('svn 还记着它，但它被移走或删掉了。还原会从基础版本取回；要从版本库删掉它，用提交里的「缺失」分组。') }}</p>
       </div>
     </div>
     <div v-else-if="untracked" class="dp-card">
       <div class="dp-ic"><FileQuestionMark class="ic" /></div>
       <div class="dp-t">
-        <h4>未跟踪的文件</h4>
-        <p>加入后才会出现在提交里。</p>
+        <h4>{{ t('未跟踪的文件') }}</h4>
+        <p>{{ t('加入后才会出现在提交里。') }}</p>
       </div>
     </div>
     <div v-else-if="error" class="dp-ph">
       <CircleAlert v-if="error.kind !== 'binary'" class="ic i err" /><FileIcon v-else class="ic i" />
-      <h4>{{ error.kind === "binary" ? "二进制文件，无法显示差异" : "读取差异失败" }}</h4>
+      <h4>{{ error.kind === "binary" ? t("二进制文件，无法显示差异") : t("读取差异失败") }}</h4>
       <pre v-if="error.kind !== 'binary'" class="state-code selectable">{{ error.message }}</pre>
-      <Btn v-if="error.kind !== 'binary'" size="sm" @click="load()"><RefreshCw class="ic sm" />重试</Btn>
+      <Btn v-if="error.kind !== 'binary'" size="sm" @click="load()"><RefreshCw class="ic sm" />{{ t('重试') }}</Btn>
     </div>
     <DiffSkeleton v-else-if="loading && !diff" :mode="mode" :compact="compact" :rows="compact ? 8 : 18" />
     <div v-else-if="diff?.binary" class="dp-ph">
       <FileIcon class="ic i" />
-      <h4>二进制文件，无法显示差异</h4>
+      <h4>{{ t('二进制文件，无法显示差异') }}</h4>
       <div v-if="revision != null ? diff.size != null || diff.base_size != null : diff.size != null" class="kvs">
         <template v-if="revision != null">
-          <span v-if="diff.base_size != null">r{{ revision - 1 }} 之前：<b class="mono">{{ formatSize(diff.base_size) }}</b></span>
-          <span v-if="diff.size != null">r{{ revision }}：<b class="mono">{{ formatSize(diff.size) }}</b></span>
+          <span v-if="diff.base_size != null">{{ t('r{rev} 之前：', { rev: revision - 1 }) }}<b class="mono">{{ formatSize(diff.base_size) }}</b></span>
+          <span v-if="diff.size != null">{{ t('r{rev}：', { rev: revision }) }}<b class="mono">{{ formatSize(diff.size) }}</b></span>
         </template>
-        <span v-else>工作副本：<b class="mono">{{ formatSize(diff.size!) }}</b></span>
+        <span v-else>{{ t('工作副本：') }}<b class="mono">{{ formatSize(diff.size!) }}</b></span>
       </div>
     </div>
     <div v-else-if="diff?.too_large != null" class="dp-ph warn">
       <FileWarning class="ic i" />
-      <h4>文件过大（{{ formatSize(diff.too_large) }}），点击仍要显示</h4>
-      <p>直接渲染大文件差异可能导致短暂卡顿，已暂停自动加载。</p>
-      <Btn size="sm" :loading="loading" @click="load(true)"><Eye v-if="!loading" class="ic sm" />仍要显示</Btn>
+      <h4>{{ t('文件过大（{n}），点击仍要显示', { n: formatSize(diff.too_large) }) }}</h4>
+      <p>{{ t('直接渲染大文件差异可能导致短暂卡顿，已暂停自动加载。') }}</p>
+      <Btn size="sm" :loading="loading" @click="load(true)"><Eye v-if="!loading" class="ic sm" />{{ t('仍要显示') }}</Btn>
     </div>
     <div v-else-if="diff?.whitespace_only && diff.hunks.length === 0 && !diff.props.length" class="dp-ph dpw-only">
       <Space class="ic i" />
-      <h4>忽略空白后没有差异</h4>
-      <p>这个文件只改了空白：行尾空格和缩进。提交时这些改动仍会带上，不想要就还原这个文件。</p>
-      <Btn size="sm" @click="showAll">显示空白差异</Btn>
+      <h4>{{ t('忽略空白后没有差异') }}</h4>
+      <p>{{ t('这个文件只改了空白：行尾空格和缩进。提交时这些改动仍会带上，不想要就还原这个文件。') }}</p>
+      <Btn size="sm" @click="showAll">{{ t('显示空白差异') }}</Btn>
     </div>
     <div v-else-if="diff && diff.hunks.length === 0 && !diff.props.length" class="dp-ph">
       <FileIcon class="ic i" />
-      <h4>没有可显示的文本差异</h4>
-      <p>这个文件的内容没有变化，可能只改了属性。</p>
+      <h4>{{ t('没有可显示的文本差异') }}</h4>
+      <p>{{ t('这个文件的内容没有变化，可能只改了属性。') }}</p>
     </div>
     <template v-else-if="diff">
-      <section v-if="diff.props.length" :class="['dp-prop', { solo: diff.hunks.length === 0 }]" aria-label="属性改动">
+      <section v-if="diff.props.length" :class="['dp-prop', { solo: diff.hunks.length === 0 }]" :aria-label="t('属性改动')">
         <div class="pr-h">
           <Folder v-if="diff.path === '.' || diff.path === ''" class="ic sm" /><FileIcon v-else class="ic sm" />
           <span class="pr-p mono selectable trunc">{{ diff.path === "." ? file : diff.path || file }}</span>
-          <span class="pr-n mono trunc">{{ diff.props.map((p) => p.name).join("、") }}</span>
+          <span class="pr-n mono trunc">{{ listText(diff.props.map((p) => p.name)) }}</span>
         </div>
         <div v-for="p in diff.props" :key="p.name" class="pr-i">
           <div class="pr-hd">
@@ -291,19 +293,19 @@ watch(
           <pre v-if="p.old != null" class="pc-val del mono selectable">{{ p.old }}</pre>
           <pre v-if="p.new != null" class="pc-val add mono selectable">{{ p.new }}</pre>
         </div>
-        <div v-if="diff.hunks.length === 0" class="pr-f">{{ file === "." ? "只有属性改动，目录里的文件没有变化" : "只有属性改动，文件内容没有变化" }}</div>
+        <div v-if="diff.hunks.length === 0" class="pr-f">{{ file === "." ? t("只有属性改动，目录里的文件没有变化") : t("只有属性改动，文件内容没有变化") }}</div>
       </section>
       <div v-if="stripText" class="dp-strip" role="status">
-        <Info class="ic sm" /><span class="dp-st">{{ stripText.head }}<b>{{ stripText.n }} 行</b>{{ stripText.tail }}</span>
-        <button type="button" class="dp-sb" @click="showAll">显示</button>
+        <Info class="ic sm" /><span class="dp-st">{{ stripText.head }}<b>{{ t('{n} 行', { n: stripText.n }) }}</b>{{ stripText.tail }}</span>
+        <button type="button" class="dp-sb" @click="showAll">{{ t('显示') }}</button>
       </div>
       <div v-if="eol" class="dp-eol" role="status">
         <Info class="ic" />
         <div>
-          <p class="eh"><template v-if="eol.real > 0"><b>{{ eol.pairs }} 行都只是换行符变了（{{ eolWay }}），内容真正改了的只有 {{ eol.real }} 行。</b></template><template v-else><b>这个文件每一行都只改了换行符（{{ eolWay }}），内容没有变化。</b></template></p>
-          <p class="es">多半是编辑器换了换行设置。想保持 CRLF，在编辑器里改回去，或者给这个文件设 <span class="mono">svn:eol-style</span>。</p>
+          <p class="eh"><template v-if="eol.real > 0"><b>{{ t('{pairs} 行都只是换行符变了（{eolWay}），内容真正改了的只有 {real} 行。', { pairs: eol.pairs, eolWay, real: eol.real }) }}</b></template><template v-else><b>{{ t('这个文件每一行都只改了换行符（{eolWay}），内容没有变化。', { eolWay }) }}</b></template></p>
+          <p class="es"><T k="多半是编辑器换了换行设置。想保持 CRLF，在编辑器里改回去，或者给这个文件设 {prop}。"><template #prop><span class="mono">svn:eol-style</span></template></T></p>
         </div>
-        <Btn size="sm" @click="settings.setDiffOptions({ ignore_eol: true })">忽略换行符差异</Btn>
+        <Btn size="sm" @click="settings.setDiffOptions({ ignore_eol: true })">{{ t('忽略换行符差异') }}</Btn>
       </div>
       <div v-if="diff.hunks.length" :key="reflow" :class="['dp-wrap', { rf: reflow > 0 }]">
         <DiffView :diff="diff" :mode="mode" :compact="compact" :base-label="baseLabel" :locate="locate" :invisible="settings.showInvisible" :ignored="ignored" :revert="revertProp" :leaving="leaving" @revert="onRevert" />

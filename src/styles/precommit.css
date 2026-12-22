@@ -94,3 +94,6 @@ html.solid .pk-dlg { background: var(--paper); }
   .pk-chev, .pk-fold { transition: none; }
   .pk-chev.open { transform: rotate(90deg); }
 }
+
+/* English: the row's button keeps its full width; the file name gives way. */
+:root:lang(en) .pk-top .btn { flex: none; }

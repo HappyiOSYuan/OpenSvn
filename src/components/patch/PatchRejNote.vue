@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { T } from "../../i18n/T";
+import { t } from "../../i18n";
 import { TriangleAlert } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import { usePatchStore } from "../../stores/patch";
@@ -20,10 +22,10 @@ const cls = (l: string) => (l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : 
   <div v-if="r" class="dp-rej" role="status">
     <div class="dp-rej-h">
       <TriangleAlert class="ic" />
-      <div class="dp-rej-t"><b>补丁里有 {{ n }} 处没打上。</b>存在了 <span class="mono">{{ rejName }}</span>，对照着改完，删掉这个 .rej 文件。</div>
+      <div class="dp-rej-t"><b>{{ t('补丁里有 {n} 处没打上。', { n }) }}</b><T k="存在了 {file}，对照着改完，删掉这个 .rej 文件。"><template #file><span class="mono">{{ rejName }}</span></template></T></div>
       <div class="dp-rej-a">
-        <Btn size="xs" :aria-expanded="open" @click="open = !open">{{ open ? "收起" : "看没打上的部分" }}</Btn>
-        <Btn size="xs" @click="pt.cleanReject(wcPath, file)">删除 .rej 文件</Btn>
+        <Btn size="xs" :aria-expanded="open" @click="open = !open">{{ open ? t("收起") : t("看没打上的部分") }}</Btn>
+        <Btn size="xs" @click="pt.cleanReject(wcPath, file)">{{ t('删除 .rej 文件') }}</Btn>
       </div>
     </div>
     <div :class="['dp-rej-box', { open }]">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { Trash2 } from "lucide-vue-next";
 import { nextTick, ref, watch } from "vue";
 import { useTmStore } from "../../stores/timemachine";
@@ -57,7 +58,7 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <aside :class="['tm-drawer', { open: tm.open }]" aria-label="时光机和贮藏" :inert="!tm.open || undefined" @keydown="onKey">
+  <aside :class="['tm-drawer', { open: tm.open }]" :aria-label="t('时光机和贮藏')" :inert="!tm.open || undefined" @keydown="onKey">
     <div v-if="rendered" class="tm-in">
       <Transition :name="tm.dir === 'back' ? 'tm-stepb' : 'tm-stepf'" mode="out-in">
         <StashConfirm v-if="tm.tab === 'stash' && st.step === 'confirm' && st.detail" key="s-confirm" />
@@ -74,10 +75,10 @@ function onKey(e: KeyboardEvent) {
 
   <ConfirmDialog
     :open="!!tm.deleting"
-    title="删除这条快照？"
-    :desc="tm.deleting ? `「${tm.deleting.title}」（${whenLabel(tm.deleting.created_at)}）删除后，里面的 ${tm.deleting.files_count} 个文件无法再从时光机恢复。工作副本里的文件不受影响。` : ''"
+    :title="t('删除这条快照？')"
+    :desc="tm.deleting ? t('「{title}」（{n}）删除后，里面的 {files_count} 个文件无法再从时光机恢复。工作副本里的文件不受影响。', { title: tm.deleting.title, n: whenLabel(tm.deleting.created_at), files_count: tm.deleting.files_count }) : ''"
     :icon="Trash2"
-    confirm-label="删除快照"
+    :confirm-label="t('删除快照')"
     :busy="tm.deleteBusy"
     @confirm="tm.confirmDelete()"
     @close="tm.deleting = null"
@@ -85,10 +86,10 @@ function onKey(e: KeyboardEvent) {
 
   <ConfirmDialog
     :open="!!st.deleting"
-    title="删除这条贮藏？"
-    :desc="st.deleting ? `「${st.deleting.name}」（${whenLabel(st.deleting.created_at)}，${st.deleting.files_count} 个文件）删除后无法恢复，里面的改动会丢失。工作副本里的文件不受影响。` : ''"
+    :title="t('删除这条贮藏？')"
+    :desc="st.deleting ? t('「{name}」（{n}，{files_count} 个文件）删除后无法恢复，里面的改动会丢失。工作副本里的文件不受影响。', { name: st.deleting.name, n: whenLabel(st.deleting.created_at), files_count: st.deleting.files_count }) : ''"
     :icon="Trash2"
-    confirm-label="删除贮藏"
+    :confirm-label="t('删除贮藏')"
     :busy="st.deleteBusy"
     @confirm="st.confirmDelete()"
     @close="st.deleting = null"

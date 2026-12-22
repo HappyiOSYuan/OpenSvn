@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { ChevronRight, Folder, FolderTree } from "lucide-vue-next";
 import { computed, onMounted, reactive } from "vue";
 import { useBranchStore } from "../../stores/branch";
@@ -29,13 +30,13 @@ interface Row {
 const rows = computed<Row[]>(() => {
   const out: Row[] = [];
   const walk = (url: string, depth: number) => {
-    if (br.browse.loading[url] && !br.browse.cache[url]) out.push({ kind: "wait", url, name: "", depth, text: "正在读取…" });
+    if (br.browse.loading[url] && !br.browse.cache[url]) out.push({ kind: "wait", url, name: "", depth, text: t("正在读取…") });
     else if (br.browse.errors[url]) out.push({ kind: "err", url, name: "", depth, text: br.browse.errors[url].split("\n")[0] });
     for (const e of br.browse.cache[url] ?? []) {
       out.push({ kind: "dir", url: e.url, name: e.name, depth, meta: `${e.author}  ${monthDay(e.date)}` });
       if (open[e.url]) walk(e.url, depth + 1);
     }
-    if (br.browse.cache[url] && !br.browse.cache[url].length && depth > 0) out.push({ kind: "empty", url, name: "", depth, text: "没有子目录" });
+    if (br.browse.cache[url] && !br.browse.cache[url].length && depth > 0) out.push({ kind: "empty", url, name: "", depth, text: t("没有子目录") });
   };
   walk(props.root, 0);
   return out;
@@ -44,9 +45,9 @@ const rootName = computed(() => props.rootLabel ?? props.root.split("/").slice(-
 </script>
 
 <template>
-  <div class="rb" role="tree" aria-label="仓库里的目录">
+  <div class="rb" role="tree" :aria-label="t('仓库里的目录')">
     <button type="button" class="rbp-r" role="treeitem" @click="emit('pick', root)">
-      <FolderTree class="ic" /><span class="mono ell">{{ rootName }}</span><span class="rb-m ui">这一层</span>
+      <FolderTree class="ic" /><span class="mono ell">{{ rootName }}</span><span class="rb-m ui">{{ t('这一层') }}</span>
     </button>
     <template v-for="r in rows" :key="r.kind + r.url">
       <div v-if="r.kind !== 'dir'" :class="['rb-state', { err: r.kind === 'err' }]" :style="{ paddingLeft: 12 + (r.depth + 1) * 16 + 'px' }">{{ r.text }}</div>

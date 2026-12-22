@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { Ban, Layers, LayersPlus } from "lucide-vue-next";
 import { computed } from "vue";
 import { skipText, useClStore, whyLine } from "../../stores/changelist";
@@ -22,7 +23,7 @@ const first = computed(() => cl.items.find((s) => s.path === props.drag.ids[0]))
 const badge = computed(() => (first.value && categoryOf(first.value) ? BADGE[badgeKind(first.value)] : ["M", "M"]));
 const label = computed(() => {
   const name = splitPath(props.drag.ids[0]).name;
-  return props.drag.ids.length > 1 ? `${name} 等 ${props.drag.ids.length} 个文件` : name;
+  return props.drag.ids.length > 1 ? t("{name} 等 {n} 个文件", { name, n: props.drag.ids.length }) : name;
 });
 const why = computed(() => props.drag.ids.map((id) => cl.whyNot(id)).filter((w): w is NonNullable<typeof w> => !!w));
 const bad = computed(() => why.value.length === props.drag.ids.length);
@@ -31,16 +32,16 @@ const some = computed(() => !bad.value && why.value.length > 0);
 /** 指针下方小条的内容：能放 / 部分能放 / 全不能放。 */
 const tip = computed<{ kind: "ok" | "no"; icon: "layers" | "new" | "ban"; text: string } | null>(() => {
   const over = props.drag.over;
-  const skip = some.value ? `，跳过 ${skipText(why.value)}` : "";
+  const skip = some.value ? t("，跳过 {n}", { n: skipText(why.value) }) : "";
   if (bad.value) {
     const dir = why.value.every((w) => w === "directory");
-    const sub = props.drag.ids.length > 1 ? "这些文件" : dir ? "目录" : "未跟踪文件";
-    return { kind: "no", icon: "ban", text: `${sub}不能放进分组：${whyLine(why.value)}` };
+    const sub = props.drag.ids.length > 1 ? t("这些文件") : dir ? t("目录") : t("未跟踪文件");
+    return { kind: "no", icon: "ban", text: t("{sub}不能放进分组：{n}", { sub, n: whyLine(why.value) }) };
   }
-  if (over === "un") return { kind: "ok", icon: "layers", text: "移出分组" };
-  if (over === "new") return { kind: "ok", icon: "new", text: `新建分组${skip}` };
-  if (over?.startsWith("g:")) return { kind: "ok", icon: "layers", text: `放进「${over.slice(2)}」${skip}` };
-  return some.value ? { kind: "no", icon: "ban", text: `${skipText(why.value)}会被跳过` } : null;
+  if (over === "un") return { kind: "ok", icon: "layers", text: t("移出分组") };
+  if (over === "new") return { kind: "ok", icon: "new", text: t("新建分组{skip}", { skip }) };
+  if (over?.startsWith("g:")) return { kind: "ok", icon: "layers", text: t("放进「{n}」{skip}", { n: over.slice(2), skip }) };
+  return some.value ? { kind: "no", icon: "ban", text: t("{n}会被跳过", { n: skipText(why.value) }) } : null;
 });
 const gx = computed(() => props.drag.x + 12);
 const gy = computed(() => props.drag.y - 17);

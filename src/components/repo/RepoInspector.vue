@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, clauses } from "../../i18n";
 import { ArrowLeft, Copy, GitCompareArrows, CopyPlus, Download, Ellipsis, FileDown, FileQuestion, Folder, FolderDown, Info, Lock, Maximize2, TriangleAlert } from "lucide-vue-next";
 import { computed, watch } from "vue";
 import BlameView from "../diff/BlameView.vue";
@@ -22,7 +23,7 @@ const e = computed(() => repo.targetEntry);
 const isDir = computed(() => repo.targetIsDir);
 const d = computed(() => repo.targetDetail);
 const tab = computed(() => (isDir.value && repo.tab === "pv" ? "props" : repo.tab));
-const name = computed(() => (p.value ? nameOf(p.value) : repo.current ? repo.nameOfBm(repo.current) : "仓库"));
+const name = computed(() => (p.value ? nameOf(p.value) : repo.current ? repo.nameOfBm(repo.current) : t("仓库")));
 const last = computed(() => d.value.log?.[0] ?? null);
 const lock = computed(() => e.value?.lock ?? null);
 const multi = computed(() => repo.multi.length > 1);
@@ -72,38 +73,38 @@ watch(
 );
 
 const TABS_FILE = [
-  { value: "pv" as const, label: "预览" },
-  { value: "props" as const, label: "属性" },
-  { value: "hist" as const, label: "历史" },
+  { value: "pv" as const, get label() { return t("预览"); } },
+  { value: "props" as const, get label() { return t("属性"); } },
+  { value: "hist" as const, get label() { return t("历史"); } },
 ];
 const TABS_DIR = [
-  { value: "props" as const, label: "属性" },
-  { value: "hist" as const, label: "历史" },
+  { value: "props" as const, get label() { return t("属性"); } },
+  { value: "hist" as const, get label() { return t("历史"); } },
 ];
 
 const PROP_NOTE: Record<string, string> = {
-  "svn:externals": "外部定义",
-  "svn:needs-lock": "改之前要先锁定",
-  "svn:ignore": "忽略规则",
-  "svn:mime-type": "内容类型",
-  "svn:executable": "可执行",
-  "svn:eol-style": "换行风格",
-  "svn:keywords": "关键字替换",
-  "svn:mergeinfo": "合并记录",
-  "svn:global-ignores": "全局忽略规则",
+  get "svn:externals"() { return t("外部定义"); },
+  get "svn:needs-lock"() { return t("改之前要先锁定"); },
+  get "svn:ignore"() { return t("忽略规则"); },
+  get "svn:mime-type"() { return t("内容类型"); },
+  get "svn:executable"() { return t("可执行"); },
+  get "svn:eol-style"() { return t("换行风格"); },
+  get "svn:keywords"() { return t("关键字替换"); },
+  get "svn:mergeinfo"() { return t("合并记录"); },
+  get "svn:global-ignores"() { return t("全局忽略规则"); },
 };
 function propText(name: string, v: string) {
   const lines = v.split("\n");
-  if (name === "svn:mergeinfo" && lines.length > 3) return `${lines.slice(0, 3).join("\n")}\n… 共 ${lines.length} 行`;
+  if (name === "svn:mergeinfo" && lines.length > 3) return t("{n}\n… 共 {n2} 行", { n: lines.slice(0, 3).join("\n"), n2: lines.length });
   return v;
 }
 const lockWhen = computed(() => fmtWhen(lock.value?.created));
 const bigNote = computed(() => {
   const c = d.value.cat;
   if (!c?.truncated) return "";
-  return `文件有 ${bytesText(c.size)}，只显示前 ${bytesText(PREVIEW_MAX)}（约 ${totalLines.value.toLocaleString("en-US")} 行）。`;
+  return t("文件有 {n}，只显示前 {n2}（约 {n3} 行）。", { n: bytesText(c.size), n2: bytesText(PREVIEW_MAX), n3: totalLines.value.toLocaleString("en-US") });
 });
-const mimeText = computed(() => d.value.cat?.mime ?? "没有 svn:mime-type");
+const mimeText = computed(() => d.value.cat?.mime ?? t("没有 svn:mime-type"));
 const sizeText = computed(() => (e.value && e.value.kind === "file" ? fmtSize(e.value.size) : ""));
 function useRev(n: number) {
   void repo.setRev(n);
@@ -124,46 +125,46 @@ void Download;
 </script>
 
 <template>
-  <section class="paper rb-insp" aria-label="检查栏">
+  <section class="paper rb-insp" :aria-label="t('检查栏')">
     <template v-if="multi">
-      <div class="ins-h"><div class="t"><div class="fn">已选 {{ repo.multi.length }} 项</div><div class="fk">在表格上方的选择条里移动、复制或删除</div></div></div>
+      <div class="ins-h"><div class="t"><div class="fn">{{ t('已选 {n} 项', { n: repo.multi.length }) }}</div><div class="fk">{{ t('在表格上方的选择条里移动、复制或删除') }}</div></div></div>
     </template>
     <template v-else>
       <div class="ins-h">
-        <Btn v-if="repo.wide" variant="ghost" size="sm" class="back" @click="repo.setWide(null)"><ArrowLeft class="ic sm" />列表</Btn>
+        <Btn v-if="repo.wide" variant="ghost" size="sm" class="back" @click="repo.setWide(null)"><ArrowLeft class="ic sm" />{{ t('列表') }}</Btn>
         <div :class="['tile', { dir: isDir }]"><component :is="isDir ? Folder : fileIcon(name)" /></div>
         <div class="t">
           <div class="fn" :title="name">{{ name }}</div>
-          <div class="fk">{{ e ? kindWord(e) : "目录" }}{{ sizeText ? `，${sizeText}` : "" }}{{ !e && p === "" ? "，仓库根目录" : "" }}</div>
+          <div class="fk">{{ clauses([e ? kindWord(e) : t("目录"), sizeText, !e && p === "" ? t("仓库根目录") : ""].filter(Boolean)) }}</div>
         </div>
-        <Seg v-if="repo.wide && repo.wide !== 'img' && !isDir" :model-value="repo.wide" :options="[{ value: 'pv', label: '内容' }, { value: 'blame', label: '逐行追溯' }]" @update:model-value="repo.setWide($event as 'pv' | 'blame')" />
-        <Btn v-if="e" variant="ghost" size="sm" icon title="更多" aria-label="更多" @click="openMenu"><Ellipsis /></Btn>
+        <Seg v-if="repo.wide && repo.wide !== 'img' && !isDir" :model-value="repo.wide" :options="[{ value: 'pv', label: t('内容') }, { value: 'blame', label: t('逐行追溯') }]" @update:model-value="repo.setWide($event as 'pv' | 'blame')" />
+        <Btn v-if="e" variant="ghost" size="sm" icon :title="t('更多')" :aria-label="t('更多')" @click="openMenu"><Ellipsis /></Btn>
       </div>
       <div class="ins-url">
         <span class="mono" :title="urlText">{{ urlText }}</span>
         <span v-if="repo.past" class="at">@{{ repo.rev }}</span>
-        <Btn variant="ghost" size="xs" icon title="复制地址" aria-label="复制地址" @click="repo.copyUrl(p)"><Copy /></Btn>
+        <Btn variant="ghost" size="xs" icon :title="t('复制地址')" :aria-label="t('复制地址')" @click="repo.copyUrl(p)"><Copy /></Btn>
       </div>
 
       <template v-if="!repo.wide">
         <div class="ins-facts">
-          <span>最后修改</span>
+          <span>{{ t('最后修改') }}</span>
           <span v-if="d.logPhase === 'loading' && !last && !e"><Skeleton :w="150" :h="10" /></span>
           <span v-else-if="e || last"><span class="mono">r{{ e?.rev ?? last?.revision }}</span>　{{ e?.author ?? last?.author }}　{{ fmtWhen(e?.date ?? last?.date, true) }}</span>
           <span v-else>—</span>
-          <span>提交说明</span>
-          <span v-if="last" class="fmsg">{{ last.message.split("\n")[0] || "（没有说明）" }}</span>
+          <span>{{ t('提交说明') }}</span>
+          <span v-if="last" class="fmsg">{{ last.message.split("\n")[0] || t("（没有说明）") }}</span>
           <span v-else-if="d.logPhase === 'loading'"><Skeleton :w="190" :h="10" /></span>
           <span v-else>—</span>
           <template v-if="isDir">
-            <span>内容</span>
-            <span v-if="dirCounts">{{ dirCounts.dirs }} 个目录，{{ dirCounts.files }} 个文件</span>
-            <span v-else>{{ dirFailed ? "没能读取" : "正在读取…" }}</span>
+            <span>{{ t('内容') }}</span>
+            <span v-if="dirCounts">{{ t('{dirs} 个目录，{files} 个文件', { dirs: dirCounts.dirs, files: dirCounts.files }) }}</span>
+            <span v-else>{{ dirFailed ? t("没能读取") : t("正在读取…") }}</span>
           </template>
         </div>
         <div v-if="lock" class="ins-lock">
           <Lock />
-          <div>{{ lock.owner }} 锁定了这个文件{{ lockWhen ? `，${lockWhen}` : "" }}<template v-if="lock.comment">　<q>{{ lock.comment }}</q></template><br />别人解锁前，你可以看、可以导出，但提交不了对它的修改。</div>
+          <div>{{ lockWhen ? t("{owner} 锁定了这个文件，{when}", { owner: lock.owner, when: lockWhen }) : t("{owner} 锁定了这个文件", { owner: lock.owner }) }}<template v-if="lock.comment">　<q>{{ lock.comment }}</q></template><br />{{ t('别人解锁前，你可以看、可以导出，但提交不了对它的修改。') }}</div>
         </div>
         <div class="ins-tabs">
           <Seg :model-value="tab" :options="isDir ? TABS_DIR : TABS_FILE" @update:model-value="repo.setTab($event as 'pv' | 'props' | 'hist')" />
@@ -185,56 +186,56 @@ void Download;
         <!-- 逐行追溯 -->
         <template v-else-if="repo.wide === 'blame'">
           <div v-if="d.blamePhase === 'loading'" class="ins-sk"><Skeleton v-for="w in [260, 330, 210, 300, 240, 280, 190]" :key="w" :w="w" /></div>
-          <div v-else-if="d.blamePhase === 'error'" class="pv-bin"><div class="ic-box"><TriangleAlert /></div><h4>没能逐行追溯</h4><p>{{ d.blameErr }}</p></div>
+          <div v-else-if="d.blamePhase === 'error'" class="pv-bin"><div class="ic-box"><TriangleAlert /></div><h4>{{ t('没能逐行追溯') }}</h4><p>{{ d.blameErr }}</p></div>
           <BlameView v-else-if="d.blame" class="h2-blame" :lines="d.blame" @jump="useRev" />
         </template>
         <!-- 预览 -->
         <template v-else-if="tab === 'pv'">
           <div v-if="d.catPhase === 'loading' || d.catPhase === 'idle'" class="ins-sk"><Skeleton v-for="w in [250, 310, 180, 290, 230, 270]" :key="w" :w="w" /></div>
-          <div v-else-if="d.catPhase === 'error'" class="pv-bin"><div class="ic-box"><TriangleAlert /></div><h4>没能读取这个文件</h4><p>{{ d.catErr }}</p><div class="btns"><Btn size="sm" variant="out" @click="repo.loadCat(p, true)">重试</Btn></div></div>
+          <div v-else-if="d.catPhase === 'error'" class="pv-bin"><div class="ic-box"><TriangleAlert /></div><h4>{{ t('没能读取这个文件') }}</h4><p>{{ d.catErr }}</p><div class="btns"><Btn size="sm" variant="out" @click="repo.loadCat(p, true)">{{ t('重试') }}</Btn></div></div>
           <template v-else-if="d.cat?.kind === 'text'">
-            <div v-if="bigNote" class="pv-strip"><TriangleAlert /><span>{{ bigNote }}</span><Btn variant="ghost" size="xs" @click="exportIt">导出完整文件</Btn></div>
+            <div v-if="bigNote" class="pv-strip"><TriangleAlert /><span>{{ bigNote }}</span><Btn variant="ghost" size="xs" @click="exportIt">{{ t('导出完整文件') }}</Btn></div>
             <div class="pv-code" tabindex="0"><div v-for="l in textLines" :key="l.n" class="pl"><span class="g">{{ l.n }}</span><span class="c"><DiffCode :segs="l.segs" /></span></div></div>
           </template>
           <div v-else-if="d.cat?.kind === 'image'" class="pv-img">
-            <div class="frame"><img v-if="imgSrc" :src="imgSrc" :alt="name" /><span v-else style="color: var(--ink-3); font-size: 12px">图片较大（{{ bytesText(d.cat.size) }}），导出后查看</span></div>
-            <div class="cap">{{ bytesText(d.cat.size) }}{{ d.cat.mime ? `，${d.cat.mime.replace("image/", "").toUpperCase()}` : "" }}</div>
-            <Btn v-if="prevRev != null" variant="out" size="sm" class="ix-prev" @click="repo.setWide('img')"><GitCompareArrows class="ic sm" />和上一版比较<span class="mono muted">r{{ prevRev }}</span></Btn>
+            <div class="frame"><img v-if="imgSrc" :src="imgSrc" :alt="name" /><span v-else style="color: var(--ink-3); font-size: 12px">{{ t('图片较大（{n}），导出后查看', { n: bytesText(d.cat.size) }) }}</span></div>
+            <div class="cap">{{ clauses([bytesText(d.cat.size), d.cat.mime ? d.cat.mime.replace("image/", "").toUpperCase() : ""].filter(Boolean)) }}</div>
+            <Btn v-if="prevRev != null" variant="out" size="sm" class="ix-prev" @click="repo.setWide('img')"><GitCompareArrows class="ic sm" />{{ t('和上一版比较') }}<span class="mono muted">r{{ prevRev }}</span></Btn>
           </div>
           <div v-else class="pv-bin">
             <div class="ic-box"><FileQuestion /></div>
-            <h4>二进制文件，不能在这里预览</h4>
-            <p>{{ kindWord(e ?? { name, kind: "file" }) }}，{{ bytesText(d.cat?.size ?? e?.size) }}。导出到本地后用对应的应用打开。</p>
+            <h4>{{ t('二进制文件，不能在这里预览') }}</h4>
+            <p>{{ t('{kind}，{size}。导出到本地后用对应的应用打开。', { kind: kindWord(e ?? { name, kind: "file" }), size: bytesText(d.cat?.size ?? e?.size) }) }}</p>
             <span class="mono">{{ mimeText }}</span>
-            <div class="btns"><Btn size="sm" variant="ton" @click="repo.openWithApp([p])">用默认程序打开</Btn></div>
+            <div class="btns"><Btn size="sm" variant="ton" @click="repo.openWithApp([p])">{{ t('用默认程序打开') }}</Btn></div>
           </div>
         </template>
         <!-- 属性 -->
         <template v-else-if="tab === 'props'">
           <div v-if="d.propsPhase !== 'ready' && d.propsPhase !== 'error'" class="ins-sk"><Skeleton v-for="w in [120, 260, 90, 220]" :key="w" :w="w" /></div>
-          <div v-else-if="d.propsPhase === 'error'" class="pv-bin"><h4>没能读取属性</h4><div class="btns"><Btn size="sm" variant="out" @click="repo.loadProps(p, true)">重试</Btn></div></div>
+          <div v-else-if="d.propsPhase === 'error'" class="pv-bin"><h4>{{ t('没能读取属性') }}</h4><div class="btns"><Btn size="sm" variant="out" @click="repo.loadProps(p, true)">{{ t('重试') }}</Btn></div></div>
           <div v-else class="pr-list">
-            <p v-if="!d.props?.length" class="ins-sum">没有 svn 属性</p>
+            <p v-if="!d.props?.length" class="ins-sum">{{ t('没有 svn 属性') }}</p>
             <div v-for="pr in d.props" :key="pr.name" class="pr">
               <div class="k">{{ pr.name }}<span v-if="PROP_NOTE[pr.name]" class="muted">{{ PROP_NOTE[pr.name] }}</span></div>
               <div class="v">{{ propText(pr.name, pr.value) }}</div>
             </div>
-            <div class="pr-note"><Info />这里只能看。要改属性，检出后在工作副本里改，再提交。</div>
+            <div class="pr-note"><Info />{{ t('这里只能看。要改属性，检出后在工作副本里改，再提交。') }}</div>
           </div>
         </template>
         <!-- 历史 -->
         <template v-else>
           <div v-if="d.logPhase === 'loading' && !d.log" class="ins-sk"><Skeleton v-for="w in [230, 280, 200, 260, 240]" :key="w" :w="w" :h="12" /></div>
-          <div v-else-if="d.logPhase === 'error'" class="pv-bin"><h4>没能读取历史</h4><div class="btns"><Btn size="sm" variant="out" @click="repo.loadDetail(p, true)">重试</Btn></div></div>
+          <div v-else-if="d.logPhase === 'error'" class="pv-bin"><h4>{{ t('没能读取历史') }}</h4><div class="btns"><Btn size="sm" variant="out" @click="repo.loadDetail(p, true)">{{ t('重试') }}</Btn></div></div>
           <div v-else class="hs-list">
-            <div v-for="l in d.log" :key="l.revision" :class="['hs', { on: repo.rev === l.revision }]" role="button" tabindex="0" :title="`用 r${l.revision} 看`" @click="useRev(l.revision)" @keydown.enter="useRev(l.revision)">
+            <div v-for="l in d.log" :key="l.revision" :class="['hs', { on: repo.rev === l.revision }]" role="button" tabindex="0" :title="t('用 r{revision} 看', { revision: l.revision })" @click="useRev(l.revision)" @keydown.enter="useRev(l.revision)">
               <span class="r">r{{ l.revision }}</span>
-              <span class="m">{{ l.message.split("\n")[0] || "（没有说明）" }}</span>
+              <span class="m">{{ l.message.split("\n")[0] || t("（没有说明）") }}</span>
               <span class="w">{{ l.author }}　{{ fmtWhen(l.date) }}</span>
             </div>
             <div v-if="d.log" class="hs-more">
-              svn log 读了最近 {{ d.log.length }} 条
-              <Btn v-if="d.logMore" variant="link" size="xs" :loading="d.logPhase === 'loading'" @click="repo.loadMoreLog(p)">再读 20 条</Btn>
+              {{ t('svn log 读了最近 {n} 条', { n: d.log.length }) }}
+              <Btn v-if="d.logMore" variant="link" size="xs" :loading="d.logPhase === 'loading'" @click="repo.loadMoreLog(p)">{{ t('再读 20 条') }}</Btn>
             </div>
           </div>
         </template>
@@ -242,16 +243,16 @@ void Download;
 
       <div v-if="!repo.wide" class="ins-act">
         <template v-if="isDir">
-          <Btn variant="ton" size="sm" @click="repo.openCheckout(p)"><FolderDown class="ic sm" />检出…</Btn>
-          <Btn variant="out" size="sm" @click="exportIt"><FileDown class="ic sm" />导出…</Btn>
+          <Btn variant="ton" size="sm" @click="repo.openCheckout(p)"><FolderDown class="ic sm" />{{ t('检出…') }}</Btn>
+          <Btn variant="out" size="sm" @click="exportIt"><FileDown class="ic sm" />{{ t('导出…') }}</Btn>
           <span class="sp" />
-          <Btn v-if="p" variant="ghost" size="sm" @click="copyTo"><CopyPlus class="ic sm" />{{ isBranchLayer(p) && !repo.past ? "新建分支…" : "复制到…" }}</Btn>
+          <Btn v-if="p" variant="ghost" size="sm" @click="copyTo"><CopyPlus class="ic sm" />{{ isBranchLayer(p) && !repo.past ? t("新建分支…") : t("复制到…") }}</Btn>
         </template>
         <template v-else>
-          <Btn variant="out" size="sm" @click="exportIt"><FileDown class="ic sm" />导出…</Btn>
-          <Btn variant="out" size="sm" :disabled="d.cat?.kind === 'binary' || d.cat?.kind === 'image'" @click="repo.setWide('blame')">逐行追溯</Btn>
+          <Btn variant="out" size="sm" @click="exportIt"><FileDown class="ic sm" />{{ t('导出…') }}</Btn>
+          <Btn variant="out" size="sm" :disabled="d.cat?.kind === 'binary' || d.cat?.kind === 'image'" @click="repo.setWide('blame')">{{ t('逐行追溯') }}</Btn>
           <span class="sp" />
-          <Btn variant="ghost" size="sm" icon title="展开预览" aria-label="展开预览" @click="repo.setWide('pv')"><Maximize2 /></Btn>
+          <Btn variant="ghost" size="sm" icon :title="t('展开预览')" :aria-label="t('展开预览')" @click="repo.setWide('pv')"><Maximize2 /></Btn>
         </template>
       </div>
     </template>
