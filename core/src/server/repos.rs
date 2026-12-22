@@ -302,6 +302,8 @@ pub fn delete(env: &Env, name: &str, confirm: &str, backup_first: bool) -> NodeR
     }
     let path = require_repo(env, name)?;
     let _checking = super::verify::guard_change(env, name, None, "删除")?;
+    super::dump::ensure_idle(env, name, "删除")?;
+    let _scheduled = super::cron::hold(env, name, "删除")?;
     if env.node.is_local() {
         env.node.trash(&path)?;
         forget(env, name);

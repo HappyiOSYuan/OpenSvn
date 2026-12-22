@@ -134,6 +134,19 @@ async function runRemoteScenario(router: Router, name: string) {
 export async function runServerScenario(router: Router, name: string) {
   const page = name.match(/^srv-(people|verify)/)?.[1];
   if (page) return void (await router.push(`/server/local/${page}`));
+  if (name.startsWith("srv-sched") || name.startsWith("srv-dump")) {
+    // Backup tab of a remote repository (srv-sched*), or a node overview (srv-dump*, `-local` for this computer).
+    const node = name.startsWith("srv-dump") && name.includes("local") ? "local" : sshNode.id;
+    const sv = useServerStore();
+    await router.push(`/server/${node}`);
+    await waitFor(() => sv.loaded && sv.repos.length);
+    if (name.startsWith("srv-sched")) {
+      await router.push(`/server/${node}/repo/${encodeURIComponent(sv.repos[0].name)}`);
+      await waitFor(() => sv.repoInfo);
+      sv.tab = "bak";
+    }
+    return;
+  }
   if (name.startsWith("srv-remote") || name.startsWith("srv-node-")) return runRemoteScenario(router, name);
   const sv = useServerStore();
   if (name.endsWith("-loading")) {

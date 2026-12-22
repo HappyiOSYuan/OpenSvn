@@ -19,7 +19,7 @@ const youngest = (i: number) => (names[i] === "coupon-rules" ? 0 : 4812 - i * 37
 const repos: AdminRepo[] = names.map((name, i) => ({ name, path: `/Users/linzhiyuan/SvnRepos/${name}`, size_bytes: 86e6, youngest: youngest(i), last_date: "2026-12-18T09:12:00Z", last_author: "lin.zy", last_message: "更新渠道费率对照表", uuid: `9e4b2c71-5a08-4d3f-b61e-2c7a0f8d9${String(300 + i)}` }));
 
 const account = (name: string, groups: string[], disabled = false) => ({ name, groups, disabled });
-const users = [
+export const users = [
   account("zhou.mh", ["admins"]),
   account("gao.yuan", ["admins"]),
   account("lin.zy", ["dev"]),

@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CloseIntent } from "./closeIntent";
+import { QUIT_CANCEL, QUIT_TITLE, QUIT_WAIT, quitText, type QuitTask } from "../src/utils/quitTasks";
 import { Core, type CoreReply } from "./core";
 import { decideOpen } from "./openPath";
 import { initUpdater, updaterCancelInstall, updaterWillQuit } from "./updater";
@@ -23,8 +24,15 @@ const WRITE_METHODS = new Set([
   "hook_file_save", "hook_file_restore", "hook_file_delete", "hook_enable", "hook_disable",
   "hook_rules_save", "hook_rules_remove", "hook_message_save", "hook_message_remove",
   "user_disable", "user_enable", "note_set", "repo_verify", "backup_verify",
+  "server_schedule_save", "server_schedule_remove", "server_schedule_run", "repo_dump", "repo_load",
+  "users_import_apply", "authz_copy_apply",
 ]);
 let writesRunning = 0;
+/** Exports, imports and test runs in flight: quitting cancels them, so the user is asked first. */
+const longTasks = new Set<QuitTask>();
+const LONG_METHODS: Record<string, QuitTask["op"]> = { repo_dump: "dump", repo_load: "load", server_schedule_run: "testrun" };
+/** The backend gives cancelled work 20 s to clean up (core/src/server/mod.rs); wait a little longer. */
+const CLEANUP_STOP_MS = 25_000;
 
 /** The 60 backend commands the page may call (the only methods `core:invoke` forwards). */
 const METHODS = new Set([
@@ -163,6 +171,10 @@ const METHODS = new Set([
   "users_group_add",
   "users_group_remove",
   "users_group_set_members",
+  "users_import_preview",
+  "users_import_apply",
+  "authz_copy_preview",
+  "authz_copy_apply",
   "authz_get",
   "authz_parse",
   "authz_preview",
@@ -211,6 +223,18 @@ const METHODS = new Set([
   "backup_verify",
   "verify_cancel",
   "verify_status",
+  "server_schedule_get",
+  "server_schedule_preview",
+  "server_schedule_save",
+  "server_schedule_remove",
+  "server_schedule_run",
+  "server_schedule_cancel",
+  "server_schedule_log",
+  "repo_dump",
+  "repo_load",
+  "repo_load_check",
+  "dump_status",
+  "dump_cancel",
   "repo_bookmarks_list",
   "repo_bookmark_add",
   "repo_bookmark_rename",
@@ -276,7 +300,7 @@ const METHODS = new Set([
   "preview_file",
 ]);
 
-const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress"]);
+const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress", "schedule-progress", "dump-progress"]);
 
 app.setName("OpenSvn");
 
@@ -356,6 +380,11 @@ function createWindow(): BrowserWindow {
 
   // The page refuses to close while something is unsaved; it asks the user and says what they chose.
   win.on("close", () => closeIntent.windowClosing());
+  win.webContents.ipc.on("window:close-tasks", (event) => {
+    const tasks = closeIntent.exits(process.platform) ? [...longTasks] : [];
+    if (tasks.length) win.show();
+    event.returnValue = tasks;
+  });
   win.webContents.ipc.on("window:close-answer", (_event, proceed: unknown) => {
     const step = closeIntent.answer(proceed === true);
     if (step === "quit") app.quit();
@@ -402,8 +431,12 @@ function registerIpc(): void {
     const safeParams = params && typeof params === "object" ? params : {};
     if (!WRITE_METHODS.has(method)) return core.invoke(method, safeParams);
     writesRunning += 1;
+    const op = LONG_METHODS[method];
+    const task: QuitTask | null = op ? { op, repo: String((safeParams as { repo?: unknown }).repo ?? "") } : null;
+    if (task) longTasks.add(task);
     return core.invoke(method, safeParams).finally(() => {
       writesRunning -= 1;
+      if (task) longTasks.delete(task);
     });
   });
 
@@ -454,6 +487,17 @@ function registerIpc(): void {
     return result.filePath;
   });
 
+  // Only returns the picked path (the backend writes the file); the dialog asks before replacing.
+  ipcMain.handle("dialog:save-path", async (event, opts: unknown): Promise<string | null> => {
+    const o = (opts && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
+    const dialogOptions: SaveDialogOptions = {};
+    if (typeof o.title === "string") dialogOptions.title = o.title;
+    if (typeof o.defaultPath === "string") dialogOptions.defaultPath = o.defaultPath;
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const result = parent ? await dialog.showSaveDialog(parent, dialogOptions) : await dialog.showSaveDialog(dialogOptions);
+    return result.canceled || !result.filePath ? null : result.filePath;
+  });
+
   ipcMain.handle("dialog:open", async (event, opts: unknown): Promise<string | string[] | null> => {
     const o = (opts && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
     const properties: NonNullable<OpenDialogOptions["properties"]> = [o.directory === true ? "openDirectory" : "openFile"];
@@ -489,7 +533,17 @@ function runSmoke(win: BrowserWindow, dir: string): void {
   });
 }
 
-app.on("before-quit", () => closeIntent.quitRequested());
+app.on("before-quit", (event) => {
+  closeIntent.quitRequested();
+  // macOS with the window closed: there is no page to ask, so the system dialog does.
+  if (process.platform !== "darwin" || !longTasks.size || BrowserWindow.getAllWindows().length) return;
+  app.focus({ steal: true });
+  const chosen = dialog.showMessageBoxSync({ type: "warning", message: QUIT_TITLE, detail: quitText([...longTasks]), buttons: [QUIT_WAIT, QUIT_CANCEL], defaultId: 0, cancelId: 0 });
+  if (chosen === 1) return;
+  event.preventDefault();
+  closeIntent.answer(false);
+  updaterCancelInstall();
+});
 
 let quitting = false;
 // `will-quit`, not `before-quit`: the window may refuse to close (unsaved hook script), and then
@@ -501,7 +555,7 @@ app.on("will-quit", (event) => {
   const install = updaterWillQuit();
   // setImmediate: with no backend running `stop()` resolves at once, and Electron ignores an
   // `app.quit()` made while `will-quit` is still being handled; the app would then never exit.
-  void core.stop().finally(() =>
+  void core.stop(longTasks.size ? CLEANUP_STOP_MS : undefined).finally(() =>
     setImmediate(() => {
       install();
       app.quit();
@@ -524,7 +578,8 @@ void app.whenReady().then(() => {
   });
   core.start();
   registerIpc();
-  initUpdater({ isBusy: () => writesRunning > 0 });
+  // A restart for an update is refused during other writes; the long tasks get the quit question instead.
+  initUpdater({ isBusy: () => writesRunning > 0, blocksRestart: () => writesRunning > longTasks.size });
   mainWindow = createWindow();
   if (smokeDir) runSmoke(mainWindow, smokeDir);
 });

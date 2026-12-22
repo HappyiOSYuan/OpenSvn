@@ -40,6 +40,9 @@ struct Meta {
     revision: Option<u64>,
     #[serde(default)]
     size_bytes: u64,
+    /// When it was made (seconds since 1970). Older records have none: the id then tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    time: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,14 +157,14 @@ pub fn create(env: &Env, repo: &str, how: &str, progress: ProgressFn) -> NodeRes
     };
     if let Some(reason) = failure {
         let _ = env.node.remove_dir_all(&dest);
-        let meta = Meta { how: how.into(), ok: false, error: Some(reason.clone()), revision: None, size_bytes: 0 };
+        let meta = Meta { how: how.into(), ok: false, error: Some(reason.clone()), revision: None, size_bytes: 0, time: Some(unix_now()) };
         let _ = write_meta(env, repo, &id, &meta);
         report("备份没有完成", files, "done");
         return Err(CommandError::other(format!("备份没有完成：{reason}")));
     }
     let revision = youngest_of(env, &dest.to_string_lossy());
     let size = env.node.dir_size(&dest);
-    let meta = Meta { how: how.into(), ok: true, error: None, revision, size_bytes: size };
+    let meta = Meta { how: how.into(), ok: true, error: None, revision, size_bytes: size, time: Some(unix_now()) };
     write_meta(env, repo, &id, &meta)?;
     report("备份完成", files, "done");
     Ok(entry(env, repo, &id, &dest, &meta))
@@ -172,7 +175,7 @@ fn entry(env: &Env, repo: &str, id: &str, dest: &std::path::Path, meta: &Meta) -
         repo: repo.into(),
         id: id.into(),
         path: env.shown(dest),
-        time: parse_stamp_local(id),
+        time: meta.time.or_else(|| parse_stamp_local(id)),
         size_bytes: meta.size_bytes,
         revision: meta.revision,
         how: meta.how.clone(),
@@ -208,13 +211,19 @@ fn list_repo(env: &Env, repo: &str) -> Vec<BackupEntry> {
                     error: (!ok).then(|| "没有备份记录".to_string()),
                     revision: youngest_of(env, &dest.to_string_lossy()),
                     size_bytes: env.node.dir_size(&dest),
+                    time: None,
                 }
             });
             entry(env, repo, &id, &dest, &meta)
         })
         .collect();
-    out.sort_by(|a, b| b.id.cmp(&a.id));
+    out.sort_by(newest_first);
     out
+}
+
+/// The server's script and this computer may be in different time zones: the time stamp decides.
+fn newest_first(a: &BackupEntry, b: &BackupEntry) -> std::cmp::Ordering {
+    b.time.cmp(&a.time).then_with(|| b.id.cmp(&a.id))
 }
 
 /// Backups of one repository, or of all that have a backup folder, newest first.
@@ -237,7 +246,7 @@ pub fn list(env: &Env, repo: Option<&str>) -> NodeResult<Vec<BackupEntry>> {
                     all.extend(list_repo(env, &e.name));
                 }
             }
-            all.sort_by(|a, b| b.id.cmp(&a.id));
+            all.sort_by(newest_first);
             Ok(all)
         }
     }
@@ -316,6 +325,8 @@ pub fn restore(
         return Err(CommandError::other("这份备份没有完成，不能用来恢复"));
     }
     let _busy = BusyGuard::take(env, repo, &current)?;
+    super::dump::ensure_idle(env, repo, "恢复")?;
+    let _scheduled = super::cron::hold(env, repo, "恢复")?;
     let _checking_repo = super::verify::guard_change(env, repo, None, "恢复")?;
     let _checking_backup = super::verify::guard_change(env, repo, Some(id), "恢复")?;
     let remote = !env.node.is_local();
@@ -387,6 +398,7 @@ pub fn restore(
                 error: None,
                 revision: revision_before,
                 size_bytes: env.node.dir_size(&aside),
+                time: Some(unix_now()),
             };
             (write_meta(env, repo, id, &meta), Some(env.shown(&aside)))
         }

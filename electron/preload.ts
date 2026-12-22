@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { UpdatePrefs, UpdateSnapshot } from "../src/api/updateTypes";
 
 /** Backend events the page may subscribe to. */
-const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress"]);
+const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress", "schedule-progress", "dump-progress"]);
 
 contextBridge.exposeInMainWorld("opensvn", {
   invoke: (method: string, params?: Record<string, unknown>) => ipcRenderer.invoke("core:invoke", method, params ?? {}),
@@ -21,9 +21,12 @@ contextBridge.exposeInMainWorld("opensvn", {
   setSidebarRail: (rail: boolean) => ipcRenderer.send("window:sidebar-rail", rail),
   /** The answer to "unsaved changes" after the window refused to close. */
   closeAnswer: (proceed: boolean) => ipcRenderer.send("window:close-answer", proceed),
+  /** Asked while the window is closing: the long tasks this close would cancel (none when the app stays). */
+  closeTasks: () => ipcRenderer.sendSync("window:close-tasks"),
   appPath: (name: string) => ipcRenderer.invoke("app:path", name),
   openPath: (target: string) => ipcRenderer.invoke("shell:open-path", target),
   saveTextFile: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:save-text", opts),
+  savePath: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:save-path", opts),
   openDialog: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:open", opts),
   /** The path of a file dropped into the window (the File object has no path any more). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),

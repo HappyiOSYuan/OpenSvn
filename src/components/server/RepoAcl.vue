@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { CircleAlert, Database, Ellipsis, File, Folder, Globe, History, Info, Key, KeyRound, Plus, ShieldCheck, Trash2, User, UserPlus, Users, X, Download } from "lucide-vue-next";
+import { CircleAlert, CopyPlus, Database, Ellipsis, File, Folder, Globe, History, Info, Key, KeyRound, Plus, ShieldCheck, Trash2, User, UserPlus, Users, X, Download } from "lucide-vue-next";
 import { computed, nextTick, ref, watch } from "vue";
 import { avHue, avTxt } from "../../utils/avatar";
+import { useCopyPermsStore } from "../../stores/copyPerms";
 import { usePeopleStore } from "../../stores/people";
 import { parentOf, useServerStore, type Cell } from "../../stores/server";
 import { relativeDateTime } from "../../utils/format";
@@ -12,6 +13,7 @@ import SvSkeleton from "./SvSkeleton.vue";
 import PopMenu, { type PopItem } from "./PopMenu.vue";
 
 const sv = useServerStore();
+const copyPerms = useCopyPermsStore();
 const u = computed(() => sv.users);
 const VIEWS = computed(() => [
   { value: "users" as const, label: u.value ? `用户 ${u.value.users.length}` : "用户" },
@@ -258,6 +260,7 @@ watch(
       <h3>权限</h3>
       <Seg :model-value="sv.rawMode ? 'raw' : 'table'" :options="viewOpts" @update:model-value="(v) => sv.setRaw(v === 'raw')" />
       <span class="sp" />
+      <Btn variant="out" size="sm" :disabled="!sv.snapshot || !u" @click="copyPerms.start()"><CopyPlus class="ic sm" />复制到其他仓库…</Btn>
       <Btn variant="out" size="sm" @click="sv.dlg = { kind: 'protect' }"><ShieldCheck class="ic sm" />保护分支…</Btn>
       <PopMenu :items="bakItems" align="right" :width="300" @open="sv.openBackups()" @pick="pickBak">
         <template #default="{ toggle }"><Btn variant="out" size="sm" icon title="备份与回滚" aria-label="备份与回滚" data-acl-baks @click="toggle"><History class="ic" /></Btn></template>

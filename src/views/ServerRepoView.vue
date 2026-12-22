@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import SvSkeleton from "../components/server/SvSkeleton.vue";
-import { Copy, Database, Ellipsis, FolderOpen, Trash2 } from "lucide-vue-next";
+import { Copy, Database, Download, Ellipsis, FolderOpen, Trash2 } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { revealInFolder } from "../api/bridge";
@@ -13,10 +13,12 @@ import RepoInfo from "../components/server/RepoInfo.vue";
 import Btn from "../components/ui/Btn.vue";
 import Seg from "../components/ui/Seg.vue";
 import { useServerStore, type RepoTab } from "../stores/server";
+import { useDumpStore } from "../stores/dump";
 import { platformName } from "../platform";
 import { copyText } from "../utils/clipboard";
 
 const sv = useServerStore();
+const dumps = useDumpStore();
 const route = useRoute();
 const router = useRouter();
 const name = computed(() => String(route.params.name));
@@ -71,12 +73,14 @@ onBeforeUnmount(() => {
 const moreItems = computed(() => [
   { key: "copy", label: "复制地址", icon: Copy },
   sv.isRemote ? { key: "reveal", label: "复制服务器上的路径", icon: Copy } : { key: "reveal", label: `在${finder.value}中显示`, icon: FolderOpen },
+  { key: "export", label: "导出仓库…", icon: Download },
   { type: "sep" as const },
   { key: "del", label: "删除仓库…", icon: Trash2, red: true },
 ]);
 function onMore(k: string) {
   if (k === "copy") void copyText(url.value);
   else if (k === "reveal" && sv.repoInfo) void (sv.isRemote ? copyText(sv.repoInfo.path) : revealInFolder(sv.repoInfo.path));
+  else if (k === "export") dumps.dlg = { kind: "export", node: sv.nodeId, repo: name.value };
   else if (k === "del") sv.dlg = { kind: "delRepo" };
 }
 </script>

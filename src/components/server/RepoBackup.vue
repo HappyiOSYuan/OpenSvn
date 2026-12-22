@@ -14,6 +14,10 @@ import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
 import PopMenu from "./PopMenu.vue";
 import SvSkeleton from "./SvSkeleton.vue";
+import ErrNote from "./ErrNote.vue";
+import ServerSchedule from "./ServerSchedule.vue";
+import { useScheduleStore } from "../../stores/schedule";
+import "../../styles/dump.css";
 
 const sv = useServerStore();
 // 每份完整备份可以单独检查；同一个仓库和它的备份一次只能查一个
@@ -41,6 +45,27 @@ function toggleErr(id: string) {
 const startCheck = (id: string) => sv.curRepo && void verify.start(sv.nodeId, sv.curRepo, id);
 const cancelCheck = () => sv.curRepo && void verify.cancel(sv.nodeId, sv.curRepo);
 const sched = computed(() => sv.node?.schedule);
+// 远程节点可以把定时备份装到服务器上；默认按服务器上装没装来选
+const schedStore = useScheduleStore();
+const remoteState = computed(() => schedStore.of(sv.nodeId));
+const exec = computed(() => (!sv.isRemote ? "client" : (remoteState.value.exec ?? (remoteState.value.status?.installed ? "server" : "client"))));
+const reading = computed(() => sv.isRemote && !remoteState.value.status && remoteState.value.loading && remoteState.value.exec === null);
+const EXEC = [
+  { value: "client" as const, label: "由这台电脑执行" },
+  { value: "server" as const, label: "由服务器执行" },
+];
+function setExec(v: "client" | "server") {
+  // 服务器上已经装了：先停用（要确认），停用后才回到这台电脑执行
+  if (v === "client" && remoteState.value.status?.installed) schedStore.dlg = { node: sv.nodeId, kind: "disable" };
+  else schedStore.patch(sv.nodeId, { exec: v });
+}
+watch(
+  () => [sv.nodeId, sv.isRemote, sv.node?.backup_dir] as const,
+  ([node, remote]) => {
+    if (remote) void schedStore.load(node);
+  },
+  { immediate: true },
+);
 const finder = computed(() => (platformName.value === "windows" ? "资源管理器" : "访达"));
 const SCHED = [
   { value: "off", label: "不定时" },
@@ -107,13 +132,31 @@ async function saveDir() {
 </script>
 
 <template>
-  <div class="paper" style="flex: 1">
+  <div :class="['paper', { 'bk-scroll': exec === 'server' }]" style="flex: 1">
     <div class="bk-top">
       <span class="li-ic pri" style="width: 34px; height: 34px; border-radius: 10px"><DatabaseBackup /></span>
       <span class="t"><b>备份 {{ sv.curRepo }}</b><span>用 svnadmin hotcopy 完整复制仓库，连同钩子和 conf 里的 passwd、authz。恢复时把目录整个换回去，几十秒就能完成</span></span>
       <Btn variant="primary" :loading="running" @click="sv.backupNow()"><HardDriveUpload v-if="!running" class="ic sm inv" />{{ running ? "正在备份…" : "立即备份" }}</Btn>
     </div>
-    <div class="bk-set">
+    <div class="bk-node-head">
+      <h4><CalendarClock />定时自动备份</h4>
+      <span class="bk-scope" :title="`对整个节点「${sv.node?.name}」的全部 ${sv.repos.length} 个仓库生效`">对整个节点「{{ sv.node?.name }}」的全部 {{ sv.repos.length }} 个仓库生效</span>
+      <span class="sp" />
+      <Seg v-if="sv.isRemote && !reading" :model-value="exec" :options="EXEC" @update:model-value="(v) => setExec(v as 'client' | 'server')" />
+      <span v-else-if="!sv.isRemote" class="tag neu">本机节点由这台电脑执行</span>
+    </div>
+    <div v-if="reading" class="ds-body"><span class="sv-fh">正在读取服务器上的定时备份状态…</span></div>
+    <div v-if="remoteState.error && sv.isRemote" class="ds-body">
+      <ErrNote title="读不到服务器上的定时备份状态" :text="remoteState.error.message" />
+      <div><Btn variant="out" size="sm" :loading="remoteState.loading" @click="schedStore.load(sv.nodeId)"><RefreshCw class="ic sm" />重试</Btn></div>
+    </div>
+    <ServerSchedule v-if="exec === 'server' && !reading && remoteState.status" @client="setExec('client')">
+      <template #dir>
+        <div v-if="editingDir" class="v"><input v-model="dirText" class="input mono" style="height: 28px; flex: 1; min-width: 0" type="text" spellcheck="false" aria-label="服务器上的备份目录" data-autofocus @keydown.enter.prevent="saveDir" @keydown.esc.stop="editingDir = false" /><Btn variant="link" size="xs" @click="saveDir">保存</Btn></div>
+        <div v-else class="v"><span class="mono">{{ sv.node?.backup_dir }}</span><Btn variant="link" size="xs" @click="startDir">更改</Btn></div>
+      </template>
+    </ServerSchedule>
+    <div v-if="exec === 'client' && !reading" class="bk-set">
       <div>
         <div class="l"><Folder class="ic sm" />备份目录</div>
         <div v-if="editingDir" class="v"><input v-model="dirText" class="input mono" style="height: 28px; flex: 1; min-width: 0" type="text" spellcheck="false" aria-label="服务器上的备份目录" data-autofocus @keydown.enter.prevent="saveDir" @keydown.esc.stop="editingDir = false" /><Btn variant="link" size="xs" @click="saveDir">保存</Btn></div>
@@ -135,7 +178,7 @@ async function saveDir() {
         <div class="sub">超出的从最早的开始删。手动备份不计入，不会被自动删。</div>
       </div>
     </div>
-    <div style="flex: 1; overflow: auto">
+    <div :class="{ 'bk-list': exec !== 'server' }">
       <table class="tbl">
         <thead><tr><th>时间</th><th class="r">版本</th><th class="r hide-min">大小</th><th class="hide-min">方式</th><th>复制</th><th>完整性检查</th><th class="r" /></tr></thead>
         <tbody>
