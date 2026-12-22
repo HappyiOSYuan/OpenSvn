@@ -1,5 +1,6 @@
 // Pure helpers of the updater: version compare, electron-builder update ymls, checksum, install script.
 // No electron imports and only erasable TypeScript, so scripts/ and the tests can run this file with plain node.
+import type { UpdatePrefs } from "../src/api/updateTypes";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 
@@ -233,4 +234,13 @@ export function trashName(version: string, taken: (name: string) => boolean, now
   const p = (n: number) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
   return `${base} ${stamp}.app`;
+}
+
+/** Saved preferences on top of the defaults: a missing or wrong-typed value keeps what `base` has. */
+export function mergeUpdatePrefs(base: UpdatePrefs, raw: unknown): UpdatePrefs {
+  const next = { ...base };
+  if (!raw || typeof raw !== "object") return next;
+  const r = raw as Record<string, unknown>;
+  for (const key of Object.keys(base) as (keyof UpdatePrefs)[]) if (typeof r[key] === typeof base[key]) Object.assign(next, { [key]: r[key] });
+  return next;
 }

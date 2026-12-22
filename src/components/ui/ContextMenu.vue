@@ -1,10 +1,19 @@
 <script setup lang="ts">
-import { Check } from "lucide-vue-next";
+import { Check, ChevronDown } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { closeContextMenu, contextMenu } from "../../composables/useContextMenu";
+import { useMoreBelow } from "../../composables/useMoreBelow";
 
 const root = ref<HTMLElement | null>(null);
 const pos = ref({ x: 0, y: 0 });
+const { more, measure } = useMoreBelow(root);
+/** Scrolling the page moves what the menu belongs to and closes it; scrolling the menu itself does not. */
+function onScroll(e: Event) {
+  if (e.target !== root.value) closeContextMenu();
+}
+function onResize() {
+  closeContextMenu();
+}
 
 // Keep the menu inside the window: measured after it renders.
 watch(
@@ -14,16 +23,19 @@ watch(
       pos.value = { x: contextMenu.x, y: contextMenu.y };
       document.addEventListener("mousedown", onDoc, true);
       document.addEventListener("keydown", onKey, true);
-      document.addEventListener("scroll", closeContextMenu, true);
+      document.addEventListener("scroll", onScroll, true);
+      window.addEventListener("resize", onResize);
       window.addEventListener("blur", closeContextMenu);
       await nextTick();
       const el = root.value;
       if (el) {
-        const r = el.getBoundingClientRect();
+        // Not getBoundingClientRect: the entering menu is still scaled down.
         pos.value = {
-          x: Math.max(4, Math.min(contextMenu.x, window.innerWidth - r.width - 4)),
-          y: Math.max(4, Math.min(contextMenu.y, window.innerHeight - r.height - 4)),
+          x: Math.max(4, Math.min(contextMenu.x, window.innerWidth - el.offsetWidth - 4)),
+          y: Math.max(4, Math.min(contextMenu.y, window.innerHeight - el.offsetHeight - 4)),
         };
+        el.scrollTop = 0;
+        measure();
       }
     } else {
       unlisten();
@@ -42,7 +54,8 @@ function onKey(e: KeyboardEvent) {
 function unlisten() {
   document.removeEventListener("mousedown", onDoc, true);
   document.removeEventListener("keydown", onKey, true);
-  document.removeEventListener("scroll", closeContextMenu, true);
+  document.removeEventListener("scroll", onScroll, true);
+  window.removeEventListener("resize", onResize);
   window.removeEventListener("blur", closeContextMenu);
 }
 onBeforeUnmount(unlisten);
@@ -57,7 +70,7 @@ function run(i: number) {
 
 <template>
   <Transition name="pop">
-    <div v-if="contextMenu.open" ref="root" class="menu-pop ctx-menu" role="menu" :style="style" @contextmenu.prevent>
+    <div v-if="contextMenu.open" ref="root" class="menu-pop ctx-menu cm" role="menu" :style="style" @scroll="measure" @contextmenu.prevent>
       <template v-for="(it, i) in contextMenu.items" :key="it.label">
         <div v-if="it.sepBefore" class="m-sep" />
         <div v-if="it.head" class="m-h">{{ it.label }}</div>
@@ -67,6 +80,7 @@ function run(i: number) {
           <span v-if="it.checked !== undefined" class="menu-check"><Check v-if="it.checked" class="ic sm" /></span>
         </button>
       </template>
+      <div v-if="more" class="cm-more" aria-hidden="true"><ChevronDown class="ic sm" /></div>
     </div>
   </Transition>
 </template>

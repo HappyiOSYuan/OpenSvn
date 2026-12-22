@@ -34,6 +34,10 @@ export interface UpdatePrefs {
   update_install_on_quit: boolean;
   /** A version the user chose not to be reminded about. */
   update_skipped_version: string;
+  /** Pop up a dialog once when a new version is there. */
+  update_popup_prompt: boolean;
+  /** The last version the dialog was popped up for: it does not pop up for that one again. */
+  update_prompted_version: string;
 }
 
 /** The release being offered: what the notes panel shows. */
@@ -87,4 +91,6 @@ export const DEFAULT_UPDATE_PREFS: UpdatePrefs = {
   update_auto_download: true,
   update_install_on_quit: true,
   update_skipped_version: "",
+  update_popup_prompt: true,
+  update_prompted_version: "",
 };
