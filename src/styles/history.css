@@ -39,6 +39,9 @@
 .h2-lg:hover { background: var(--state); }
 .h2-lg.sel { background: var(--background-selected); box-shadow: inset 0 0 0 1px var(--border-selected); }
 .h2-lg.sel:hover { background: var(--background-selected-hovered); }
+.h2-lg.h2-flash { animation: h2Flash 600ms var(--e-out); }
+@keyframes h2Flash { 0% { box-shadow: 0 0 0 3px var(--border-focused); } 100% { box-shadow: 0 0 0 0 transparent; } }
+html.rm .h2-lg.h2-flash { animation: none; }
 .h2-lg:focus-visible { outline: 2px solid var(--border-focused); outline-offset: 2px; }
 .h2-lg .rv { font: 600 12px var(--mono); color: var(--pri-ink); padding-top: 1px; }
 .h2-lg .m { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }

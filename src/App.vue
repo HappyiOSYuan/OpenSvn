@@ -8,6 +8,8 @@ import QuitTasks from "./components/layout/QuitTasks.vue";
 import TransferPanel from "./components/transfer/TransferPanel.vue";
 import { useTransferStore } from "./stores/transfer";
 import UpdatePanel from "./components/updater/UpdatePanel.vue";
+import IncomingToastStack from "./components/notify/IncomingToastStack.vue";
+import { useIncomingStore } from "./stores/incoming";
 import { useUpdatePrompt } from "./composables/useUpdatePrompt";
 import UpfHost from "./components/preflight/UpfHost.vue";
 import QuickLookPanel from "./components/quicklook/QuickLookPanel.vue";
@@ -29,6 +31,8 @@ const pod = usePodStore();
 const repoStore = useRepoStore();
 const transfer = useTransferStore();
 useUpdatePrompt();
+const incoming = useIncomingStore();
+onMounted(() => void incoming.init(router));
 onMounted(() => void transfer.listen());
 onBeforeUnmount(() => transfer.stopListening());
 
@@ -122,6 +126,7 @@ const blob = (i: number) => {
     <QuitTasks />
     <QuickLookPanel />
     <UpfHost />
+    <IncomingToastStack v-if="!bare" />
     <UpdatePanel v-if="!bare" />
   </div>
 </template>

@@ -14,11 +14,33 @@ const LAYERS = '.dlg-root, [role="dialog"], [role="alertdialog"], [role="menu"],
 /** Input types one does not type into. */
 const NOT_TYPING = new Set(["checkbox", "radio", "button", "submit", "range", "file", "color"]);
 
-function typing(): boolean {
+const TYPING_MS = 30_000;
+
+function inField(): boolean {
   const el = document.activeElement as HTMLElement | null;
   if (!el) return false;
   if (el instanceof HTMLInputElement) return !NOT_TYPING.has(el.type);
   return el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || el.isContentEditable;
+}
+
+/** "Typing": an input method is composing, or a key went into a text field in the last 30 seconds. */
+function useTyping() {
+  let lastKey = -Infinity;
+  let composing = false;
+  const key = () => {
+    if (inField()) lastKey = Date.now();
+  };
+  const start = () => (composing = true);
+  const end = () => {
+    composing = false;
+    lastKey = Date.now();
+  };
+  const events = [["keydown", key], ["compositionstart", start], ["compositionend", end]] as const;
+  for (const [name, fn] of events) document.addEventListener(name, fn, true);
+  onBeforeUnmount(() => {
+    for (const [name, fn] of events) document.removeEventListener(name, fn, true);
+  });
+  return () => composing || Date.now() - lastKey < TYPING_MS;
 }
 
 /**
@@ -32,6 +54,7 @@ export function useUpdatePrompt() {
   const dumps = useDumpStore();
   const schedule = useScheduleStore();
   const route = useRoute();
+  const typing = useTyping();
 
   const due = () => up.prefs.update_popup_prompt && !!up.promptVersion && up.prefs.update_prompted_version !== up.promptVersion;
   const blocked = () =>

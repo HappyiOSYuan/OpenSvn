@@ -51,15 +51,24 @@ test("UI-151 稍后、点遮罩：弹窗关闭，侧栏标签还在，点它能�
   await expect(label(page)).toBeVisible();
 });
 
-test("UI-152 正在输入文字时不弹，移开后再弹", async ({ openScenario }) => {
+test("UI-152 30 秒内敲过字或输入法组字中不弹；只是光标停在输入框不算", async ({ openScenario }) => {
   const page = await openScenario("commit", PROMPT("pan-dl"));
+  // 时间由测试拨动，不真的等 30 秒。
+  await page.clock.install();
   const box = page.locator("textarea").first();
   await box.click();
+  await page.keyboard.type("fix");
   await au(page, "pan-ready");
-  await settle(page);
+  await page.clock.runFor(20_000);
+  await expect(dialog(page)).toHaveCount(0);
+  await box.dispatchEvent("compositionstart");
+  await page.clock.runFor(20_000);
+  await expect(dialog(page)).toHaveCount(0);
+  await box.dispatchEvent("compositionend");
+  await page.clock.runFor(29_000);
   await expect(dialog(page)).toHaveCount(0);
   await expect(box).toBeFocused();
-  await box.blur();
+  await page.clock.runFor(3_000);
   await expect(dialog(page)).toBeVisible();
 });
 

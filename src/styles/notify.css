@@ -1,0 +1,66 @@
+/* ---------- 新提交轻提示（右上角，避开顶栏和 Windows 系统按钮） ---------- */
+.nc-stack { position: fixed; top: 58px; right: 16px; width: 364px; z-index: 34; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.nc-stack.drawer { right: 384px; }
+.nc-card, .nc-fold { pointer-events: auto; background: var(--elevation-surface-overlay); -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6); box-shadow: inset 0 0 0 .5px var(--rim), var(--shadow-f); }
+html.solid .nc-card, html.solid .nc-fold { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.nc-card { border-radius: 16px; padding: 12px 14px; }
+.nc-fold { border-radius: 14px; overflow: hidden; }
+.nc-top, .nc-who, .nc-fold-bar, .nc-fold-item, .nc-fold-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.nc-tile { width: 22px; height: 22px; border-radius: 7px; flex: none; display: grid; place-items: center; color: var(--on-tile); background: oklch(var(--accent-l) calc(var(--accent-c) * var(--wsc, 1)) var(--wh, 258)); }
+.nc-tile svg { width: 12px; height: 12px; }
+.nc-repo { flex: 1; min-width: 0; font-size: 13px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nc-cnt { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 10px; background: var(--background-information); color: var(--text-information); font: 600 11px/1 var(--ui); font-variant-numeric: tabular-nums; }
+.nc-cnt svg { width: 11px; height: 11px; }
+.nc-body { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--border); }
+.nc-who { font-size: 12px; color: var(--ink-3); }
+.nc-author { font-weight: 600; color: var(--ink); }
+.nc-rev { font: 600 11.5px var(--mono); color: var(--text-brand); }
+.nc-time { margin-left: auto; font-size: 11.5px; }
+.nc-msg { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.nc-msg.empty { color: var(--ink-3); }
+.nc-overlap { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-warning); }
+.nc-overlap svg { width: 13px; height: 13px; flex: none; }
+.nc-overlap span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nc-foot { margin-top: 10px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.nc-hint { margin-right: auto; font-size: 11.5px; color: var(--ink-3); }
+.nc-fold-bar { height: 44px; padding: 0 10px 0 12px; }
+.nc-dots { display: inline-flex; flex: none; }
+.nc-dots i { width: 10px; height: 10px; border-radius: 4px; margin-left: -3px; background: oklch(var(--accent-l) calc(var(--accent-c) * var(--wsc, 1)) var(--wh, 258)); }
+.nc-dots i:first-child { margin-left: 0; }
+.nc-fold-t { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nc-fold-list { border-top: 1px solid var(--line); max-height: 256px; overflow-y: auto; }
+.nc-fold-item { padding: 8px 12px; }
+.nc-fold-item + .nc-fold-item { border-top: 1px solid var(--line); }
+.nc-fold-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nc-fold-name, .nc-fold-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nc-fold-name { font-size: 12.5px; font-weight: 600; }
+.nc-fold-sub { font-size: 11.5px; color: var(--ink-3); }
+.nc-fold-foot { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; border-top: 1px solid var(--line); background: var(--paper-2); font-size: 11.5px; color: var(--ink-3); }
+.nc-enter-active { transition: opacity 240ms var(--e-out), transform 240ms var(--e-out); }
+.nc-leave-active { transition: opacity 160ms var(--e-exit), transform 160ms var(--e-exit); }
+.nc-enter-from { opacity: 0; transform: translateY(-8px) scale(.98); }
+.nc-leave-to { opacity: 0; transform: translateX(12px) scale(.98); }
+html.rm .nc-enter-active, html.rm .nc-leave-active { transition: opacity 120ms linear; }
+html.rm .nc-enter-from, html.rm .nc-leave-to { transform: none; }
+@media (max-width: 1099px) {
+  .nc-stack { width: 326px; right: 12px; }
+  .nc-stack.drawer { right: 328px; }
+  .nc-fold-list { max-height: 204px; }
+}
+
+/* ---------- 设置：新提交通知 ---------- */
+.nt-h { font-weight: 500; font-size: 12px; color: var(--ink-3); margin-left: 8px; }
+.nt-pick { padding: 11px 16px 14px; border-top: 1px solid var(--line); }
+.nt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.nt-acts { display: flex; gap: 4px; flex: none; }
+.nt-list { margin-top: 10px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--border); max-height: 248px; overflow-y: auto; }
+.nt-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 12px; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; }
+.nt-row:hover { background: var(--state); }
+.nt-row + .nt-row { border-top: 1px solid var(--line); }
+.nt-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.nt-name, .nt-br { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-name { font-size: 13px; font-weight: 600; }
+.nt-br { font: 11px var(--mono); color: var(--ink-3); }
+.nt-st { font-size: 11.5px; color: var(--ink-3); flex: none; }
+.nt-st.on { color: var(--text-brand); font-weight: 600; }
+.nt-err { color: var(--text-danger); }

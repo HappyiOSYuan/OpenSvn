@@ -34,6 +34,8 @@ interface Window {
     pathForFile?(file: File): string;
     /** Update reminder and self-update (electron/updater.ts). */
     update?: import("./api/updateTypes").UpdateBridge;
+    /** New-commit notifications (electron/notify.ts). */
+    notify?: import("./api/notifyTypes").NotifyBridge;
     openDialog(opts: {
       directory?: boolean;
       multiple?: boolean;

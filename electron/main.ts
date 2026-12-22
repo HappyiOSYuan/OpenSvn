@@ -8,6 +8,7 @@ import { QUIT_CANCEL, QUIT_TITLE, QUIT_WAIT, quitText, type QuitTask } from "../
 import { Core, type CoreReply } from "./core";
 import { decideOpen } from "./openPath";
 import { lockCopy, sweepCopies } from "./openTemp";
+import { Notifier } from "./notify";
 import { initUpdater, updaterCancelInstall, updaterWillQuit } from "./updater";
 
 const DEV_URL = "http://localhost:1420";
@@ -29,6 +30,7 @@ const WRITE_METHODS = new Set([
   "users_import_apply", "authz_copy_apply",
 ]);
 let writesRunning = 0;
+let notifier: Notifier;
 /** Exports, imports and test runs in flight: quitting cancels them, so the user is asked first. */
 const longTasks = new Set<QuitTask>();
 const LONG_METHODS: Record<string, QuitTask["op"]> = { repo_dump: "dump", repo_load: "load", server_schedule_run: "testrun" };
@@ -438,10 +440,21 @@ function registerIpc(): void {
     const op = LONG_METHODS[method];
     const task: QuitTask | null = op ? { op, repo: String((safeParams as { repo?: unknown }).repo ?? "") } : null;
     if (task) longTasks.add(task);
-    return core.invoke(method, safeParams).finally(() => {
-      writesRunning -= 1;
-      if (task) longTasks.delete(task);
-    });
+    const wc = (safeParams as { path?: unknown }).path;
+    const release = typeof wc === "string" ? notifier.busy(wc) : null;
+    return core
+      .invoke(method, safeParams)
+      .then(async (reply) => {
+        // Noted before the copy counts as free again, so a poll cannot take it for someone else's.
+        const revision = "ok" in reply ? (reply.ok as { revision?: unknown } | null)?.revision : null;
+        if (method === "svn_commit" && typeof wc === "string" && typeof revision === "number") await notifier.committed(wc, revision);
+        return reply;
+      })
+      .finally(() => {
+        writesRunning -= 1;
+        if (task) longTasks.delete(task);
+        release?.();
+      });
   });
 
   ipcMain.handle("app:version", (): string => app.getVersion());
@@ -582,6 +595,22 @@ void app.whenReady().then(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(`core:event:${event}`, payload);
   });
   core.start();
+  // The same id as the installer's shortcut, or Windows shows no notifications.
+  if (process.platform === "win32") app.setAppUserModelId("com.opensvn.app");
+  notifier = new Notifier({
+    core,
+    window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
+    show: () => {
+      mainWindow ??= createWindow();
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      app.focus({ steal: true });
+      mainWindow.focus();
+      return mainWindow;
+    },
+  });
+  notifier.registerIpc();
+  notifier.start();
   registerIpc();
   sweepCopies(openDir());
   // A restart for an update is refused during other writes; the long tasks get the quit question instead.

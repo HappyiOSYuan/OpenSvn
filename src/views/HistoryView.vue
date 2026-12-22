@@ -88,8 +88,8 @@ const upf = useUpfStore();
 const narrow = useNarrow();
 
 const path = computed(() => ws.currentPath ?? "");
-/** `?incoming=1`（工作区「查看」链接）：打开后直接选中服务器上最新的提交。 */
-const wantIncoming = computed(() => route.query.incoming === "1");
+/** `?incoming=1`（工作区「查看」链接）：打开后直接选中服务器上最新的提交。新提交通知带的是那条的版本号。 */
+const wantIncoming = computed(() => !!route.query.incoming);
 /** Only the history of this file or directory (relative to the working copy root); empty = whole working copy. */
 const target = computed(() => (typeof route.query.path === "string" ? route.query.path : ""));
 const updating = computed(() => wc.updating !== null);
@@ -414,12 +414,31 @@ async function loadIncoming() {
     incEntries.value = list;
     if (wantIncoming.value && !autoPickedIncoming && list.length) {
       autoPickedIncoming = true;
-      selectRevision(list[0].revision);
+      const asked = list.find((e) => String(e.revision) === route.query.incoming);
+      selectRevision((asked ?? list[0]).revision);
+      if (route.query.at) void flashRow((asked ?? list[0]).revision);
     }
   } catch {
     if (seq === incToken) incEntries.value = [];
   }
 }
+/** 从通知跳过来：滚到那一条，边框亮一下。 */
+async function flashRow(rev: number) {
+  await nextTick();
+  const el = listEl.value?.querySelector<HTMLElement>(`[data-rev="${rev}"]`);
+  el?.scrollIntoView({ block: "nearest" });
+  el?.classList.add("h2-flash");
+  window.setTimeout(() => el?.classList.remove("h2-flash"), 600);
+}
+// 已经在历史页时再点一条通知：重新取、重新选。
+watch(
+  () => route.query.at,
+  (at) => {
+    if (!at) return;
+    autoPickedIncoming = false;
+    void loadIncoming();
+  },
+);
 /** 时间筛选（最近 N 天或日期范围，按当地日期）同样作用在服务器上的新提交。 */
 function inTimeFilter(date: string): boolean {
   const t = new Date(date).getTime();
