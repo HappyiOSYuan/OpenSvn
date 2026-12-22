@@ -342,7 +342,7 @@ const table: Record<string, string> = {
   "停在": "Stopped at",
   "第 {cur} {total} 个": "{cur} {total}",
   "版本库": "Repository",
-  "没有变化": "Unchanged",
+  "没有变化": "No changes",
   "已更新的保留": "Updates kept",
   "都还在": "All still here",
   "问完服务器才知道要更新哪些文件": "The files to update are known once the server answers",

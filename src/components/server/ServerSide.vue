@@ -6,6 +6,7 @@ import { useServerStore } from "../../stores/server";
 import { useVerifyStore } from "../../stores/verify";
 import type { ServerNode } from "../../api/types";
 import Btn from "../ui/Btn.vue";
+import { t } from "../../i18n";
 
 /** 侧栏（服务端模式）：每个节点一张卡（本机在前），当前节点展开成概览 + 仓库列表 + 新建仓库。 */
 const sv = useServerStore();
@@ -44,32 +45,32 @@ const isCur = (n: ServerNode) => n.id === sv.nodeId;
 function stateOf(n: ServerNode): [string, string, boolean?] {
   if (n.kind === "ssh") {
     const c = sv.connOf(n.id);
-    if (isCur(n) && !sv.loaded) return ["off", "正在连接", true];
-    return c === "ok" ? ["", "已连接"] : c === "down" ? ["bad", "连不上"] : ["off", "正在连接", true];
+    if (isCur(n) && !sv.loaded) return ["off", t("正在连接"), true];
+    return c === "ok" ? ["", t("已连接")] : c === "down" ? ["bad", t("连不上")] : ["off", t("正在连接"), true];
   }
   if (!isCur(n)) return ["off", ""];
   switch (sv.localState) {
     case "running":
     case "external":
-      return ["", "运行中"];
+      return ["", t("运行中")];
     case "nf":
-      return ["bad", "未安装"];
+      return ["bad", t("未安装")];
     case "busy":
-      return ["bad", "端口占用"];
+      return ["bad", t("端口占用")];
     case "setup":
-      return ["off", "未设置"];
+      return ["off", t("未设置")];
     case "starting":
-      return ["off", "正在启动"];
+      return ["off", t("正在启动")];
     case "loading":
       return ["off", ""];
     default:
-      return ["off", "已停止"];
+      return ["off", t("已停止")];
   }
 }
 const dotColor = (k: string) => (k === "bad" ? "var(--c-conf)" : k === "off" ? "var(--c-unv)" : "var(--c-ok)");
 function subOf(n: ServerNode): string {
   if (n.kind === "ssh") return `${n.user ?? ""}@${n.host ?? ""}`;
-  return isCur(n) && ["nf", "setup", "loading"].includes(sv.localState) ? "本机" : `本机  端口 ${n.port ?? 3690}`;
+  return isCur(n) && ["nf", "setup", "loading"].includes(sv.localState) ? t("本机") : t("本机  端口 {port}", { port: n.port ?? 3690 });
 }
 const listRepos = computed(() => sv.canManageRepos);
 const onOverview = computed(() => route.name === "server");
@@ -81,8 +82,8 @@ const go = (name: string) => void router.push(`/server/${encodeURIComponent(sv.n
 <template>
   <div class="side-body side-sw-in">
     <div class="side-h">
-      <span>服务端节点</span>
-      <Btn variant="ghost" size="sm" icon title="添加远程节点（SSH）" aria-label="添加远程节点" @click="sv.dlg = { kind: 'nodeForm' }"><Plus /></Btn>
+      <span>{{ t("服务端节点") }}</span>
+      <Btn variant="ghost" size="sm" icon :title="t('添加远程节点（SSH）')" :aria-label="t('添加远程节点')" @click="sv.dlg = { kind: 'nodeForm' }"><Plus /></Btn>
     </div>
     <div class="wcs">
       <div v-for="n in cards" :key="n.id" :class="['wc', { cur: isCur(n) }]" :style="{ '--wh': n.kind === 'ssh' ? HUE_REMOTE : HUE_LOCAL, '--wsc': 1 }">
@@ -98,16 +99,16 @@ const go = (name: string) => void router.push(`/server/${encodeURIComponent(sv.n
         <div class="wc-nav">
           <div>
             <template v-if="isCur(n)">
-              <button type="button" :class="['nv', { on: onOverview }]" title="概览" @click="goNode(n.id)"><LayoutDashboard class="ic" /><span>概览</span></button>
+              <button type="button" :class="['nv', { on: onOverview }]" :title="t('概览')" @click="goNode(n.id)"><LayoutDashboard class="ic" /><span>{{ t("概览") }}</span></button>
               <template v-if="listRepos">
-                <button type="button" :class="['nv', { on: route.name === 'server-people' }]" title="账号与权限" @click="goPage('people')">
-                  <Users class="ic" /><span>账号与权限</span><span v-if="sv.users" class="ct">{{ sv.users.users.length }}</span>
+                <button type="button" :class="['nv', { on: route.name === 'server-people' }]" :title="t('账号与权限')" @click="goPage('people')">
+                  <Users class="ic" /><span>{{ t("账号与权限") }}</span><span v-if="sv.users" class="ct">{{ sv.users.users.length }}</span>
                 </button>
-                <button type="button" :class="['nv nv-check', { on: route.name === 'server-verify' }]" :title="checkDot === 'run' ? '仓库检查（正在检查）' : checkDot ? '仓库检查（有仓库发现问题）' : '仓库检查'" :aria-label="checkDot === 'run' ? '仓库检查（正在检查）' : checkDot ? '仓库检查（有仓库发现问题）' : '仓库检查'" @click="goPage('verify')">
-                  <ShieldCheck class="ic" /><span>仓库检查</span><i v-if="checkDot" :class="['nv-dot', checkDot]" /><span v-if="sv.repos.length" class="ct">{{ sv.repos.length }}</span>
+                <button type="button" :class="['nv nv-check', { on: route.name === 'server-verify' }]" :title="checkDot === 'run' ? t('仓库检查（正在检查）') : checkDot ? t('仓库检查（有仓库发现问题）') : t('仓库检查')" :aria-label="checkDot === 'run' ? t('仓库检查（正在检查）') : checkDot ? t('仓库检查（有仓库发现问题）') : t('仓库检查')" @click="goPage('verify')">
+                  <ShieldCheck class="ic" /><span>{{ t("仓库检查") }}</span><i v-if="checkDot" :class="['nv-dot', checkDot]" /><span v-if="sv.repos.length" class="ct">{{ sv.repos.length }}</span>
                 </button>
               </template>
-              <div v-if="sv.repos.length && listRepos" class="nv-sec"><span>仓库</span><span class="ct">{{ sv.repos.length }}</span></div>
+              <div v-if="sv.repos.length && listRepos" class="nv-sec"><span>{{ t("仓库") }}</span><span class="ct">{{ sv.repos.length }}</span></div>
               <template v-if="listRepos">
                 <button
                   v-for="r in sv.repos"
@@ -119,7 +120,7 @@ const go = (name: string) => void router.push(`/server/${encodeURIComponent(sv.n
                 >
                   <Database class="ic" /><span class="mono-ic">{{ r.name.slice(0, 2) }}</span><span class="ell" style="flex: 1; min-width: 0; text-align: left">{{ r.name }}</span><span class="ct mono">{{ r.youngest != null ? `r${r.youngest}` : "" }}</span>
                 </button>
-                <button type="button" class="nv add" title="新建仓库" @click="sv.dlg = { kind: 'newRepo' }"><Plus class="ic" /><span>新建仓库</span></button>
+                <button type="button" class="nv add" :title="t('新建仓库')" @click="sv.dlg = { kind: 'newRepo' }"><Plus class="ic" /><span>{{ t("新建仓库") }}</span></button>
               </template>
             </template>
           </div>
