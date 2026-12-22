@@ -126,7 +126,7 @@ html.rm .svc-st.swap h2 { animation: fadeIn 120ms linear both; }
 .rp-ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--pri-c); color: var(--on-pri-c); flex: none; }
 .rp-ic svg { width: 15px; height: 15px; }
 .rp-n b { display: block; font: 600 13px var(--mono); }
-.rp-n span { display: block; font: 11px var(--mono); color: var(--ink-3); }
+.rp-n span:not(.rp-ic) { display: block; font: 11px var(--mono); color: var(--ink-3); }
 .sv-who { color: var(--ink-3); font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 10px; }
 .tbl tr.new td { animation: hiSweep 300ms var(--e-move) 1100ms both; }
 @keyframes hiSweep { from { background: var(--sel); } to { background: transparent; } }

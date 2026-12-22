@@ -211,7 +211,7 @@ const reload = () => {
             <input class="input mono" style="width: 92px; height: 28px" type="time" :value="plan.time" aria-label="服务器备份时间" @change="(e) => (e.target as HTMLInputElement).value && edit({ time: (e.target as HTMLInputElement).value })" />
           </div>
           <div v-if="plan.weekdays.length" class="v" style="margin-top: 6px"><span class="wk" role="group" aria-label="星期"><button v-for="[d, l] in WEEK" :key="d" type="button" :class="{ on: plan.weekdays.includes(d) }" :aria-pressed="plan.weekdays.includes(d)" :title="`周${l}`" @click="toggleDay(d)">{{ l }}</button></span></div>
-          <div class="sub">按服务器时区执行，相当于你电脑上的 {{ localOfWall(plan.time, off) }}。</div>
+          <div class="sub">按服务器时区执行，相当于你电脑上的{{ localOfWall(plan.time, off) }}。</div>
         </div>
         <div>
           <div class="l"><History class="ic sm" />每个仓库保留份数</div>
