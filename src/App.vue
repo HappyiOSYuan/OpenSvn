@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import DialogHost from "./components/dialogs/DialogHost.vue";
 import SideBar from "./components/layout/SideBar.vue";
 import StatusPod from "./components/layout/StatusPod.vue";
+import QuitTasks from "./components/layout/QuitTasks.vue";
 import TransferPanel from "./components/transfer/TransferPanel.vue";
 import { useTransferStore } from "./stores/transfer";
 import UpdatePanel from "./components/updater/UpdatePanel.vue";
@@ -116,6 +117,7 @@ const blob = (i: number) => {
       <TransferPanel v-if="!bare" />
     </div>
     <DialogHost />
+    <QuitTasks />
     <QuickLookPanel />
     <UpfHost />
     <UpdatePanel v-if="!bare" />

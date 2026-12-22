@@ -3,12 +3,13 @@ import type { Job } from "../stores/dump";
 import { formatBytes } from "./format";
 
 export function jobPct(j: Job): number | null {
-  if (j.op === "dump") return j.total > 0 ? Math.min(100, Math.floor((j.revision / j.total) * 100)) : null;
+  // Of the range being exported: r100000 to r128400 starts at 0%, not at 78%.
+  if (j.op === "dump") return j.total > 0 ? Math.max(0, Math.min(100, Math.floor(((j.revision - j.from + 1) / (j.total - j.from + 1)) * 100))) : null;
   return j.place === "local" && j.totalBytes > 0 ? Math.min(100, Math.floor((j.bytes / j.totalBytes) * 100)) : null;
 }
 export function jobText(j: Job): string {
   if (j.cancelling) return "正在取消";
-  if (j.op === "dump") return `r${j.revision}${j.total ? ` / r${j.total}` : ""}，已写入 ${formatBytes(j.bytes)}`;
+  if (j.op === "dump") return `r${Math.max(j.revision, j.from)}${j.total ? ` / r${j.total}` : ""}，已写入 ${formatBytes(j.bytes)}`;
   if (jobPct(j) === null) return `当前版本 r${j.revision}`;
   return `r${j.revision}，已读取 ${formatBytes(j.bytes)} / ${formatBytes(j.totalBytes)}`;
 }

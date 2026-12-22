@@ -892,6 +892,7 @@ pub async fn run() -> i32 {
     for op in ["checkout", "update", "restore", "undo_update", "stash", "switch", "undo_switch", "merge", "revert_commits", "restore_rev", "set_depth", "import", "export", "history_cache", "history_search"] {
         cancel_op(op);
     }
+    crate::server::wait_cleanup().await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     0
 }

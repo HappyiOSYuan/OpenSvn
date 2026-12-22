@@ -935,8 +935,22 @@ pub fn cancel(node: &str) -> bool {
     }
 }
 
+/// Set while the app is closing: no new run may start.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
 pub fn cancel_all() {
     runs().iter().flat_map(|m| m.values()).for_each(|f| f.store(true, Ordering::SeqCst));
+}
+
+/// `cancel_all` for good (the app is closing).
+pub fn shutdown() {
+    CLOSING.store(true, Ordering::SeqCst);
+    cancel_all();
+}
+
+/// Whether no test run is going on.
+pub fn idle() -> bool {
+    runs().as_ref().is_none_or(|m| m.is_empty())
 }
 
 /// Run the installed script once, now.
@@ -947,6 +961,9 @@ pub fn run_now(env: &Env, program: &str, progress: &mut dyn FnMut(RunProgress)) 
     let id = env.cfg.id.clone();
     let cancel = {
         let mut runs = runs();
+        if CLOSING.load(Ordering::SeqCst) {
+            return Err(super::node::cancelled_error());
+        }
         let map = runs.get_or_insert_with(HashMap::new);
         if map.contains_key(&id) {
             return Err(CommandError::with_kind(ErrorKind::ServerBusy, "备份正在进行"));

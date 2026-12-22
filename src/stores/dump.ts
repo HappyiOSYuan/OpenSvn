@@ -21,6 +21,8 @@ export interface Job {
   started: number;
   finished: number | null;
   revision: number;
+  /** Export: the first version written. */
+  from: number;
   total: number;
   bytes: number;
   totalBytes: number;
@@ -70,7 +72,7 @@ export const useDumpStore = defineStore("dump", () => {
 
   function fresh(node: string, repo: string, op: "dump" | "load", path: string, place: "local" | "server", extra: Partial<Job>): Job {
     drop(node, repo);
-    const job: Job = { node, repo, op, path, place, running: true, cancelling: false, started: now(), finished: null, revision: 0, total: 0, bytes: 0, totalBytes: 0, result: null, error: null, mine: true, ...extra };
+    const job: Job = { node, repo, op, path, place, running: true, cancelling: false, started: now(), finished: null, revision: 0, from: 0, total: 0, bytes: 0, totalBytes: 0, result: null, error: null, mine: true, ...extra };
     jobs.value = [...jobs.value, job];
     pod.clear(`srv-dump-done:${node}:${repo}`);
     return job;
@@ -103,7 +105,7 @@ export const useDumpStore = defineStore("dump", () => {
 
   function startDump(node: string, p: DumpParams, total: number) {
     listen();
-    fresh(node, p.repo, "dump", p.path, p.target, { total, dump: p });
+    fresh(node, p.repo, "dump", p.path, p.target, { total, from: p.from ?? 0, dump: p });
     void settle(node, p.repo, api.repoDump(node, p));
   }
   function startLoad(node: string, p: LoadParams, totalBytes: number) {
@@ -126,7 +128,7 @@ export const useDumpStore = defineStore("dump", () => {
 
   const fromBackend = (j: DumpJob): Job => ({
     node: j.node, repo: j.repo, op: j.op, path: j.path, place: j.place, running: j.running, cancelling: j.cancelling,
-    started: j.started, finished: null, revision: j.revision, total: j.total, bytes: j.bytes, totalBytes: j.total_bytes,
+    started: j.started, finished: null, revision: j.revision, from: j.from, total: j.total, bytes: j.bytes, totalBytes: j.total_bytes,
     result: j.result as DumpResult | null, error: j.error, mine: false,
   });
   /** Pick up what the backend is doing on the node (jobs this window does not know). */

@@ -66,16 +66,28 @@ mod ssh_tests;
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::rpc::Ctx;
 
 /// Stop the svnserve OpenSvn started (the app is closing).
 pub fn shutdown() {
     verify::cancel_all();
-    cron::cancel_all();
-    dump::cancel_all();
+    cron::shutdown();
+    dump::shutdown();
     svnserve::GLOBAL.shutdown();
+}
+
+/// How long closing waits for cancelled work to clean up (a dead SSH link must not hold the app).
+const CLEANUP_LIMIT: Duration = Duration::from_secs(20);
+
+/// After `shutdown`: wait until exports, imports and test runs have ended and removed what they
+/// left half made. Returns at once when there is none.
+pub async fn wait_cleanup() {
+    let started = Instant::now();
+    while !(dump::idle() && cron::idle()) && started.elapsed() < CLEANUP_LIMIT {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// Check once a short while whether the daily backup is due; runs for as long as the core lives.

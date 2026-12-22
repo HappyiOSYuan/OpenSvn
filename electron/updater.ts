@@ -145,7 +145,7 @@ async function download(url: string, dest: string, signal: AbortSignal, onBytes:
 
 // ---- the updater ----
 
-type Deps = { isBusy: () => boolean };
+type Deps = { isBusy: () => boolean; blocksRestart: () => boolean };
 
 class Updater {
   private state: UpdateState = { kind: "idle" };
@@ -510,7 +510,7 @@ class Updater {
 
   install(): UpdateInstallResult {
     if (this.state.kind !== "ready") return { ok: false, message: "没有已下载的更新" };
-    if (this.deps.isBusy()) return { ok: false, busy: true, message: "正在进行 SVN 操作，完成后再重启更新" };
+    if (this.deps.blocksRestart()) return { ok: false, busy: true, message: "正在进行 SVN 操作，完成后再重启更新" };
     if (this.installStarted) return { ok: true };
     const err = this.mac ? this.macInstallBlocked() : this.nsis ? null : "更新程序未就绪";
     if (err) return { ok: false, message: err };

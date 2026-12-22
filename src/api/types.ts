@@ -2905,6 +2905,8 @@ export interface DumpProgress {
   op: "dump" | "load";
   phase: "start" | "run" | "done";
   revision: number;
+  /** Export: the first version to write. */
+  from: number;
   total: number;
   bytes: number;
   total_bytes: number;
@@ -2935,6 +2937,8 @@ export interface DumpJob {
   cancelling: boolean;
   started: number;
   revision: number;
+  /** Export: the first version to write. */
+  from: number;
   total: number;
   bytes: number;
   total_bytes: number;

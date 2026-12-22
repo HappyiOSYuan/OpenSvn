@@ -64,7 +64,10 @@ function initial(): ScheduleStatus {
 }
 let sched: ScheduleStatus | null = null;
 let runCancelled = false;
-let jobs: DumpJob[] = [];
+// `srv-dump-restored`: an export of r100000 to r128400 is halfway when the page loads.
+let jobs: DumpJob[] = has("restored")
+  ? [{ node: "ssh-3f8a21c4", repo: "ops-console", op: "dump", path: "/srv/dumps/billing.dump", place: "server", running: true, cancelling: false, started: now() - 60, revision: 114200, from: 100000, total: 128400, bytes: 512 * 1024 ** 2, total_bytes: 0, result: null, error: null }]
+  : [];
 const cancelled = new Set<string>();
 
 type Emit = (e: string, p: unknown) => void;
@@ -93,11 +96,12 @@ async function runJob(node: string, a: Record<string, any>, op: "dump" | "load",
   if (op === "dump" && has("exists") && !a.overwrite && !/-\d+\.dump$/.test(a.path)) throw fail("duplicate_name", `文件已经存在：${a.path}`);
   const all = [...repos, ...opsRepos];
   const youngest = op === "dump" ? (a.to ?? all.find((r) => r.name === a.repo)?.youngest ?? 400) : 400;
-  const job: DumpJob = { node, repo: a.repo, op, path: a.path, place, running: true, cancelling: false, started: now(), revision: 0, total: op === "dump" ? youngest : 0, bytes: 0, total_bytes: op === "load" ? SIZE : 0, result: null, error: null };
+  const from: number = op === "dump" ? (a.from ?? 0) : 0;
+  const job: DumpJob = { node, repo: a.repo, op, path: a.path, place, running: true, cancelling: false, started: now(), revision: 0, from, total: op === "dump" ? youngest : 0, bytes: 0, total_bytes: op === "load" ? SIZE : 0, result: null, error: null };
   jobs = [...jobs.filter((j) => j.node !== node || j.repo !== a.repo), job];
   const key = `${node}:${a.repo}`;
   cancelled.delete(key);
-  const send = (phase: string) => emit("dump-progress", { node, repo: a.repo, op, phase, revision: job.revision, total: job.total, bytes: job.bytes, total_bytes: job.total_bytes });
+  const send = (phase: string) => emit("dump-progress", { node, repo: a.repo, op, phase, revision: job.revision, from: job.from, total: job.total, bytes: job.bytes, total_bytes: job.total_bytes });
   send("start");
   const end = (p: Partial<DumpJob>) => {
     Object.assign(job, p, { running: false });
@@ -109,7 +113,7 @@ async function runJob(node: string, a: Record<string, any>, op: "dump" | "load",
     do await sleep(80);
     while (has("slow") && i > 3 && !cancelled.has(key));
     if (cancelled.has(key)) break;
-    job.revision = Math.round((youngest * i) / steps);
+    job.revision = from + Math.round(((youngest - from) * i) / steps);
     job.bytes = Math.round((SIZE * i) / steps);
     send("run");
     const err = has("prop") && op === "load" && !a.bypassPropValidation && i === 3 ? fail("load_prop_invalid", "导出文件里有不规范的属性（换行符或编码），导入没有完成。可以跳过属性检查后重试。\nsvnadmin: E125005: Cannot accept non-LF line endings in 'svn:log' property") : has("fail") && i === 4 ? fail("other", `${op === "dump" ? "导出" : "导入"}没有完成：${LONG}`) : null;
@@ -119,7 +123,7 @@ async function runJob(node: string, a: Record<string, any>, op: "dump" | "load",
     }
   }
   if (cancelled.has(key)) {
-    const e = fail("cancelled", "已取消");
+    const e = has("stuck") && op === "load" ? fail("other", `导入已取消，但没能删除这次新建的半成品仓库，请手动检查：/srv/svn/${a.repo}`) : fail("cancelled", "已取消");
     end({ error: e as DumpJob["error"] });
     throw e;
   }
@@ -180,6 +184,7 @@ export function dumpMock(cmd: string, a: Record<string, any>, emit: Emit): unkno
     case "dump_status":
       return { jobs: jobs.filter((j) => j.node === a.node).map((j) => ({ ...j })) };
     case "dump_cancel": {
+      // `-stuck`: cancelled, but the half made repository could not be removed.
       cancelled.add(`${a.node}:${a.repo}`);
       const j = jobs.find((x) => x.node === a.node && x.repo === a.repo);
       if (j) j.cancelling = true;
