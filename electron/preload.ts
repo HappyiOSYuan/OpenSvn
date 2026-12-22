@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { UpdatePrefs, UpdateSnapshot } from "../src/api/updateTypes";
 
 /** Backend events the page may subscribe to. */
-const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch"]);
+const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress"]);
 
 contextBridge.exposeInMainWorld("opensvn", {
   invoke: (method: string, params?: Record<string, unknown>) => ipcRenderer.invoke("core:invoke", method, params ?? {}),

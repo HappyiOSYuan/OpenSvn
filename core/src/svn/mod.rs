@@ -12,6 +12,7 @@ pub mod operations;
 pub mod parser;
 pub mod patch;
 pub mod pins;
+pub mod postcommit;
 pub mod precommit;
 pub mod preflight;
 pub mod relocate;

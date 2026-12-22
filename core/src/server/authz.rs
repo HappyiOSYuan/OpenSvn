@@ -60,6 +60,9 @@ pub struct Parsed {
     pub aliases: Vec<(String, String)>,
     pub sections: Vec<Section>,
     pub errors: Vec<ParseError>,
+    /// Accounts that cannot log in (disabled): the lock-out checks do not count them as writers.
+    #[serde(skip)]
+    pub excluded: Vec<String>,
 }
 
 enum Mode {
@@ -284,13 +287,42 @@ fn clean_path(path: &str) -> String {
 /// closest path with any rule that applies to the user decides; in that section the
 /// user's own entries, their groups' entries and `*` add up (the union).
 pub fn effective(parsed: &Parsed, user: Option<&str>, repo: &str, path: &str) -> Effective {
+    effective_from(parsed, |at| parsed.sections.iter().filter(|s| s.path == at).collect(), user, repo, path)
+}
+
+/// The sections of a file by their path: the same answers as `effective`, without a walk over
+/// every section for every question.
+pub struct SectionIndex<'a> {
+    parsed: &'a Parsed,
+    by_path: HashMap<&'a str, Vec<&'a Section>>,
+}
+
+impl<'a> SectionIndex<'a> {
+    pub fn new(parsed: &'a Parsed) -> SectionIndex<'a> {
+        let mut by_path: HashMap<&str, Vec<&Section>> = HashMap::new();
+        for s in &parsed.sections {
+            by_path.entry(s.path.as_str()).or_default().push(s);
+        }
+        SectionIndex { parsed, by_path }
+    }
+
+    pub fn effective(&self, user: Option<&str>, repo: &str, path: &str) -> Effective {
+        effective_from(self.parsed, |at| self.by_path.get(at).cloned().unwrap_or_default(), user, repo, path)
+    }
+}
+
+fn effective_from<'a>(
+    parsed: &Parsed,
+    sections_at: impl Fn(&str) -> Vec<&'a Section>,
+    user: Option<&str>,
+    repo: &str,
+    path: &str,
+) -> Effective {
     let mut current = clean_path(path);
     loop {
+        let here = sections_at(&current);
         for specific in [true, false] {
-            for section in &parsed.sections {
-                if section.path != current {
-                    continue;
-                }
+            for section in &here {
                 let applies = match (&section.repo, specific) {
                     (Some(r), true) => r == repo,
                     (None, false) => true,
@@ -350,6 +382,9 @@ fn known_users(parsed: &Parsed, passwd_users: &[String]) -> BTreeSet<String> {
     // Somebody who is in no group and has no entry of their own: only `*` and
     // `$authenticated` rules reach them.
     users.insert("\u{1}anybody".into());
+    for name in &parsed.excluded {
+        users.remove(name);
+    }
     users
 }
 
@@ -593,13 +628,16 @@ fn svnauthz_validate(env: &Env, text: &str) -> Option<String> {
 pub fn preview(env: &Env, new_text: &str, base_sha: Option<&str>) -> NodeResult<Preview> {
     let (current, _) = read_current(env)?;
     let current_sha = sha_of(&current);
-    let parsed = parse(new_text);
+    let mut parsed = parse(new_text);
     let validate_output = if parsed.errors.is_empty() { svnauthz_validate(env, new_text) } else { None };
-    let users = super::users::user_names(env).unwrap_or_default();
+    let (users, disabled) = super::users::login_names(env).unwrap_or_default();
+    parsed.excluded = disabled;
     // Every repository that reads this file.
     let repo_names = repos::shared_users(env, "authz-db", &env.authz_path());
     let checked = parsed.errors.is_empty();
-    let is_locked = checked && locks_more(&parse(&current), &parsed, &users, &repo_names);
+    let mut before = parse(&current);
+    before.excluded = parsed.excluded.clone();
+    let is_locked = checked && locks_more(&before, &parsed, &users, &repo_names);
     let locked = if checked { locked_repos(&parsed, &users, &repo_names) } else { vec![] };
     Ok(Preview {
         changed: current != new_text,

@@ -18,6 +18,9 @@ const WRITE_METHODS = new Set([
   "svn_prop_set", "svn_prop_delete", "svn_revert_hunk", "svn_patch_apply", "svn_patch_undo", "svn_patch_clean_rejects",
   "repo_admin_create", "repo_admin_delete", "backup_create", "backup_restore", "authz_save", "authz_rollback", "authz_apply_edits",
   "hook_install", "hook_uninstall",
+  "hook_file_save", "hook_file_restore", "hook_file_delete", "hook_enable", "hook_disable",
+  "hook_rules_save", "hook_rules_remove", "hook_message_save", "hook_message_remove",
+  "user_disable", "user_enable", "note_set", "repo_verify", "backup_verify",
 ]);
 let writesRunning = 0;
 
@@ -175,10 +178,37 @@ const METHODS = new Set([
   "hook_selftest",
   "hook_uninstall",
   "hook_fix_permissions",
+  "hook_files",
+  "hook_file_read",
+  "hook_file_check",
+  "hook_file_preview",
+  "hook_file_save",
+  "hook_file_backups",
+  "hook_file_restore",
+  "hook_file_delete",
+  "hook_enable",
+  "hook_disable",
+  "hook_rules_get",
+  "hook_rules_preview",
+  "hook_rules_save",
+  "hook_rules_remove",
+  "hook_message_get",
+  "hook_message_preview",
+  "hook_message_save",
+  "hook_message_remove",
   "backup_list",
   "backup_create",
   "backup_delete",
   "backup_restore",
+  "user_disable",
+  "user_enable",
+  "user_access",
+  "notes_get",
+  "note_set",
+  "repo_verify",
+  "backup_verify",
+  "verify_cancel",
+  "verify_status",
   "repo_bookmarks_list",
   "repo_bookmark_add",
   "repo_bookmark_rename",
@@ -244,7 +274,7 @@ const METHODS = new Set([
   "preview_file",
 ]);
 
-const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch"]);
+const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-install-finished", "wc-status-delta", "server-backup", "history-cache-progress", "history-search-batch", "verify-progress"]);
 
 app.setName("OpenSvn");
 

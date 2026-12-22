@@ -62,6 +62,7 @@ pub fn launchd_plist(svnserve: &str, root: &str, port: u16, host: &str, log: &st
 <dict>\n\
   <key>Label</key>\n  <string>{LAUNCHD_LABEL}</string>\n\
   <key>ProgramArguments</key>\n  <array>\n{items}  </array>\n\
+  <key>EnvironmentVariables</key>\n  <dict>\n    <key>LC_ALL</key>\n    <string>en_US.UTF-8</string>\n  </dict>\n\
   <key>RunAtLoad</key>\n  <true/>\n\
   <key>KeepAlive</key>\n  <true/>\n\
   <key>StandardErrorPath</key>\n  <string>{log}</string>\n\
@@ -189,6 +190,8 @@ mod tests {
         assert!(a.plist_text.contains("/Users/a &amp; b/SvnRepos"), "paths are XML-escaped");
         assert!(a.plist_text.contains("<string>127.0.0.1</string>"), "the listen host is the node's setting");
         assert!(a.plist_text.contains("<key>RunAtLoad</key>"));
+        // Hook messages in Chinese need svnserve itself in a UTF-8 locale.
+        assert!(a.plist_text.contains("<key>LC_ALL</key>\n    <string>en_US.UTF-8</string>"));
         assert!(a.install_commands.iter().any(|c| c.starts_with("launchctl bootstrap gui/501 ")));
         assert!(a.remove_commands[0].contains("bootout"));
         assert_eq!(a.plist_path, "/Users/a/Library/LaunchAgents/com.opensvn.svnserve.plist");
