@@ -3,6 +3,7 @@ import { Pencil } from "lucide-vue-next";
 import { nextTick, ref, watch } from "vue";
 import { toCommandError } from "../../api/svn";
 import Btn from "../ui/Btn.vue";
+import { t } from "../../i18n";
 
 /** A one-line note edited in place: Enter saves, Esc gives up, an empty text removes it. */
 const props = defineProps<{ text: string; placeholder: string; label: string; save: (text: string) => Promise<unknown>; stacked?: boolean }>();
@@ -60,12 +61,12 @@ function onKey(e: KeyboardEvent) {
     <div class="note-edit-acts">
       <span class="note-count">{{ draft.length }}/{{ MAX }}</span>
       <span class="sp" />
-      <Btn variant="primary" size="xs" :loading="busy" @click="commit">保存</Btn>
-      <Btn variant="ghost" size="xs" @click="stop">取消</Btn>
+      <Btn variant="primary" size="xs" :loading="busy" @click="commit">{{ t("保存") }}</Btn>
+      <Btn variant="ghost" size="xs" @click="stop">{{ t("取消") }}</Btn>
     </div>
     <span v-if="error" class="sv-fe">{{ error }}</span>
   </div>
-  <button v-else ref="opener" type="button" :class="['note-inline-btn', { empty: !text }]" :title="`编辑${label}`" :aria-label="`编辑${label}`" @click="start">
+  <button v-else ref="opener" type="button" :class="['note-inline-btn', { empty: !text }]" :title="t('编辑{label}', { label })" :aria-label="t('编辑{label}', { label })" @click="start">
     <Pencil class="ic" />
     <span>{{ text || placeholder }}</span>
   </button>

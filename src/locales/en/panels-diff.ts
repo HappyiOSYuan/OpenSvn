@@ -65,7 +65,7 @@ const table: Record<string, string> = {
   "并排": "Side by side",
   "滑块": "Slider",
   "闪烁": "Blink",
-  "差异": "Difference",
+  "差异": "Diff",
   "图像": "Image",
   "源码": "Source",
   "适合": "Fit",

@@ -65,7 +65,7 @@ const table: Record<string, string> = {
   "取消勾选": "Uncheck",
   "加入": "Add",
   "与 {name} 同在 {dir}": "Next to {name} in {dir}",
-  "返回修改": "Go back and edit",
+  "返回修改": "Back to edit",
   "仍要提交 {fileCount} 个文件": "Commit {fileCount} {fileCount|file|files} anyway",
   "第 {line} 行之后": "After line {line}",
   "第 {from}–{to} 行": "Lines {from}–{to}",
