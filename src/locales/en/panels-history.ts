@@ -193,7 +193,7 @@ const table: Record<string, string> = {
   "「{name}」（{n}，{files_count} 个文件）删除后无法恢复，里面的改动会丢失。工作副本里的文件不受影响。": "“{name}” ({n}, {files_count} {files_count|file|files}) cannot be recovered after deletion, and its changes are lost. Files in the working copy are unaffected.",
   "删除贮藏": "Delete stash",
   "按文件名筛选快照": "Filter snapshots by file name",
-  "清除筛选": "Clear filter",
+  "清除筛选": "Clear filters",
   "没能读取快照": "Could not read snapshots",
   "时光机里还没有东西": "Nothing in the time machine yet",
   "还原、删除、处理冲突、更新、撤销提交之前，OpenSvn 会自动存一份会被改掉的内容。出了错，在这里退回到操作之前。": "Before revert, delete, conflict resolution, update or undoing a commit, OpenSvn saves what is about to change. If something goes wrong, go back from here.",

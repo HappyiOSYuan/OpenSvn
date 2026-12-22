@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, listText, clauses } from "../i18n";
 import { ChevronRight, Info, RefreshCw, Search, TriangleAlert, Upload, UserPlus, Users } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import NodeDown from "../components/server/NodeDown.vue";
@@ -49,9 +50,9 @@ const query = ref("");
 const filter = ref<"all" | "on" | "off">("all");
 const offCount = computed(() => users.value.filter((u) => u.disabled).length);
 const filters = computed(() => [
-  { value: "all" as const, label: narrow.value ? "全部" : `全部 ${users.value.length}`, title: `全部 ${users.value.length} 个账号` },
-  { value: "on" as const, label: narrow.value ? "正常" : `正常 ${users.value.length - offCount.value}`, title: `正常 ${users.value.length - offCount.value} 个账号` },
-  { value: "off" as const, label: narrow.value ? "停用" : `停用 ${offCount.value}`, title: `已停用 ${offCount.value} 个账号` },
+  { value: "all" as const, label: narrow.value ? t("全部") : t("全部 {n}", { n: users.value.length }), title: t("全部 {n} 个账号", { n: users.value.length }) },
+  { value: "on" as const, label: narrow.value ? t("正常") : t("正常 {n}", { n: users.value.length - offCount.value }), title: t("正常 {n} 个账号", { n: users.value.length - offCount.value }) },
+  { value: "off" as const, label: narrow.value ? t("停用", { ctx: "state" }) : t("停用 {n}", { n: offCount.value }), title: t("已停用 {n} 个账号", { n: offCount.value }) },
 ]);
 const roster = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -115,7 +116,7 @@ const shownRepo = computed(() => rows.value.find((r) => r.repo === selRepo.value
 const shownPath = computed(() => (shownRepo.value?.repo === selRepo.value ? selPath.value : "/"));
 const who = (r: RepoAccess["source"]) => {
   const names = [...new Set((r?.rules ?? []).map((x) => x.principal))];
-  return { list: names.slice(0, 2), more: names.length - 2, all: names.map(whoText).join("、") };
+  return { list: names.slice(0, 2), more: names.length - 2, all: listText(names.map(whoText)) };
 };
 
 // ---- 960：溯源抽屉 ----
@@ -132,23 +133,23 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 
 <template>
   <div class="bar">
-    <span class="crumb" @click="$router.push(`/server/${encodeURIComponent(sv.nodeId)}`)">{{ sv.node?.name ?? "这台电脑" }}</span><span class="crumb-sep">/</span>
+    <span class="crumb" @click="$router.push(`/server/${encodeURIComponent(sv.nodeId)}`)">{{ sv.node?.name ?? t('这台电脑') }}</span><span class="crumb-sep">/</span>
     <span class="tile-s"><Users /></span>
-    <h1 style="font-size: 16px">账号与权限</h1>
-    <span v-if="sv.users" class="sub ell hide-min">{{ users.length }} 个账号（停用 {{ offCount }}），{{ sv.repos.length }} 个仓库</span>
+    <h1 style="font-size: 16px">{{ t("账号与权限") }}</h1>
+    <span v-if="sv.users" class="sub ell hide-min">{{ clauses([t("{n} 个账号（停用 {off}）", { n: users.length, off: offCount }), t("{n} 个仓库", { n: sv.repos.length })]) }}</span>
     <span class="sp" />
-    <Btn variant="glass" size="sm" :disabled="!sv.users" @click="bulk.start()"><Upload class="ic sm" />批量导入…</Btn>
-    <Btn variant="glass" size="sm" :disabled="!sv.users" @click="sv.dlg = { kind: 'userAdd' }"><UserPlus class="ic sm" />新建账号</Btn>
+    <Btn variant="glass" size="sm" :disabled="!sv.users" @click="bulk.start()"><Upload class="ic sm" />{{ t("批量导入…") }}</Btn>
+    <Btn variant="glass" size="sm" :disabled="!sv.users" @click="sv.dlg = { kind: 'userAdd' }"><UserPlus class="ic sm" />{{ t("新建账号") }}</Btn>
   </div>
 
   <NodeDown v-if="sv.isRemote && sv.loaded && sv.nodeConn === 'down'" />
   <div v-else-if="loadError" class="sv-scroll">
-    <ErrorState title="没能读取账号与权限文件" :desc="`无法读取 ${sv.node?.name ?? '这个节点'} 上的 conf/passwd 或 conf/authz。`" :detail="loadError.message">
-      <Btn variant="primary" @click="load(sv.nodeId)"><RefreshCw class="ic sm inv" />重新读取</Btn>
+    <ErrorState :title="t('没能读取账号与权限文件')" :desc="t('无法读取 {node} 上的 conf/passwd 或 conf/authz。', { node: sv.node?.name ?? t('这个节点') })" :detail="loadError.message">
+      <Btn variant="primary" @click="load(sv.nodeId)"><RefreshCw class="ic sm inv" />{{ t("重新读取") }}</Btn>
     </ErrorState>
   </div>
   <!-- 读取中 -->
-  <div v-else-if="!sv.loaded || !sv.users" class="sv-tab pp-page" aria-busy="true" aria-label="正在读取账号与权限">
+  <div v-else-if="!sv.loaded || !sv.users" class="sv-tab pp-page" aria-busy="true" :aria-label="t('正在读取账号与权限')">
     <div class="paper c-roster"><div class="pp-sk"><Skeleton v-for="i in 10" :key="i" :w="`${60 + (i % 3) * 12}%`" :h="13" /></div></div>
     <div class="paper pp-mid"><div class="pp-sk"><Skeleton v-for="i in 8" :key="i" class="soft" :w="`${50 + (i % 4) * 11}%`" :h="14" /></div></div>
     <div v-if="!narrow" class="paper c-inspector"><div class="pp-sk"><Skeleton w="60%" :h="18" /><Skeleton class="soft" w="100%" :h="42" /><Skeleton class="soft" w="100%" :h="88" /></div></div>
@@ -157,11 +158,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
     <div class="paper pp-mid">
       <div class="empty-box">
         <div class="empty-ic"><Users /></div>
-        <h4>这个节点还没有账号</h4>
-        <p>账号保存在节点的 conf/passwd 中，创建后即可在这里查看每个人在全部仓库的权限并管理备注或停用状态。</p>
+        <h4>{{ t("这个节点还没有账号") }}</h4>
+        <p>{{ t("账号保存在节点的 conf/passwd 中，创建后即可在这里查看每个人在全部仓库的权限并管理备注或停用状态。") }}</p>
         <div style="display: flex; gap: 8px">
-          <Btn variant="out" size="sm" @click="bulk.start()"><Upload class="ic sm" />批量导入账号…</Btn>
-          <Btn variant="primary" size="sm" @click="sv.dlg = { kind: 'userAdd' }"><UserPlus class="ic sm inv" />新建第一个账号</Btn>
+          <Btn variant="out" size="sm" @click="bulk.start()"><Upload class="ic sm" />{{ t("批量导入账号…") }}</Btn>
+          <Btn variant="primary" size="sm" @click="sv.dlg = { kind: 'userAdd' }"><UserPlus class="ic sm inv" />{{ t("新建第一个账号") }}</Btn>
         </div>
       </div>
     </div>
@@ -169,21 +170,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
   <div v-else class="sv-tab pp-page">
     <div class="paper c-roster">
       <div class="pp-head">
-        <label class="search-box"><Search class="ic" /><input v-model="query" class="input" type="text" spellcheck="false" placeholder="搜索账号、组或备注" aria-label="搜索账号、组或备注" /></label>
+        <label class="search-box"><Search class="ic" /><input v-model="query" class="input" type="text" spellcheck="false" :placeholder="t('搜索账号、组或备注')" :aria-label="t('搜索账号、组或备注')" /></label>
         <Seg v-model="filter" :options="filters" class="pp-filter" />
       </div>
       <div class="pl-scroll">
         <div v-if="!roster.length" class="empty-box">
           <div class="empty-ic"><Search /></div>
-          <h4>没有匹配的账号</h4>
-          <p>换个关键词，或切换上方状态筛选。</p>
-          <Btn variant="out" size="sm" @click="clearSearch">清空筛选</Btn>
+          <h4>{{ t("没有匹配的账号") }}</h4>
+          <p>{{ t("换个关键词，或切换上方状态筛选。") }}</p>
+          <Btn variant="out" size="sm" @click="clearSearch">{{ t("清空筛选") }}</Btn>
         </div>
         <div v-for="u in roster" :key="u.name" :class="['pu', { cur: u.name === people.selected, disabled: u.disabled }]">
           <div class="pu-r" role="button" tabindex="0" :aria-current="u.name === people.selected" :title="u.name" @click="pick(u.name)" @keydown.enter="pick(u.name)" @keydown.space.prevent="pick(u.name)">
             <span class="sv-av" :style="{ '--ah': avHue(u.name) }">{{ avTxt(u.name) }}</span>
-            <span class="pu-t"><b>{{ u.name }}</b><span :title="notes.users[u.name]">{{ notes.users[u.name] || (u.groups.length ? `${u.groups.length} 个组` : "不在任何组里") }}</span></span>
-            <span v-if="u.disabled" class="tag sm neu">已停用</span>
+            <span class="pu-t"><b>{{ u.name }}</b><span :title="notes.users[u.name]">{{ notes.users[u.name] || (u.groups.length ? t('{n} 个组', { n: u.groups.length }) : t('不在任何组里')) }}</span></span>
+            <span v-if="u.disabled" class="tag sm neu">{{ t("已停用") }}</span>
           </div>
         </div>
       </div>
@@ -192,41 +193,41 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
     <div class="paper pp-mid">
       <div class="ph">
         <h3 class="mono ell" :title="current?.name">{{ current?.name }}</h3>
-        <span v-if="current?.disabled" class="tag sm mod">已停用</span>
-        <span v-if="access" class="ct">共 {{ rows.length }} 个仓库</span>
+        <span v-if="current?.disabled" class="tag sm mod">{{ t("已停用") }}</span>
+        <span v-if="access" class="ct">{{ t("共 {n} 个仓库", { n: rows.length }) }}</span>
         <span class="sp" />
-        <label class="search-box pp-repo-q"><Search class="ic" /><input v-model="repoQuery" class="input" type="text" spellcheck="false" placeholder="筛选仓库或备注" aria-label="筛选仓库或备注" /></label>
-        <Btn v-if="narrow" variant="out" size="sm" @click="drawer = true"><Info class="ic sm" />溯源与账号</Btn>
+        <label class="search-box pp-repo-q"><Search class="ic" /><input v-model="repoQuery" class="input" type="text" spellcheck="false" :placeholder="t('筛选仓库或备注')" :aria-label="t('筛选仓库或备注')" /></label>
+        <Btn v-if="narrow" variant="out" size="sm" @click="drawer = true"><Info class="ic sm" />{{ t("溯源与账号") }}</Btn>
       </div>
       <div v-if="notes.warning" class="note warn pp-warn"><TriangleAlert class="ic" /><span>{{ notes.warning }}</span></div>
       <div class="pp-scroll">
         <div v-if="people.accessError" class="empty-box">
           <div class="empty-ic red"><TriangleAlert /></div>
-          <h4>没能算出这个账号的权限</h4>
+          <h4>{{ t("没能算出这个账号的权限") }}</h4>
           <p class="selectable">{{ people.accessError.message }}</p>
-          <Btn variant="out" size="sm" @click="people.loadAccess(people.selected)"><RefreshCw class="ic sm" />重新读取</Btn>
+          <Btn variant="out" size="sm" @click="people.loadAccess(people.selected)"><RefreshCw class="ic sm" />{{ t("重新读取") }}</Btn>
         </div>
         <div v-else-if="!access" class="pp-sk" aria-busy="true"><Skeleton v-for="i in 8" :key="i" class="soft" :w="`${50 + (i % 4) * 11}%`" :h="14" /></div>
         <div v-else-if="!rows.length" class="empty-box">
           <div class="empty-ic"><Search /></div>
-          <h4>{{ repoQuery ? "没有找到匹配的仓库" : "这个节点还没有仓库" }}</h4>
-          <p v-if="repoQuery">没有名称或备注包含「{{ repoQuery }}」的仓库。</p>
-          <Btn v-if="repoQuery" variant="out" size="sm" @click="repoQuery = ''">清空仓库筛选</Btn>
+          <h4>{{ repoQuery ? t('没有找到匹配的仓库') : t('这个节点还没有仓库') }}</h4>
+          <p v-if="repoQuery">{{ t("没有名称或备注包含「{q}」的仓库。", { q: repoQuery }) }}</p>
+          <Btn v-if="repoQuery" variant="out" size="sm" @click="repoQuery = ''">{{ t("清空仓库筛选") }}</Btn>
         </div>
         <template v-else>
           <section v-for="g in groups" :key="g.key" :data-group="g.key">
             <div class="c-group-bar">
               <span :class="['perm-badge', g.key === 'none' ? 'no' : g.key === 'conf' ? 'ext' : g.key]">{{ g.label }}</span>
               <span class="ell">{{ g.hint }}</span>
-              <span class="grp-ct">{{ g.repos.length }} 个仓库</span>
+              <span class="grp-ct">{{ t("{n} 个仓库", { n: g.repos.length }) }}</span>
             </div>
             <template v-for="r in g.repos" :key="r.repo">
               <div :class="['c-repo-item', { cur: shownRepo?.repo === r.repo && shownPath === '/' }]" :data-repo="r.repo" @click="pickRepo(r)">
                 <div class="c-repo-top">
-                  <button v-if="r.paths.length" type="button" :class="['twisty', { open: expanded.has(r.repo) }]" :aria-expanded="expanded.has(r.repo)" :aria-label="`${expanded.has(r.repo) ? '收起' : '展开'} ${r.repo} 的子目录`" title="展开或收起子目录" @click.stop="toggle(r.repo)"><ChevronRight class="ic" /></button>
+                  <button v-if="r.paths.length" type="button" :class="['twisty', { open: expanded.has(r.repo) }]" :aria-expanded="expanded.has(r.repo)" :aria-label="expanded.has(r.repo) ? t('收起 {repo} 的子目录', { repo: r.repo }) : t('展开 {repo} 的子目录', { repo: r.repo })" :title="t('展开或收起子目录')" @click.stop="toggle(r.repo)"><ChevronRight class="ic" /></button>
                   <span v-else class="twisty-spacer" aria-hidden="true" />
                   <button type="button" class="repo-name" :title="r.repo" :aria-current="shownRepo?.repo === r.repo && shownPath === '/'">{{ r.repo }}</button>
-                  <span v-if="!r.uses_passwd" class="prov-scope" title="这个仓库使用另一个账号文件，这个账号不一定能登录">另一个账号文件</span>
+                  <span v-if="!r.uses_passwd" class="prov-scope" :title="t('这个仓库使用另一个账号文件，这个账号不一定能登录')">{{ t("另一个账号文件") }}</span>
                   <span v-if="r.judged_by === 'server_conf'" class="prov"><span class="perm-badge ext-val">{{ confText(r) }}</span><span class="prov-scope">svnserve.conf</span></span>
                   <span v-else-if="r.source" class="prov" :title="`${who(r.source).all}  ${r.source.section_path}`">
                     <span v-for="p in who(r.source).list" :key="p" :class="['prov-chip', { grp: p.startsWith('@') }]">{{ whoText(p) }}</span>
@@ -234,8 +235,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
                     <span class="prov-chip path">{{ r.source.section_path }}</span>
                     <span class="prov-scope">{{ scopeText(r.source) }}</span>
                   </span>
-                  <span v-else class="prov"><span class="prov-scope">没有匹配的规则</span></span>
-                  <span v-if="g.key === 'mixed'" :class="['perm-badge', ACCESS[r.access].cls]" title="仓库根目录 / 上的权限">{{ ACCESS[r.access].label }}</span>
+                  <span v-else class="prov"><span class="prov-scope">{{ t("没有匹配的规则") }}</span></span>
+                  <span v-if="g.key === 'mixed'" :class="['perm-badge', ACCESS[r.access].cls]" :title="t('仓库根目录 / 上的权限')">{{ ACCESS[r.access].label }}</span>
                 </div>
                 <div v-if="notes.repos[r.repo]" class="c-repo-sub" :title="notes.repos[r.repo]">{{ notes.repos[r.repo] }}</div>
               </div>

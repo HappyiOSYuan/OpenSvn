@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { T } from "../../i18n/T";
+import { t, listText } from "../../i18n";
 import {
   ArrowLeftRight,
   ArrowUp,
@@ -298,7 +300,7 @@ function plainCell(key: ColKey, i: DirItem): string {
     case "who":
       return i.commit_author ?? "";
     case "date":
-      return i.commit_date ? fmtWhen(i.commit_date, narrow.value) : i.mtime ? `本地 ${fmtWhen(i.mtime, narrow.value)}` : "";
+      return i.commit_date ? fmtWhen(i.commit_date, narrow.value) : i.mtime ? t("本地 {time}", { time: fmtWhen(i.mtime, narrow.value) }) : "";
     case "size":
       return i.kind === "dir" || isGone(i) ? "—" : fmtSize(i.size);
     case "kind":
@@ -411,11 +413,11 @@ function quickLook(at: ItemRow) {
     const i = r.item;
     if (i.kind === "dir" || i.status === "excluded" || i.status === "missing" || i.status === "deleted") continue;
     if (i.path === at.item.path) index = items.length;
-    items.push({ id: i.path, name: i.name, local: actions.abs(i.path), source: i.status === "unversioned" || i.status === "added" ? "工作副本，还没入库" : "工作副本" });
+    items.push({ id: i.path, name: i.name, local: actions.abs(i.path), source: i.status === "unversioned" || i.status === "added" ? t("工作副本，还没入库") : t("工作副本") });
   }
   void extras.quickLookOpen(items, index);
 }
-const terminalDir = (i: DirItem): FMenuItem => ({ label: i.kind === "dir" ? "在终端中打开" : "在终端中打开所在目录", icon: Terminal, run: () => void extras.openInTerminal(actions.abs(i.path), wc.value) });
+const terminalDir = (i: DirItem): FMenuItem => ({ label: i.kind === "dir" ? t("在终端中打开") : t("在终端中打开所在目录"), icon: Terminal, run: () => void extras.openInTerminal(actions.abs(i.path), wc.value) });
 function onKey(e: KeyboardEvent) {
   if (fs.value.renaming || e.isComposing) return;
   const meta = e.metaKey || e.ctrlKey;
@@ -480,7 +482,7 @@ function onKey(e: KeyboardEvent) {
 // ---- toolbar ----
 const showIgnored = computed(() => prefs.value.showIgnored);
 const onlyChanged = computed(() => prefs.value.onlyChanged);
-const rootHint = computed(() => (fs.value.rootProps.length ? `根目录的属性有改动（${fs.value.rootProps.join("、")}）` : snap.value?.items.some((s) => s.path === "." && s.prop_status === "modified") ? "根目录的属性有改动" : ""));
+const rootHint = computed(() => (fs.value.rootProps.length ? t("根目录的属性有改动（{props}）", { props: listText(fs.value.rootProps) }) : snap.value?.items.some((s) => s.path === "." && s.prop_status === "modified") ? t("根目录的属性有改动") : ""));
 const foundN = computed(() => rows.value.filter((r) => r.t === "item").length);
 const crawling = computed(() => fs.value.crawl.running);
 function collapseAll() {
@@ -498,26 +500,26 @@ const emptyState = computed<Empty | null>(() => {
     const only = onlyChanged.value;
     return {
       icon: SearchX,
-      title: `没有名称包含「${q}」的文件`,
-      text: `在整个工作副本里按文件名查找，不查路径和文件内容。忽略的文件不在结果里。${only ? "现在只看有改动的文件。" : ""}`,
-      acts: [{ label: "清除搜索", run: () => (fs.value.search = "") }, ...(only ? [{ label: "关掉「只看有改动」", run: () => files.setPref(wc.value, "onlyChanged", false) }] : [])],
+      title: t("没有名称包含「{q}」的文件", { q }),
+      text: t("在整个工作副本里按文件名查找，不查路径和文件内容。忽略的文件不在结果里。") + (only ? t("现在只看有改动的文件。") : ""),
+      acts: [{ label: t("清除搜索"), run: () => (fs.value.search = "") }, ...(only ? [{ label: t("关掉「只看有改动」"), run: () => files.setPref(wc.value, "onlyChanged", false) }] : [])],
     };
   }
   if (root.items.length === 0 && !onlyChanged.value) {
     return {
       icon: FolderSearch,
-      title: "这个工作副本里还没有文件",
-      text: `仓库的这一层是空的。把文件放进 ${wc.value} 后，它们会以「未跟踪」出现在这里，加入版本控制后就能提交。`,
-      acts: [{ label: `在${fileManagerName()}中显示`, run: () => actions.reveal("") }],
+      title: t("这个工作副本里还没有文件"),
+      text: t("仓库的这一层是空的。把文件放进 {wc} 后，它们会以「未跟踪」出现在这里，加入版本控制后就能提交。", { wc: wc.value }),
+      acts: [{ label: t("在{app}中显示", { app: fileManagerName() }), run: () => actions.reveal("") }],
     };
   }
   if (onlyChanged.value && rows.value.filter((r) => r.t === "item").length === 0) {
     return {
       icon: CircleCheck,
       tone: "ok",
-      title: "没有本地改动",
-      text: `工作副本和${snap.value?.revision != null ? ` r${snap.value.revision} ` : "基准"}一致。关掉「只看有改动」可以看到全部文件。`,
-      acts: [{ label: "显示全部文件", run: () => files.setPref(wc.value, "onlyChanged", false) }],
+      title: t("没有本地改动"),
+      text: t("工作副本和{base}一致。关掉「只看有改动」可以看到全部文件。", { base: snap.value?.revision != null ? ` r${snap.value.revision} ` : t("基准", { ctx: "inline" }) }),
+      acts: [{ label: t("显示全部文件"), run: () => files.setPref(wc.value, "onlyChanged", false) }],
     };
   }
   return null;
@@ -727,28 +729,28 @@ const kb = (m: string, w: string) => (mac.value ? m : w);
 function lockGroup(i: DirItem): FMenuItem[] {
   if (i.kind !== "file" || isUnversioned(i) || ["added", "deleted", "missing", "external"].includes(i.status) || i.external) return [];
   const info = lockOf(i);
-  if (info?.state === "other") return [{ label: `强制解除 ${info.server?.owner ?? "别人"} 的锁…`, icon: Lock, danger: true, run: () => actions.breakLock(i) }];
-  if (i.locked && info?.state !== "stolen" && info?.state !== "broken") return [{ label: "解锁", icon: Lock, run: () => void actions.unlock([i.path]) }];
-  return [{ label: "加锁…", icon: Lock, run: () => actions.lock([i.path]) }];
+  if (info?.state === "other") return [{ label: t("强制解除 {owner} 的锁…", { owner: info.server?.owner ?? t("别人") }), icon: Lock, danger: true, run: () => actions.breakLock(i) }];
+  if (i.locked && info?.state !== "stolen" && info?.state !== "broken") return [{ label: t("解锁"), icon: Lock, run: () => void actions.unlock([i.path]) }];
+  return [{ label: t("加锁…"), icon: Lock, run: () => actions.lock([i.path]) }];
 }
 function ignoreItems(i: DirItem): FMenuItem {
-  const dirLabel = parentOf(i.path) === "" ? "根目录" : parentOf(i.path);
-  const out: FMenuItem[] = [{ head: `写入${dirLabel}的 svn:ignore`, ui: true }];
-  if (i.kind === "dir") out.push({ label: `忽略这个目录 ${i.name}`, run: () => actions.ignore([i.path], "dir") });
+  const dirLabel = parentOf(i.path) === "" ? t("根目录") : parentOf(i.path);
+  const out: FMenuItem[] = [{ head: t("写入{dir}的 svn:ignore", { dir: dirLabel }), ui: true }];
+  if (i.kind === "dir") out.push({ label: t("忽略这个目录 {name}", { name: i.name }), run: () => actions.ignore([i.path], "dir") });
   else {
-    out.push({ label: `忽略这个文件 ${i.name}`, run: () => actions.ignore([i.path], "file") });
+    out.push({ label: t("忽略这个文件 {name}", { name: i.name }), run: () => actions.ignore([i.path], "file") });
     const ext = extOf(i.name);
-    if (ext) out.push({ label: `忽略所有 *.${ext}`, sub: "只在这一层目录", run: () => actions.ignore([i.path], "pattern") });
+    if (ext) out.push({ label: t("忽略所有 *.{ext}", { ext }), sub: t("只在这一层目录"), run: () => actions.ignore([i.path], "pattern") });
   }
-  return { label: "忽略", icon: EyeOffIcon, children: out };
+  return { label: t("忽略", { ctx: "svn" }), icon: EyeOffIcon, children: out };
 }
 const EyeOffIcon = EyeOff;
 async function copyUrl(i: DirItem) {
   try {
     const d = await files.readDetail(wc.value, i.path);
-    if (d.url) await actions.copyText(d.url, " URL");
+    if (d.url) await actions.copyText(d.url, t("已复制 URL"));
   } catch {
-    pod.result({ wcPath: wc.value, tone: "err", title: "没能取得 URL", persistent: true });
+    pod.result({ wcPath: wc.value, tone: "err", title: t("没能取得 URL"), persistent: true });
   }
 }
 /** "用默认程序打开": none for folders; disabled, with the reason, for a file that is not on disk. */
@@ -756,8 +758,8 @@ function openEntries(list: DirItem[]): FMenuItem[] {
   const files = list.filter((i) => i.kind !== "dir");
   if (!files.length) return [];
   const there = files.filter((i) => !isGone(i));
-  const why = files[0].status === "deleted" ? "这个文件已经删除" : "磁盘上没有它";
-  const label = list.length > 1 ? `用默认程序打开 ${there.length || files.length} 个文件` : "用默认程序打开";
+  const why = files[0].status === "deleted" ? t("这个文件已经删除") : t("磁盘上没有它");
+  const label = list.length > 1 ? t("用默认程序打开 {n} 个文件", { n: there.length || files.length }) : t("用默认程序打开");
   const kbd = list.length === 1 && files[0].kind !== "dir" ? kb("⌘↓", "Enter") : undefined;
   return [{ label, icon: ExternalLink, kb: kbd, disabled: !there.length, why, sub: there.length ? undefined : why, run: () => openItems(there) }];
 }
@@ -769,69 +771,69 @@ function menuFor(r: ItemRow): FMenuItem[] {
     const rev = sel.filter((x) => ["modified", "added", "deleted", "replaced", "conflicted", "missing"].includes(x.status) || x.prop_status === "modified");
     const unt = sel.filter((x) => x.status === "unversioned");
     const out: FMenuItem[] = [];
-    if (rev.length) out.push({ label: `还原 ${rev.length} 项…`, icon: Undo2, run: () => actions.revert(rev.map((x) => x.path)) });
+    if (rev.length) out.push({ label: t("还原 {n} 项…", { n: rev.length }), icon: Undo2, run: () => actions.revert(rev.map((x) => x.path)) });
     if (unt.length) {
-      out.push({ label: `加入版本控制 ${unt.length} 项…`, icon: Plus, run: () => actions.add(unt.map((x) => x.path)) });
-      out.push({ label: `忽略 ${unt.length} 项…`, icon: EyeOff, run: () => actions.ignore(unt.map((x) => x.path), "file") });
+      out.push({ label: t("加入版本控制 {n} 项…", { n: unt.length }), icon: Plus, run: () => actions.add(unt.map((x) => x.path)) });
+      out.push({ label: t("忽略 {n} 项…", { n: unt.length }), icon: EyeOff, run: () => actions.ignore(unt.map((x) => x.path), "file") });
     }
     const movable = sel.filter(draggable);
-    out.push(SEP, { label: `移动 ${movable.length} 项到…`, icon: FolderInput, disabled: !movable.length, run: () => actions.move(movable.map((x) => x.path)) });
-    out.push({ label: `删除 ${sel.length} 项…`, icon: Trash2, danger: true, kb: kb("⌘⌫", "Delete"), run: () => actions.del(sel.map((x) => x.path)) });
+    out.push(SEP, { label: t("移动 {n} 项到…", { n: movable.length }), icon: FolderInput, disabled: !movable.length, run: () => actions.move(movable.map((x) => x.path)) });
+    out.push({ label: t("删除 {n} 项…", { n: sel.length }), icon: Trash2, danger: true, kb: kb("⌘⌫", "Delete"), run: () => actions.del(sel.map((x) => x.path)) });
     const lk = sel.filter((x) => lockGroup(x).length && !x.locked);
-    if (lk.length) out.push(SEP, { label: `加锁 ${lk.length} 项…`, icon: Lock, run: () => actions.lock(lk.map((x) => x.path)) });
+    if (lk.length) out.push(SEP, { label: t("加锁 {n} 项…", { n: lk.length }), icon: Lock, run: () => actions.lock(lk.map((x) => x.path)) });
     const tracked = sel.filter((x) => x.kind !== "dir" && x.status !== "unversioned" && x.status !== "ignored" && x.status !== "added");
-    if (tracked.length >= 2) out.push(SEP, { label: "在时间线里比较", sub: `${tracked.length} 个文件的历史放在一起看`, icon: GitCompareArrows, run: () => tls.compare(wc.value, tracked.map((x) => x.path)) });
+    if (tracked.length >= 2) out.push(SEP, { label: t("在时间线里比较"), sub: t("{n} 个文件的历史放在一起看", { n: tracked.length }), icon: GitCompareArrows, run: () => tls.compare(wc.value, tracked.map((x) => x.path)) });
     const openers = openEntries(sel);
     if (openers.length) out.push(SEP, ...openers);
-    out.push(SEP, { label: `复制 ${sel.length} 个路径`, icon: Copy, run: () => void actions.copyPath(sel.map((x) => x.path)) });
-    return [{ head: `已选 ${sel.length} 项`, ui: true }, ...out];
+    out.push(SEP, { label: t("复制 {n} 个路径", { n: sel.length }), icon: Copy, run: () => void actions.copyPath(sel.map((x) => x.path)) });
+    return [{ head: t("已选 {n} 项", { n: sel.length }), ui: true }, ...out];
   }
-  const reveal: FMenuItem = { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => actions.reveal(i.path) };
-  const copy: FMenuItem = { label: "复制路径", icon: Copy, kb: kb("⌥⌘C", "Ctrl+Shift+C"), run: () => void actions.copyPath([i.path]) };
-  const url: FMenuItem = { label: "复制 URL", icon: Link2, run: () => void copyUrl(i) };
+  const reveal: FMenuItem = { label: t("在{app}中显示", { app: fileManagerName() }), icon: FolderOpen, run: () => actions.reveal(i.path) };
+  const copy: FMenuItem = { label: t("复制路径"), icon: Copy, kb: kb("⌥⌘C", "Ctrl+Shift+C"), run: () => void actions.copyPath([i.path]) };
+  const url: FMenuItem = { label: t("复制 URL"), icon: Link2, run: () => void copyUrl(i) };
   if (i.status === "excluded") {
     return [
       head,
-      { label: "取回这个目录…", sub: "从服务器把它放回工作副本", icon: FolderDown, run: () => actions.fetch(i.path) },
-      { label: "在仓库里浏览", icon: FolderTree, run: () => void browseExcluded(i.path) },
+      { label: t("取回这个目录…"), sub: t("从服务器把它放回工作副本"), icon: FolderDown, run: () => actions.fetch(i.path) },
+      { label: t("在仓库里浏览"), icon: FolderTree, run: () => void browseExcluded(i.path) },
       SEP,
-      { label: "复制路径", icon: Copy, run: () => void actions.copyPath([i.path]) },
+      { label: t("复制路径"), icon: Copy, run: () => void actions.copyPath([i.path]) },
     ];
   }
-  if (isIgnored(i)) return [head, { label: "不再忽略…", icon: Eye, run: () => actions.unignore(i.path) }, SEP, ...openEntries([i]), reveal, copy];
-  const ql: FMenuItem = { label: "快速查看", kb: "空格", icon: Eye, run: () => quickLook(r) };
+  if (isIgnored(i)) return [head, { label: t("不再忽略…"), icon: Eye, run: () => actions.unignore(i.path) }, SEP, ...openEntries([i]), reveal, copy];
+  const ql: FMenuItem = { label: t("快速查看"), kb: t("空格"), icon: Eye, run: () => quickLook(r) };
   if (i.status === "unversioned") {
     return [
       head,
-      { label: "在改动视图中显示", icon: FileDiff, run: () => actions.inChanges(i.path) },
-      { label: "加入版本控制…", icon: Plus, run: () => actions.add([i.path]) },
+      { label: t("在改动视图中显示"), icon: FileDiff, run: () => actions.inChanges(i.path) },
+      { label: t("加入版本控制…"), icon: Plus, run: () => actions.add([i.path]) },
       ignoreItems(i),
       SEP,
-      { label: `移到${trashName()}…`, icon: Trash2, danger: true, run: () => actions.del([i.path]) },
+      { label: t("移到{trash}…", { trash: trashName() }), icon: Trash2, danger: true, run: () => actions.del([i.path]) },
       SEP,
       ...openEntries([i]),
       ...(i.kind === "dir" ? [] : [ql]),
       reveal,
       terminalDir(i),
       copy,
-      { ...url, disabled: true, why: "还没有加入版本控制，没有 URL" },
+      { ...url, disabled: true, why: t("还没有加入版本控制，没有 URL") },
     ];
   }
   const pair = files.pairOf(wc.value, i.path);
   if (i.status === "missing") {
     return [
       head,
-      ...(pair ? [{ label: "按改名修复（svn move）", icon: FilePenLine, run: () => actions.fixPair(pair) } as FMenuItem] : []),
-      { label: "在改动视图中显示", icon: FileDiff, run: () => actions.inChanges(i.path) },
-      { label: `还原${i.revision != null ? `（取回 r${i.revision}）` : ""}…`, icon: Undo2, run: () => actions.revert([i.path]) },
-      ...(pair ? [] : [{ label: "配对为改名…", icon: FilePenLine, run: () => actions.manualPair(i.path) } as FMenuItem]),
+      ...(pair ? [{ label: t("按改名修复（svn move）"), icon: FilePenLine, run: () => actions.fixPair(pair) } as FMenuItem] : []),
+      { label: t("在改动视图中显示"), icon: FileDiff, run: () => actions.inChanges(i.path) },
+      { label: i.revision != null ? t("还原（取回 r{rev}）…", { rev: i.revision }) : t("还原…"), icon: Undo2, run: () => actions.revert([i.path]) },
+      ...(pair ? [] : [{ label: t("配对为改名…"), icon: FilePenLine, run: () => actions.manualPair(i.path) } as FMenuItem]),
       SEP,
-      { label: "改名", icon: Pencil, disabled: true, why: "磁盘上没有它，没法改名" },
-      { label: "移动到…", icon: FolderInput, disabled: true, why: "磁盘上没有它，没法移动" },
-      { label: "记为删除…", icon: Trash2, danger: true, run: () => actions.del([i.path]) },
+      { label: t("改名"), icon: Pencil, disabled: true, why: t("磁盘上没有它，没法改名") },
+      { label: t("移动到…"), icon: FolderInput, disabled: true, why: t("磁盘上没有它，没法移动") },
+      { label: t("记为删除…"), icon: Trash2, danger: true, run: () => actions.del([i.path]) },
       SEP,
-      { label: "查看历史", icon: History, run: () => actions.history(i.path) },
-      { label: "逐行追溯", icon: FileSearch, disabled: true },
+      { label: t("查看历史"), icon: History, run: () => actions.history(i.path) },
+      { label: t("逐行追溯"), icon: FileSearch, disabled: true },
       SEP,
       ...openEntries([i]),
       { ...reveal, disabled: true },
@@ -844,25 +846,25 @@ function menuFor(r: ItemRow): FMenuItem[] {
   const inner = countOf(i);
   const ren = canRename(i);
   const out: FMenuItem[] = [head];
-  if (isConflict(i)) out.push({ label: "解决冲突", icon: GitMerge, run: () => actions.resolve(i.path) }, { label: "在改动视图中显示", icon: FileDiff, run: () => actions.inChanges(i.path) });
+  if (isConflict(i)) out.push({ label: t("解决冲突"), icon: GitMerge, run: () => actions.resolve(i.path) }, { label: t("在改动视图中显示"), icon: FileDiff, run: () => actions.inChanges(i.path) });
   else {
-    if (pair) out.push({ label: "按改名修复（svn move）", icon: FilePenLine, run: () => actions.fixPair(pair) });
-    if (changed && (!dir || i.prop_status === "modified")) out.push({ label: "查看改动", icon: FileDiff, kb: kb("⌘O", "Ctrl+O"), run: () => openInspector(i, "diff") });
-    if (changed) out.push({ label: "在改动视图中显示", icon: FileDiff, run: () => actions.inChanges(i.path) });
-    if (changed && (!dir || i.prop_status === "modified")) out.push({ label: "还原…", icon: Undo2, run: () => actions.revert([i.path]) });
-    else if (dir && inner > 0) out.push({ label: `还原里面的 ${inner} 处改动…`, icon: Undo2, run: () => actions.revert(snap.value?.items.filter((s) => s.path.startsWith(`${i.path}/`) && s.status !== "unversioned" && s.status !== "ignored").map((s) => s.path) ?? []) });
+    if (pair) out.push({ label: t("按改名修复（svn move）"), icon: FilePenLine, run: () => actions.fixPair(pair) });
+    if (changed && (!dir || i.prop_status === "modified")) out.push({ label: t("查看改动"), icon: FileDiff, kb: kb("⌘O", "Ctrl+O"), run: () => openInspector(i, "diff") });
+    if (changed) out.push({ label: t("在改动视图中显示"), icon: FileDiff, run: () => actions.inChanges(i.path) });
+    if (changed && (!dir || i.prop_status === "modified")) out.push({ label: t("还原…"), icon: Undo2, run: () => actions.revert([i.path]) });
+    else if (dir && inner > 0) out.push({ label: t("还原里面的 {n} 处改动…", { n: inner }), icon: Undo2, run: () => actions.revert(snap.value?.items.filter((s) => s.path.startsWith(`${i.path}/`) && s.status !== "unversioned" && s.status !== "ignored").map((s) => s.path) ?? []) });
   }
   out.push(SEP);
-  out.push({ label: "改名", icon: Pencil, kb: mac.value ? "↩" : "F2", disabled: !ren, why: "这一项不能改名", run: () => actions.rename(i.path) });
-  out.push({ label: "移动到…", icon: FolderInput, disabled: !draggable(i), why: "这一项不能移动", run: () => actions.move([i.path]) });
-  out.push({ label: "删除…", icon: Trash2, danger: true, kb: kb("⌘⌫", "Delete"), run: () => actions.del([i.path]) });
-  out.push({ label: "复制…", sub: "带着历史复制（svn copy）", icon: CopyPlus, disabled: i.status === "added" && !i.copied && dir, why: "还没提交的新目录不能复制", run: () => actions.copy(i.path) });
-  if (dir && i.path !== "." && i.path !== "" && i.status !== "added") out.push({ label: "从工作副本中排除这个目录…", sub: "本地删掉，服务器上不变", icon: EyeOff, run: () => actions.exclude(i.path) });
-  if (dir && i.depth && i.depth !== "infinity" && i.depth !== "exclude") out.push({ label: "取回这个目录…", sub: i.depth === "empty" ? "现在是空的，只取了目录本身" : "里面还有没取回的内容", icon: FolderDown, run: () => actions.fetch(i.path) });
-  out.push(SEP, { label: "查看历史", icon: History, run: () => actions.history(i.path) });
-  if (i.status !== "unversioned" && i.status !== "added") out.push({ label: "恢复到某个版本…", sub: "在历史里挑一个版本，把它恢复回来", icon: History, run: () => actions.history(i.path) });
-  if (!dir) out.push({ label: "逐行追溯", icon: FileSearch, disabled: i.status === "added" && !i.copied, run: () => actions.history(i.path, true) });
-  out.push({ label: "编辑属性…", icon: SlidersHorizontal, run: () => { openInspector(i, "detail"); files.setPref(wc.value, "tabPref", "props"); } });
+  out.push({ label: t("改名"), icon: Pencil, kb: mac.value ? "↩" : "F2", disabled: !ren, why: t("这一项不能改名"), run: () => actions.rename(i.path) });
+  out.push({ label: t("移动到…"), icon: FolderInput, disabled: !draggable(i), why: t("这一项不能移动"), run: () => actions.move([i.path]) });
+  out.push({ label: t("删除…"), icon: Trash2, danger: true, kb: kb("⌘⌫", "Delete"), run: () => actions.del([i.path]) });
+  out.push({ label: t("复制…"), sub: t("带着历史复制（svn copy）"), icon: CopyPlus, disabled: i.status === "added" && !i.copied && dir, why: t("还没提交的新目录不能复制"), run: () => actions.copy(i.path) });
+  if (dir && i.path !== "." && i.path !== "" && i.status !== "added") out.push({ label: t("从工作副本中排除这个目录…"), sub: t("本地删掉，服务器上不变"), icon: EyeOff, run: () => actions.exclude(i.path) });
+  if (dir && i.depth && i.depth !== "infinity" && i.depth !== "exclude") out.push({ label: t("取回这个目录…"), sub: i.depth === "empty" ? t("现在是空的，只取了目录本身") : t("里面还有没取回的内容"), icon: FolderDown, run: () => actions.fetch(i.path) });
+  out.push(SEP, { label: t("查看历史"), icon: History, run: () => actions.history(i.path) });
+  if (i.status !== "unversioned" && i.status !== "added") out.push({ label: t("恢复到某个版本…"), sub: t("在历史里挑一个版本，把它恢复回来"), icon: History, run: () => actions.history(i.path) });
+  if (!dir) out.push({ label: t("逐行追溯"), icon: FileSearch, disabled: i.status === "added" && !i.copied, run: () => actions.history(i.path, true) });
+  out.push({ label: t("编辑属性…"), icon: SlidersHorizontal, run: () => { openInspector(i, "detail"); files.setPref(wc.value, "tabPref", "props"); } });
   const lk = lockGroup(i);
   if (lk.length) out.push(SEP, ...lk);
   out.push(SEP, ...openEntries([i]), ...(dir ? [] : [ql]), reveal, terminalDir(i), copy, url);
@@ -887,22 +889,22 @@ function headMenu(e: MouseEvent) {
 const colBtn = ref<HTMLElement | null>(null);
 function openColMenu(x?: number, y?: number) {
   const r = colBtn.value?.getBoundingClientRect();
-  const items: FMenuItem[] = [{ head: "显示的列", ui: true }, { label: "名称", check: true, checked: true, disabled: true }];
+  const items: FMenuItem[] = [{ head: t("显示的列"), ui: true }, { label: t("名称"), check: true, checked: true, disabled: true }];
   for (const c of COLS.filter((c) => !c.optional)) {
     const on = !prefs.value.hidden[c.key] && !(narrow.value && c.narrow && !prefs.value.forceNarrow[c.key]);
     items.push({
       label: c.label,
       check: true,
       checked: on,
-      hint: c.narrow ? "窗口较窄时收起" : undefined,
+      hint: c.narrow ? t("窗口较窄时收起") : undefined,
       run: () => files.setColShown(wc.value, c.key, !colShown(c), narrow.value),
     });
   }
-  items.push(SEP, { head: "更多列", ui: true });
+  items.push(SEP, { head: t("更多列"), ui: true });
   for (const c of COLS.filter((c) => c.optional)) {
     items.push({ label: c.label, check: true, checked: !!prefs.value.shown[c.key], run: () => files.setColShown(wc.value, c.key, !colShown(c), narrow.value) });
   }
-  items.push(SEP, { label: "恢复默认的列和列宽", run: () => files.resetCols(wc.value) });
+  items.push(SEP, { label: t("恢复默认的列和列宽"), run: () => files.resetCols(wc.value) });
   menu.value = { x: x ?? (r ? r.right - 232 : 200), y: y ?? (r ? r.bottom + 6 : 100), items };
 }
 
@@ -935,8 +937,8 @@ watch(
 );
 const nameClass = (i: DirItem) => ({ "nm-conf": isConflict(i), "nm-miss": i.status === "missing", "nm-del": i.status === "deleted" });
 const fromText = (i: DirItem) => {
-  if (i.moved_from) return parentOf(i.moved_from) === parentOf(i.path) ? `改名自 ${nameOf(i.moved_from)}` : `移动自 ${i.moved_from}`;
-  if (i.moved_to) return parentOf(i.moved_to) === parentOf(i.path) ? `已改名为 ${nameOf(i.moved_to)}` : `已移到 ${i.moved_to}`;
+  if (i.moved_from) return parentOf(i.moved_from) === parentOf(i.path) ? t("改名自 {name}", { name: nameOf(i.moved_from) }) : t("移动自 {path}", { path: i.moved_from });
+  if (i.moved_to) return parentOf(i.moved_to) === parentOf(i.path) ? t("已改名为 {name}", { name: nameOf(i.moved_to) }) : t("已移到 {path}", { path: i.moved_to });
   return "";
 };
 const chevOf = (r: ItemRow) => r.expandable && r.item.kind === "dir" && !isIgnored(r.item) && r.item.status !== "excluded" && !searching.value;
@@ -950,26 +952,26 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
 </script>
 
 <template>
-  <section class="paper ftbl" :style="widthVars" aria-label="全部文件">
+  <section class="paper ftbl" :style="widthVars" :aria-label="t('全部文件')">
     <!-- 工具条 -->
     <div class="ftb">
-      <Chip :active="onlyChanged" :aria-pressed="onlyChanged" @click="files.setPref(wc, 'onlyChanged', !onlyChanged)"><span v-if="!onlyChanged" class="dotc" />只看有改动</Chip>
-      <Chip :active="showIgnored" :aria-pressed="showIgnored" @click="files.setShowIgnored(wc, !showIgnored)"><component :is="showIgnored ? Eye : EyeOff" class="ic" />显示忽略的文件</Chip>
-      <button v-if="rootHint" type="button" class="roothint" :title="`${rootHint}，点一下在改动视图里看`" @click="actions.inChanges('.')"><Info class="ic" /><span class="trunc">{{ rootHint }}</span></button>
+      <Chip :active="onlyChanged" :aria-pressed="onlyChanged" @click="files.setPref(wc, 'onlyChanged', !onlyChanged)"><span v-if="!onlyChanged" class="dotc" />{{ t("只看有改动") }}</Chip>
+      <Chip :active="showIgnored" :aria-pressed="showIgnored" @click="files.setShowIgnored(wc, !showIgnored)"><component :is="showIgnored ? Eye : EyeOff" class="ic" />{{ t("显示忽略的文件") }}</Chip>
+      <button v-if="rootHint" type="button" class="roothint" :title="t('{hint}，点一下在改动视图里看', { hint: rootHint })" @click="actions.inChanges('.')"><Info class="ic" /><span class="trunc">{{ rootHint }}</span></button>
       <span class="sp" />
-      <span v-if="excludedN" class="xtag" :title="`${excludedN} 个目录已从工作副本中排除，服务器上还在`"><EyeOff />{{ excludedN }} 个目录已排除</span>
-      <span v-if="crawling && searching" class="found"><LoaderCircle class="ic sm spin" style="vertical-align: -2px; margin-right: 4px" />正在读取整个工作副本，已找到 <b>{{ foundN }}</b> 项</span>
-      <span v-else-if="searching" class="found">找到 <b>{{ foundN }}</b> 项</span>
-      <Btn variant="ghost" size="sm" icon class="tbi" title="全部收起" :disabled="!Object.keys(fs.open).length" @click="collapseAll"><ChevronsDownUp /></Btn>
-      <Btn variant="ghost" size="sm" icon :class="['tbi', { on: prefs.inspOpen }]" :title="prefs.inspOpen ? '隐藏检查条（空格）' : '显示检查条（空格）'" :aria-pressed="prefs.inspOpen" @click="files.setPref(wc, 'inspOpen', !prefs.inspOpen)"><PanelBottom /></Btn>
-      <span ref="colBtn"><Btn variant="ghost" size="sm" icon class="tbi" title="列" @click="openColMenu()"><Columns3 /></Btn></span>
+      <span v-if="excludedN" class="xtag" :title="t('{n} 个目录已从工作副本中排除，服务器上还在', { n: excludedN })"><EyeOff />{{ t("{n} 个目录已排除", { n: excludedN }) }}</span>
+      <span v-if="crawling && searching" class="found"><LoaderCircle class="ic sm spin" style="vertical-align: -2px; margin-right: 4px" /><T k="正在读取整个工作副本，已找到 {count} 项"><template #count><b>{{ foundN }}</b></template></T></span>
+      <span v-else-if="searching" class="found"><T k="找到 {count} 项"><template #count><b>{{ foundN }}</b></template></T></span>
+      <Btn variant="ghost" size="sm" icon class="tbi" :title="t('全部收起')" :disabled="!Object.keys(fs.open).length" @click="collapseAll"><ChevronsDownUp /></Btn>
+      <Btn variant="ghost" size="sm" icon :class="['tbi', { on: prefs.inspOpen }]" :title="prefs.inspOpen ? t('隐藏检查条（空格）') : t('显示检查条（空格）')" :aria-pressed="prefs.inspOpen" @click="files.setPref(wc, 'inspOpen', !prefs.inspOpen)"><PanelBottom /></Btn>
+      <span ref="colBtn"><Btn variant="ghost" size="sm" icon class="tbi" :title="t('列')" @click="openColMenu()"><Columns3 /></Btn></span>
     </div>
     <div v-if="fs.refreshing || (rootState?.refreshing && !rootState?.items.length === false && fs.refreshing)" class="fthin"><i /></div>
 
     <!-- 表头 -->
     <div class="fth" role="row" @contextmenu="headMenu">
       <div :class="['fc fc-name', { on: sortKey === 'name', desc: sortKey === 'name' && sortDir === 'desc' }]" role="columnheader" :aria-sort="sortKey === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'" @click="sortBy('name')">
-        <span class="lb">名称</span><ArrowUp v-if="sortKey === 'name'" />
+        <span class="lb">{{ t("名称") }}</span><ArrowUp v-if="sortKey === 'name'" />
       </div>
       <div
         v-for="c in cols"
@@ -987,7 +989,7 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
     <template v-if="rz"><div class="rz-guide" :style="{ left: `${rz.x}px` }" /><div class="rz-tip" :style="{ left: `${rz.x}px` }">{{ rz.w }} px</div></template>
 
     <!-- 行 -->
-    <div ref="scroller" class="fscroll" tabindex="0" role="tree" aria-label="全部文件" aria-multiselectable="true" @scroll.passive="measure" @keydown="onKey">
+    <div ref="scroller" class="fscroll" tabindex="0" role="tree" :aria-label="t('全部文件')" aria-multiselectable="true" @scroll.passive="measure" @keydown="onKey">
       <div class="fvh" :style="{ height: `${totalH}px` }">
         <div :class="['fpill', { on: pillIndex >= 0 && !fs.renaming, jump: pillJump }]" :style="{ transform: `translateY(${Math.max(0, pillIndex) * ROW}px)` }" />
         <div class="frows">
@@ -1010,7 +1012,7 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
             >
               <div class="fr-zb" /><div class="fr-hov" />
               <div class="fc fc-name" :style="{ paddingLeft: `${searching ? 14 : 8 + v.r.depth * 16}px` }">
-                <button v-if="chevOf(v.r)" type="button" :class="['fchev', { open: v.r.open }]" :aria-label="v.r.open ? '收起' : '展开'" tabindex="-1" @click.stop="toggleDir(v.r)" @dblclick.stop><ChevronRight /></button>
+                <button v-if="chevOf(v.r)" type="button" :class="['fchev', { open: v.r.open }]" :aria-label="v.r.open ? t('收起') : t('展开')" tabindex="-1" @click.stop="toggleDir(v.r)" @dblclick.stop><ChevronRight /></button>
                 <span v-else-if="!searching" class="fchev none" />
                 <component :is="v.r.item.kind === 'dir' ? (v.r.open ? FolderOpen : Folder) : kindOf(v.r.item)[1]" :class="['ficon', { dir: v.r.item.kind === 'dir' }]" />
                 <input
@@ -1019,7 +1021,7 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
                   v-model="fs.renaming.value"
                   :class="['rn', { bad: renameCheck?.kind === 'error' }]"
                   spellcheck="false"
-                  aria-label="新名称"
+                  :aria-label="t('新名称')"
                   @keydown="renameKey($event, v.r.item)"
                   @blur="renameBlur(v.r.item)"
                   @click.stop
@@ -1031,30 +1033,30 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
                   <template v-else>{{ v.r.item.name }}</template>
                 </span>
                 <span v-if="fs.renaming?.path !== v.r.item.path" class="fmk">
-                  <Lock v-if="v.r.item.locked && lockOf(v.r.item)?.state !== 'stolen' && lockOf(v.r.item)?.state !== 'broken'" class="mine" title="你加的锁" />
-                  <LockKeyhole v-else-if="lockOf(v.r.item)?.state === 'stolen' || lockOf(v.r.item)?.state === 'broken'" class="lost new" :title="lockOf(v.r.item)?.state === 'stolen' ? '锁被抢走' : '锁已被打破'" />
-                  <Lock v-else-if="lockOf(v.r.item)?.state === 'other'" class="other new" :title="`${lockOf(v.r.item)?.server?.owner ?? '别人'} 锁定`" />
-                  <Link2 v-if="v.r.item.status === 'external' || (v.r.item.external && v.r.item.kind === 'dir')" title="外部定义" />
-                  <ArrowLeftRight v-if="v.r.item.switched" title="已切换到别的分支" />
-                  <SlidersHorizontal v-if="v.r.item.has_props && !v.r.item.external" :title="`svn 属性：${v.r.item.props.join('、')}`" />
+                  <Lock v-if="v.r.item.locked && lockOf(v.r.item)?.state !== 'stolen' && lockOf(v.r.item)?.state !== 'broken'" class="mine" :title="t('你加的锁')" />
+                  <LockKeyhole v-else-if="lockOf(v.r.item)?.state === 'stolen' || lockOf(v.r.item)?.state === 'broken'" class="lost new" :title="lockOf(v.r.item)?.state === 'stolen' ? t('锁被抢走') : t('锁已被打破')" />
+                  <Lock v-else-if="lockOf(v.r.item)?.state === 'other'" class="other new" :title="t('{who} 锁定', { who: lockOf(v.r.item)?.server?.owner ?? t('别人') })" />
+                  <Link2 v-if="v.r.item.status === 'external' || (v.r.item.external && v.r.item.kind === 'dir')" :title="t('外部定义')" />
+                  <ArrowLeftRight v-if="v.r.item.switched" :title="t('已切换到别的分支')" />
+                  <SlidersHorizontal v-if="v.r.item.has_props && !v.r.item.external" :title="t('svn 属性：{props}', { props: listText(v.r.item.props) })" />
                 </span>
                 <span v-if="fromText(v.r.item) && fs.renaming?.path !== v.r.item.path" class="ffrom">{{ fromText(v.r.item) }}</span>
-                <span v-if="v.r.loc !== undefined" class="loc">{{ "\u200E" + (v.r.loc || "工作副本根目录") + "\u200E" }}</span>
+                <span v-if="v.r.loc !== undefined" class="loc">{{ "\u200E" + (v.r.loc || t('工作副本根目录')) + "\u200E" }}</span>
                 <span v-if="fs.renaming?.path === v.r.item.path && renameCheck && renameCheck.text" :class="['rn-err', { info: renameCheck.kind === 'info' }]" role="alert"><component :is="renameCheck.kind === 'info' ? Info : CircleAlert" />{{ renameCheck.text }}</span>
               </div>
               <div v-for="c in cols" :key="c.key" :class="['fc', `fc-${c.key}`, 'col-anim']">
                 <StatusCell v-if="c.key === 'st'" :item="v.r.item" :pair="!!files.pairOf(wc, v.r.item.path)" :count="v.r.item.kind === 'dir' ? countOf(v.r.item) : 0" :conf="confOf(v.r.item)" :pop="!!fs.flash[v.r.item.path]" />
-                <template v-else-if="c.key === 'date'"><span v-if="!v.r.item.commit_date && v.r.item.mtime && !isUnversioned(v.r.item) === false || (!v.r.item.commit_date && v.r.item.mtime)" class="dim">本地 </span>{{ v.r.item.commit_date ? fmtWhen(v.r.item.commit_date, narrow) : fmtWhen(v.r.item.mtime, narrow) }}</template>
+                <template v-else-if="c.key === 'date'"><span v-if="!v.r.item.commit_date && v.r.item.mtime && !isUnversioned(v.r.item) === false || (!v.r.item.commit_date && v.r.item.mtime)" class="dim">{{ t("本地") }} </span>{{ v.r.item.commit_date ? fmtWhen(v.r.item.commit_date, narrow) : fmtWhen(v.r.item.mtime, narrow) }}</template>
                 <template v-else-if="plainCell(c.key, v.r.item) === '—'"><span class="dim">—</span></template>
                 <template v-else>{{ plainCell(c.key, v.r.item) }}</template>
               </div>
               <div class="fc fc-end" />
-              <Btn v-if="v.r.item.status === 'excluded'" variant="out" size="xs" class="get" @click.stop="actions.fetch(v.r.item.path)"><FolderDown class="ic sm" />取回</Btn>
+              <Btn v-if="v.r.item.status === 'excluded'" variant="out" size="xs" class="get" @click.stop="actions.fetch(v.r.item.path)"><FolderDown class="ic sm" />{{ t("取回") }}</Btn>
             </div>
 
             <!-- 正在读取 -->
             <div v-else-if="v.r.t === 'loading'" :data-key="v.r.key" class="fr ld" :style="{ ...rowStyle(v.r, v.i), paddingLeft: `${8 + v.r.depth * 16 + 28}px` }">
-              <LoaderCircle class="loader" /><span>正在读取 {{ v.r.name }}</span><span class="cmd">svn status -v --depth immediates</span>
+              <LoaderCircle class="loader" /><span>{{ t("正在读取 {name}", { name: v.r.name ?? "" }) }}</span><span class="cmd">svn status -v --depth immediates</span>
             </div>
             <!-- 骨架：列、缩进、图标位置和真实行一致 -->
             <div v-else-if="v.r.t === 'skeleton'" :data-key="v.r.key" :class="['fr', { zz: v.i % 2 === 1 }]" :style="rowStyle(v.r, v.i)" aria-hidden="true">
@@ -1068,8 +1070,8 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
             <!-- 读取失败 -->
             <div v-else-if="v.r.t === 'error'" :data-key="v.r.key" class="fr err" :style="{ ...rowStyle(v.r, v.i), paddingLeft: `${8 + v.r.depth * 16 + 28}px` }">
               <div class="eb" /><CircleAlert class="ei" />
-              <span class="et">没能读取 {{ v.r.dir === "" ? "工作副本" : v.r.name }}</span><span class="raw1" :title="v.r.message">{{ v.r.message }}</span>
-              <Btn variant="out" size="xs" @click="files.loadDir(wc, v.r.dir, { force: true })"><RefreshCw class="ic sm" />重试</Btn>
+              <span class="et">{{ t("没能读取 {name}", { name: (v.r.dir === "" ? t('工作副本') : v.r.name) ?? "" }) }}</span><span class="raw1" :title="v.r.message">{{ v.r.message }}</span>
+              <Btn variant="out" size="xs" @click="files.loadDir(wc, v.r.dir, { force: true })"><RefreshCw class="ic sm" />{{ t("重试") }}</Btn>
             </div>
             <!-- 提示 -->
             <div v-else :data-key="v.r.key" class="fr hint" :style="{ ...rowStyle(v.r, v.i), paddingLeft: `${8 + v.r.depth * 16 + 28}px` }">{{ v.r.message }}</div>
@@ -1078,10 +1080,10 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
         <!-- 搜索：读取到上限 -->
         <div v-if="searching" class="fcap" :style="{ position: 'absolute', left: 0, right: 0, top: `${rows.length * ROW}px` }">
           <template v-if="fs.crawl.capped">
-            <span>已读 {{ fs.crawl.scanned.toLocaleString("en-US") }} 项，结果可能不完整。</span>
-            <Btn variant="out" size="xs" @click="files.continueCrawl(wc)">搜索整个工作副本（约 {{ fs.crawl.scanned.toLocaleString("en-US") }}+ 项，可能较慢）</Btn>
+            <span>{{ t("已读 {n} 项，结果可能不完整。", { n: fs.crawl.scanned.toLocaleString("en-US") }) }}</span>
+            <Btn variant="out" size="xs" @click="files.continueCrawl(wc)">{{ t("搜索整个工作副本（约 {n}+ 项，可能较慢）", { n: fs.crawl.scanned.toLocaleString("en-US") }) }}</Btn>
           </template>
-          <span v-else-if="crawling" class="dim">还在读取其余的目录…</span>
+          <span v-else-if="crawling" class="dim">{{ t("还在读取其余的目录…") }}</span>
         </div>
       </div>
 
@@ -1119,7 +1121,7 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
           <component :is="dragItem.kind === 'dir' ? Folder : kindOf(dragItem)[1]" :class="['ficon', { dir: dragItem.kind === 'dir' }]" /><span class="nm">{{ dragItem.name }}</span>
           <span v-if="drag.paths.length > 1" class="dcount">{{ drag.paths.length }}</span>
         </div>
-        <div v-if="drag.over !== null" class="dtip" :style="{ left: `${drag.x + 28}px`, top: `${drag.y + 44}px` }"><component :is="drag.copy ? CopyPlus : FolderInput" />{{ drag.copy ? "复制到" : "移到" }} {{ dropName }}<template v-if="drag.hoverOpen && !drag.copy">　停一下会展开</template></div>
+        <div v-if="drag.over !== null" class="dtip" :style="{ left: `${drag.x + 28}px`, top: `${drag.y + 44}px` }"><component :is="drag.copy ? CopyPlus : FolderInput" />{{ drag.copy ? t('复制到') : t('移到') }} {{ dropName }}<template v-if="drag.hoverOpen && !drag.copy">　{{ t("停一下会展开") }}</template></div>
       </template>
     </Teleport>
   </section>

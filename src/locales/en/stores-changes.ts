@@ -62,7 +62,7 @@ const table: Record<string, string> = {
   "{n} 个文件，{size}": "{n} {n|file|files}, {size}",
   "在{name}中显示": "Show in {name}",
   "选择补丁文件": "Choose a patch file",
-  "补丁": "Patches",
+  "补丁": "Patch",
   "所有文件": "All files",
   "正在应用补丁": "Applying patch",
   "时光机正在存一份": "The time machine is saving a snapshot",

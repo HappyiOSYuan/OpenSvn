@@ -104,7 +104,7 @@ const table: Record<string, string> = {
   "试跑没有完成": "The test run did not finish",
   "没能取消试跑": "Could not cancel the test run",
   "读写": "Read/write",
-  "只读": "Read only",
+  "只读": "Read-only",
   "无权限": "No access",
   "查看命令": "View command",
   "svnserve 已启动": "svnserve started",

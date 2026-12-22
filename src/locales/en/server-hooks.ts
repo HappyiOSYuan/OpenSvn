@@ -24,7 +24,7 @@ const table: Record<string, string> = {
   "备份和原文件在同一个 hooks 目录。回滚前会先备份现在的内容。": "Backups are in the same hooks folder as the file. The current content is backed up before rolling back.",
   "正在读取备份": "Reading backups",
   "还没有备份。保存过一次之后这里才有。": "No backups yet. They appear after the first save.",
-  "备份": "Backup",
+  "备份": "Backups",
   "回滚到此版本": "Roll back to this version",
   "覆盖手动改过的脚本？": "Overwrite hand-edited scripts?",
   "这些文件被手动改过：{files}。继续会用 OpenSvn 生成的内容覆盖（或删除）它们，覆盖前先备份。": "These files were edited by hand: {files}. Continuing overwrites (or deletes) them with OpenSvn's content; they are backed up first.",

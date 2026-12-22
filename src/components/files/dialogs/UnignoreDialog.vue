@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { T } from "../../../i18n/T";
+import { t, listText } from "../../../i18n";
 import { Eye } from "lucide-vue-next";
 import { computed, onMounted, ref } from "vue";
 import { svnPropDelete, toCommandError, wcItemDetail } from "../../../api/svn";
@@ -18,7 +20,7 @@ const source = ref<Source | null>(null);
 const busy = ref(false);
 const error = ref("");
 const name = computed(() => nameOf(props.path));
-const dirLabel = (d: string) => (d === "" ? "根目录" : `${d} 目录`);
+const dirLabel = (d: string) => (d === "" ? t("根目录", { ctx: "in" }) : t("{dir} 目录", { dir: d }));
 
 onMounted(async () => {
   const nm = name.value;
@@ -58,7 +60,7 @@ onMounted(async () => {
 
 const patternWhere = computed(() => {
   const s = source.value;
-  return s?.kind === "pattern" ? `${dirLabel(s.dir)}的 ${s.prop}` : "";
+  return s?.kind === "pattern" ? t("{dir}的 {prop}", { dir: dirLabel(s.dir), prop: s.prop }) : "";
 });
 
 async function unignoreExact() {
@@ -68,7 +70,7 @@ async function unignoreExact() {
   if (r.ok) files.closeDialog();
   else {
     busy.value = false;
-    error.value = r.patterns?.length ? `被通配规则 ${r.patterns.join("、")} 忽略` : "没能取消忽略";
+    error.value = r.patterns?.length ? t("被通配规则 {rules} 忽略", { rules: listText(r.patterns) }) : t("没能取消忽略");
   }
 }
 async function dropRule() {
@@ -101,29 +103,29 @@ async function addOnly() {
 </script>
 
 <template>
-  <Dialog :open="true" :title="`不再忽略 ${name}`" :icon="Eye" :width="520" :split="!!source && source.kind !== 'exact'" @close="files.closeDialog()">
-    <template v-if="!source"><p class="dlg-desc" style="margin: 0">正在查是哪条规则忽略了它…</p></template>
+  <Dialog :open="true" :title="t('不再忽略 {name}', { name })" :icon="Eye" :width="520" :split="!!source && source.kind !== 'exact'" @close="files.closeDialog()">
+    <template v-if="!source"><p class="dlg-desc" style="margin: 0">{{ t("正在查是哪条规则忽略了它…") }}</p></template>
     <template v-else-if="source.kind === 'exact'">
-      <p class="dlg-desc" style="margin: 0">从{{ dirLabel(source.dir) }}的 svn:ignore 里删掉规则 {{ name }}。之后它会以「未跟踪」出现，提交{{ dirLabel(source.dir) }}的属性改动后对别人生效。</p>
+      <p class="dlg-desc" style="margin: 0">{{ t("从{dir}的 svn:ignore 里删掉规则 {name}。之后它会以「未跟踪」出现，提交{dir}的属性改动后对别人生效。", { dir: dirLabel(source.dir), name }) }}</p>
       <div class="pdiff">
-        <div class="pcol"><div class="ph">现在</div><div class="pv"><div v-for="l in source.before.split('\n')" :key="l" :class="{ del: l === name }">{{ l }}</div></div></div>
-        <div class="pcol"><div class="ph">删除后</div><div class="pv"><div v-for="l in source.after.split('\n').filter(Boolean)" :key="l">{{ l }}</div><div v-if="!source.after" class="none-t">（没有规则）</div></div></div>
+        <div class="pcol"><div class="ph">{{ t("现在") }}</div><div class="pv"><div v-for="l in source.before.split('\n')" :key="l" :class="{ del: l === name }">{{ l }}</div></div></div>
+        <div class="pcol"><div class="ph">{{ t("删除后") }}</div><div class="pv"><div v-for="l in source.after.split('\n').filter(Boolean)" :key="l">{{ l }}</div><div v-if="!source.after" class="none-t">{{ t("（没有规则）") }}</div></div></div>
       </div>
     </template>
     <template v-else-if="source.kind === 'pattern'">
-      <p class="dlg-desc" style="margin: 0">它是被{{ patternWhere }}里的 <span class="mono">{{ source.pattern }}</span> 忽略的。{{ source.prop === "svn:global-ignores" ? "这条规则对" + dirLabel(source.dir) + "以下所有层都生效。" : "" }}</p>
-      <div class="impact warn">删掉这条规则后，{{ source.prop === "svn:global-ignores" ? "所有目录里" : dirLabel(source.dir) + "里" }}匹配 <span class="mono">{{ source.pattern }}</span> 的项都会重新出现为未跟踪，不只这一个。只想要这一个文件，可以直接把它加入版本控制（加入的文件不受忽略规则影响）。</div>
+      <p class="dlg-desc" style="margin: 0"><T k="它是被{where}里的 {pattern} 忽略的。" :params="{ where: patternWhere }"><template #pattern><span class="mono">{{ source.pattern }}</span></template></T>{{ source.prop === "svn:global-ignores" ? t('这条规则对{dir}以下所有层都生效。', { dir: dirLabel(source.dir) }) : "" }}</p>
+      <div class="impact warn"><T v-if="source.prop === 'svn:global-ignores'" k="删掉这条规则后，所有目录里匹配 {pattern} 的项都会重新出现为未跟踪，不只这一个。只想要这一个文件，可以直接把它加入版本控制（加入的文件不受忽略规则影响）。" :params="{ dir: dirLabel(source.dir) }"><template #pattern><span class="mono">{{ source.pattern }}</span></template></T><T v-else k="删掉这条规则后，{dir}里匹配 {pattern} 的项都会重新出现为未跟踪，不只这一个。只想要这一个文件，可以直接把它加入版本控制（加入的文件不受忽略规则影响）。" :params="{ dir: dirLabel(source.dir) }"><template #pattern><span class="mono">{{ source.pattern }}</span></template></T></div>
     </template>
     <template v-else>
-      <p class="dlg-desc" style="margin: 0">它是被 svn 客户端配置里的 global-ignores 忽略的，这条规则不在工作副本里，OpenSvn 不改它。</p>
-      <div class="impact warn">只想要这一个文件，可以直接把它加入版本控制（加入的文件不受忽略规则影响）。</div>
+      <p class="dlg-desc" style="margin: 0">{{ t("它是被 svn 客户端配置里的 global-ignores 忽略的，这条规则不在工作副本里，OpenSvn 不改它。") }}</p>
+      <div class="impact warn">{{ t("只想要这一个文件，可以直接把它加入版本控制（加入的文件不受忽略规则影响）。") }}</div>
     </template>
     <div v-if="error" class="note red"><span>{{ error }}</span></div>
     <template #footer>
-      <Btn v-if="source && source.kind !== 'exact'" variant="out" :disabled="busy" @click="addOnly">只加入这个文件</Btn>
-      <Btn variant="out" data-autofocus @click="files.closeDialog()">取消</Btn>
-      <Btn v-if="source?.kind === 'exact'" variant="primary" :loading="busy" @click="unignoreExact">不再忽略</Btn>
-      <Btn v-else-if="source?.kind === 'pattern'" variant="red" :loading="busy" @click="dropRule">删除这条规则</Btn>
+      <Btn v-if="source && source.kind !== 'exact'" variant="out" :disabled="busy" @click="addOnly">{{ t("只加入这个文件") }}</Btn>
+      <Btn variant="out" data-autofocus @click="files.closeDialog()">{{ t("取消") }}</Btn>
+      <Btn v-if="source?.kind === 'exact'" variant="primary" :loading="busy" @click="unignoreExact">{{ t("不再忽略") }}</Btn>
+      <Btn v-else-if="source?.kind === 'pattern'" variant="red" :loading="busy" @click="dropRule">{{ t("删除这条规则") }}</Btn>
     </template>
   </Dialog>
 </template>

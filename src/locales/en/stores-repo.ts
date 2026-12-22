@@ -115,7 +115,7 @@ const table: Record<string, string> = {
   "{name} 在 r{rev} 不存在": "{name} does not exist in r{rev}",
   "{name} 在服务器上不存在": "{name} does not exist on the server",
   "回到上一层": "Went up one level",
-  "二进制文件，无法逐行追溯": "Binary file; it can't be blamed line by line",
+  "二进制文件，无法逐行追溯": "Binary file; blame is not available",
   "版本 {n} 还不存在，最新是 r{value}": "Revision {n} doesn't exist yet; the latest is r{value}",
   "版本号要大于 0": "The revision number must be above 0",
   "正在看 r{value} 的样子": "Viewing r{value}",
