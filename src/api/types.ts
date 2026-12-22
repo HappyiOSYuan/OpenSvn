@@ -2743,6 +2743,7 @@ export interface HookChanged<S> {
   needs_confirm: boolean;
   modified: string[];
   status: S;
+}
 
 // ---- 账号停用、个人权限、备注、仓库检查（2.8） ----
 export interface AccountState {
