@@ -173,7 +173,7 @@ const table: Record<string, string> = {
   "撤销这次合并": "Undo this merge",
   "复制钩子输出": "Copy hook output",
   "正在读取…": "Reading…",
-  "没有子目录": "No subdirectories",
+  "没有子目录": "No subfolders",
   "仓库里的目录": "Repository folders",
   "这一层": "This level",
   "分支##kind": "Branch",

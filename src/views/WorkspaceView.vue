@@ -63,6 +63,7 @@ import WcFormatCard from "../components/access/WcFormatCard.vue";
 import { useAccessStore } from "../stores/access";
 import FileStat from "../components/ui/FileStat.vue";
 import Seg from "../components/ui/Seg.vue";
+import { useSegSizes } from "../composables/useSegSizes";
 import Skeleton from "../components/ui/Skeleton.vue";
 import { useNarrow } from "../composables/useNarrow";
 import { useVirtualRows } from "../composables/useVirtualRows";
@@ -877,6 +878,7 @@ function placeKnob() {
 }
 watch([tab, changedN, path, narrow], () => void nextTick(placeKnob), { flush: "post" });
 onMounted(() => void nextTick(placeKnob));
+useSegSizes(vsegEl, placeKnob);
 /** 干净状态的「查看全部文件」：「只看有改动」开着的话先关掉，否则那边还是空的。 */
 function viewAllFiles() {
   files.setPref(path.value, "onlyChanged", false);

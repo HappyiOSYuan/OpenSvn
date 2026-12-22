@@ -173,7 +173,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("不是文件", "not a file"),
     ("导入", "import"),
     ("读不到 {path}：{e}", "Could not read {path}: {e}"),
-    ("导入已取消，但没能删除这次新建的半成品仓库，请手动检查：{shown}", "The load was cancelled, but the half-made new repository could not be deleted. Check it yourself: {shown}"),
+    ("导入已取消，但没能删除这次新建的半成品仓库，请手动检查：{shown}", "The load was canceled, but the half-made new repository could not be deleted. Check it yourself: {shown}"),
     ("{message}\n没能删除这次新建的半成品仓库，请手动检查：{shown}", "{message}\nThe half-made new repository could not be deleted. Check it yourself: {shown}"),
     // server/env.rs
     ("{tool} 失败：{error}", "{tool} failed: {error}"),
@@ -234,7 +234,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("普通账号一般提交", "Regular account making an ordinary commit"),
     ("自检提交居然成功了，说明合并检查没有运行，仓库里多了一个版本。", "The test commit succeeded, which means the merge check did not run. The repository now has one extra revision."),
     // server/node.rs
-    ("已取消", "Cancelled"),
+    ("已取消", "Canceled"),
     ("{what}：{path}（{e}）", "{what}: {path} ({e})"),
     ("无法读取", "Could not read"),
     ("无法写入", "Could not write"),
@@ -364,7 +364,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("这些类型的文件不能提交：", "These types of files cannot be committed:"),
     ("提交成功，版本 {rev}。", "Committed as revision {rev}."),
     // reasons written by the scheduled backup script
-    ("备份被取消或中断", "The backup was cancelled or interrupted"),
+    ("备份被取消或中断", "The backup was canceled or interrupted"),
     ("备份被中断", "The backup was interrupted"),
     ("OpenSvn 正在恢复、删除或导入这个仓库，这次跳过", "OpenSvn was restoring, deleting or loading this repository, so it was skipped this time"),
     ("无法保存备份记录（磁盘可能满了）", "Could not save the backup record (the disk may be full)"),

@@ -10,7 +10,7 @@ import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
 import SnapNote from "./SnapNote.vue";
 import TmHead from "./TmHead.vue";
-import { actionText, badgeOf, fileNameOf, hm, verbOf } from "./tmUtil";
+import { actionText, badgeOf, fileNameOf, hm, verbOf, beforeTitle } from "./tmUtil";
 
 /** 恢复确认（tm handoff 2.4、2.5）：没有冲撞时一张清单，有「后来改过」的文件时每个文件一张琥珀卡片。 */
 const tm = useTmStore();
@@ -39,7 +39,7 @@ onMounted(async () => {
 
 <template>
   <div ref="root" class="tm-step">
-    <TmHead :title="t('恢复 {n} 的快照', { n: hm(snap.created_at) })" :sub="t('{title}之前', { title: snap.title })" :disabled="tm.busy !== ''" />
+    <TmHead :title="t('恢复 {n} 的快照', { n: hm(snap.created_at) })" :sub="beforeTitle(snap)" :disabled="tm.busy !== ''" />
     <div class="tm-scroll tm-pad">
       <template v-if="later.length">
         <div class="tm-day">{{ t('后来改过（{n}）', { n: later.length }) }}</div>

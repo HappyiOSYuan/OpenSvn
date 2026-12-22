@@ -288,7 +288,7 @@ const confirmText = computed(() => {
           <button v-if="kind === 'edit-delete'" type="button" class="lnk" @click="showDiff = !showDiff">{{ showDiff ? t("收起本地修改差异") : t("查看本地修改差异") }}</button>
         </div>
         <div class="fact">
-          <div class="fh"><FileX class="ic" />{{ t('服务器 {n}', { n: R }) }}<span v-if="server?.author" class="muted">{{ server.author }}</span></div>
+          <div class="fh"><FileX class="ic" />{{ t('服务器 {n}', { ctx: 'heading', n: R }) }}<span v-if="server?.author" class="muted">{{ server.author }}</span></div>
           <div><span :class="['tag', actionTag.tone]">{{ actionTag.text }}</span></div>
           <div v-if="server?.message" class="fs">{{ server.message.split("\n")[0] }}</div>
           <div v-else class="fs">{{ t('没有取得这次提交的说明') }}</div>

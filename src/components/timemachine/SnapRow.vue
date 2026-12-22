@@ -10,7 +10,7 @@ import { useWorkspaceStore } from "../../stores/workspace";
 import { categoryOf } from "../../utils/wc";
 import Btn from "../ui/Btn.vue";
 import { olderConflicts } from "../../utils/upf";
-import { badgeOf, fileNameOf, hm, kindPrefix, KIND_ICON, sizeText } from "./tmUtil";
+import { badgeOf, fileNameOf, hm, kindPrefix, KIND_ICON, sizeText, snapTitle } from "./tmUtil";
 
 /** 一条快照：未展开是三行的行，展开后浮成卡（文件行 + 底栏）。 */
 const props = defineProps<{ s: SnapshotSummary }>();
@@ -59,7 +59,7 @@ function fileKey(e: KeyboardEvent, f: SnapshotFile) {
     <div class="snap-r" role="button" tabindex="0" :data-id="s.id" :aria-expanded="tm.expanded === s.id" @click="tm.expand(s.id)">
       <span class="si"><component :is="KIND_ICON[s.kind]" /></span>
       <div class="tm-sb">
-        <div class="t1"><span class="trunc">{{ s.title }}</span><span class="tm">{{ hm(s.created_at) }}</span></div>
+        <div class="t1"><span class="trunc">{{ snapTitle(s).text }}</span><span class="tm">{{ hm(s.created_at) }}</span></div>
         <div :class="['t2 trunc', { prose: !mono }]">{{ names }}</div>
         <div class="t3">
           <span>{{ t('{n}{files_count} 个文件，{n2}', { n: kindPrefix(s), files_count: s.files_count, n2: sizeText(s.bytes) }) }}</span>

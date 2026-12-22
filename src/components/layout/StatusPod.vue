@@ -531,7 +531,7 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
             <span class="sep" />
             <span v-if="pinnedRev" class="pin-chip" :title="pinTip"><Pin class="ic" />{{ t("停在 r{rev}", { rev: pinnedRev }) }}</span>
             <template v-else-if="incoming">
-              <button type="button" class="btn lk" @click="go('/history')">{{ incomingText }}</button>
+              <button type="button" class="btn lk shrink" :title="incomingText" @click="go('/history')">{{ incomingText }}</button>
               <button v-if="bothN" type="button" class="btn lk upf-hint" :title="t('其中 {n} 个文件你也改过，点一下先看看', { n: bothN })" @click="pickUp('check')"><GitCompare class="ic" /><span class="full">{{ t("其中 {n} 个文件你也改过", { n: bothN }) }}</span><span class="short">{{ bothN }}</span></button>
             </template>
             <span v-else class="ps" style="padding-right: 6px">{{ t("已是最新") }}</span>

@@ -87,6 +87,7 @@ html.dark .bar .tile-s { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
 .addr-r { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 6px 0 12px; border-radius: 10px; }
 .addr-r + .addr-r { box-shadow: 0 -1px 0 var(--line); border-radius: 0 0 10px 10px; }
 .addr-r .k { width: 40px; font-size: 12px; color: var(--ink-3); flex: none; }
+html[lang="en"] .addr-r .k { width: 84px; white-space: nowrap; }
 .addr-r .v { flex: 1; min-width: 0; font: 12.5px var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
 .addr-r .v i { font-style: normal; color: var(--ink-3); }
 .addr-r.dim .v { color: var(--ink-3); }
@@ -530,6 +531,10 @@ html.rm .cp-ok svg { animation: none; }
 .rp-n span.ell { max-width: 240px; }
 .rp-n b { overflow: hidden; text-overflow: ellipsis; }
 .tbl td.ml { white-space: normal; }
+/* The overview table gives up name and path width before the last column gets cut off. */
+.sv-repos { container-type: inline-size; }
+.app:not(.small) .sv-repos .rp-n :is(b, span.ell) { max-width: clamp(120px, 100cqw - 500px, 240px); }
+@container (max-width: 639px) { .sv-repos .tbl .hide-min { display: none; } }
 
 /* 仓库目录树（添加路径） */
 .ptree { border-radius: 10px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line-2); max-height: 190px; overflow: auto; padding: 4px; }
@@ -616,3 +621,15 @@ html.rm .nd-sc.done .nd-sc-i svg { animation: none; }
 .svs-ta { border-radius: 10px; }
 .svs-btn { display: flex; padding: 6px 0 10px; }
 .svc-sub.svs-l18 { height: 18.1px; }
+
+.me-strip .btn { flex-shrink: 0; }
+
+/* English access levels are longer: the cells tighten so that every column stays in view. */
+.app:lang(en) .mx .cell { min-width: 0; padding: 0 5px; gap: 3px; }
+.app:lang(en) .mx .cell.inh::before { width: 6px; margin-right: 0; }
+.app:lang(en) .mx td, .app:lang(en) .mx th { padding-inline: 1px; }
+.app:lang(en) .mx th:first-child, .app:lang(en) .mx td:first-child { padding-left: 12px; }
+.app.small:lang(en) .mx .cell { font-size: 11px; padding: 0 3px; gap: 2px; }
+.app.small:lang(en) .mx .cell svg { width: 11px; height: 11px; }
+.app.small:lang(en) .mx th:first-child { width: 20%; }
+.app.small:lang(en) .mx td:first-child, .app.small:lang(en) .mx th:first-child { padding-left: 8px; }

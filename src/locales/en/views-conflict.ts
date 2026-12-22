@@ -21,7 +21,7 @@ const table: Record<string, string> = {
   "{n} 处冲突已全部处理": "All {n} {n|conflict|conflicts} handled",
   "保存后将写回文件、标记已解决并清理 .mine 等辅助文件": "Saving writes the file, marks it resolved and removes .mine and other helper files",
   "保存并标记已解决": "Save and mark resolved",
-  "{done} / {n}  本文件还有 {left} 处没选": "{done} / {n}  {left} left in this file",
+  "{done} / {n}  本文件还有 {left} 处没选": "{done} of {n} chosen, {left} left in this file",
   "上一处": "Previous",
   "下一处": "Next",
   "更新后如果服务器的改动和本地改动落在同一处，冲突文件会出现在这里。": "If server and local changes hit the same place during update, the conflicted files appear here.",

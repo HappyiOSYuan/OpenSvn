@@ -108,7 +108,7 @@ const go = (name: string) => void router.push(`/server/${encodeURIComponent(sv.n
                   <ShieldCheck class="ic" /><span>{{ t("仓库检查") }}</span><i v-if="checkDot" :class="['nv-dot', checkDot]" /><span v-if="sv.repos.length" class="ct">{{ sv.repos.length }}</span>
                 </button>
               </template>
-              <div v-if="sv.repos.length && listRepos" class="nv-sec"><span>{{ t("仓库") }}</span><span class="ct">{{ sv.repos.length }}</span></div>
+              <div v-if="sv.repos.length && listRepos" class="nv-sec"><span>{{ t("仓库", { ctx: "heading" }) }}</span><span class="ct">{{ sv.repos.length }}</span></div>
               <template v-if="listRepos">
                 <button
                   v-for="r in sv.repos"

@@ -34,7 +34,7 @@ import { usePodStore } from "./pod";
 import { useUiStore } from "./ui";
 import { useWorkspaceStore } from "./workspace";
 import { clauses, listText } from "../i18n";
-import { t } from "../i18n";
+import { getLang, t } from "../i18n";
 
 /** Where a remote node (SSH) is: `ok`, `down` (could not connect) or `connecting`. */
 export type NodeConn = "ok" | "down" | "connecting";
@@ -210,6 +210,12 @@ export const useServerStore = defineStore("server", () => {
   function setConn(id: string, state: NodeConn, error: CommandError | null = null) {
     conn.value = { ...conn.value, [id]: { state, error } };
   }
+
+  // The backend names this computer in the current language: ask again when it changes.
+  watch(getLang, async () => {
+    if (loadError.value) await load();
+    else if (nodes.value.length) nodes.value = await api.serverNodes().catch(() => nodes.value);
+  });
 
   async function load(refreshTools = false) {
     loadError.value = null;

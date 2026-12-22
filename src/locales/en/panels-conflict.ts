@@ -6,6 +6,7 @@ const table: Record<string, string> = {
   "本地文件": "Local file",
   "服务器 {n}（{n2}）": "server {n} ({n2})",
   "服务器 {n}": "server {n}",
+  "服务器 {n}##heading": "Server {n}",
   "用本地二进制文件覆盖服务器改动？": "Overwrite the server change with your binary file?",
   "将保留{mine}并标记已解决，{theirs}对该文件的本次改动将被丢弃，仍保留在服务器历史 {n} 中，之后可再取回。": "Keeps {mine} and marks it resolved. The change to this file from {theirs} is discarded but stays in server history at {n}, so you can get it back later.",
   "确认用我的并标记已解决": "Use mine and mark resolved",

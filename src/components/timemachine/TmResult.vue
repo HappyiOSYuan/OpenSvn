@@ -7,7 +7,7 @@ import { useTmStore } from "../../stores/timemachine";
 import Btn from "../ui/Btn.vue";
 import SnapNote from "./SnapNote.vue";
 import TmHead from "./TmHead.vue";
-import { fileNameOf, hm } from "./tmUtil";
+import { fileNameOf, hm, beforeTitle } from "./tmUtil";
 
 /** 结果步骤（tm handoff 2.7、2.8）：恢复失败、部分失败、撤销更新失败。快照还在，可以重试。 */
 const tm = useTmStore();
@@ -18,7 +18,7 @@ const head = computed(() => {
   const n = snap.value ? hm(snap.value.created_at) : "";
   return isUndo.value ? t("撤销 {n} 的更新", { n }) : t("恢复 {n} 的快照", { n });
 });
-const sub = computed(() => (isUndo.value ? t("更新前 r{n}", { n: snap.value?.update?.from_rev ?? "" }) : snap.value ? t("{title}之前", { title: snap.value.title }) : ""));
+const sub = computed(() => (isUndo.value ? t("更新前 r{n}", { n: snap.value?.update?.from_rev ?? "" }) : snap.value ? beforeTitle(snap.value) : ""));
 const partial = computed(() => r.value.kind === "partial" || r.value.kind === "undopartial");
 const retryLabel = computed(() => (r.value.kind === "partial" ? t("重试 {n} 个文件", { n: r.value.retry.length }) : t("重试")));
 </script>

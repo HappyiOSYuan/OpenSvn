@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn english_comes_from_the_table() {
-        assert_eq!(translate_in(Lang::En, "操作已取消", &[]), "Operation cancelled");
+        assert_eq!(translate_in(Lang::En, "操作已取消", &[]), "Operation canceled");
         assert_eq!(translate_in(Lang::En, "这句没有英文", &[]), "这句没有英文");
     }
 
