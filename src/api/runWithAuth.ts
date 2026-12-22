@@ -33,6 +33,11 @@ export async function runWithAuth<T>(fn: (credentials?: Credentials) => Promise<
       return result;
     } catch (raw) {
       const err = toCommandError(raw);
+      if (err.kind === "authz_denied" && used) {
+        // The server knew who it was: the login is right, it just may not do this.
+        loginSucceeded(used);
+        throw { ...err, account: used.credentials.username };
+      }
       if (err.kind === "auth_required") {
         const realm = err.realm ?? "";
         const next: Issued | null = await loginFor(realm, used, startedAt, async (username, wrong) => {

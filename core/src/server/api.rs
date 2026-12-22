@@ -359,6 +359,10 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             })
             .await?)
         }
+        "authz_move_to_repo" => {
+            let a = args!(p, { text: String, repo: String, path: String });
+            out(authz::move_to_repo(&a.text, &a.repo, &a.path)?)
+        }
         "authz_protect_preview" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
