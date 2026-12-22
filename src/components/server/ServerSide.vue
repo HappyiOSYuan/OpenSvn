@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Database, LayoutDashboard, Monitor, Plus, Server } from "lucide-vue-next";
-import { computed, onMounted } from "vue";
+import { Database, LayoutDashboard, Monitor, Plus, Server, ShieldCheck, Users } from "lucide-vue-next";
+import { computed, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useServerStore } from "../../stores/server";
+import { useVerifyStore } from "../../stores/verify";
 import type { ServerNode } from "../../api/types";
 import Btn from "../ui/Btn.vue";
 
@@ -14,6 +15,25 @@ const router = useRouter();
 onMounted(() => {
   if (!sv.loaded) void sv.load();
 });
+
+// 账号数、检查状态：节点能读了就取一次
+const verify = useVerifyStore();
+watch(
+  () => (sv.loaded && sv.canManageRepos && sv.nodeConn === "ok" ? sv.nodeId : ""),
+  (node) => {
+    if (!node) return;
+    if (!sv.users) void sv.loadUsers().catch(() => {});
+    verify.listen();
+    void verify.refresh(node).catch(() => {});
+  },
+  { immediate: true },
+);
+/** "run" while a check is running, "bad" when a repository has problems. */
+const checkDot = computed(() => {
+  if (verify.running.some((c) => c.node === sv.nodeId)) return "run";
+  return sv.repos.some((r) => verify.resultOf(sv.nodeId, r.name)?.ok === false) ? "bad" : "";
+});
+const goPage = (page: "people" | "verify") => void router.push(`/server/${encodeURIComponent(sv.nodeId)}/${page}`);
 
 const HUE_LOCAL = 176;
 const HUE_REMOTE = 330;
@@ -79,6 +99,14 @@ const go = (name: string) => void router.push(`/server/${encodeURIComponent(sv.n
           <div>
             <template v-if="isCur(n)">
               <button type="button" :class="['nv', { on: onOverview }]" title="概览" @click="goNode(n.id)"><LayoutDashboard class="ic" /><span>概览</span></button>
+              <template v-if="listRepos">
+                <button type="button" :class="['nv', { on: route.name === 'server-people' }]" title="账号与权限" @click="goPage('people')">
+                  <Users class="ic" /><span>账号与权限</span><span v-if="sv.users" class="ct">{{ sv.users.users.length }}</span>
+                </button>
+                <button type="button" :class="['nv nv-check', { on: route.name === 'server-verify' }]" :title="checkDot === 'run' ? '仓库检查（正在检查）' : checkDot ? '仓库检查（有仓库发现问题）' : '仓库检查'" :aria-label="checkDot === 'run' ? '仓库检查（正在检查）' : checkDot ? '仓库检查（有仓库发现问题）' : '仓库检查'" @click="goPage('verify')">
+                  <ShieldCheck class="ic" /><span>仓库检查</span><i v-if="checkDot" :class="['nv-dot', checkDot]" /><span v-if="sv.repos.length" class="ct">{{ sv.repos.length }}</span>
+                </button>
+              </template>
               <div v-if="sv.repos.length && listRepos" class="nv-sec"><span>仓库</span><span class="ct">{{ sv.repos.length }}</span></div>
               <template v-if="listRepos">
                 <button
@@ -89,7 +117,7 @@ const go = (name: string) => void router.push(`/server/${encodeURIComponent(sv.n
                   :title="r.name"
                   @click="go(r.name)"
                 >
-                  <Database class="ic" /><span class="mono-ic">{{ r.name.slice(0, 2) }}</span><span class="ell" style="flex: 1">{{ r.name }}</span><span class="ct mono">{{ r.youngest != null ? `r${r.youngest}` : "" }}</span>
+                  <Database class="ic" /><span class="mono-ic">{{ r.name.slice(0, 2) }}</span><span class="ell" style="flex: 1; min-width: 0; text-align: left">{{ r.name }}</span><span class="ct mono">{{ r.youngest != null ? `r${r.youngest}` : "" }}</span>
                 </button>
                 <button type="button" class="nv add" title="新建仓库" @click="sv.dlg = { kind: 'newRepo' }"><Plus class="ic" /><span>新建仓库</span></button>
               </template>

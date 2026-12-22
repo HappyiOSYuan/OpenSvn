@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { DEFAULT_UPDATE_PREFS, type UpdateInstallResult, type UpdatePrefs, type UpdateRelease, type UpdateSnapshot, type UpdateState } from "../api/updateTypes";
 import { LEVEL, usePodStore } from "./pod";
+import { useVerifyStore } from "./verify";
 import { useCommitStore } from "./commit";
 import { useUiStore } from "./ui";
 import { useWcStore } from "./wc";
@@ -79,6 +80,7 @@ export const useUpdaterStore = defineStore("updater", () => {
 
   // ---- svn work in progress (restarting would cut it off) ----
   const pod = usePodStore();
+  const verify = useVerifyStore();
   const commit = useCommitStore();
   const wcStore = useWcStore();
   const ui = useUiStore();
@@ -94,6 +96,7 @@ export const useUpdaterStore = defineStore("updater", () => {
       return { text: `${wcName(ws.currentPath)}正在提交${n}`, wcPath: ws.currentPath };
     }
     if (ui.checkout.phase === "running" || ui.checkout.phase === "cancelling") return { text: "正在检出", wcPath: null };
+    if (verify.anyRunning) return { text: "仓库检查还在进行", wcPath: null };
     const u = wcStore.updating;
     if (u) return { text: `${wcName(u.path)}正在更新${u.filesDone ? `（已更新 ${u.filesDone} 个文件）` : ""}`, wcPath: u.path };
     const t = pod.entries.find((e) => e.level === LEVEL.task);

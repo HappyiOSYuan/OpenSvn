@@ -9,6 +9,8 @@ import ConflictView from "../views/ConflictView.vue";
 import SettingsView from "../views/SettingsView.vue";
 import ServerView from "../views/ServerView.vue";
 import ServerRepoView from "../views/ServerRepoView.vue";
+import ServerPeopleView from "../views/ServerPeopleView.vue";
+import ServerVerifyView from "../views/ServerVerifyView.vue";
 import RepoView from "../views/RepoView.vue";
 import { useWorkspaceStore } from "../stores/workspace";
 
@@ -29,6 +31,8 @@ const router = createRouter({
     { path: "/server", redirect: () => `/server/${encodeURIComponent(localStorage.getItem("opensvn.server.node") || "local")}` },
     { path: "/server/repo/:name", redirect: (to) => `/server/local/repo/${String(to.params.name)}` },
     { path: "/server/:node", name: "server", component: ServerView, meta: { legacy: false } },
+    { path: "/server/:node/people", name: "server-people", component: ServerPeopleView, meta: { legacy: false } },
+    { path: "/server/:node/verify", name: "server-verify", component: ServerVerifyView, meta: { legacy: false } },
     { path: "/server/:node/repo/:name", name: "server-repo", component: ServerRepoView, meta: { legacy: false } },
   ],
 });

@@ -10,6 +10,7 @@ import {
   GitMerge,
   History,
   Merge,
+  PanelLeft,
   Pin,
   Plus,
   ScrollText,
@@ -33,6 +34,7 @@ import UpdateRow from "../updater/UpdateRow.vue";
 import { openWorkspaceDialog } from "../../actions";
 import { openContextMenu } from "../../composables/useContextMenu";
 import { revealInFolder } from "../../api/bridge";
+import { platformName } from "../../platform";
 import { fileManagerName } from "../../utils/conflict";
 import { useAccessStore } from "../../stores/access";
 import { useCmdlogStore } from "../../stores/cmdlog";
@@ -49,11 +51,11 @@ import { useUiStore } from "../../stores/ui";
 import { useWorkspaceStore } from "../../stores/workspace";
 
 /**
- * 侧栏（handoff 3.1）：224 宽，960 下收成 60 宽的图标条（由 .app.small 的 CSS 完成，模板不变）。
+ * 侧栏（handoff 3.1）：224 宽，960 下或手动收起时是 60 宽的图标条（由 .app.side-rail 的 CSS 完成，模板不变）。
  * 工作副本行：色块 + 名称 + 分支 + 徽标；当前的浮成卡，内嵌四个视图入口和计数，指示块在入口之间滑动。
  * 后台任务：色块外圈转，第二行写任务文字（来自状态舱 store 里属于该工作副本的进行中任务）。
  */
-defineProps<{ rail?: boolean }>();
+const props = defineProps<{ narrow?: boolean }>();
 
 const route = useRoute();
 const router = useRouter();
@@ -81,6 +83,13 @@ function wcMenu(e: MouseEvent, w: { path: string; name: string }) {
 }
 
 const hasWc = computed(() => ws.list.length > 0);
+
+// 收起 / 展开按钮；窗口窄于 1100 时固定收起
+const sideKey = computed(() => (platformName.value === "windows" ? "Ctrl+\\" : "⌘\\"));
+const collapsed = computed(() => !!props.narrow || ui.sidebarCollapsed);
+const toggleTitle = computed(() =>
+  props.narrow ? "窗口窄于 1100px 时侧栏保持收起，拉宽窗口后可展开" : `${ui.sidebarCollapsed ? "展开" : "收起"}侧栏（${sideKey.value}）`,
+);
 
 // 顶部「工作副本 / 服务端」切换：切换整条侧栏和画布（⌘1 / ⌘2）
 const inServer = computed(() => String(route.name ?? "").startsWith("server"));
@@ -187,7 +196,12 @@ const envTitle = computed(() => {
 
 <template>
   <aside class="side" aria-label="侧栏">
-    <div class="drag" />
+    <div class="drag side-top">
+      <!-- A disabled button gets no tooltip: the wrapper carries it. -->
+      <span class="side-toggle-w" :title="toggleTitle">
+        <button type="button" class="side-toggle" :disabled="narrow" :aria-label="toggleTitle" :aria-expanded="!collapsed" @click="ui.toggleSidebar()"><PanelLeft class="ic" /></button>
+      </span>
+    </div>
     <div :class="['mode-sw', { srv: inServer }]" role="tablist" aria-label="工作副本或服务端">
       <span class="knob" />
       <button type="button" role="tab" :class="{ on: !inServer }" :aria-selected="!inServer" title="工作副本（⌘1）" @click="setMode(false)"><FolderGit2 class="ic" /><span>工作副本</span></button>

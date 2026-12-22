@@ -4,6 +4,13 @@ import { invoke, listen, type UnlistenFn } from "./bridge";
 import { toCommandError } from "./svn";
 import type {
   CommandError,
+  AccountState,
+  NoteKind,
+  Notes,
+  UserAccess,
+  VerifyProgress,
+  VerifyReport,
+  VerifyStatus,
   AdminRepo,
   AdminRepoInfo,
   AdminRepoUrls,
@@ -115,6 +122,23 @@ export const usersGroupAdd = (node: string, name: string) => call<void>("users_g
 export const usersGroupRemove = (node: string, name: string) => call<void>("users_group_remove", { node, name });
 export const usersGroupSetMembers = (node: string, name: string, members: string[]) =>
   call<void>("users_group_set_members", { node, name, members });
+
+// ---- accounts across repositories, notes ----
+/** Rejects "authz_locked_out" when a repository would have no account left that can write. */
+export const userDisable = (node: string, name: string) => call<AccountState>("user_disable", { node, name });
+export const userEnable = (node: string, name: string) => call<AccountState>("user_enable", { node, name });
+export const userAccess = (node: string, name: string) => call<UserAccess>("user_access", { node, name });
+export const notesGet = (node: string) => call<Notes>("notes_get", { node });
+/** An empty text removes the note. */
+export const noteSet = (node: string, kind: NoteKind, name: string, text: string) => call<Notes>("note_set", { node, kind, name, text });
+
+// ---- repository checks (svnadmin verify) ----
+/** Resolves when the check is over; rejects "cancelled" or "server_busy". Progress comes as `verify-progress`. */
+export const repoVerify = (node: string, repo: string) => call<VerifyReport>("repo_verify", { node, repo });
+export const backupVerify = (node: string, repo: string, id: string) => call<VerifyReport>("backup_verify", { node, repo, id });
+export const verifyCancel = (node: string, repo: string) => call<{ cancelled: boolean }>("verify_cancel", { node, repo });
+export const verifyStatus = (node: string) => call<VerifyStatus>("verify_status", { node });
+export const onVerifyProgress = (cb: (p: VerifyProgress) => void): Promise<UnlistenFn> => listen<VerifyProgress>("verify-progress", cb);
 
 // ---- authz ----
 export const authzGet = (node: string) => call<AuthzSnapshot>("authz_get", { node });
