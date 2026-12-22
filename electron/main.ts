@@ -458,7 +458,9 @@ function runSmoke(win: BrowserWindow, dir: string): void {
 }
 
 let quitting = false;
-app.on("before-quit", (event) => {
+// `will-quit`, not `before-quit`: the window may refuse to close (unsaved hook script), and then
+// the app must go on with its backend running.
+app.on("will-quit", (event) => {
   if (quitting) return;
   event.preventDefault();
   quitting = true;

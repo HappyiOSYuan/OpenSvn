@@ -1,5 +1,6 @@
 // State and operations of the repository browser: bookmarks, one level read at a time, the item shown in the inspector,
 // changes made on the server (one commit each), and the dialogs that belong to it. The backend commands are in api/svn.ts.
+import { postCommitPod } from "../utils/postCommit";
 import { defineStore } from "pinia";
 import { computed, nextTick, reactive, ref, shallowRef, watch } from "vue";
 import { runWithAuth } from "../api/runWithAuth";
@@ -754,7 +755,7 @@ export const useRepoStore = defineStore("repo", () => {
       const after = typeof spec.after === "function" ? spec.after(res) : spec.after;
       await afterChange(res, after);
       const d = spec.done(res);
-      pod.result({ id: "repo-done", wcPath: null, tone: "ok", title: d.title, sub: d.sub ?? `r${res.revision}，已提交到服务器`, buttons: d.buttons ?? [], ttl: 6000 });
+      pod.result({ id: "repo-done", wcPath: null, tone: "ok", title: d.title, sub: d.sub ?? `r${res.revision}，已提交到服务器`, buttons: d.buttons ?? [], ttl: 6000, ...postCommitPod(res, `${d.title}，r${res.revision}`, d.buttons) });
       return res;
     } catch (e) {
       pod.clear(id);
@@ -1098,6 +1099,7 @@ export const useRepoStore = defineStore("repo", () => {
           { label: "复制地址", kind: "link", run: () => void copyUrl(to) },
         ],
         ttl: 6000,
+        ...postCommitPod(res, `已导入 ${res.files} 个文件，r${res.revision}`),
       });
     } catch (e) {
       off?.();

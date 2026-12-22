@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { Copy, Upload } from "lucide-vue-next";
 import { computed } from "vue";
+import { useCommitStore } from "../../stores/commit";
 import { useToastStore } from "../../stores/toast";
 import { isActive, useTransferStore, type XfSession } from "../../stores/transfer";
 import { copyText } from "../../utils/clipboard";
+import { warningText } from "../../utils/postCommit";
+import CopyBtn from "../server/CopyBtn.vue";
 import { fmtDur, fmtLeft, fmtPair, fmtSpeed, fmtTotal, midTrunc, num } from "../../utils/transfer";
 import "../../styles/transfer.css";
 
@@ -13,6 +16,8 @@ const emit = defineEmits<{ next: []; again: [] }>();
 const tf = useTransferStore();
 const toast = useToastStore();
 
+const cs = useCommitStore();
+const post = computed(() => cs.postCommit[props.session.id]);
 const v = computed(() => tf.calc(props.session));
 const ph = computed(() => props.session.phase);
 const running = computed(() => isActive(props.session));
@@ -44,6 +49,14 @@ async function copyRev() {
     <div class="xf-pc-h"><b>已提交</b><span class="ok">r{{ session.revision }}</span></div>
     <div class="xf-bar ok" style="--p: 1"><i /></div>
     <div class="xf-pc-r"><span>{{ num(v.total || session.rows.length) }} 个文件{{ session.bytesTotal !== null ? `，约 ${fmtTotal(session.bytesTotal)}` : "" }}</span><span>用时 {{ fmtDur(v.elapsed) }}</span></div>
+    <div v-if="post?.server_message" class="xf-srv">
+      <div class="xf-srv-h"><b>来自服务器的提示</b><CopyBtn :text="post.server_message" title="复制提示" /></div>
+      <div class="xf-srv-t selectable">{{ post.server_message }}</div>
+    </div>
+    <div v-if="post?.post_commit_warning" class="xf-srv warn">
+      <div class="xf-srv-h"><b>提交已经成功，但提交后钩子报错了</b><CopyBtn :text="post.post_commit_warning" title="复制原文" /></div>
+      <div class="xf-srv-t selectable">{{ warningText(post.post_commit_warning) }}</div>
+    </div>
     <div class="xf-pc-b">
       <button type="button" class="xf-btn out sm" @click="copyRev"><Copy />复制版本号</button>
       <button type="button" class="xf-btn pri sm" @click="emit('next')">写下一条</button>
