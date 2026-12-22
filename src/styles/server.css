@@ -87,7 +87,7 @@ html.dark .bar .tile-s { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
 .addr-r { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 6px 0 12px; border-radius: 10px; }
 .addr-r + .addr-r { box-shadow: 0 -1px 0 var(--line); border-radius: 0 0 10px 10px; }
 .addr-r .k { width: 40px; font-size: 12px; color: var(--ink-3); flex: none; }
-html[lang="en"] .addr-r .k { width: 84px; white-space: nowrap; }
+html[lang="en"] .addr-r .k { width: 100px; white-space: nowrap; }
 .addr-r .v { flex: 1; min-width: 0; font: 12.5px var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
 .addr-r .v i { font-style: normal; color: var(--ink-3); }
 .addr-r.dim .v { color: var(--ink-3); }
