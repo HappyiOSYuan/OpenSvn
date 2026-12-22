@@ -33,6 +33,7 @@ import * as cld from "./clData";
 import * as brd from "./branchData";
 import { serverMock } from "./serverData";
 import { peopleMock } from "./peopleMock";
+import { bulkMock } from "./bulkData";
 import { filesMock } from "./filesData";
 import { runServerScenario } from "./serverScenarios";
 import { AC_CLEAN, runAcScenario } from "./acScenarios";
@@ -485,6 +486,8 @@ function handler(cmd: string, payload: unknown): unknown {
   if (ex !== undefined) return ex;
   const ah = ahMock(cmd, a, { scenario: baseName, sleep, never, emit: (e, p) => emit(e, p), err, workspacePath: fx.workspaces[0].path });
   if (ah !== undefined) return ah;
+  const bulk = bulkMock(cmd, a);
+  if (bulk !== undefined) return bulk;
   const people = peopleMock(cmd, a, (e, p) => emit(e, p));
   if (people !== undefined) return people;
   const server = serverMock(cmd, a);
@@ -1262,6 +1265,7 @@ async function runBranchScenario(router: Router): Promise<boolean> {
   };
   const merged = async () => {
     await startMerge();
+    mg.setMode("all");
     await mg.runMerge();
     await waitFor(() => mg.recordOf(path));
   };
@@ -1358,6 +1362,7 @@ async function runBranchScenario(router: Router): Promise<boolean> {
       void mg.openPanel({ srcUrl: item("coupon-stacking").url });
       if (n === "mg-preview-loading") {
         await waitFor(() => mg.panel.elPhase === "ready" && mg.panel.prePhase === "ready");
+        mg.setMode("all");
         void mg.openPreview();
       }
       break;
@@ -1380,17 +1385,18 @@ async function runBranchScenario(router: Router): Promise<boolean> {
     }
     case "mg-pick":
       await startMerge();
-      mg.setMode("pick");
       mg.togglePick(3296);
       mg.togglePick(3299);
       break;
     case "mg-preview":
       await startMerge();
+      mg.setMode("all");
       await mg.openPreview();
       await waitFor(() => mg.panel.pvPhase === "ready");
       break;
     case "mg-running":
       await startMerge();
+      mg.setMode("all");
       void mg.runMerge();
       break;
     case "mg-done":

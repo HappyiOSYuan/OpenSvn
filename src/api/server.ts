@@ -4,6 +4,11 @@ import { invoke, listen, type UnlistenFn } from "./bridge";
 import { toCommandError } from "./svn";
 import type {
   CommandError,
+  CopyParams,
+  CopyPreview,
+  CopyResult,
+  UserImportPreview,
+  UserImportResult,
   AccountState,
   NoteKind,
   Notes,
@@ -229,3 +234,10 @@ export const onBackupProgress = (cb: (p: BackupProgress) => void): Promise<Unlis
   });
 export const onScheduledBackup = (cb: (r: ScheduledBackupResult) => void): Promise<UnlistenFn> =>
   listen<ScheduledBackupResult>("server-backup", cb);
+
+// ---------- 2.9：批量导入账号、复制权限 ----------
+export const usersImportPreview = (node: string, text: string) => call<UserImportPreview>("users_import_preview", { node, text });
+export const usersImportApply = (args: { node: string; text: string; passwdSha256: string; authzSha256: string; existing: "skip" | "add"; skipInvalid: boolean }) =>
+  call<UserImportResult>("users_import_apply", { ...args });
+export const authzCopyPreview = (p: CopyParams) => call<CopyPreview>("authz_copy_preview", { ...p });
+export const authzCopyApply = (p: CopyParams & { baseSha256: string; confirmClear: boolean }) => call<CopyResult>("authz_copy_apply", { ...p });
