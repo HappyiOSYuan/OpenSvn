@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { CircleAlert, Download, FolderGit2, FolderOpen } from "lucide-vue-next";
 import { ref } from "vue";
 import { useRouter } from "vue-router";
@@ -19,7 +20,7 @@ const toast = useToastStore();
 const notWc = ref<string | null>(null);
 
 async function openWc() {
-  const picked = await open({ directory: true, multiple: false, title: "选择工作副本目录" });
+  const picked = await open({ directory: true, multiple: false, title: t("选择工作副本目录") });
   if (typeof picked !== "string") return;
   notWc.value = null;
   try {
@@ -39,19 +40,19 @@ async function openWc() {
     <div class="canvas-drag" />
     <div class="wl-in">
       <div class="wl-lens"><span class="wl-lens-ic"><FolderGit2 /></span></div>
-      <h1>把第一个仓库检出到这台电脑</h1>
-      <p>检出后，修改、提交、更新和解决冲突都在这里完成。已经有工作副本的话，直接打开它。</p>
+      <h1>{{ t("把第一个仓库检出到这台电脑") }}</h1>
+      <p>{{ t("检出后，修改、提交、更新和解决冲突都在这里完成。已经有工作副本的话，直接打开它。") }}</p>
       <div class="wl-btns">
-        <Btn variant="primary" size="big" @click="ui.openCheckout()"><Download class="ic inv" />检出仓库</Btn>
-        <Btn variant="out" size="big" @click="openWc"><FolderOpen class="ic" />打开本地工作副本</Btn>
+        <Btn variant="primary" size="big" @click="ui.openCheckout()"><Download class="ic inv" />{{ t("检出仓库") }}</Btn>
+        <Btn variant="out" size="big" @click="openWc"><FolderOpen class="ic" />{{ t("打开本地工作副本") }}</Btn>
       </div>
       <div v-if="notWc" class="wl-err">
         <div class="note red" role="alert">
           <CircleAlert class="ic" />
           <span>
-            <b>选择的文件夹不是 svn 工作副本</b>
+            <b>{{ t("选择的文件夹不是 svn 工作副本") }}</b>
             <span class="wl-path">{{ notWc }}</span>
-            <span class="wl-why">里面没有 .svn 目录。如果它是从服务器导出的，要用「检出仓库」重新取一份。</span>
+            <span class="wl-why">{{ t("里面没有 .svn 目录。如果它是从服务器导出的，要用「检出仓库」重新取一份。") }}</span>
           </span>
         </div>
       </div>
