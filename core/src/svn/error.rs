@@ -105,6 +105,9 @@ pub enum ErrorKind {
     SshNoKey,
     /// svn+ssh: the private key has a passphrase and ssh-agent does not hold it.
     SshKeyLocked,
+    /// Server management: `svnadmin load` refused a property value; loading again with
+    /// property checks off (`bypassPropValidation`) may work.
+    LoadPropInvalid,
     Other,
 }
 

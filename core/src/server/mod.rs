@@ -16,6 +16,8 @@
 //   access.rs    what one account may do in every repository
 //   notes.rs     short notes on accounts and repositories
 //   verify.rs    `svnadmin verify` of repositories and backups
+//   cron.rs      the scheduled backup installed on a remote server (script + the user's crontab)
+//   dump.rs      `svnadmin dump` / `load`: streamed export and import
 //   api.rs       the rpc methods
 //   ssh.rs       remote nodes (second batch): SSH connection pool, host keys, secrets, `SshNode`
 //   remote.rs    probe, root discovery, read-only svnserve status, install hints
@@ -26,6 +28,8 @@ pub mod authz;
 pub mod autorun;
 pub mod backup;
 pub mod config;
+pub mod cron;
+pub mod dump;
 pub mod env;
 pub mod hook_files;
 pub mod hook_message;
@@ -45,6 +49,10 @@ pub mod verify;
 // The tests run sh hooks and make symbolic links.
 #[cfg(all(test, unix))]
 mod hook_tests;
+#[cfg(all(test, unix))]
+mod cron_tests;
+#[cfg(all(test, unix))]
+mod dump_tests;
 #[cfg(test)]
 mod ssh_tests;
 #[cfg(test)]
@@ -57,6 +65,8 @@ use crate::rpc::Ctx;
 /// Stop the svnserve OpenSvn started (the app is closing).
 pub fn shutdown() {
     verify::cancel_all();
+    cron::cancel_all();
+    dump::cancel_all();
     svnserve::GLOBAL.shutdown();
 }
 
