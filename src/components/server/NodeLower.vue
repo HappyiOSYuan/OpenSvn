@@ -43,7 +43,7 @@ const openRepo = (n: string) => void router.push(`/server/${encodeURIComponent(s
           <td class="r num">{{ formatBytes(r.size_bytes) }}</td>
           <td class="r num">{{ r.youngest != null ? `r${r.youngest}` : "" }}</td>
           <td class="hide-min"><span>{{ lastOf(r) }}</span> <span class="sv-who mono">{{ r.last_author ?? "" }}</span></td>
-          <td class="r"><Btn variant="ghost" size="xs" :aria-label="`导出仓库 ${r.name}`" @click.stop="dumps.dlg = { kind: 'export', node: sv.nodeId, repo: r.name }"><Download class="ic" />导出…</Btn></td>
+          <td class="r"><Btn variant="ghost" size="xs" class="edge" :aria-label="`导出仓库 ${r.name}`" @click.stop="dumps.dlg = { kind: 'export', node: sv.nodeId, repo: r.name }"><Download class="ic" />导出…</Btn></td>
         </tr>
       </tbody>
     </table>

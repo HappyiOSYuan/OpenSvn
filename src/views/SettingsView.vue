@@ -19,6 +19,7 @@ import Btn from "../components/ui/Btn.vue";
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
 import Seg from "../components/ui/Seg.vue";
+import IncomingNotifySection from "../components/notify/IncomingNotifySection.vue";
 import { useSettingsStore } from "../stores/settings";
 import { useSvnStore } from "../stores/svn";
 import { useTmStore } from "../stores/timemachine";
@@ -154,7 +155,7 @@ onMounted(async () => {
     await nextTick();
     document.getElementById("st-ext")?.scrollIntoView({ block: "start", behavior: document.documentElement.classList.contains("rm") ? "auto" : "smooth" });
   }
-  const target = { certs: "st-certs", ssh: "st-ssh", cache: "st-cache", issue: "st-issue", terminal: "st-terminal", log: "st-log" }[String(route.query.section)];
+  const target = { notify: "st-notify", certs: "st-certs", ssh: "st-ssh", cache: "st-cache", issue: "st-issue", terminal: "st-terminal", log: "st-log" }[String(route.query.section)];
   if (target) {
     await nextTick();
     document.getElementById(target)?.scrollIntoView({ block: "start", behavior: document.documentElement.classList.contains("rm") ? "auto" : "smooth" });
@@ -282,6 +283,8 @@ async function redetect() {
           </Transition>
         </div>
       </section>
+
+      <IncomingNotifySection />
 
       <ExtToolsSection />
 

@@ -4,14 +4,16 @@ import {
 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { runWithAuth } from "../../api/runWithAuth";
-import { imageVersions, toCommandError } from "../../api/svn";
+import { imageVersions, toCommandError, svnInfo } from "../../api/svn";
 import type { ImageSide, ImageSource, ImageVersions } from "../../api/types";
 import { openContextMenuAt } from "../../composables/useContextMenu";
 import { useExtrasStore, type ImageMode, type ImageZoom } from "../../stores/extras";
 import { usePodStore } from "../../stores/pod";
 import { bytesOf, formatName, plain } from "../../utils/extras";
 import { computeDiff, loadImage, rgbOf, SUBTLE, type Align } from "../../utils/imageDiff";
-import { openPath } from "../../api/bridge";
+import { useOpenFileStore } from "../../stores/openFile";
+import { absIn } from "../../utils/openCopy";
+import { urlOf as repoUrl } from "../../utils/repo";
 import Btn from "../ui/Btn.vue";
 import Seg from "../ui/Seg.vue";
 import Skeleton from "../ui/Skeleton.vue";
@@ -29,7 +31,7 @@ const props = defineProps<{
   rightLabel: string;
   /** The picture is new: there is nothing on the left to compare with. */
   svg?: boolean;
-  /** Absolute path for "用默认应用打开" (the working file); empty when the file is not on this computer. */
+  /** Absolute path for "用默认程序打开" (the working file); empty when the file is not on this computer. */
   openAbs?: string;
 }>();
 /** SVG shows its source (the normal text diff) instead of the picture. */
@@ -359,19 +361,20 @@ const extName = computed(() => props.name.slice(props.name.lastIndexOf(".")));
 const mismatch = computed(() => !!(B.value?.format_mismatch || A.value?.format_mismatch));
 
 // ---- outside ----
+/** The working file when it is here; otherwise a copy of the side shown (the old one when the file was deleted). */
 async function openDefault() {
-  let target = props.openAbs;
-  if (!target && props.path && props.target) {
-    const sep = props.path.includes("\\") && !props.path.includes("/") ? "\\" : "/";
-    target = props.path + sep + props.target;
-  }
-  if (!target) return;
-  const failed = (sub: string) => pod.result({ wcPath: null, tone: "err", title: "没能打开", sub, persistent: true });
+  const open = useOpenFileStore().open;
+  if (props.openAbs) return open([{ name: props.name, local: props.openAbs }]);
+  const side = data.value && !data.value.right.present ? props.left : props.right;
+  if (typeof side === "object") return open([{ name: props.name, url: side.url, rev: side.rev ?? null }]);
+  if (!props.path || !props.target) return;
+  if (side === "WORKING") return open([{ name: props.name, local: absIn(props.path, props.target) }]);
+  if (typeof side !== "number") return;
   try {
-    const msg = await openPath(target);
-    if (msg) failed(msg);
+    const info = await svnInfo(props.path);
+    await open([{ name: props.name, url: repoUrl(info.url, props.target), rev: side }]);
   } catch (e) {
-    failed(toCommandError(e).message.split("\n")[0]);
+    pod.result({ wcPath: null, tone: "err", title: "没能打开", sub: toCommandError(e).message.split("\n")[0], persistent: true });
   }
 }
 async function setExternal() {
@@ -450,7 +453,7 @@ const whichLabel = computed(() => (showB.value ? props.rightLabel : props.leftLa
         <p>OpenSvn 能直接看 PNG、JPEG、GIF、WebP、SVG、BMP 和 ICO。{{ noPreviewName }} 要用能打开它的软件比较；尺寸是从文件头里读出来的。</p>
         <div class="btns">
           <Btn size="sm" variant="ton" @click="setExternal"><SquareArrowOutUpRight class="ic" />设置外部比较工具…</Btn>
-          <Btn size="sm" variant="out" @click="openDefault"><ExternalLink class="ic" />用默认应用打开</Btn>
+          <Btn size="sm" variant="out" @click="openDefault"><ExternalLink class="ic" />用默认程序打开</Btn>
         </div>
       </div>
 

@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { reactive, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { runWithAuth } from "../api/runWithAuth";
 import {
   svnConflictDetail,
@@ -83,6 +83,8 @@ function blankState(): FileState {
 /** What the user has done in the conflict panel, per working copy and file. Memory only. */
 export const useConflictStore = defineStore("conflict", () => {
   const files = reactive<Record<string, FileState>>({});
+  /** A resolution is being written right now. */
+  const saving = computed(() => Object.values(files).some((f) => f.save === "saving"));
   const servers = reactive<Record<string, ServerInfo | null>>({});
   /** Short-lived green tags in the file list after a conflict was resolved this session. */
   const resolvedTags = reactive<Record<string, string>>({});
@@ -442,5 +444,6 @@ export const useConflictStore = defineStore("conflict", () => {
     saveBinary,
     unsavedOf,
     discard,
+    saving,
   };
 });

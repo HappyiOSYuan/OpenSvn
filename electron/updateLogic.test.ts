@@ -11,6 +11,7 @@ import {
   checkReplaceLocation,
   compareSemver,
   isNewer,
+  mergeUpdatePrefs,
   mergeUpdateYmls,
   parseUpdateYml,
   pickMacZip,
@@ -165,4 +166,12 @@ test("install script leaves the old app when the new one is missing", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("update prefs: popup settings are read back; missing or wrong-typed values keep the base", () => {
+  const base = { update_auto_check: true, update_auto_download: true, update_install_on_quit: true, update_skipped_version: "", update_popup_prompt: true, update_prompted_version: "" };
+  assert.deepEqual(mergeUpdatePrefs(base, { update_auto_check: false }), { ...base, update_auto_check: false });
+  assert.deepEqual(mergeUpdatePrefs(base, { update_popup_prompt: false, update_prompted_version: "2.10.0" }), { ...base, update_popup_prompt: false, update_prompted_version: "2.10.0" });
+  assert.deepEqual(mergeUpdatePrefs(base, { update_popup_prompt: "no", update_prompted_version: 3, extra: 1 }), base);
+  assert.deepEqual(mergeUpdatePrefs(base, null), base);
 });

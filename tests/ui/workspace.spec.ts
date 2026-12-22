@@ -29,10 +29,10 @@ test("UI-70 工作区没有改动时说明只显示改动文件，「查看全�
   await expect(page.getByRole("tree", { name: "全部文件" }).getByRole("treeitem").first()).toBeVisible();
 });
 
-test("UI-75 图片对比里「用默认应用打开」失败时显示原因", async ({ openScenario }) => {
+test("UI-75 图片对比里「用默认程序打开」失败时显示原因", async ({ openScenario }) => {
   const page = await openScenario("ex-img-psd");
   await page.evaluate(() => void ((window as unknown as { opensvn: { openPath(): Promise<string> } }).opensvn.openPath = async () => "文件不存在或无法读取"));
-  await page.getByRole("button", { name: "用默认应用打开" }).first().click();
+  await page.getByRole("button", { name: "用默认程序打开" }).first().click();
   await expect(page.getByText("没能打开").first()).toBeVisible();
   await expect(page.getByText("文件不存在或无法读取").first()).toBeVisible();
 });

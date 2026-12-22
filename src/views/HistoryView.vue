@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompare, GitCompareArrows, Hash, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X, Database } from "lucide-vue-next";
+import { ExternalLink, ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompare, GitCompareArrows, Hash, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X, Database } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -25,6 +25,8 @@ import FileStat from "../components/ui/FileStat.vue";
 import Seg from "../components/ui/Seg.vue";
 import ProgressBar from "../components/ui/ProgressBar.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
+import { useOpenFileStore } from "../stores/openFile";
+import { urlOf } from "../utils/repo";
 import { openContextMenu, openContextMenuAt, type ContextMenuItem } from "../composables/useContextMenu";
 import CompareView from "../components/rev/CompareView.vue";
 import TimelineView from "../components/timeline/TimelineView.vue";
@@ -37,6 +39,7 @@ import { useRevertStore } from "../stores/revert";
 import { UNREACH_RE, useRelocateStore } from "../stores/relocate";
 import { useUptoStore } from "../stores/upto";
 import { useUpfStore } from "../stores/upf";
+import { usePodStore } from "../stores/pod";
 import { useNarrow } from "../composables/useNarrow";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
@@ -85,8 +88,8 @@ const upf = useUpfStore();
 const narrow = useNarrow();
 
 const path = computed(() => ws.currentPath ?? "");
-/** `?incoming=1`（工作区「查看」链接）：打开后直接选中服务器上最新的提交。 */
-const wantIncoming = computed(() => route.query.incoming === "1");
+/** `?incoming=1`（工作区「查看」链接）：打开后直接选中服务器上最新的提交。新提交通知带的是那条的版本号。 */
+const wantIncoming = computed(() => !!route.query.incoming);
 /** Only the history of this file or directory (relative to the working copy root); empty = whole working copy. */
 const target = computed(() => (typeof route.query.path === "string" ? route.query.path : ""));
 const updating = computed(() => wc.updating !== null);
@@ -411,12 +414,31 @@ async function loadIncoming() {
     incEntries.value = list;
     if (wantIncoming.value && !autoPickedIncoming && list.length) {
       autoPickedIncoming = true;
-      selectRevision(list[0].revision);
+      const asked = list.find((e) => String(e.revision) === route.query.incoming);
+      selectRevision((asked ?? list[0]).revision);
+      if (route.query.at) void flashRow((asked ?? list[0]).revision);
     }
   } catch {
     if (seq === incToken) incEntries.value = [];
   }
 }
+/** 从通知跳过来：滚到那一条，边框亮一下。 */
+async function flashRow(rev: number) {
+  await nextTick();
+  const el = listEl.value?.querySelector<HTMLElement>(`[data-rev="${rev}"]`);
+  el?.scrollIntoView({ block: "nearest" });
+  el?.classList.add("h2-flash");
+  window.setTimeout(() => el?.classList.remove("h2-flash"), 600);
+}
+// 已经在历史页时再点一条通知：重新取、重新选。
+watch(
+  () => route.query.at,
+  (at) => {
+    if (!at) return;
+    autoPickedIncoming = false;
+    void loadIncoming();
+  },
+);
 /** 时间筛选（最近 N 天或日期范围，按当地日期）同样作用在服务器上的新提交。 */
 function inTimeFilter(date: string): boolean {
   const t = new Date(date).getTime();
@@ -437,7 +459,15 @@ const incShown = computed(() => {
   );
 });
 const incHead = computed(() => incEntries.value.reduce((n, e) => Math.max(n, e.revision), 0));
-const localBase = computed(() => entries.value[0]?.revision ?? null);
+const incOn = computed(() => incShown.value.length > 0 && !viewing.value);
+/** 「已在本地」分区：日志从服务器最新版查起，上面分区里已经列出的版本这里不再列。 */
+const localEntries = computed(() => {
+  if (!incOn.value) return entries.value;
+  const above = new Set(incShown.value.map((e) => e.revision));
+  return entries.value.filter((e) => !above.has(e.revision));
+});
+const listRows = computed(() => (incOn.value ? [...incShown.value, ...localEntries.value] : entries.value));
+const localBase = computed(() => localEntries.value[0]?.revision ?? null);
 
 // ---- filters ----
 const searchText = ref(hs.search);
@@ -611,7 +641,7 @@ async function jumpTo(rev: number) {
 }
 function onListKey(e: KeyboardEvent) {
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  const all = search.active ? [...search.shown] : [...incShown.value, ...entries.value];
+  const all = search.active ? [...search.shown] : listRows.value;
   if (!all.length) return;
   e.preventDefault();
   const i = all.findIndex((x) => x.revision === hs.selected);
@@ -667,8 +697,7 @@ const copiedFrom = computed(() => {
 
 function onFileMenu(e: MouseEvent, file: string, action?: string) {
   if (hs.file !== file && files.value.some((f) => f.path === file)) hs.file = file;
-  // Paths outside the working copy have nothing to restore or compare here.
-  if (file.startsWith("/") || file === "." || viewing.value) return;
+  if (file === ".") return;
   openContextMenu(e, fileMenuItems({ path: file, action: action ?? "M" }));
 }
 const badgeOf = (action: string) => (["A", "M", "D", "C"].includes(action) ? action : "M");
@@ -727,7 +756,7 @@ const wcRev = computed(() => (path.value ? wc.snap(path.value)?.revision ?? ws.c
 /** 在选的提交（⌘ / Ctrl + 点击、勾选框、Shift 连选）；按版本号从大到小。 */
 const chosen = ref<number[]>([]);
 let chosenAnchor: number | null = null;
-const allRows = computed(() => (search.active ? search.shown : [...incShown.value, ...entries.value]));
+const allRows = computed(() => (search.active ? search.shown : listRows.value));
 const entryOf = (rev: number) => allRows.value.find((e) => e.revision === rev) ?? pinned.value ?? null;
 const notLocal = (rev: number) => incEntries.value.some((e) => e.revision === rev) || (wcRev.value !== null && rev > wcRev.value);
 /** 创建分支 / 标签的提交：只有一条带来源的目录新增。 */
@@ -830,9 +859,13 @@ const fileOfRepo = (p: string) => (p.startsWith("/") || p === "." ? "" : p);
 function fileMenuItems(f: { path: string; action: string }): ContextMenuItem[] {
   const rev = current.value?.revision ?? 0;
   const rel = fileOfRepo(f.path);
-  if (!rel || viewing.value) return [];
+  if (f.path === ".") return [];
   const del = f.action === "D";
+  const openItem: ContextMenuItem = { label: "用默认程序打开", icon: ExternalLink, sub: del ? `删除前 r${rev - 1} 的内容` : `r${rev} 时的临时副本`, run: () => void openAt(f.path, del ? rev - 1 : rev) };
+  // Paths outside the working copy, or of another branch's history, have nothing to restore or compare here.
+  if (!rel || viewing.value) return [openItem];
   const items: ContextMenuItem[] = [
+    openItem,
     del
       ? { label: "恢复这个文件…", icon: FileClock, sub: `用删除前 r${rev - 1} 的内容，作为新增文件加回来`, disabled: notLocal(rev), run: () => void rs.open(rel, rev - 1, whoOf(rev - 1)) }
       : { label: `把这个文件恢复成 r${rev} 的样子…`, icon: FileClock, sub: "用这个版本的内容覆盖工作副本里的文件", disabled: notLocal(rev), run: () => void rs.open(rel, rev, whoOf(rev)) },
@@ -841,6 +874,19 @@ function fileMenuItems(f: { path: string; action: string }): ContextMenuItem[] {
     { label: "复制路径", icon: Copy, run: () => void copyText(rel) },
   ];
   return items;
+}
+const openStore = useOpenFileStore();
+const pod = usePodStore();
+/** A file of a revision: paths are relative to the history's address, or from the repository root when they start with "/". */
+async function openAt(file: string, rev: number) {
+  const name = splitPath(file).name;
+  try {
+    const info = file.startsWith("/") || !baseUrl.value ? await svnInfo(path.value) : null;
+    const url = file.startsWith("/") ? urlOf(info!.repository_root, file.slice(1)) : urlOf(baseUrl.value ?? info!.url, file);
+    await openStore.open([{ name, url, rev }]);
+  } catch (e) {
+    pod.result({ wcPath: null, tone: "err", title: `没能打开 ${name}`, sub: toCommandError(e).message.split("\n")[0], persistent: true });
+  }
 }
 function onFileAct(e: MouseEvent, f: { path: string; action: string }) {
   hs.file = f.path;
@@ -1064,7 +1110,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             </div>
           </template>
           <template v-else>
-            <template v-if="incShown.length && !viewing">
+            <template v-if="incOn">
               <div :class="['h2-inc-h', { 'pin-h': upto.pinnedCur }]">
                 <span v-if="upto.pinnedCur"><Pin class="ic" />停在 r{{ upto.pinnedCur }} 之后的提交</span><span v-else><ArrowDownToLine class="ic" />服务器上的新提交</span><span class="ct">{{ incShown.length }}</span>
                 <button v-if="bothTotal && !upto.pinnedCur" type="button" class="btn xs upf-ih" title="服务器上的新版本改了你也改过的文件，点一下先看看" @click="upto.updateLatest({ manual: true })"><GitCompare class="ic" />你也改过 {{ bothTotal }} 个</button>
@@ -1079,10 +1125,10 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                 </div>
               </div>
               <div class="h2-sepl" />
-              <div class="h2-inc-h2">已在本地{{ localBase ? `（r${localBase} 及更早）` : "" }}</div>
+              <div v-if="localEntries.length || hasMore" class="h2-inc-h2">已在本地{{ localBase ? `（r${localBase} 及更早）` : "" }}</div>
             </template>
 
-            <div v-for="e in entries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision), 'mg-picked': picked.includes(e.revision), pickable: canPick }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
+            <div v-for="e in localEntries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision), 'mg-picked': picked.includes(e.revision), pickable: canPick }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
               <span class="rv">
                 <span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>
                 <span v-if="canPick" :class="['cb', { on: picked.includes(e.revision), dis: !eligible.has(e.revision) }]" role="checkbox" :aria-checked="picked.includes(e.revision)" :aria-disabled="!eligible.has(e.revision)" :title="eligible.has(e.revision) ? '' : '已经合并过'" @click.stop="togglePick(e.revision)"><Check v-if="picked.includes(e.revision)" class="ic" /></span>

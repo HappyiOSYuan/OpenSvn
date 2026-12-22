@@ -651,7 +651,7 @@ const goWork = () => void router.push("/workspace");
             <div v-if="tipOf" class="tl-tip" :style="{ left: tipOf.x + '%', top: tipOf.top + 'px', '--ax': tipOf.ax }">
               <div class="h"><span class="mono r">{{ tipOf.p.rev ? `r${tipOf.p.rev}` : "工作副本" }}</span><span :class="['k', `k-${tipOf.p.k}`]">{{ KLAB[tipOf.p.k] }}</span></div>
               <div class="m">{{ tipOf.p.msg }}</div>
-              <div v-if="tipOf.p.author" class="w"><span class="tl-av" :style="{ background: `oklch(0.58 0.12 ${authHue(tipOf.p.author)})` }">{{ tipOf.p.author[0] }}</span>{{ tipOf.p.author }}<span>{{ dayTxt(tipOf.p.t) }} {{ hm(tipOf.p.t) }}</span></div>
+              <div v-if="tipOf.p.author" class="w"><span class="tl-av" :style="{ background: `oklch(var(--tl-av-l, 0.58) 0.12 ${authHue(tipOf.p.author)})` }">{{ tipOf.p.author[0] }}</span>{{ tipOf.p.author }}<span>{{ dayTxt(tipOf.p.t) }} {{ hm(tipOf.p.t) }}</span></div>
               <div v-if="tipOf.p.k === 'move' && tipOf.p.old" class="x mono"><PencilLine class="ic" /><span>从 {{ tipOf.p.old }}</span></div>
               <div v-else-if="tipOf.p.k === 'copy' && tipOf.p.from" class="x mono"><GitFork class="ic" /><span>从 {{ tipOf.p.from.path }}@{{ tipOf.p.from.rev }}</span></div>
             </div>
@@ -689,7 +689,7 @@ const goWork = () => void router.push("/workspace");
       <div class="det-h">
         <div class="tl-dh">
           <span class="r">{{ selPt.rev ? `r${selPt.rev}` : "本地改动" }}</span><span :class="['k', `k-${selPt.k}`]">{{ KLAB[selPt.k] }}</span>
-          <template v-if="selPt.author"><span class="tl-av" :style="{ background: `oklch(0.58 0.12 ${authHue(selPt.author)})` }">{{ selPt.author[0] }}</span><span class="w">{{ selPt.author }}</span></template>
+          <template v-if="selPt.author"><span class="tl-av" :style="{ background: `oklch(var(--tl-av-l, 0.58) 0.12 ${authHue(selPt.author)})` }">{{ selPt.author[0] }}</span><span class="w">{{ selPt.author }}</span></template>
           <span class="muted">{{ dayTxt(selPt.t) }} {{ hm(selPt.t) }}</span>
           <span style="flex: 1"></span>
           <Btn v-if="selPt.rev" size="sm" variant="out" title="在列表视图里看这次提交" @click="toList"><List class="ic sm" />在列表里看</Btn>

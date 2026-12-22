@@ -134,7 +134,7 @@ html.rm .rb-thin i { animation: none; width: 100%; opacity: .4; }
 .rb-r.edit .hint kbd { font: 600 10.5px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--paper-3); color: var(--ink-2); }
 .rb-r.edit.new { animation: rbEdit 220ms var(--e-out) both; }
 @keyframes rbEdit { from { opacity: 0; transform: scaleY(.4); transform-origin: top; } }
-.rb-r .ed-err { position: absolute; left: 52px; top: 32px; z-index: 5; display: flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 8px; font-size: 12px; color: #fff; background: var(--c-conf); box-shadow: var(--shadow-p); white-space: nowrap; animation: rbTip 160ms var(--e-out) both; }
+.rb-r .ed-err { position: absolute; left: 52px; top: 32px; z-index: 5; display: flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 8px; font-size: 12px; color: var(--text-on-brand); background: var(--background-danger-bold); box-shadow: var(--shadow-p); white-space: nowrap; animation: rbTip 160ms var(--e-out) both; }
 .rb-r .ed-err svg { width: 13px; height: 13px; }
 @keyframes rbTip { from { opacity: 0; transform: translateY(-3px); } }
 
@@ -190,7 +190,9 @@ html.rm .rb-thin i { animation: none; width: 100%; opacity: .4; }
 .pv-img { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 10px 14px 18px; }
 .pv-img .frame { width: 100%; flex: 1; min-height: 0; display: grid; place-items: center; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden;
   background: var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='8' height='8' fill='%23000' fill-opacity='.05'/%3E%3Crect x='8' y='8' width='8' height='8' fill='%23000' fill-opacity='.05'/%3E%3C/svg%3E"); }
-.dark .pv-img .frame { background-color: var(--paper-2); }
+.dark .pv-img .frame { background: var(--paper-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='8' height='8' fill='%23fff' fill-opacity='.05'/%3E%3Crect x='8' y='8' width='8' height='8' fill='%23fff' fill-opacity='.05'/%3E%3C/svg%3E"); }
+html.dark .rev-btn .x:hover { background: var(--background-neutral-hovered); }
+html.dark .rb-ghost .plus { background: var(--background-success-bold); }
 .pv-img .frame img { max-width: 82%; max-height: 82%; border-radius: 4px; box-shadow: 0 1px 3px oklch(0 0 0 / .12); object-fit: contain; }
 .pv-img .cap { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 /* 预览：二进制 */

@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>OpenSvn</title>
     <style>
-.os-splash{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;color-scheme:light dark;background:light-dark(#DFE9F7,#0D131C);color:light-dark(#1B2027,#EEF0F4);cursor:default;overflow:hidden;-webkit-app-region:drag;user-select:none}
+.os-splash{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;color-scheme:light dark;background:light-dark(#DFE9F7,#0f1017);color:light-dark(#1B2027,#c0caf5);cursor:default;overflow:hidden;-webkit-app-region:drag;user-select:none}
 html.light .os-splash{color-scheme:light}
 html.dark .os-splash{color-scheme:dark}
 .os-field{position:absolute;inset:0;pointer-events:none}
 .os-field i{position:absolute;border-radius:50%;filter:blur(80px)}
-.os-field i:nth-child(1){width:620px;height:520px;left:-160px;top:-200px;background:light-dark(#A6C6F5CC,#233D64A6)}
-.os-field i:nth-child(2){width:560px;height:460px;right:-140px;bottom:-220px;background:light-dark(#D4D3FBCC,#2C2948A6)}
-.os-field i:nth-child(3){width:520px;height:420px;left:34%;top:30%;background:light-dark(#ECF7FECC,#0E1F29A6)}
+.os-field i:nth-child(1){width:620px;height:520px;left:-160px;top:-200px;background:light-dark(#A6C6F5CC,#0000)}
+.os-field i:nth-child(2){width:560px;height:460px;right:-140px;bottom:-220px;background:light-dark(#D4D3FBCC,#0000)}
+.os-field i:nth-child(3){width:520px;height:420px;left:34%;top:30%;background:light-dark(#ECF7FECC,#0000)}
 .os-dots{position:absolute;inset:0;background-image:radial-gradient(circle,light-dark(rgba(36,46,61,.10),rgba(255,255,255,.06)) 1.2px,transparent 1.4px);background-size:28px 28px;animation:os-fade 300ms ease-out both}
 .os-stack{position:relative;display:flex;flex-direction:column;align-items:center}
 .os-glyph{display:block;overflow:visible;height:clamp(220px,42vh,360px);width:calc(clamp(220px,42vh,360px) * 484 / 630)}
@@ -25,7 +25,7 @@ html.dark .os-splash{color-scheme:dark}
 .os-up{animation:os-up-loop 1600ms 1800ms cubic-bezier(.22,1,.36,1) infinite}
 .os-dn{animation:os-dn-loop 1600ms 1800ms cubic-bezier(.22,1,.36,1) infinite}
 .os-title{margin-top:clamp(20px,4vh,32px);font:600 28px/1.15 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:.02em;animation-name:os-rise;animation-timing-function:cubic-bezier(.22,1,.36,1);animation-fill-mode:both}
-.os-tag{margin-top:8px;font:400 14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:.02em;color:light-dark(#484D56,#B9BEC6);animation-name:os-rise;animation-timing-function:cubic-bezier(.22,1,.36,1);animation-fill-mode:both}
+.os-tag{margin-top:8px;font:400 14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:.02em;color:light-dark(#484D56,#9aa5ce);animation-name:os-rise;animation-timing-function:cubic-bezier(.22,1,.36,1);animation-fill-mode:both}
 @keyframes os-draw{0%{stroke-dashoffset:1;opacity:0}1%{opacity:1}100%{stroke-dashoffset:0;opacity:1}}
 @keyframes os-fade{from{opacity:0}to{opacity:1}}
 @keyframes os-fade-out{from{opacity:1}to{opacity:0}}

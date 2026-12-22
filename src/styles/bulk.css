@@ -26,9 +26,9 @@
 .wiz .note.warn > .ic, .wiz .note.warn b { color: var(--text-warning); }
 .wiz .note.red { background: var(--background-danger); box-shadow: inset 0 0 0 1px var(--border-danger); color: var(--ink-2); }
 .wiz .note.red > .ic, .wiz .note.red b { color: var(--text-danger); }
-html.dark .wiz .note.warn { background: color-mix(in oklab, var(--background-warning) 36%, oklch(0.19 0.006 58)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border-warning) 36%, oklch(0.28 0.012 58)); }
-html.dark .wiz .note.red, html.dark .wiz tr.bad td { background: color-mix(in oklab, var(--background-danger) 34%, oklch(0.19 0.006 25)); }
-html.dark .wiz .note.red { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border-danger) 36%, oklch(0.28 0.014 25)); }
+html.dark .wiz .note.warn { background: var(--background-warning); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border-warning) 52%, transparent); }
+html.dark .wiz .note.red, html.dark .wiz tr.bad td { background: var(--background-danger); }
+html.dark .wiz .note.red { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border-danger) 52%, transparent); }
 .wiz .chk { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); cursor: pointer; }
 .wiz .chk input, .wiz .pick input { accent-color: var(--pri); margin: 0; flex: none; }
 .wiz .hint { margin: 0; font-size: 12px; line-height: 1.55; color: var(--ink-2); }

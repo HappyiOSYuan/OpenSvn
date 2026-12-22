@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
-import { reactive, ref } from "vue";
+import { tick } from "../api/authSession";
+import { nextTick, reactive, ref } from "vue";
 import {
   bugtraqManualRemove,
   bugtraqManualSet,
@@ -171,9 +172,16 @@ export const useAccessStore = defineStore("access", () => {
   // =========================== B. client certificates ===========================
   const certs = ref<ClientCertEntry[]>([]);
   const certsLoaded = ref(false);
+  /** When a server's saved certificate last changed in this session: a request sent before that has not tried it. */
+  const certChanged = new Map<string, number>();
   async function loadCerts() {
     try {
-      certs.value = await clientCertList();
+      const list = await clientCertList();
+      if (certsLoaded.value) {
+        const before = new Set(certs.value.map((c) => JSON.stringify(c)));
+        for (const c of list) if (!before.has(JSON.stringify(c))) certChanged.set(c.server, tick());
+      }
+      certs.value = list;
     } catch {
       certs.value = [];
     } finally {
@@ -199,24 +207,54 @@ export const useAccessStore = defineStore("access", () => {
     /** The entry the server refused. */
     entry: null as ClientCertEntry | null,
   });
-  let certResolve: ((e: ClientCertEntry | null) => void) | null = null;
+  /** Requests waiting for a certificate, one per server; the first one is on screen. */
+  interface CertAsk {
+    server: string;
+    action: string;
+    rejected: CommandError | null;
+    since: number;
+    promise: Promise<ClientCertEntry | null>;
+    resolve: (e: ClientCertEntry | null) => void;
+  }
+  const certAsks: CertAsk[] = [];
 
   function resetCertDlg(over: Partial<typeof certDlg>) {
     Object.assign(certDlg, { file: "", pass: "", remember: true, busy: false, fileError: "", passError: "", error: "", rejected: null, details: null, entry: null, action: "", ...over });
   }
-  function requestCert(opts: { server: string; action?: string; rejected?: CommandError | null }): Promise<ClientCertEntry | null> {
-    certResolve?.(null);
-    resetCertDlg({
-      open: true,
-      mode: opts.rejected ? "rejected" : "ask",
-      server: opts.server,
-      action: opts.action ?? "",
-      rejected: opts.rejected ?? null,
-      entry: certs.value.find((c) => c.server === opts.server) ?? null,
-    });
-    return new Promise((resolve) => {
-      certResolve = resolve;
-    });
+  /** The certificate saved for `server` after `since` (so not the one the request was refused with), if any. */
+  function certSince(server: string, since: number): ClientCertEntry | null {
+    return (certChanged.get(server) ?? 0) > since ? (certs.value.find((c) => c.server === server) ?? null) : null;
+  }
+  function showCert() {
+    while (certAsks.length) {
+      const a = certAsks[0];
+      const ready = certSince(a.server, a.since);
+      if (!ready) {
+        resetCertDlg({ open: true, mode: a.rejected ? "rejected" : "ask", server: a.server, action: a.action, rejected: a.rejected, entry: certs.value.find((c) => c.server === a.server) ?? null });
+        return;
+      }
+      certAsks.shift();
+      a.resolve(ready);
+    }
+  }
+  function answerCert(entry: ClientCertEntry | null) {
+    certDlg.open = false;
+    certAsks.shift()?.resolve(entry);
+    // A tick later, so the dialog sees "closed" first and resets itself.
+    if (certAsks.length) void nextTick(showCert);
+  }
+  /** `since`: `tick()` of when the refused command was sent. */
+  function requestCert(opts: { server: string; action?: string; rejected?: CommandError | null; since?: number }): Promise<ClientCertEntry | null> {
+    const same = certAsks.find((a) => a.server === opts.server);
+    if (same) return same.promise;
+    const since = opts.since ?? tick();
+    const ready = certSince(opts.server, since);
+    if (ready) return Promise.resolve(ready);
+    let resolve!: CertAsk["resolve"];
+    const promise = new Promise<ClientCertEntry | null>((r) => (resolve = r));
+    certAsks.push({ server: opts.server, action: opts.action ?? "", rejected: opts.rejected ?? null, since, promise, resolve });
+    if (certAsks.length === 1) showCert();
+    return promise;
   }
   /** From the rejected screen: choose another certificate. */
   function chooseAnother() {
@@ -225,14 +263,13 @@ export const useAccessStore = defineStore("access", () => {
     resetCertDlg({ open: true, mode: "ask", server, action });
   }
   function addCert() {
-    certResolve?.(null);
-    certResolve = null;
+    if (certAsks.length) return;
     resetCertDlg({ open: true, mode: "add", server: "" });
   }
   function cancelCert() {
-    certDlg.open = false;
-    certResolve?.(null);
-    certResolve = null;
+    if (!certDlg.open) return;
+    if (certDlg.mode === "add") certDlg.open = false;
+    else answerCert(null);
   }
   async function pickCertFile(file: string) {
     certDlg.file = file;
@@ -250,16 +287,22 @@ export const useAccessStore = defineStore("access", () => {
     certDlg.busy = true;
     certDlg.passError = "";
     certDlg.error = "";
+    const asking = certAsks[0];
     try {
       const entry = await clientCertSet(server, certDlg.file, certDlg.pass, certDlg.remember);
       await loadCerts();
-      certDlg.open = false;
+      // Saving the same file again (a new passphrase) leaves the entry as it was, so mark it here too.
+      certChanged.set(entry.server, tick());
+      // Cancelled while it was being saved: the dialog now belongs to someone else.
+      if (certAsks[0] !== asking || !certDlg.open) return;
       certDlg.busy = false;
       certDlg.pass = "";
-      certResolve?.(entry);
-      certResolve = null;
-      if (certDlg.mode === "add") pod.result({ id: "cert-added", wcPath: null, tone: "ok", title: "已保存客户端证书", sub: hostOf(server) });
+      if (certDlg.mode === "add") {
+        certDlg.open = false;
+        pod.result({ id: "cert-added", wcPath: null, tone: "ok", title: "已保存客户端证书", sub: hostOf(server) });
+      } else answerCert(entry);
     } catch (e) {
+      if (certAsks[0] !== asking) return;
       const err = toCommandError(e);
       certDlg.busy = false;
       if (err.kind === "cert_bad_passphrase") certDlg.passError = "口令不对，打不开这个证书";

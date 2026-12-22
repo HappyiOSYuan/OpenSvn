@@ -10,6 +10,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  ExternalLink,
   FileDiff,
   FilePenLine,
   FolderInput,
@@ -50,6 +51,7 @@ import { useTimelineStore } from "../../stores/timeline";
 import { usePodStore } from "../../stores/pod";
 import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
+import { useOpenFileStore } from "../../stores/openFile";
 import { fileManagerName, trashName } from "../../utils/conflict";
 import { joinPath,
   checkName,
@@ -359,11 +361,23 @@ function rowDbl(r: ItemRow) {
   const i = r.item;
   if (searching.value) {
     if (i.kind === "dir") void actions.showInAll(i.path);
+    else if (!isGone(i)) openItems([i]);
     else openInspector(i);
     return;
   }
   if (r.expandable && i.kind === "dir") void toggleDir(r);
+  else if (i.kind !== "dir" && !isGone(i)) openItems([i]);
   else openInspector(i);
+}
+const openStore = useOpenFileStore();
+function openItems(list: DirItem[]) {
+  void openStore.open(list.filter((i) => i.kind !== "dir" && !isGone(i)).map((i) => ({ name: i.name, local: actions.abs(i.path) })));
+}
+/** ⌘↓ on macOS (Enter renames there, as in Finder), Enter on Windows: what a double click does, for the whole selection. */
+function activate(r: ItemRow) {
+  const picked = selectedItems.value.length > 1 && selSet.value.has(r.item.path) ? selectedItems.value : [];
+  if (picked.length) openItems(picked);
+  else rowDbl(r);
 }
 function openInspector(i: DirItem, tab?: "detail" | "diff") {
   files.setPref(wc.value, "inspOpen", true);
@@ -408,7 +422,10 @@ function onKey(e: KeyboardEvent) {
   const order = itemRows.value;
   const cur = fs.value.focus ? order.findIndex((r) => r.item.path === fs.value.focus) : -1;
   const curRow = cur >= 0 ? order[cur] : null;
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+  if (mac.value && e.metaKey && e.key === "ArrowDown") {
+    e.preventDefault();
+    if (curRow) activate(curRow);
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     if (!order.length) return;
     const next = order[Math.max(0, Math.min(order.length - 1, cur + (e.key === "ArrowDown" ? 1 : -1)))];
@@ -437,8 +454,7 @@ function onKey(e: KeyboardEvent) {
     if (curRow && single.value && canRename(curRow.item)) actions.rename(curRow.item.path);
   } else if (e.key === "Enter" && !mac.value && curRow) {
     e.preventDefault();
-    if (curRow.item.kind === "dir") void toggleDir(curRow);
-    else openInspector(curRow.item);
+    activate(curRow);
   } else if (meta && e.key.toLowerCase() === "o") {
     e.preventDefault();
     if (curRow) openInspector(curRow.item, "diff");
@@ -735,6 +751,16 @@ async function copyUrl(i: DirItem) {
     pod.result({ wcPath: wc.value, tone: "err", title: "没能取得 URL", persistent: true });
   }
 }
+/** "用默认程序打开": none for folders; disabled, with the reason, for a file that is not on disk. */
+function openEntries(list: DirItem[]): FMenuItem[] {
+  const files = list.filter((i) => i.kind !== "dir");
+  if (!files.length) return [];
+  const there = files.filter((i) => !isGone(i));
+  const why = files[0].status === "deleted" ? "这个文件已经删除" : "磁盘上没有它";
+  const label = list.length > 1 ? `用默认程序打开 ${there.length || files.length} 个文件` : "用默认程序打开";
+  const kbd = list.length === 1 && files[0].kind !== "dir" ? kb("⌘↓", "Enter") : undefined;
+  return [{ label, icon: ExternalLink, kb: kbd, disabled: !there.length, why, sub: there.length ? undefined : why, run: () => openItems(there) }];
+}
 function menuFor(r: ItemRow): FMenuItem[] {
   const i = r.item;
   const sel = selectedItems.value;
@@ -755,6 +781,8 @@ function menuFor(r: ItemRow): FMenuItem[] {
     if (lk.length) out.push(SEP, { label: `加锁 ${lk.length} 项…`, icon: Lock, run: () => actions.lock(lk.map((x) => x.path)) });
     const tracked = sel.filter((x) => x.kind !== "dir" && x.status !== "unversioned" && x.status !== "ignored" && x.status !== "added");
     if (tracked.length >= 2) out.push(SEP, { label: "在时间线里比较", sub: `${tracked.length} 个文件的历史放在一起看`, icon: GitCompareArrows, run: () => tls.compare(wc.value, tracked.map((x) => x.path)) });
+    const openers = openEntries(sel);
+    if (openers.length) out.push(SEP, ...openers);
     out.push(SEP, { label: `复制 ${sel.length} 个路径`, icon: Copy, run: () => void actions.copyPath(sel.map((x) => x.path)) });
     return [{ head: `已选 ${sel.length} 项`, ui: true }, ...out];
   }
@@ -770,7 +798,7 @@ function menuFor(r: ItemRow): FMenuItem[] {
       { label: "复制路径", icon: Copy, run: () => void actions.copyPath([i.path]) },
     ];
   }
-  if (isIgnored(i)) return [head, { label: "不再忽略…", icon: Eye, run: () => actions.unignore(i.path) }, SEP, reveal, copy];
+  if (isIgnored(i)) return [head, { label: "不再忽略…", icon: Eye, run: () => actions.unignore(i.path) }, SEP, ...openEntries([i]), reveal, copy];
   const ql: FMenuItem = { label: "快速查看", kb: "空格", icon: Eye, run: () => quickLook(r) };
   if (i.status === "unversioned") {
     return [
@@ -781,6 +809,7 @@ function menuFor(r: ItemRow): FMenuItem[] {
       SEP,
       { label: `移到${trashName()}…`, icon: Trash2, danger: true, run: () => actions.del([i.path]) },
       SEP,
+      ...openEntries([i]),
       ...(i.kind === "dir" ? [] : [ql]),
       reveal,
       terminalDir(i),
@@ -804,6 +833,7 @@ function menuFor(r: ItemRow): FMenuItem[] {
       { label: "查看历史", icon: History, run: () => actions.history(i.path) },
       { label: "逐行追溯", icon: FileSearch, disabled: true },
       SEP,
+      ...openEntries([i]),
       { ...reveal, disabled: true },
       copy,
       url,
@@ -835,7 +865,7 @@ function menuFor(r: ItemRow): FMenuItem[] {
   out.push({ label: "编辑属性…", icon: SlidersHorizontal, run: () => { openInspector(i, "detail"); files.setPref(wc.value, "tabPref", "props"); } });
   const lk = lockGroup(i);
   if (lk.length) out.push(SEP, ...lk);
-  out.push(SEP, ...(dir ? [] : [ql]), reveal, terminalDir(i), copy, url);
+  out.push(SEP, ...openEntries([i]), ...(dir ? [] : [ql]), reveal, terminalDir(i), copy, url);
   return out;
 }
 function openMenuFor(r: ItemRow, x: number, y: number) {

@@ -28,6 +28,7 @@ import { useTmStore } from "../stores/timemachine";
 import { plat } from "../utils/conflict";
 import { auInit, createUpdateMock } from "./updateMock";
 import { isPrecommit, precommitDiff, precommitFindings, precommitStatus } from "./precommitData";
+import { createNotifyMock } from "./notifyMock";
 import { scenarios } from "./scenarios";
 import * as cld from "./clData";
 import * as brd from "./branchData";
@@ -257,6 +258,7 @@ const state = {
   cancelRequested: false,
 };
 
+const notifyDemo = createNotifyMock(() => state.workspaces);
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
 async function emit(event: string, payload: unknown) {
   await Promise.resolve();
@@ -375,6 +377,8 @@ function revFiles(rev: number) {
 
 function filterLog(a: Record<string, any>): SvnLogEntry[] {
   let list = baseName === "history-copied" ? [...fx.log, copyEntry].sort((x, y) => y.revision - x.revision) : fx.log;
+  // Like the real log, which starts at HEAD: what others committed since is in it too.
+  list = [...notifyDemo.commitsOf(state.workspaces[0].path), ...list];
   if (typeof a.target === "string" && a.target.includes("://")) {
     // The history of another branch (target is its URL): the unmerged revisions plus two already merged ones.
     const old = [3250, 3262].map((r) => ({ revision: r, author: "高远", date: "2026-12-12T10:00:00.000000Z", message: r === 3250 ? "从 trunk 拉出分支" : "同步 trunk 的最新改动", changed_paths: [] }));
@@ -919,7 +923,7 @@ function handler(cmd: string, payload: unknown): unknown {
           if (baseName === "history-loading-more" && a.before) return never();
           return filterLog(a);
         case "svn_incoming_log":
-          return state.incoming ? (upf.isUpf(baseName) ? upf.incomingLog : fx.incomingLog) : [];
+          return [...notifyDemo.commitsOf(String(a.path)), ...(state.incoming ? (upf.isUpf(baseName) ? upf.incomingLog : fx.incomingLog) : [])];
         case "svn_blame":
           return fx.blame;
         case "svn_revision_files":
@@ -1222,11 +1226,16 @@ export function installMock() {
       appVersion: async () => APP_VERSION,
       revealInFolder: async () => {},
       appPath: async (n: string) => (n === "desktop" ? "/Users/linzhiyuan/Desktop" : n === "open" ? "/tmp/opensvn-open" : "/Users/linzhiyuan"),
-      openPath: async () => "",
+      // Nothing is opened in the demo; the paths are kept so the UI tests can read them.
+      openPath: async (target: string) => {
+        (window.__opened ??= []).push(target);
+        return "";
+      },
       openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : o?.filters?.some((f) => f.extensions.includes("dump")) ? (window.__dumpPick ?? "/Users/linzhiyuan/Downloads/payment-core.dump") : "/Users/linzhiyuan/Workspace"),
       savePath: async (o: { defaultPath?: string }) => o.defaultPath ?? null,
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,
-      update: createUpdateMock(APP_VERSION, auInit(params.get("update") ?? (baseName.startsWith("au-") ? baseName.slice(3) : null))),
+      notify: notifyDemo.bridge,
+      update: createUpdateMock(APP_VERSION, auInit(params.get("update") ?? (baseName.startsWith("au-") ? baseName.slice(3) : null)), params.get("prompt") === "1"),
     };
   }
 }

@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { useMoreBelow } from "../composables/useMoreBelow";
 import {
+  ExternalLink,
   ArchiveRestore,
   Eye,
   GitCompareArrows,
@@ -75,6 +77,7 @@ import { useTmStore } from "../stores/timemachine";
 import { useSettingsStore } from "../stores/settings";
 import { useFilesStore } from "../stores/files";
 import { useWcStore } from "../stores/wc";
+import { useOpenFileStore } from "../stores/openFile";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
 import { useCmdlogStore } from "../stores/cmdlog";
@@ -570,6 +573,7 @@ interface MenuItem {
 }
 const menu = ref<{ x: number; y: number; right: boolean; w?: number; items: MenuItem[] } | null>(null);
 const menuEl = ref<HTMLElement | null>(null);
+const { more: menuMore, measure: measureMenu } = useMoreBelow(menuEl);
 function closeMenu() {
   menu.value = null;
 }
@@ -592,8 +596,10 @@ watch(menu, async (m, old) => {
     // keep it inside the window
     const el = menuEl.value;
     if (el && menu.value) {
-      const r = el.getBoundingClientRect();
-      menu.value = { ...menu.value, x: Math.max(8, Math.min(menu.value.x, window.innerWidth - r.width - 8)), y: Math.max(8, Math.min(menu.value.y, window.innerHeight - r.height - 8)) };
+      // not getBoundingClientRect: the entering menu is still scaled down
+      menu.value = { ...menu.value, x: Math.max(8, Math.min(menu.value.x, window.innerWidth - el.offsetWidth - 8)), y: Math.max(8, Math.min(menu.value.y, window.innerHeight - el.offsetHeight - 8)) };
+      el.scrollTop = 0;
+      measureMenu();
     }
   } else if (!m && old) {
     pod.popOverlay();
@@ -645,6 +651,18 @@ function quickLook(item?: Item) {
   void extras.quickLookOpen(items, index);
 }
 const quickLookItem = (item: Item): MenuItem => ({ label: "快速查看", sub: "空格", icon: Eye, disabled: item.s.kind === "dir", run: () => quickLook(item) });
+const openStore = useOpenFileStore();
+/** "用默认程序打开": none for folders; disabled, with the reason, for a file that is not on disk. */
+function openEntries(list: Item[]): MenuItem[] {
+  const files = list.filter((i) => i.s.kind !== "dir");
+  if (!files.length) return [];
+  const gone = (i: Item) => i.cat === "missing" || i.s.status_code === "missing" || i.s.status_code === "deleted";
+  const there = files.filter((i) => !gone(i));
+  const why = files[0].s.status_code === "deleted" ? "这个文件已经删除" : "磁盘上没有它";
+  const label = list.length > 1 ? `用默认程序打开 ${there.length || files.length} 个文件` : "用默认程序打开";
+  const run = () => void openStore.open(there.map((i) => ({ name: i.name, local: absPath(i.s.path) })));
+  return [{ label, icon: ExternalLink, disabled: !there.length, sub: there.length ? undefined : why, run }];
+}
 const terminalItem = (rel: string): MenuItem => ({ label: "在终端中打开所在目录", icon: Terminal, run: () => void extras.openInTerminal(absPath(rel), path.value) });
 
 const SEP: MenuItem = { label: "", sep: true };
@@ -674,7 +692,8 @@ function menuFor(item: Item): MenuItem[] {
     }
     const tracked = sel.filter((i) => i.cat !== "untracked" && i.cat !== "added");
     if (tracked.length >= 2) out.push(SEP, { label: "在时间线里比较", sub: `${tracked.length} 个文件的历史放在一起看`, icon: GitCompareArrows, run: () => tls.compare(path.value, tracked.map((i) => i.s.path)) });
-    return [...out, SEP, ...groupMenuItems(sel)];
+    const openers = openEntries(sel);
+    return [...out, ...(openers.length ? [SEP, ...openers] : []), SEP, ...groupMenuItems(sel)];
   }
   const p = item.s.path;
   const grp = groupMenuItems([item]);
@@ -690,6 +709,7 @@ function menuFor(item: Item): MenuItem[] {
       SEP,
       ...grp,
       SEP,
+      ...openEntries([item]),
       quickLookItem(item),
       revealItem(p),
       terminalItem(p),
@@ -703,6 +723,7 @@ function menuFor(item: Item): MenuItem[] {
       ...grp,
       SEP,
       { label: "查看此文件的历史", icon: History, run: () => goHistory(p) },
+      ...openEntries([item]),
       quickLookItem(item),
       revealItem(p),
       terminalItem(p),
@@ -719,6 +740,7 @@ function menuFor(item: Item): MenuItem[] {
     { label: "查看此文件的历史", icon: History, disabled: item.cat === "added", run: () => goHistory(p) },
     { label: "逐行追溯", icon: FileSearch, disabled: item.cat === "added", run: () => goHistory(p, true) },
     SEP,
+    ...openEntries([item]),
     quickLookItem(item),
     revealItem(p),
     terminalItem(p),
@@ -1091,7 +1113,7 @@ async function fixAllPairs() {
   <!-- 菜单 -->
   <Teleport to="body">
     <Transition name="pop">
-      <div v-if="menu" ref="menuEl" :class="['menu-pop', 'ctx-menu', 'ws-menu', { right: menu.right }]" role="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px', ...(menu.w ? { width: menu.w + 'px' } : {}) }" @contextmenu.prevent>
+      <div v-if="menu" ref="menuEl" :class="['menu-pop', 'ctx-menu', 'ws-menu', 'cm', { right: menu.right }]" role="menu" @scroll="measureMenu" :style="{ left: menu.x + 'px', top: menu.y + 'px', ...(menu.w ? { width: menu.w + 'px' } : {}) }" @contextmenu.prevent>
         <template v-for="(it, i) in menu.items" :key="i">
           <div v-if="it.sep" class="m-sep" role="separator" />
           <button v-else type="button" :class="['side-menu-item', { red: it.danger }]" role="menuitem" :disabled="it.disabled" @click="runMenu(it)">
@@ -1099,6 +1121,7 @@ async function fixAllPairs() {
             <span class="m-t">{{ it.label }}<span v-if="it.sub" class="m-s">{{ it.sub }}</span></span>
           </button>
         </template>
+        <div v-if="menuMore" class="cm-more" aria-hidden="true"><ChevronDown class="ic sm" /></div>
       </div>
     </Transition>
   </Teleport>
