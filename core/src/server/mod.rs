@@ -13,6 +13,8 @@
 //   hook_rules.rs   commit rules refused by pre-commit (message, ticket, size, extensions)
 //   hook_message.rs the message shown after a successful commit (post-commit)
 //   backup.rs    hotcopy backups, restore, the daily schedule
+//   bulk_users.rs many accounts from pasted text or a CSV file
+//   copy_perms.rs one repository's rules copied to other repositories
 //   access.rs    what one account may do in every repository
 //   notes.rs     short notes on accounts and repositories
 //   verify.rs    `svnadmin verify` of repositories and backups
@@ -25,7 +27,9 @@ pub mod api;
 pub mod authz;
 pub mod autorun;
 pub mod backup;
+pub mod bulk_users;
 pub mod config;
+pub mod copy_perms;
 pub mod env;
 pub mod hook_files;
 pub mod hook_message;
@@ -45,6 +49,10 @@ pub mod verify;
 // The tests run sh hooks and make symbolic links.
 #[cfg(all(test, unix))]
 mod hook_tests;
+#[cfg(test)]
+mod bulk_users_tests;
+#[cfg(test)]
+mod copy_perms_tests;
 #[cfg(test)]
 mod ssh_tests;
 #[cfg(test)]
