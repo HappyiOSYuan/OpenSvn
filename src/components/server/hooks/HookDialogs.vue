@@ -149,9 +149,9 @@ const askName = computed(() => (h.editorDirty ? name.value : h.rulesDirty ? "提
   <Dialog :open="!!h.ask" :title="`${askName} 有未保存的改动`" :width="480" :icon="TriangleAlert" @close="h.answer('stay')">
     <p class="dlg-desc">现在离开，这些改动会丢失。</p>
     <template #footer>
-      <Btn variant="out" data-autofocus @click="h.answer('stay')">留在当前</Btn>
-      <Btn variant="out" @click="h.answer('discard')">不保存并切换</Btn>
-      <Btn variant="primary" @click="h.answer('save')">保存并切换</Btn>
+      <Btn variant="out" data-autofocus @click="h.answer('stay')">{{ h.ask?.closing ? "继续编辑" : "留在当前" }}</Btn>
+      <Btn variant="out" @click="h.answer('discard')">{{ h.ask?.closing ? "不保存并关闭" : "不保存并切换" }}</Btn>
+      <Btn variant="primary" @click="h.answer('save')">{{ h.ask?.closing ? "保存并关闭" : "保存并切换" }}</Btn>
     </template>
   </Dialog>
 </template>

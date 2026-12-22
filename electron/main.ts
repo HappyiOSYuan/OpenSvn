@@ -3,8 +3,9 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type BrowserWi
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CloseIntent } from "./closeIntent";
 import { Core, type CoreReply } from "./core";
-import { initUpdater, updaterBeforeQuit } from "./updater";
+import { initUpdater, updaterCancelInstall, updaterWillQuit } from "./updater";
 
 const DEV_URL = "http://localhost:1420";
 const isDev = !app.isPackaged;
@@ -279,6 +280,7 @@ const EVENTS = new Set(["svn-progress", "svn-transfer", "svn-install-log", "svn-
 app.setName("OpenSvn");
 
 let core: Core;
+const closeIntent = new CloseIntent();
 let mainWindow: BrowserWindow | null = null;
 
 function coreBinary(): string {
@@ -351,6 +353,16 @@ function createWindow(): BrowserWindow {
     win.once("ready-to-show", placeButtons);
   }
 
+  // The page refuses to close while something is unsaved; it asks the user and says what they chose.
+  win.on("close", () => closeIntent.windowClosing());
+  win.webContents.ipc.on("window:close-answer", (_event, proceed: unknown) => {
+    const step = closeIntent.answer(proceed === true);
+    if (step === "quit") app.quit();
+    else if (step === "close") win.close();
+    else if (step === "reload") win.webContents.reload();
+    else updaterCancelInstall();
+  });
+
   // No new windows and no navigation away from the app; http(s) links open in the browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternal(url);
@@ -366,6 +378,7 @@ function createWindow(): BrowserWindow {
   if (isDev) void win.loadURL(process.env.OPENSVN_URL ?? DEV_URL);
   else void win.loadFile(path.join(app.getAppPath(), "dist", "index.html"), process.env.OPENSVN_NO_SPLASH ? { query: { nosplash: "1" } } : undefined);
   win.on("closed", () => {
+    closeIntent.windowClosed();
     if (mainWindow === win) mainWindow = null;
   });
   return win;
@@ -463,6 +476,8 @@ function runSmoke(win: BrowserWindow, dir: string): void {
   });
 }
 
+app.on("before-quit", () => closeIntent.quitRequested());
+
 let quitting = false;
 // `will-quit`, not `before-quit`: the window may refuse to close (unsaved hook script), and then
 // the app must go on with its backend running.
@@ -470,8 +485,11 @@ app.on("will-quit", (event) => {
   if (quitting) return;
   event.preventDefault();
   quitting = true;
-  updaterBeforeQuit();
-  void core.stop().finally(() => app.quit());
+  const install = updaterWillQuit();
+  void core.stop().finally(() => {
+    install();
+    app.quit();
+  });
 });
 
 app.on("window-all-closed", () => {
