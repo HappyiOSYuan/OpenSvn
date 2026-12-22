@@ -6,6 +6,7 @@ import { bytesOf, extName, fileUrl } from "../../utils/extras";
 import { langOf, segments } from "../diff/syntax";
 import DiffCode from "../diff/DiffCode.vue";
 import Btn from "../ui/Btn.vue";
+import { dialogOpen } from "../ui/dialogStack";
 import Skeleton from "../ui/Skeleton.vue";
 import "../../styles/extras.css";
 
@@ -39,7 +40,7 @@ const meta = computed(() => {
 const icon = computed(() => (pv.value?.kind === "image" ? FileImage : pv.value?.kind === "pdf" ? FileText : pv.value?.kind === "other" ? FileQuestionMark : FileCode));
 
 function onKey(e: KeyboardEvent) {
-  if (!q.value.open) return;
+  if (!q.value.open || dialogOpen()) return;
   const stop = () => (e.preventDefault(), e.stopPropagation());
   if (e.key === " " || e.key === "Escape") (stop(), ex.quickLookClose());
   else if (e.key === "ArrowDown" || e.key === "ArrowRight") (stop(), ex.quickLookStep(1));
