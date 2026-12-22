@@ -1,0 +1,2 @@
+# The same bytes on every system: scripts for servers are built into the app, and the checks read the sources.
+* text=auto eol=lf
