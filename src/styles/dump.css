@@ -84,3 +84,6 @@ html.has-dpod .main-wrap .sv-tab { padding-bottom: 64px !important; }
 /* The log scrolls by itself, so the title and the filter stay on screen. */
 .ds-code.ds-log { max-height: max(200px, calc(100vh - 330px)); overflow: auto; }
 html.dark .ds-code span.bad { background: color-mix(in oklab, var(--background-danger) 34%, oklch(0.19 0.006 25)); }
+/* Dark: success and information blocks are a faint tint of the sunken surface (handoff 2.9). */
+html.dark .ds-banner.ok, html.dark .ds-note.ok { background: color-mix(in oklab, var(--background-success) 26%, var(--elevation-surface-sunken)); }
+html.dark .ds-banner.info, html.dark .wiz .note.info { background: color-mix(in oklab, var(--background-information) 26%, var(--elevation-surface-sunken)); color: var(--text-subtle); }
