@@ -172,6 +172,7 @@ const table: Record<string, string> = {
   "用快照覆盖": "Overwrite with snapshot",
   "恢复 {n} 的快照": "Restore snapshot of {n}",
   "{title}之前": "Before {title}",
+  "更新到 r{revision}": "Update to r{revision}",
   "后来改过（{n}）": "Changed later ({n})",
   "之后": "later",
   "{time} {verb}后，{changed} 又改过{stats}。左边是两边的差异。": "After the {time} {verb}, changed again {changed}{stats}. The left side shows both diffs.",

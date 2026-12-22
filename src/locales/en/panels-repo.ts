@@ -87,7 +87,7 @@ const table: Record<string, string> = {
   "添加仓库": "Add repository",
   "填服务器上的仓库地址。不用先检出，就能看目录、预览文件和历史。": "Enter a repository URL. Browse folders, preview files and history without checking out.",
   "地址": "URL",
-  "可以直接粘贴 trunk 或某个子目录的地址，书签会从那里打开": "You can paste the URL of trunk or a subdirectory; the bookmark opens there",
+  "可以直接粘贴 trunk 或某个子目录的地址，书签会从那里打开": "You can paste the URL of trunk or a subfolder; the bookmark opens there",
   "可不填，默认用仓库名": "Optional; the repository name by default",
   "添加": "Add",
   "删除这个书签？": "Delete this bookmark?",

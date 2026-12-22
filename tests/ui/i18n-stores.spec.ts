@@ -41,12 +41,12 @@ test("UI-252 英文账号与权限：分组和权限说法是英文", async ({ o
 test("UI-253 英文更新前预告：每个文件的说法和结果是英文，两个尺寸没有截断", async ({ openScenario }) => {
   const page = await openScenario("upf-sheet", { lang: "en" });
   const row = (name: string) => page.locator(".upf-r").filter({ hasText: name });
-  await expect(page.locator(".upf-s.local")).toContainText("Keep local");
+  await expect(page.locator(".upf-s.local")).toContainText("Keep mine");
   await bothSizes(page, ".upf-s.local");
-  await row("SettlementFeeCalculator.java").getByRole("button", { name: /^(以本地为准|Keep local)$/ }).click();
-  await row("application-prod.yml").getByRole("button", { name: /^(以服务器为准|Take server)$/ }).click();
+  await row("SettlementFeeCalculator.java").getByRole("button", { name: /^(以本地为准|Keep mine)$/ }).click();
+  await row("application-prod.yml").getByRole("button", { name: /^(以服务器为准|Take theirs)$/ }).click();
   await page.getByRole("button", { name: /^(更新到|Update to) r4829$/ }).click();
-  await expect(page.getByText(/Keep local: 1.*Take server: 1/).first()).toBeVisible();
+  await expect(page.getByText(/Keep mine: 1.*Take theirs: 1/).first()).toBeVisible();
 });
 
 test("UI-254 英文贮藏：贮藏后的提示是英文，单复数正确", async ({ openScenario }) => {

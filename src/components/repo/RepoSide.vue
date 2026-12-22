@@ -80,9 +80,9 @@ void pod;
 </script>
 
 <template>
-  <section class="rb-sec" :aria-label="t('仓库')">
+  <section class="rb-sec" :aria-label="t('仓库', { ctx: 'heading' })">
     <div class="side-h">
-      <span>{{ t('仓库') }}</span>
+      <span>{{ t('仓库', { ctx: 'heading' }) }}</span>
       <Btn variant="ghost" size="sm" icon :title="t('添加仓库书签')" :aria-label="t('添加仓库书签')" @click="repo.dlg = { kind: 'bm-add' }"><Plus /></Btn>
     </div>
     <div v-if="repo.loaded && !repo.shown.length" class="rb-none">

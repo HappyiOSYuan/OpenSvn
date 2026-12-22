@@ -38,7 +38,7 @@ const SCREENS: Screen[] = [
   { n: 203, scenario: "srv-people", text: /Columns: User name/, root: DIALOG, open: (p) => button(p, /批量导入|Import users|Bulk import/).click() },
   { n: 204, scenario: "srv-acl", text: "Choose targets and method", root: DIALOG, open: (p) => button(p, "Copy to repos…").click() },
   { n: 205, scenario: "srv-local", text: "Export repository team-docs", root: DIALOG, open: (p) => button(p, "Export repository team-docs").click() },
-  { n: 206, scenario: "ah-ssh-host", text: "Matches, trust host", root: "[role=dialog]:has(.ah-or)", open: async (p) => (await button(p, "Test connection").click(), await button(p, "Why and how to fix").click()) },
+  { n: 206, scenario: "ah-ssh-host", text: "Matches, trust host", root: "[role=dialog]:has(.ah-or)", open: async (p) => (await button(p, "Test connection").click(), await button(p, "See why and what to do").click()) },
   { n: 207, scenario: "ah-cc-add", text: "Add client certificate", root: DIALOG, open: (p) => button(p, "Add certificate").click() },
   { n: 208, scenario: "ah-is-dlg", text: "Set up issue rule", root: DIALOG, open: (p) => p.locator("#st-issue").getByRole("button", { name: "Set up" }).first().click() },
   { n: 209, scenario: "ah-up-card", text: "Upgrade working copy", root: ".ah-fmt" },

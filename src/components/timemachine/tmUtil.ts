@@ -1,4 +1,4 @@
-import { t } from "../../i18n";
+import { getLang, t } from "../../i18n";
 import { ArchiveRestore, CopyPlus, ArrowDownToLine, EyeOff, FileClock, FileDiff, Undo2 as UndoIc, FileX, GitBranch, GitMerge, Merge, MoveRight, Tag, Trash2, Undo2 } from "lucide-vue-next";
 import type { Component } from "vue";
 import type { SnapshotFile, SnapshotKind, SnapshotSummary } from "../../api/types";
@@ -26,6 +26,34 @@ export const KIND_ICON: Record<SnapshotKind, Component> = {
   extmerge: GitMerge,
   copy: CopyPlus,
 };
+
+/** Titles that only say what was done and how many items: matched in either language and said again in the current one. */
+// i18n-ignore-start: patterns that read titles already stored on disk
+const COUNTED: [RegExp, (n: number) => string][] = [
+  [/^(?:还原 (\d+) 个文件|Revert (\d+) files?)$/, (n) => t("还原 {n} 个文件", { n })],
+  [/^(?:删除 (\d+) 个未跟踪文件|Delete (\d+) unversioned files?)$/, (n) => t("删除 {n} 个未跟踪文件", { n })],
+  [/^(?:删除 (\d+) 项|Delete (\d+) items?)$/, (n) => t("删除 {n} 项", { n })],
+];
+// i18n-ignore-end
+
+/**
+ * A snapshot title is stored in the language of the day it was made. `current` is false when it could
+ * not be said again: such a title is shown as it is, without words wrapped around it.
+ */
+export function snapTitle(s: Pick<SnapshotSummary, "kind" | "title" | "update">): { text: string; current: boolean } {
+  if (s.kind === "update" && s.update) return { text: t("更新到 r{revision}", { revision: s.update.to_rev }), current: true };
+  for (const [re, say] of COUNTED) {
+    const m = re.exec(s.title);
+    if (m) return { text: say(Number(m[1] ?? m[2])), current: true };
+  }
+  return { text: s.title, current: /[\u4e00-\u9fff]/.test(s.title) === (getLang() === "zh") };
+}
+
+/** "Before {title}" under a restore dialog's heading. */
+export function beforeTitle(s: Pick<SnapshotSummary, "kind" | "title" | "update">): string {
+  const { text, current } = snapTitle(s);
+  return current || getLang() === "zh" ? t("{title}之前", { title: text }) : text;
+}
 
 /** 预览条和状态舱里的「xx前」：还原前、删除前、覆盖前、移除前、更新前、恢复前。 */
 export function verbOf(s: Pick<SnapshotSummary, "kind">): string {

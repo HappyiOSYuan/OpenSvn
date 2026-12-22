@@ -6,7 +6,7 @@ const table: Record<string, string> = {
   "正在导入 {repo}": "Importing {repo}",
   "另有 {n} 个": "{n} more",
   "正在取消试跑": "Canceling the test run",
-  "正在试跑服务器备份": "Test-running server backup",
+  "正在试跑服务器备份": "Test run of the server backup",
   "{done} / {total} 个仓库": "{done} of {total} {total|repository|repositories}",
   "正在取消检查 {repo}": "Canceling check of {repo}",
   "正在检查 {repo}": "Checking {repo}",

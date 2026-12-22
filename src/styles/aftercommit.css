@@ -205,3 +205,7 @@ html.rm .cmp-rl, html.rm .cmp-rh .chev, html.rm .ac-opt, html.rm .ac-opt .rd, ht
 .note.pin-n .link-btn { margin-left: 8px; }
 .pk-dlg.acs .dry { flex: none; min-height: 38px; }
 .pk-dlg.acs .dry .fr { position: relative; inset: auto; width: auto; }
+/* English update menu: wider, and the explanations wrap. */
+html[lang="en"] .menu-pop.pod-up-menu { width: 300px; }
+html[lang="en"] .pod-up-menu .m-s { display: block; white-space: normal; }
+html[lang="en"] .up-fld { grid-template-columns: 60px 160px 1fr; }

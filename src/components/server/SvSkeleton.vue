@@ -40,7 +40,7 @@ const KV = [150, 190, 170, 130, 60, 220, 90];
     </div>
     <div class="sv-row">
       <div class="paper" style="flex: 1.75">
-        <div class="ph"><h3>{{ t("仓库") }}</h3><span class="sp" /></div>
+        <div class="ph"><h3>{{ t("仓库", { ctx: "heading" }) }}</h3><span class="sp" /></div>
         <table class="tbl">
           <thead><tr><th>{{ t("名称") }}</th><th class="r">{{ t("大小") }}</th><th class="r">{{ t("最新版本", { ctx: "column" }) }}</th><th class="hide-min">{{ t("最后提交") }}</th></tr></thead>
           <tbody>

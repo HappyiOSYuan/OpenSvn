@@ -4,7 +4,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("解析输出失败：{detail}", "Could not read the svn output: {detail}"),
     ("无效的 SVN 参数：{detail}", "Invalid svn argument: {detail}"),
     ("SVN 操作超时", "The svn operation timed out"),
-    ("操作已取消", "Operation cancelled"),
+    ("操作已取消", "Operation canceled"),
     ("无法读取 svn 输出", "Could not read the svn output"),
     ("SVN 可执行文件配置锁已损坏", "The lock on the svn executable setting is broken"),
     (

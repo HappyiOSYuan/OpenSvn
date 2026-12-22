@@ -234,3 +234,5 @@ html.dark .xf-bar.wait::after { background: rgba(192, 202, 245, .28); }
 .xf-srv-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .xf-srv-h b { font-weight: 650; }
 .xf-srv-t { max-height: 84px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; user-select: text; }
+html[lang="en"] .xf-pc-b { flex-wrap: wrap; }
+html[lang="en"] .xf-pc-b .xf-btn { flex: 1 0 auto; }
