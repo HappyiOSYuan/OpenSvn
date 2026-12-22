@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { Archive, RefreshCw, Search, Settings, X } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -67,8 +68,8 @@ function toSettings() {
     <div v-if="tm.list.length || loadingFirst" class="tm-search">
       <label :class="['field-in', { filled: tm.query }]">
         <Search class="ic sm" aria-hidden="true" />
-        <input v-model="tm.query" data-autofocus type="text" placeholder="按文件名筛选快照" aria-label="按文件名筛选快照" :disabled="loadingFirst" />
-        <button v-if="tm.query" type="button" class="ws-clr" aria-label="清除筛选" @click="tm.query = ''"><X class="ic xs" /></button>
+        <input v-model="tm.query" data-autofocus type="text" :placeholder="t('按文件名筛选快照')" :aria-label="t('按文件名筛选快照')" :disabled="loadingFirst" />
+        <button v-if="tm.query" type="button" class="ws-clr" :aria-label="t('清除筛选')" @click="tm.query = ''"><X class="ic xs" /></button>
       </label>
     </div>
 
@@ -77,15 +78,15 @@ function toSettings() {
         <SnapSkeleton :rows="4" />
       </template>
       <div v-else-if="tm.phase === 'error'" class="tm-empty q">
-        <p>{{ tm.loadError || "没能读取快照" }}</p>
-        <Btn variant="out" size="sm" @click="tm.reload()"><RefreshCw class="ic sm" />重试</Btn>
+        <p>{{ tm.loadError || t("没能读取快照") }}</p>
+        <Btn variant="out" size="sm" @click="tm.reload()"><RefreshCw class="ic sm" />{{ t('重试') }}</Btn>
       </div>
       <div v-else-if="!tm.list.length" class="tm-empty">
         <div class="tm-icbox"><Archive /></div>
-        <h4>时光机里还没有东西</h4>
-        <p>还原、删除、处理冲突、更新、撤销提交之前，OpenSvn 会自动存一份会被改掉的内容。出了错，在这里退回到操作之前。</p>
+        <h4>{{ t('时光机里还没有东西') }}</h4>
+        <p>{{ t('还原、删除、处理冲突、更新、撤销提交之前，OpenSvn 会自动存一份会被改掉的内容。出了错，在这里退回到操作之前。') }}</p>
       </div>
-      <div v-else-if="!tm.shown.length" class="tm-empty q"><p>没有包含「{{ tm.query.trim() }}」的快照</p></div>
+      <div v-else-if="!tm.shown.length" class="tm-empty q"><p>{{ t('没有包含「{trim}」的快照', { trim: tm.query.trim() }) }}</p></div>
       <TransitionGroup v-else name="snap" tag="div">
         <template v-for="r in flat" :key="r.key">
           <div v-if="!r.s" class="tm-day">{{ r.day }}</div>
@@ -96,10 +97,10 @@ function toSettings() {
 
     <div class="tm-foot">
       <div class="tm-use-t">
-        <span>已用 <Skeleton v-if="loadingFirst" :w="44" :h="10" class="tm-sk-use" /><b v-else>{{ sizeText(tm.used) }}</b> / {{ quotaText }}</span>
-        <span class="tm-keep">保留 {{ tm.retentionDays }} 天</span>
+        <span>{{ t('已用') }} <Skeleton v-if="loadingFirst" :w="44" :h="10" class="tm-sk-use" /><b v-else>{{ sizeText(tm.used) }}</b> / {{ quotaText }}</span>
+        <span class="tm-keep">{{ t('保留 {retentionDays} 天', { retentionDays: tm.retentionDays }) }}</span>
         <span class="tm-sp" />
-        <Btn variant="ghost" size="xs" icon title="时光机设置" @click="toSettings"><Settings /></Btn>
+        <Btn variant="ghost" size="xs" icon :title="t('时光机设置')" @click="toSettings"><Settings /></Btn>
       </div>
       <div class="tm-use" role="progressbar" :aria-valuenow="Math.round(tm.usedRatio * 100)" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: Math.max(tm.used ? 1 : 0, tm.usedRatio * 100) + '%' }" /></div>
     </div>

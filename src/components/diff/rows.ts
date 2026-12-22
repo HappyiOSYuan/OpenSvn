@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { DiffFile, DiffLine, Hunk } from "../../api/types";
 
 export interface Cell {
@@ -49,7 +50,7 @@ function hunkParts(h: Hunk): { label: string; ctx: string } {
   const start = m ? Number(m[1]) : h.new_start;
   const len = m ? (m[2] === undefined ? 1 : Number(m[2])) : h.new_len;
   const end = Math.max(start, start + len - 1);
-  return { label: start === end ? `第 ${start} 行` : `第 ${start}–${end} 行`, ctx: m?.[3]?.trim() ?? "" };
+  return { label: start === end ? t("第 {start} 行", { start }) : t("第 {start}–{end} 行", { start, end }), ctx: m?.[3]?.trim() ?? "" };
 }
 
 function cell(line: DiffLine, side: "l" | "r", pair?: string): Cell {

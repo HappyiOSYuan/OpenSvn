@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { Check, Folder } from "lucide-vue-next";
 import FileStat from "../ui/FileStat.vue";
 
@@ -33,10 +34,10 @@ defineEmits<{ click: [e: MouseEvent]; contextmenu: [e: MouseEvent]; check: [] }>
     @contextmenu="$emit('contextmenu', $event)"
   >
     <span :class="['cb', { on: sel }]" @click.stop="$emit('check')"><Check v-if="sel" class="ic" /></span>
-    <span :class="['badge', badge.cls]" :aria-label="badge.label" title="点徽标多选" @click.stop="$emit('check')">{{ badge.ch }}</span>
+    <span :class="['badge', badge.cls]" :aria-label="badge.label" :title="t('点徽标多选')" @click.stop="$emit('check')">{{ badge.ch }}</span>
     <Folder v-if="v.isDir" class="ic fo" />
     <span :class="['nm trunc', { mono: v.isDir }]">{{ v.name }}</span>
-    <span v-if="group" class="ws-grp-tag" :title="`分组「${group}」，在提交页管理分组`">{{ group }}</span>
+    <span v-if="group" class="ws-grp-tag" :title="t('分组「{group}」，在提交页管理分组', { group })">{{ group }}</span>
     <span class="dir trunc">{{ "\u200E" + v.dir + "\u200E" }}</span>
     <span class="meta">
       <span v-if="v.tag" :class="['tag', v.tag.cls]"><Check v-if="v.tag.check" class="ic" />{{ v.tag.text }}</span>

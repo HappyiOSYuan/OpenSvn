@@ -6,6 +6,12 @@ import history from "./history.ts";
 import native from "./native.ts";
 import notify from "./notify.ts";
 import repo from "./repo.ts";
+import panelsBranch from "./panels-branch.ts";
+import panelsConflict from "./panels-conflict.ts";
+import panelsCommit from "./panels-commit.ts";
+import panelsDiff from "./panels-diff.ts";
+import panelsRepo from "./panels-repo.ts";
+import panelsHistory from "./panels-history.ts";
 import server from "./server.ts";
 import settings from "./settings.ts";
 import shell from "./shell.ts";
@@ -13,6 +19,6 @@ import updater from "./updater.ts";
 import workspace from "./workspace.ts";
 import { mergeTables } from "./merge.ts";
 
-export const AREAS: Record<string, Record<string, string>> = { common, shell, settings, updater, notify, native, workspace, commit, history, conflict, repo, server };
+export const AREAS: Record<string, Record<string, string>> = { common, shell, settings, updater, notify, native, workspace, commit, history, conflict, repo, server, panelsBranch, panelsConflict, panelsCommit, panelsDiff, panelsRepo, panelsHistory };
 
 export const en: Record<string, string> = mergeTables(AREAS);

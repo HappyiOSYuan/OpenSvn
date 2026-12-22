@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { Binary, Check, CircleCheck, CircleX, Files, TriangleAlert } from "lucide-vue-next";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useTransferStore, isActive, type XfRow, type XfSession } from "../../stores/transfer";
@@ -47,7 +48,7 @@ const slice = computed(() => {
 const total = computed(() => ids.value.length * ROW + 8);
 const running = computed(() => isActive(props.session));
 const sized = computed(() => props.session.bytesTotal !== null);
-const emptyText = computed(() => (props.filter === "bad" ? "没有问题" : props.filter === "done" ? "还没有完成的文件" : "都传完了"));
+const emptyText = computed(() => (props.filter === "bad" ? t("没有问题") : props.filter === "done" ? t("还没有完成的文件") : t("都传完了")));
 
 function curIndex(): number {
   const list = ids.value;
@@ -114,8 +115,8 @@ onMounted(() => {
   report();
 });
 
-const dirShown = (r: XfRow) => r.dir || "根目录";
-const sizeText = (r: XfRow) => (r.act === "D" ? "删除" : sized.value && r.size !== null ? fmtBytes(r.size) : "");
+const dirShown = (r: XfRow) => r.dir || t("根目录");
+const sizeText = (r: XfRow) => (r.act === "D" ? t("删除", { ctx: "status" }) : sized.value && r.size !== null ? fmtBytes(r.size) : "");
 </script>
 
 <template>
@@ -133,12 +134,12 @@ const sizeText = (r: XfRow) => (r.act === "D" ? "删除" : sized.value && r.size
         <span :class="['xf-tag', o.r.act]">{{ o.r.act }}</span><span class="nm">{{ o.r.name }}</span><Binary v-if="o.r.bin" class="bin" />
         <span class="dir">{{ dirShown(o.r) }}</span><span class="sz">{{ sizeText(o.r) }}</span>
         <span class="st">
-          <template v-if="o.r.st === 'wait'"><span class="w" />等待</template>
-          <template v-else-if="o.r.st === 'skip'">没更新</template>
-          <template v-else-if="o.r.st === 'run'">{{ o.r.size ? Math.floor(o.r.p * 100) + "%" : session.op === "commit" ? "上传中" : "写入中" }}</template>
+          <template v-if="o.r.st === 'wait'"><span class="w" />{{ t('等待') }}</template>
+          <template v-else-if="o.r.st === 'skip'">{{ t('没更新') }}</template>
+          <template v-else-if="o.r.st === 'run'">{{ o.r.size ? Math.floor(o.r.p * 100) + "%" : session.op === "commit" ? t("上传中") : t("写入中") }}</template>
           <Check v-else-if="o.r.st === 'done'" />
-          <template v-else-if="o.r.st === 'conf'"><TriangleAlert />冲突</template>
-          <template v-else><CircleX />失败</template>
+          <template v-else-if="o.r.st === 'conf'"><TriangleAlert />{{ t('冲突') }}</template>
+          <template v-else><CircleX />{{ t('失败') }}</template>
         </span>
         <span v-if="o.r.st === 'run'" :class="['lp', { ind: !o.r.size }]" :style="{ '--p': o.r.p.toFixed(3) }"><i /></span>
       </div>

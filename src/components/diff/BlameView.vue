@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { BlameLine } from "../../api/types";
 import { useVirtualRows } from "../../composables/useVirtualRows";
@@ -48,8 +49,8 @@ const visible = computed(() => rows.value.slice(range.value.start, range.value.e
           <span class="h2-heat" :style="{ opacity: r.heat.toFixed(2) }" />
           <span class="h2-bwho" :style="{ animationDelay: `${Math.min(range.start + i, 20) * 6}ms` }">
             <template v-if="r.start">
-              <button v-if="r.line.revision != null" type="button" class="h2-brev" :title="`回到 r${r.line.revision} 的提交`" @click="emit('jump', r.line.revision!)">r{{ r.line.revision }}</button>
-              <span v-else class="h2-brev local">本地</span>
+              <button v-if="r.line.revision != null" type="button" class="h2-brev" :title="t('回到 r{revision} 的提交', { revision: r.line.revision })" @click="emit('jump', r.line.revision!)">r{{ r.line.revision }}</button>
+              <span v-else class="h2-brev local">{{ t('本地') }}</span>
               <span v-if="r.line.author" class="h2-bauth">{{ r.line.author }}</span>
             </template>
           </span>
