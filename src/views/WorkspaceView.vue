@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  ExternalLink,
   ArchiveRestore,
   Eye,
   GitCompareArrows,
@@ -75,6 +76,7 @@ import { useTmStore } from "../stores/timemachine";
 import { useSettingsStore } from "../stores/settings";
 import { useFilesStore } from "../stores/files";
 import { useWcStore } from "../stores/wc";
+import { useOpenFileStore } from "../stores/openFile";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useWsViewStore } from "../stores/wsView";
 import { useCmdlogStore } from "../stores/cmdlog";
@@ -645,6 +647,18 @@ function quickLook(item?: Item) {
   void extras.quickLookOpen(items, index);
 }
 const quickLookItem = (item: Item): MenuItem => ({ label: "快速查看", sub: "空格", icon: Eye, disabled: item.s.kind === "dir", run: () => quickLook(item) });
+const openStore = useOpenFileStore();
+/** "用默认程序打开": none for folders; disabled, with the reason, for a file that is not on disk. */
+function openEntries(list: Item[]): MenuItem[] {
+  const files = list.filter((i) => i.s.kind !== "dir");
+  if (!files.length) return [];
+  const gone = (i: Item) => i.cat === "missing" || i.s.status_code === "missing" || i.s.status_code === "deleted";
+  const there = files.filter((i) => !gone(i));
+  const why = files[0].s.status_code === "deleted" ? "这个文件已经删除" : "磁盘上没有它";
+  const label = list.length > 1 ? `用默认程序打开 ${there.length || files.length} 个文件` : "用默认程序打开";
+  const run = () => void openStore.open(there.map((i) => ({ name: i.name, local: absPath(i.s.path) })));
+  return [{ label, icon: ExternalLink, disabled: !there.length, sub: there.length ? undefined : why, run }];
+}
 const terminalItem = (rel: string): MenuItem => ({ label: "在终端中打开所在目录", icon: Terminal, run: () => void extras.openInTerminal(absPath(rel), path.value) });
 
 const SEP: MenuItem = { label: "", sep: true };
@@ -674,7 +688,8 @@ function menuFor(item: Item): MenuItem[] {
     }
     const tracked = sel.filter((i) => i.cat !== "untracked" && i.cat !== "added");
     if (tracked.length >= 2) out.push(SEP, { label: "在时间线里比较", sub: `${tracked.length} 个文件的历史放在一起看`, icon: GitCompareArrows, run: () => tls.compare(path.value, tracked.map((i) => i.s.path)) });
-    return [...out, SEP, ...groupMenuItems(sel)];
+    const openers = openEntries(sel);
+    return [...out, ...(openers.length ? [SEP, ...openers] : []), SEP, ...groupMenuItems(sel)];
   }
   const p = item.s.path;
   const grp = groupMenuItems([item]);
@@ -690,6 +705,7 @@ function menuFor(item: Item): MenuItem[] {
       SEP,
       ...grp,
       SEP,
+      ...openEntries([item]),
       quickLookItem(item),
       revealItem(p),
       terminalItem(p),
@@ -703,6 +719,7 @@ function menuFor(item: Item): MenuItem[] {
       ...grp,
       SEP,
       { label: "查看此文件的历史", icon: History, run: () => goHistory(p) },
+      ...openEntries([item]),
       quickLookItem(item),
       revealItem(p),
       terminalItem(p),
@@ -719,6 +736,7 @@ function menuFor(item: Item): MenuItem[] {
     { label: "查看此文件的历史", icon: History, disabled: item.cat === "added", run: () => goHistory(p) },
     { label: "逐行追溯", icon: FileSearch, disabled: item.cat === "added", run: () => goHistory(p, true) },
     SEP,
+    ...openEntries([item]),
     quickLookItem(item),
     revealItem(p),
     terminalItem(p),

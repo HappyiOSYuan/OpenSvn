@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompare, GitCompareArrows, Hash, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X, Database } from "lucide-vue-next";
+import { ExternalLink, ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompare, GitCompareArrows, Hash, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X, Database } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { runWithAuth } from "../api/runWithAuth";
@@ -25,6 +25,8 @@ import FileStat from "../components/ui/FileStat.vue";
 import Seg from "../components/ui/Seg.vue";
 import ProgressBar from "../components/ui/ProgressBar.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
+import { useOpenFileStore } from "../stores/openFile";
+import { urlOf } from "../utils/repo";
 import { openContextMenu, openContextMenuAt, type ContextMenuItem } from "../composables/useContextMenu";
 import CompareView from "../components/rev/CompareView.vue";
 import TimelineView from "../components/timeline/TimelineView.vue";
@@ -37,6 +39,7 @@ import { useRevertStore } from "../stores/revert";
 import { UNREACH_RE, useRelocateStore } from "../stores/relocate";
 import { useUptoStore } from "../stores/upto";
 import { useUpfStore } from "../stores/upf";
+import { usePodStore } from "../stores/pod";
 import { useNarrow } from "../composables/useNarrow";
 import { useBranchStore } from "../stores/branch";
 import { useMergeStore } from "../stores/merge";
@@ -667,8 +670,7 @@ const copiedFrom = computed(() => {
 
 function onFileMenu(e: MouseEvent, file: string, action?: string) {
   if (hs.file !== file && files.value.some((f) => f.path === file)) hs.file = file;
-  // Paths outside the working copy have nothing to restore or compare here.
-  if (file.startsWith("/") || file === "." || viewing.value) return;
+  if (file === ".") return;
   openContextMenu(e, fileMenuItems({ path: file, action: action ?? "M" }));
 }
 const badgeOf = (action: string) => (["A", "M", "D", "C"].includes(action) ? action : "M");
@@ -830,9 +832,13 @@ const fileOfRepo = (p: string) => (p.startsWith("/") || p === "." ? "" : p);
 function fileMenuItems(f: { path: string; action: string }): ContextMenuItem[] {
   const rev = current.value?.revision ?? 0;
   const rel = fileOfRepo(f.path);
-  if (!rel || viewing.value) return [];
+  if (f.path === ".") return [];
   const del = f.action === "D";
+  const openItem: ContextMenuItem = { label: "用默认程序打开", icon: ExternalLink, sub: del ? `删除前 r${rev - 1} 的内容` : `r${rev} 时的临时副本`, run: () => void openAt(f.path, del ? rev - 1 : rev) };
+  // Paths outside the working copy, or of another branch's history, have nothing to restore or compare here.
+  if (!rel || viewing.value) return [openItem];
   const items: ContextMenuItem[] = [
+    openItem,
     del
       ? { label: "恢复这个文件…", icon: FileClock, sub: `用删除前 r${rev - 1} 的内容，作为新增文件加回来`, disabled: notLocal(rev), run: () => void rs.open(rel, rev - 1, whoOf(rev - 1)) }
       : { label: `把这个文件恢复成 r${rev} 的样子…`, icon: FileClock, sub: "用这个版本的内容覆盖工作副本里的文件", disabled: notLocal(rev), run: () => void rs.open(rel, rev, whoOf(rev)) },
@@ -841,6 +847,19 @@ function fileMenuItems(f: { path: string; action: string }): ContextMenuItem[] {
     { label: "复制路径", icon: Copy, run: () => void copyText(rel) },
   ];
   return items;
+}
+const openStore = useOpenFileStore();
+const pod = usePodStore();
+/** A file of a revision: paths are relative to the history's address, or from the repository root when they start with "/". */
+async function openAt(file: string, rev: number) {
+  const name = splitPath(file).name;
+  try {
+    const info = file.startsWith("/") || !baseUrl.value ? await svnInfo(path.value) : null;
+    const url = file.startsWith("/") ? urlOf(info!.repository_root, file.slice(1)) : urlOf(baseUrl.value ?? info!.url, file);
+    await openStore.open([{ name, url, rev }]);
+  } catch (e) {
+    pod.result({ wcPath: null, tone: "err", title: `没能打开 ${name}`, sub: toCommandError(e).message.split("\n")[0], persistent: true });
+  }
 }
 function onFileAct(e: MouseEvent, f: { path: string; action: string }) {
   hs.file = f.path;

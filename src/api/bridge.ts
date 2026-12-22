@@ -56,8 +56,8 @@ export async function appPath(name: "home" | "desktop" | "documents" | "download
   }
 }
 
-/** Open an exported file with the system's default application; resolves to an error text ("" = opened). */
-export async function openPath(target: string): Promise<string> {
+/** Open a file with the system's default application: "" = opened, null = the user cancelled the question, otherwise why not. */
+export async function openPath(target: string): Promise<string | null> {
   return bridge().openPath(target);
 }
 

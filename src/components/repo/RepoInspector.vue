@@ -206,7 +206,7 @@ void Download;
             <h4>二进制文件，不能在这里预览</h4>
             <p>{{ kindWord(e ?? { name, kind: "file" }) }}，{{ bytesText(d.cat?.size ?? e?.size) }}。导出到本地后用对应的应用打开。</p>
             <span class="mono">{{ mimeText }}</span>
-            <div class="btns"><Btn size="sm" variant="ton" @click="repo.openWithApp(p)">用默认应用打开</Btn></div>
+            <div class="btns"><Btn size="sm" variant="ton" @click="repo.openWithApp([p])">用默认程序打开</Btn></div>
           </div>
         </template>
         <!-- 属性 -->
