@@ -706,7 +706,17 @@ fn prune_backups(env: &Env, dir: &Path, prefix: &str, keep: usize) {
 
 /// The save pipeline: checks, concurrency, backup, temp file, validation, atomic replace.
 pub fn save_text(env: &Env, new_text: &str, options: SaveOptions) -> NodeResult<SaveResult> {
-    let _guard = CONF_LOCK.lock().map_err(|_| CommandError::other("权限文件锁已损坏"))?;
+    let guard = CONF_LOCK.lock().map_err(|_| CommandError::other("权限文件锁已损坏"))?;
+    save_text_locked(env, new_text, options, &guard)
+}
+
+/// `save_text` for a caller that holds `CONF_LOCK` across several files.
+pub(crate) fn save_text_locked(
+    env: &Env,
+    new_text: &str,
+    options: SaveOptions,
+    _guard: &std::sync::MutexGuard<'_, ()>,
+) -> NodeResult<SaveResult> {
     let (current, exists) = read_current(env)?;
     let current_sha = sha_of(&current);
     if let Some(base) = options.base_sha {
