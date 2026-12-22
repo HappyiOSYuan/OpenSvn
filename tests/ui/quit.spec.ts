@@ -163,4 +163,28 @@ test.describe("有任务时退出", () => {
       if (proc.exitCode === null) proc.kill("SIGKILL");
     }
   });
+
+  test("UI-114 批量导入的密码还没保存：先问密码，再问任务，不连弹也不漏问", async () => {
+    const { app, proc, page, gone } = await withTask("srv-people");
+    try {
+      await page.getByRole("button", { name: "批量导入…" }).click();
+      const dlg = page.getByRole("dialog", { name: "批量导入用户" });
+      await dlg.getByRole("textbox", { name: "名单内容" }).fill("用户名\nnew.one\n");
+      await dlg.getByRole("button", { name: "下一步：逐行核对" }).click();
+      await dlg.getByRole("button", { name: "导入 1 位新账号" }).click();
+      await expect(dlg.locator("td.secret")).toHaveCount(1);
+
+      await quit(app);
+      await expect(dlg).toContainText("确定要直接关闭吗");
+      await expect(page.getByRole("dialog")).toHaveCount(1);
+      await dlg.getByRole("button", { name: "确认不保存直接关闭" }).click();
+      const ask = page.getByRole("dialog", { name: ASK });
+      await expect(ask).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(1);
+      await ask.getByRole("button", { name: "取消任务并退出" }).click();
+      expect(await gone(), "应用没有退出").toBe(true);
+    } finally {
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+    }
+  });
 });

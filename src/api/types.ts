@@ -2945,3 +2945,82 @@ export interface DumpJob {
   result: unknown;
   error: CommandError | null;
 }
+
+// ---------- 2.9：批量导入账号、复制权限到其他仓库 ----------
+export type UserImportStatus = "new" | "existing" | "invalid" | "duplicate";
+export interface UserImportRow {
+  line: number;
+  /** Empty when the cell is not safe to show. */
+  name: string;
+  status: UserImportStatus;
+  reason: string | null;
+  password: "given" | "generate" | null;
+  groups: string[];
+  add_groups: string[];
+  note: string;
+  add_note: boolean;
+  disabled: boolean;
+}
+export interface UserImportPreview {
+  rows: UserImportRow[];
+  counts: Record<UserImportStatus, number>;
+  has_header: boolean;
+  ignored_columns: string[];
+  new_groups: string[];
+  new_groups_for_existing: string[];
+  passwd_sha256: string;
+  authz_sha256: string;
+  authz_errors: { line: number; message: string }[];
+  sasl_repos: string[];
+  max_rows: number;
+  max_bytes: number;
+}
+export interface UserImportResult {
+  created: { line: number; name: string; password: string; generated: boolean; groups: string[] }[];
+  existing: { line: number; name: string; action: "skipped" | "updated" | "unchanged"; added_groups: string[]; added_note: boolean; disabled: boolean }[];
+  skipped_invalid: number[];
+  skipped_duplicate: number[];
+  groups_created: string[];
+  sasl_repos: string[];
+}
+export type CopyMode = "replace" | "merge";
+export type CopyPrefer = "target" | "source";
+export interface CopyChange {
+  path: string;
+  principal: string;
+  kind: "added" | "modified" | "removed";
+  before: string | null;
+  after: string | null;
+}
+export interface CopyTarget {
+  repo: string;
+  uses_authz: boolean;
+  changes: CopyChange[];
+  missing_paths: string[];
+  cleared: boolean;
+  locked: boolean;
+}
+export interface CopyPreview extends AuthzPreview {
+  source: string;
+  mode: CopyMode;
+  prefer: CopyPrefer;
+  source_has_rules: boolean;
+  shared_sections: { path: string; rules: AuthzRule[] }[];
+  targets: CopyTarget[];
+  needs_confirm_clear: boolean;
+  case_mismatch_sections: string[];
+  base_sha256: string;
+  text: string;
+}
+export interface CopyParams {
+  node: string;
+  source: string;
+  targets: string[];
+  mode: CopyMode;
+  prefer: CopyPrefer;
+}
+export interface CopyResult {
+  sha256: string;
+  backup: string | null;
+  targets: CopyTarget[];
+}

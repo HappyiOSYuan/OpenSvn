@@ -3,12 +3,14 @@
 // asks first. The main process knows which are running (also after a reload of the page).
 import { Power } from "lucide-vue-next";
 import { onBeforeUnmount, onMounted, ref } from "vue";
+import { useBulkUsersStore } from "../../stores/bulkUsers";
 import { useHooksStore } from "../../stores/hooks";
 import { QUIT_CANCEL, QUIT_TITLE, QUIT_WAIT, quitText, type QuitTask } from "../../utils/quitTasks";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
 
 const hooks = useHooksStore();
+const bulk = useBulkUsersStore();
 const tasks = ref<QuitTask[] | null>(null);
 /** The user chose to quit: the close asked for again goes through. */
 let accepted = false;
@@ -18,8 +20,9 @@ function guard(ev: BeforeUnloadEvent) {
     accepted = false;
     return;
   }
-  // An unsaved hook script is asked about first; the close is then asked for again.
-  if (hooks.dirty) return;
+  // An unsaved hook script and passwords nobody kept are asked about first; the close is then asked
+  // for again. While accounts are being written the window just stays.
+  if (hooks.dirty || bulk.unkept || (bulk.open && bulk.step === 3)) return;
   const running = window.opensvn?.closeTasks?.() ?? [];
   if (!running.length) return;
   ev.preventDefault();
