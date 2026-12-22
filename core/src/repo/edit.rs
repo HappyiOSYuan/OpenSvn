@@ -11,6 +11,7 @@ use crate::svn::branches::{self, percent_decode, target_at, validate_name};
 use crate::svn::error::{all_codes_and_warnings, kind_for_code, lock_owner_of, CommandError, ErrorKind};
 use crate::svn::executor::SvnError;
 use crate::svn::net::NetSession;
+use crate::svn::postcommit::PostCommit;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct EditResult {
@@ -19,6 +20,8 @@ pub struct EditResult {
     /// The URLs that exist afterwards because of the change (the new directory, the moved items at
     /// their new place, the copies); empty for a delete.
     pub urls: Vec<String>,
+    #[serde(flatten)]
+    pub post_commit: PostCommit,
 }
 
 fn last_segment(url: &str) -> String {
@@ -62,8 +65,8 @@ pub async fn mkdir(net: &NetSession, url: &str, message: &str, parents: bool) ->
     if parents {
         verb.push("--parents");
     }
-    let revision = run_commit(net, &verb, &[url.trim_end_matches('/').to_string()], message).await?;
-    Ok(EditResult { revision, urls: vec![url.trim_end_matches('/').to_string()] })
+    let (revision, post_commit) = run_commit(net, &verb, &[url.trim_end_matches('/').to_string()], message).await?;
+    Ok(EditResult { revision, urls: vec![url.trim_end_matches('/').to_string()], post_commit })
 }
 
 /// `svn move` on the server. Without `into_dir` one source gets the new address `dest` (rename or
@@ -149,11 +152,11 @@ async fn move_or_copy(
     if parents {
         args.push("--parents");
     }
-    let revision = run_commit(net, &args, &targets, message).await?;
+    let (revision, post_commit) = run_commit(net, &args, &targets, message).await?;
     if verb == "copy" {
         branches::cache_forget(&result_urls[0]);
     }
-    Ok(EditResult { revision, urls: result_urls })
+    Ok(EditResult { revision, urls: result_urls, post_commit })
 }
 
 /// `svn delete URL...` in one commit.
@@ -165,8 +168,8 @@ pub async fn delete(net: &NetSession, urls: &[String], message: &str) -> Result<
         check_url(u)?;
     }
     let targets: Vec<String> = urls.iter().map(|u| branches::peg_safe(u.trim_end_matches('/'))).collect();
-    let revision = run_commit(net, &["delete"], &targets, message).await?;
-    Ok(EditResult { revision, urls: Vec::new() })
+    let (revision, post_commit) = run_commit(net, &["delete"], &targets, message).await?;
+    Ok(EditResult { revision, urls: Vec::new(), post_commit })
 }
 
 /// `svn copy URL[@REV]... DEST` on the server. `kind` is `copy` (any name), `branch` or `tag`
@@ -203,8 +206,8 @@ pub async fn restore_deleted(net: &NetSession, url: &str, deleted_rev: u64, mess
     let default = format!("恢复 {name}");
     let message = message.filter(|m| !m.trim().is_empty()).unwrap_or(&default);
     let source = target_at(url, Some(deleted_rev - 1));
-    let revision = run_commit(net, &["copy"], &[source, url.trim_end_matches('/').to_string()], message).await?;
-    Ok(EditResult { revision, urls: vec![url.trim_end_matches('/').to_string()] })
+    let (revision, post_commit) = run_commit(net, &["copy"], &[source, url.trim_end_matches('/').to_string()], message).await?;
+    Ok(EditResult { revision, urls: vec![url.trim_end_matches('/').to_string()], post_commit })
 }
 
 // ---- locks -------------------------------------------------------------------------

@@ -10,9 +10,11 @@
 use serde::{Deserialize, Serialize};
 
 use super::env::{file_url, Env};
+use super::hook_rules::{RULES_PS1, RULES_SH, UTF8_LOCALE_SH};
 use super::node::NodeResult;
 use super::repos::require_repo;
 use super::timeutil::{stamp_local, unix_now};
+use crate::svn::conflict::sha256_hex;
 use crate::svn::error::{CommandError, ErrorKind};
 
 pub const GUARD_SH: &str = "opensvn-merge-guard.sh";
@@ -38,7 +40,7 @@ fn default_message() -> String {
     DEFAULT_MESSAGE.to_string()
 }
 
-fn bad(message: impl Into<String>) -> CommandError {
+pub(super) fn bad(message: impl Into<String>) -> CommandError {
     CommandError::with_kind(ErrorKind::InvalidName, message)
 }
 
@@ -77,7 +79,7 @@ pub fn validate(cfg: &HookConfig) -> Result<HookConfig, CommandError> {
     Ok(HookConfig { admins, protected, message })
 }
 
-fn sh_quote(text: &str) -> String {
+pub(super) fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
@@ -280,6 +282,101 @@ fi
 exit 0
 "##;
 
+/// sha256 of the guard scripts earlier releases installed (1.8.0 to 2.7.3): such a file was not
+/// edited by hand, installing again brings it up to date.
+const OLD_GUARDS: [&str; 2] = [
+    "476605851745bb579309116c51c3d8ae1339eb6151c165881bf5d2bd74cda18b", // sh
+    "ab7be00081c9bf7ee0e7ea982b381000e321462a81e8de1f1fca224287c765b2", // ps1
+];
+
+/// Without a UTF-8 locale svnlook writes a Chinese path as `{U+9879}...`, which matches no
+/// protected path. Added after the line that reads the config.
+const GUARD_SH_LOCALE_HEAD: &str = "# Hooks start without a locale; svnlook needs a UTF-8 one for paths beyond ASCII.\n";
+const GUARD_SH_LOCALE_CHECK: &str = r##"case "${LC_ALL:-}" in
+  *[Uu][Tt][Ff]*) ;;
+  *)
+    if [ "$(printf '%s' "$PROTECTED" | LC_ALL=C tr -d '\000-\177' | wc -c)" -gt 0 ]; then
+      echo "OpenSvn 合并检查无法运行：这台服务器没有 UTF-8 语言环境，读不出受保护目录里的中文路径。为安全起见，现在所有提交都会被拒绝，请联系服务器管理员。" >&2
+      exit 1
+    fi
+    ;;
+esac
+"##;
+
+const GUARD_PS1_PATH_CHECK: &str = r##"
+# A code page that cannot carry a path leaves {U+....}, ?\nnn or U+FFFD: refuse rather than miss it.
+if ((($protected -join '') -match '[^\x00-\x7F]') -and ($changed.Text -match '\{U\+[0-9A-Fa-f]{4,}\}|\?\\\d{3}|\uFFFD')) {
+  Write-Err 'OpenSvn 合并检查读不出这次提交里的中文路径。为安全起见，这次提交被拒绝，请联系服务器管理员。'
+  exit 1
+}
+"##;
+
+/// `text` with `added` right after `anchor`.
+fn inserted(text: &str, anchor: &str, added: &str) -> String {
+    text.replacen(anchor, &format!("{anchor}{added}"), 1)
+}
+
+/// The merge check script this version installs.
+pub fn guard_text(platform: &str) -> String {
+    if platform == "windows" {
+        let anchor = "svnlook 运行失败）。为安全起见，这次提交被拒绝。'\n  exit 1\n}\n";
+        format!("\u{feff}{}", inserted(GUARD_PS1_TEXT, anchor, GUARD_PS1_PATH_CHECK))
+    } else {
+        let added = format!("{GUARD_SH_LOCALE_HEAD}{UTF8_LOCALE_SH}{GUARD_SH_LOCALE_CHECK}");
+        inserted(GUARD_SH_TEXT, ". \"$CONF\" || exit 1\n", &added)
+    }
+}
+
+/// The pre-commit that runs the installed checks (merge check, then commit rules), then the
+/// repository's own `pre-commit.local`. With the merge check alone it is the text earlier
+/// versions installed.
+pub fn chain_text(platform: &str, guard: bool, rules: bool) -> String {
+    if platform == "windows" {
+        return windows_chain_text(guard, rules);
+    }
+    if guard && !rules {
+        return CHAIN_SH_TEXT.to_string();
+    }
+    let mut text = String::from(
+        "#!/bin/sh\n\
+# OPENSVN-MERGE-GUARD-CHAIN\n\
+# Written by OpenSvn. Runs OpenSvn's checks in order, then the repository's own pre-commit\n\
+# (kept as pre-commit.local). Any one refusing refuses the commit.\n\
+HERE=\"${0%/*}\"\n",
+    );
+    for (on, script) in [(guard, GUARD_SH), (rules, RULES_SH)] {
+        if on {
+            text.push_str(&format!("\"$HERE/{script}\" \"$@\" || exit $?\n"));
+        }
+    }
+    text.push_str("if [ -x \"$HERE/pre-commit.local\" ]; then\n  \"$HERE/pre-commit.local\" \"$@\" || exit $?\nfi\nexit 0\n");
+    text
+}
+
+fn windows_chain_text(guard: bool, rules: bool) -> String {
+    if guard && !rules {
+        return CHAIN_BAT_TEXT.to_string();
+    }
+    let mut run = String::new();
+    for (on, script) in [(guard, GUARD_PS1), (rules, RULES_PS1)] {
+        if on {
+            run.push_str(&format!(
+                "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0{script}\" %1 %2\r\n\
+if errorlevel 1 exit /b 1\r\n"
+            ));
+        }
+    }
+    let local_from = CHAIN_BAT_TEXT.find("if exist").unwrap_or(CHAIN_BAT_TEXT.len());
+    format!(
+        "@echo off\r\n\
+rem OPENSVN-MERGE-GUARD-CHAIN\r\n\
+rem Written by OpenSvn. Runs OpenSvn's checks in order, then the repository's own pre-commit\r\n\
+rem (kept as pre-commit.local.*). Any one refusing refuses the commit.\r\n\
+{run}{}",
+        &CHAIN_BAT_TEXT[local_from..]
+    )
+}
+
 const GUARD_PS1_TEXT: &str = r##"# OPENSVN-MERGE-GUARD
 # Written by OpenSvn. Do not edit; change the settings in OpenSvn and install again.
 param([string]$Repos, [string]$Txn)
@@ -397,20 +494,22 @@ pub fn generate(platform: &str, cfg: &HookConfig, svnlook: &str) -> Vec<HookFile
     let file = |name: &str, role: &str, content: String| HookFile { name: name.into(), content, role: role.into() };
     if platform == "windows" {
         vec![
-            file(GUARD_PS1, "guard", format!("\u{feff}{GUARD_PS1_TEXT}")),
+            file(GUARD_PS1, "guard", guard_text(platform)),
             file(CONF_NAME, "config", windows_conf(cfg, svnlook)),
-            file("pre-commit.bat", "chain", CHAIN_BAT_TEXT.to_string()),
+            file("pre-commit.bat", "chain", chain_text(platform, true, false)),
         ]
     } else {
         vec![
-            file(GUARD_SH, "guard", GUARD_SH_TEXT.to_string()),
+            file(GUARD_SH, "guard", guard_text(platform)),
             file(CONF_NAME, "config", unix_conf(cfg, svnlook)),
-            file("pre-commit", "chain", CHAIN_SH_TEXT.to_string()),
+            file("pre-commit", "chain", chain_text(platform, true, false)),
         ]
     }
 }
 
-fn chain_name(platform: &str) -> &'static str {
+pub(super) const BACKUPS_KEPT: usize = 20;
+
+pub(super) fn chain_name(platform: &str) -> &'static str {
     if platform == "windows" {
         "pre-commit.bat"
     } else {
@@ -418,27 +517,197 @@ fn chain_name(platform: &str) -> &'static str {
     }
 }
 
-/// Where an existing, non-OpenSvn pre-commit lives: (file name, extension including the dot).
-fn existing_pre_commit(env: &Env, hooks: &std::path::Path) -> Option<(String, String)> {
-    let candidates: &[&str] = if env.node.platform() == "windows" { &[".bat", ".cmd", ".exe"] } else { &[""] };
-    for ext in candidates {
-        let name = format!("pre-commit{ext}");
+/// Where the OpenSvn pre-commit goes when `hook_disable` switches it off.
+pub(super) fn disabled_name(chain: &str) -> String {
+    format!("{chain}.disabled")
+}
+
+pub(super) fn extensions(platform: &str) -> &'static [&'static str] {
+    if platform == "windows" {
+        &[".bat", ".cmd", ".exe"]
+    } else {
+        &[""]
+    }
+}
+
+pub(super) fn file_text(env: &Env, path: &std::path::Path) -> Option<String> {
+    env.node.read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+fn contains(env: &Env, path: &std::path::Path, needle: &str) -> bool {
+    file_text(env, path).map(|t| t.contains(needle)).unwrap_or(false)
+}
+
+/// The non-OpenSvn hook `stem` (file name, extension including the dot).
+pub(super) fn existing_hook(env: &Env, hooks: &std::path::Path, stem: &str, marker: &str) -> Option<(String, String)> {
+    for ext in extensions(env.node.platform()) {
+        let name = format!("{stem}{ext}");
         let path = hooks.join(&name);
-        if env.node.exists(&path) {
-            let text = String::from_utf8_lossy(&env.node.read(&path).unwrap_or_default()).into_owned();
-            if !text.contains(CHAIN_MARKER) {
-                return Some((name, ext.to_string()));
-            }
+        if env.node.exists(&path) && !contains(env, &path, marker) {
+            return Some((name, ext.to_string()));
         }
     }
     None
 }
 
-fn is_chain(env: &Env, path: &std::path::Path) -> bool {
-    env.node
-        .read(path)
-        .map(|b| String::from_utf8_lossy(&b).contains(CHAIN_MARKER))
-        .unwrap_or(false)
+/// Refuse early when chaining would overwrite a `<stem>.local` somebody else made.
+pub(super) fn check_can_chain(env: &Env, hooks: &std::path::Path, stem: &str, marker: &str) -> NodeResult<()> {
+    if let Some((_, ext)) = existing_hook(env, hooks, stem, marker) {
+        if env.node.exists(&hooks.join(format!("{stem}.local{ext}"))) {
+            return Err(CommandError::other(format!(
+                "hooks 目录里已经有 {stem}.local{ext}，OpenSvn 不会覆盖它。请先处理这个文件再安装。"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Back up the repository's own hook and move it to `<stem>.local`.
+pub(super) fn move_aside(env: &Env, hooks: &std::path::Path, stem: &str, marker: &str) -> NodeResult<()> {
+    check_can_chain(env, hooks, stem, marker)?;
+    if let Some((name, ext)) = existing_hook(env, hooks, stem, marker) {
+        // A copy first, then the original moves aside; the chain takes its place.
+        backup_file(env, hooks, &name)?;
+        env.node.rename(&hooks.join(&name), &hooks.join(format!("{stem}.local{ext}")))?;
+    }
+    Ok(())
+}
+
+/// Sort key of a backup: the time stamp, then the number added within one second.
+pub(super) fn backup_key(suffix: &str) -> (String, u32) {
+    let stamp: String = suffix.chars().take(15).collect();
+    let seq = suffix.get(16..).and_then(|s| s.parse().ok()).unwrap_or(1);
+    (stamp, seq)
+}
+
+/// Copy `name` to `name.bak-<time>`; keeps the newest `BACKUPS_KEPT` of that file.
+pub(super) fn backup_file(env: &Env, hooks: &std::path::Path, name: &str) -> NodeResult<String> {
+    let prefix = format!("{name}.bak-");
+    let mut old: Vec<String> = env
+        .node
+        .list_dir(hooks)?
+        .into_iter()
+        .filter(|e| !e.is_dir && e.name.starts_with(&prefix))
+        .map(|e| e.name)
+        .collect();
+    let stamp = stamp_local(unix_now());
+    let seq = old
+        .iter()
+        .map(|n| backup_key(&n[prefix.len()..]))
+        .filter(|(s, _)| *s == stamp)
+        .map(|(_, n)| n + 1)
+        .max();
+    let backup = match seq {
+        Some(n) => format!("{prefix}{stamp}-{n}"),
+        None => format!("{prefix}{stamp}"),
+    };
+    env.node.copy_file(&hooks.join(name), &hooks.join(&backup))?;
+    old.push(backup.clone());
+    old.sort_by_key(|n| backup_key(&n[prefix.len()..]));
+    let extra = old.len().saturating_sub(BACKUPS_KEPT);
+    for n in old.into_iter().take(extra) {
+        env.node.remove_file(&hooks.join(n))?;
+    }
+    Ok(backup)
+}
+
+/// OpenSvn's pre-commit, switched on or off.
+fn chain_paths(env: &Env, hooks: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let name = chain_name(env.node.platform());
+    [name.to_string(), disabled_name(name)]
+        .iter()
+        .map(|n| hooks.join(n))
+        .filter(|p| contains(env, p, CHAIN_MARKER))
+        .collect()
+}
+
+/// Which checks the pre-commit chain (switched on or off) runs.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Chained {
+    pub guard: bool,
+    pub rules: bool,
+}
+
+fn chained_in(env: &Env, path: &std::path::Path) -> Chained {
+    let text = file_text(env, path).filter(|t| t.contains(CHAIN_MARKER)).unwrap_or_default();
+    let guard = if env.node.platform() == "windows" { GUARD_PS1 } else { GUARD_SH };
+    let rules = if env.node.platform() == "windows" { RULES_PS1 } else { RULES_SH };
+    Chained { guard: text.contains(guard), rules: text.contains(rules) }
+}
+
+/// The checks of the active pre-commit.
+pub(super) fn active_chain(env: &Env, hooks: &std::path::Path) -> Chained {
+    chained_in(env, &hooks.join(chain_name(env.node.platform())))
+}
+
+/// The checks of the pre-commit that is switched off.
+pub(super) fn disabled_chain(env: &Env, hooks: &std::path::Path) -> Chained {
+    let name = disabled_name(chain_name(env.node.platform()));
+    chained_in(env, &hooks.join(name))
+}
+
+pub(super) fn all_chained(env: &Env, hooks: &std::path::Path) -> Chained {
+    let (a, d) = (active_chain(env, hooks), disabled_chain(env, hooks));
+    Chained { guard: a.guard || d.guard, rules: a.rules || d.rules }
+}
+
+/// Chain files (active or switched off) that differ from what OpenSvn writes: edited by hand.
+pub(super) fn modified_chains(env: &Env, hooks: &std::path::Path) -> Vec<String> {
+    chain_paths(env, hooks)
+        .into_iter()
+        .filter(|p| {
+            let c = chained_in(env, p);
+            file_text(env, p) != Some(chain_text(env.node.platform(), c.guard, c.rules))
+        })
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect()
+}
+
+/// Put the chain for `want` in place as the active pre-commit (installing switches it on).
+pub(super) fn install_chain(env: &Env, hooks: &std::path::Path, want: Chained) -> NodeResult<()> {
+    let platform = env.node.platform();
+    let name = chain_name(platform);
+    let text = chain_text(platform, want.guard, want.rules);
+    for n in modified_chains(env, hooks) {
+        backup_file(env, hooks, &n)?;
+    }
+    move_aside(env, hooks, "pre-commit", CHAIN_MARKER)?;
+    let path = hooks.join(name);
+    env.node.write_atomic(&path, text.as_bytes())?;
+    env.node.set_executable(&path)?;
+    let off = hooks.join(disabled_name(name));
+    if contains(env, &off, CHAIN_MARKER) {
+        env.node.remove_file(&off)?;
+    }
+    Ok(())
+}
+
+/// After removing a check: rewrite the chain for what is left, or, with nothing left, put the
+/// repository's own pre-commit back (switched off if the chain was switched off).
+pub(super) fn shrink_chain(env: &Env, hooks: &std::path::Path, left: Chained) -> NodeResult<()> {
+    let platform = env.node.platform();
+    let name = chain_name(platform);
+    for n in modified_chains(env, hooks) {
+        backup_file(env, hooks, &n)?;
+    }
+    for path in chain_paths(env, hooks) {
+        if left.guard || left.rules {
+            env.node.write_atomic(&path, chain_text(platform, left.guard, left.rules).as_bytes())?;
+            env.node.set_executable(&path)?;
+            continue;
+        }
+        env.node.remove_file(&path)?;
+        let active = path == hooks.join(name);
+        for ext in extensions(platform) {
+            let local = hooks.join(format!("pre-commit.local{ext}"));
+            let own = format!("pre-commit{ext}");
+            let target = hooks.join(if active { own } else { disabled_name(&own) });
+            if env.node.exists(&local) && !env.node.exists(&target) {
+                env.node.rename(&local, &target)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -454,6 +723,15 @@ pub struct HookStatus {
     /// The merge check's files that are there.
     pub files: Vec<String>,
     pub backups: Vec<String>,
+    /// The merge check's pre-commit is switched off (`hook_disable`).
+    pub disabled: bool,
+    /// The merge check script is an earlier release's, untouched: `hook_install` with `config`
+    /// brings it up to date.
+    pub outdated: bool,
+    /// The merge check script was edited by hand.
+    pub modified: bool,
+    /// Outdated, and a protected path has characters beyond ASCII: merges into it are not stopped.
+    pub non_ascii_unprotected: bool,
     /// Files whose permissions the account running svnserve may not be able to use
     /// (the config is not readable by others, a script is not executable); `fix_permissions` repairs them.
     pub permission_issues: Vec<String>,
@@ -506,7 +784,8 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<HookStatus> {
     let repo_path = require_repo(env, repo)?;
     let hooks = repo_path.join("hooks");
     let platform = env.node.platform();
-    let installed = is_chain(env, &hooks.join(chain_name(platform)));
+    let installed = active_chain(env, &hooks).guard;
+    let chained = contains(env, &hooks.join(chain_name(platform)), CHAIN_MARKER);
     let conf_text = env.read_text(&hooks.join(CONF_NAME)).ok();
     let parsed = conf_text.and_then(|t| if platform == "windows" { parse_windows_conf(&t) } else { parse_unix_conf(&t) });
     let entries = env.node.list_dir(&hooks).unwrap_or_default();
@@ -517,10 +796,15 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<HookStatus> {
         .filter(|n| names.iter().any(|x| x == *n) && (**n != chain_name(platform) || installed))
         .map(|n| n.to_string())
         .collect();
-    let chained_original = names.iter().find(|n| n.starts_with("pre-commit.local")).cloned();
-    let existing = if installed { None } else { existing_pre_commit(env, &hooks).map(|(n, _)| n) };
+    let chained_original = chained_local(env, &names, "pre-commit");
+    let existing = if chained { None } else { existing_hook(env, &hooks, "pre-commit", CHAIN_MARKER).map(|(n, _)| n) };
     let backups = names.iter().filter(|n| n.contains(".bak-") && n.starts_with("pre-commit")).cloned().collect();
     let fully_installed = installed && parsed.is_some() && names.iter().any(|n| n == guard);
+    let disabled = disabled_chain(env, &hooks).guard;
+    let script = env.node.read(&hooks.join(guard)).ok();
+    let outdated = script.as_deref().map(|b| OLD_GUARDS.contains(&sha256_hex(b).as_str())).unwrap_or(false);
+    let modified = !outdated && script.map(|b| b != guard_text(platform).as_bytes()).unwrap_or(false);
+    let non_ascii_unprotected = outdated && parsed.as_ref().is_some_and(|(c, _)| c.protected.iter().any(|p| !p.is_ascii()));
     Ok(HookStatus {
         platform: platform.into(),
         permission_issues: permission_issues(env, &hooks, fully_installed),
@@ -531,7 +815,19 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<HookStatus> {
         existing_pre_commit: existing,
         files,
         backups,
+        disabled,
+        outdated,
+        modified,
+        non_ascii_unprotected,
     })
+}
+
+/// The repository's own `<stem>.local` that OpenSvn's hook calls (not a backup of it).
+pub(super) fn chained_local(env: &Env, names: &[String], stem: &str) -> Option<String> {
+    extensions(env.node.platform())
+        .iter()
+        .map(|ext| format!("{stem}.local{ext}"))
+        .find(|n| names.contains(n))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -547,9 +843,15 @@ pub fn preview(env: &Env, repo: &str, cfg: &HookConfig) -> NodeResult<HookPrevie
     let cfg = validate(cfg)?;
     let svnlook = super::tools::require(env.node.as_ref(), "svnlook")?;
     let st = status(env, repo)?;
+    let hooks = require_repo(env, repo)?.join("hooks");
+    let rules = all_chained(env, &hooks).rules;
+    let mut files = generate(env.node.platform(), &cfg, &svnlook.path);
+    for f in files.iter_mut().filter(|f| f.role == "chain") {
+        f.content = chain_text(env.node.platform(), true, rules);
+    }
     Ok(HookPreview {
         platform: env.node.platform().into(),
-        files: generate(env.node.platform(), &cfg, &svnlook.path),
+        files,
         existing_pre_commit: st.existing_pre_commit,
         config: cfg,
     })
@@ -562,25 +864,20 @@ pub fn install(env: &Env, repo: &str, cfg: &HookConfig) -> NodeResult<HookStatus
     let hooks = repo_path.join("hooks");
     env.node.mkdir_all(&hooks)?;
     let platform = env.node.platform();
-    if let Some((name, ext)) = existing_pre_commit(env, &hooks) {
-        let local = hooks.join(format!("pre-commit.local{ext}"));
-        if env.node.exists(&local) {
-            return Err(CommandError::other(format!(
-                "hooks 目录里已经有 pre-commit.local{ext}，OpenSvn 不会覆盖它。请先处理这个文件再安装。"
-            )));
-        }
-        // A copy first, then the original moves aside; the chain takes its place.
-        let original = hooks.join(&name);
-        env.node.copy_file(&original, &hooks.join(format!("{name}.bak-{}", stamp_local(unix_now()))))?;
-        env.node.rename(&original, &local)?;
-    }
-    for f in generate(platform, &cfg, &svnlook.path) {
+    check_can_chain(env, &hooks, "pre-commit", CHAIN_MARKER)?;
+    for f in generate(platform, &cfg, &svnlook.path).into_iter().filter(|f| f.role != "chain") {
         let path = hooks.join(&f.name);
+        // A script edited by hand is kept as a backup.
+        if f.role == "guard" && file_text(env, &path).map(|t| t != f.content).unwrap_or(false) {
+            backup_file(env, &hooks, &f.name)?;
+        }
         env.node.write_atomic(&path, f.content.as_bytes())?;
         if f.role != "config" {
             env.node.set_executable(&path)?;
         }
     }
+    let rules = all_chained(env, &hooks).rules;
+    install_chain(env, &hooks, Chained { guard: true, rules })?;
     // The config must be readable by whoever runs svnserve.
     status(env, repo)
 }
@@ -588,18 +885,8 @@ pub fn install(env: &Env, repo: &str, cfg: &HookConfig) -> NodeResult<HookStatus
 pub fn uninstall(env: &Env, repo: &str) -> NodeResult<HookStatus> {
     let repo_path = require_repo(env, repo)?;
     let hooks = repo_path.join("hooks");
-    let platform = env.node.platform();
-    let chain = hooks.join(chain_name(platform));
-    if is_chain(env, &chain) {
-        env.node.remove_file(&chain)?;
-        let exts: &[&str] = if platform == "windows" { &[".bat", ".cmd", ".exe"] } else { &[""] };
-        for ext in exts {
-            let local = hooks.join(format!("pre-commit.local{ext}"));
-            if env.node.exists(&local) {
-                env.node.rename(&local, &hooks.join(format!("pre-commit{ext}")))?;
-            }
-        }
-    }
+    let rules = all_chained(env, &hooks).rules;
+    shrink_chain(env, &hooks, Chained { guard: false, rules })?;
     for name in [GUARD_SH, GUARD_PS1, CONF_NAME] {
         let p = hooks.join(name);
         if env.node.exists(&p) {
@@ -767,6 +1054,16 @@ mod tests {
         assert!(validate(&c).is_err());
         let ok = HookConfig { protected: vec!["/trunk/".into(), "/trunk".into()], ..cfg() };
         assert_eq!(validate(&ok).unwrap().protected, vec!["/trunk".to_string()]);
+    }
+
+    #[test]
+    fn released_guard_texts_are_the_ones_on_record() {
+        let sh = guard_text("unix");
+        assert!(sh.contains("locale -a") && sh.contains(GUARD_SH_LOCALE_CHECK));
+        let ps1 = guard_text("windows");
+        assert!(ps1.contains(GUARD_PS1_PATH_CHECK));
+        assert_eq!(sha256_hex(GUARD_SH_TEXT.as_bytes()), OLD_GUARDS[0]);
+        assert_eq!(sha256_hex(format!("\u{feff}{GUARD_PS1_TEXT}").as_bytes()), OLD_GUARDS[1]);
     }
 
     #[test]

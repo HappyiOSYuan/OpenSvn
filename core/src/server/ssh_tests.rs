@@ -783,6 +783,50 @@ fn a_missing_tool_comes_with_the_command_to_install_it() {
     assert!(report.tools.iter().any(|t| t.name == "svnadmin" && t.found.is_some()));
 }
 
+#[test]
+fn cancelling_ends_the_process_on_the_server() {
+    let Some(r) = remote() else { return };
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut pid = String::new();
+    let started = Instant::now();
+    let args = vec!["-c".to_string(), "echo $$; exec sleep 60".to_string()];
+    let e = r
+        .env
+        .node
+        .run_cancellable(Path::new("/bin/sh"), &args, Duration::from_secs(120), &cancel, &mut |line| {
+            pid = line.to_string();
+            cancel.store(true, Ordering::SeqCst);
+        })
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Cancelled);
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    assert!(!pid.is_empty());
+    assert!(!Command::new("kill").args(["-0", &pid]).output().unwrap().status.success(), "process {pid} is gone");
+}
+
+#[test]
+fn disable_access_notes_and_verify_work_remotely() {
+    let Some(r) = remote() else { return };
+    let env = &r.env;
+    repos::create(env, "proj", true).unwrap();
+    users::add_user(env, "root1", Some(ADMIN_PW)).unwrap();
+    users::add_user(env, "dev1", Some(DEV_PW)).unwrap();
+    authz::save_text(env, TEAM_AUTHZ, SaveOptions { base_sha: None, check_lockout: true }).unwrap();
+    users::disable(env, "dev1").unwrap();
+    assert!(env.read_text(&env.passwd_path()).unwrap().contains("# OPENSVN-DISABLED dev1 = "));
+    assert_eq!(env.node.file_mode(&env.passwd_path()), Some(0o600));
+    let access = super::access::user_access(env, "dev1").unwrap();
+    assert!(access.disabled && access.repos[0].summary == "rw");
+    users::enable(env, "dev1").unwrap();
+    super::notes::set(env, super::notes::Kind::Repo, "proj", "远程").unwrap();
+    assert_eq!(super::notes::get(env).unwrap().repos["proj"], "远程");
+    let mut phases = Vec::new();
+    let report = super::verify::repository(env, "proj", &mut |p| phases.push((p.phase, p.revision))).unwrap();
+    assert!(report.result.ok && report.save_error.is_none(), "{report:?}");
+    assert_eq!(phases.last(), Some(&("done", 1)));
+    assert!(super::verify::status(env).unwrap().repos["proj"].ok);
+}
+
 // ------------------------------------------------------------------ the rpc layer
 
 async fn call(ctx: &Ctx, method: &str, params: Value) -> Result<Value, crate::svn::error::CommandError> {

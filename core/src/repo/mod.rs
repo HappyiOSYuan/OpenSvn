@@ -18,6 +18,7 @@ use crate::svn::branches::is_not_found;
 use crate::svn::error::{all_codes, CommandError, ErrorKind};
 use crate::svn::executor::SvnError;
 use crate::svn::net::NetSession;
+use crate::svn::postcommit::{self, PostCommit};
 
 /// A repository URL the caller gave: not empty, with a scheme.
 pub(crate) fn check_url(url: &str) -> Result<(), SvnError> {
@@ -66,13 +67,14 @@ pub(crate) fn map_edit_error(error: SvnError) -> SvnError {
     error
 }
 
-/// One commit on the server: `svn <verb...> [-F message] -- targets`; returns the new revision.
+/// One commit on the server: `svn <verb...> [-F message] -- targets`; returns the new revision
+/// and what the post-commit hook said.
 pub(crate) async fn run_commit(
     net: &NetSession,
     verb: &[&str],
     targets: &[String],
     message: &str,
-) -> Result<u64, SvnError> {
+) -> Result<(u64, PostCommit), SvnError> {
     let file = message_file(message)?;
     let path = file.path().to_string_lossy().into_owned();
     let mut full: Vec<&str> = verb.to_vec();
@@ -80,7 +82,8 @@ pub(crate) async fn run_commit(
     let refs: Vec<&str> = targets.iter().map(String::as_str).collect();
     let args = net.build(&full, &refs);
     let output = net.run(&args, None).await.map_err(map_edit_error)?;
-    committed_revision(&output).ok_or_else(|| SvnError::CommandFailed("svn 没有报告新版本号".into()))
+    let revision = committed_revision(&output).ok_or_else(|| SvnError::CommandFailed("svn 没有报告新版本号".into()))?;
+    Ok((revision, postcommit::parse(&output)))
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
