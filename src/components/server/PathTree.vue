@@ -4,6 +4,7 @@ import { computed, onMounted, reactive, watch } from "vue";
 import { repoAdminTree } from "../../api/server";
 import { toCommandError } from "../../api/svn";
 import type { AdminTreeEntry } from "../../api/types";
+import { t } from "../../i18n";
 
 /** 仓库目录树：一次只读一层（svnlook tree），点开才读下一层；点一行选中那个目录。 */
 const props = defineProps<{ node: string; repo: string }>();
@@ -60,11 +61,11 @@ const root = computed(() => slot("/"));
   <div class="ptree" role="tree">
     <div :class="['pt-r', { on: model === '/' }]" role="treeitem" tabindex="0" @click="model = '/'" @keydown.enter.prevent="model = '/'"><span class="pt-tw" /><Database class="ic sm" /><span class="mono">/</span></div>
     <div v-for="r in rows" :key="r.path" :class="['pt-r', { on: model === r.path }]" role="treeitem" tabindex="0" :style="{ paddingLeft: `${8 + (r.depth + 1) * 16}px` }" @click="model = r.path" @keydown.enter.prevent="model = r.path">
-      <span :class="['pt-tw', { leaf: r.leaf }]" role="button" :aria-label="r.open ? '收起' : '展开'" @click.stop="toggle(r.path)"><LoaderCircle v-if="r.busy" class="spin" /><ChevronRight v-else :class="{ open: r.open }" /></span>
+      <span :class="['pt-tw', { leaf: r.leaf }]" role="button" :aria-label="r.open ? t('收起') : t('展开')" @click.stop="toggle(r.path)"><LoaderCircle v-if="r.busy" class="spin" /><ChevronRight v-else :class="{ open: r.open }" /></span>
       <Folder class="ic sm" /><span class="mono">{{ r.name }}</span>
     </div>
-    <div v-if="root.busy && !rows.length" class="pt-n">正在读取目录…</div>
+    <div v-if="root.busy && !rows.length" class="pt-n">{{ t("正在读取目录…") }}</div>
     <div v-else-if="root.error" class="pt-n err">{{ root.error }}</div>
-    <div v-else-if="root.loaded && !rows.length" class="pt-n">仓库里还没有目录，可以直接输入路径。</div>
+    <div v-else-if="root.loaded && !rows.length" class="pt-n">{{ t("仓库里还没有目录，可以直接输入路径。") }}</div>
   </div>
 </template>

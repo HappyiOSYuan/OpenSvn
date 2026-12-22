@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Skeleton from "../ui/Skeleton.vue";
+import { t } from "../../i18n";
 
 /** Loading placeholders of the server pages, built on the same containers and row sizes as the loaded content.
  *  overview: whole node overview; repo: repository page; people: user list rows; matrix: permission table;
@@ -39,9 +40,9 @@ const KV = [150, 190, 170, 130, 60, 220, 90];
     </div>
     <div class="sv-row">
       <div class="paper" style="flex: 1.75">
-        <div class="ph"><h3>仓库</h3><span class="sp" /></div>
+        <div class="ph"><h3>{{ t("仓库") }}</h3><span class="sp" /></div>
         <table class="tbl">
-          <thead><tr><th>名称</th><th class="r">大小</th><th class="r">最新版本</th><th class="hide-min">最后提交</th></tr></thead>
+          <thead><tr><th>{{ t("名称") }}</th><th class="r">{{ t("大小") }}</th><th class="r">{{ t("最新版本") }}</th><th class="hide-min">{{ t("最后提交") }}</th></tr></thead>
           <tbody>
             <tr v-for="(r, i) in REPOS" :key="i">
               <td><div class="rp-n"><Skeleton :w="28" :h="28" class="svs-ic" /><span style="min-width: 0"><span class="svs-l17"><Skeleton :w="r[0]" :h="12" /></span><span class="svs-l14"><Skeleton class="soft" :w="r[1]" :h="9" /></span></span></div></td>
@@ -53,7 +54,7 @@ const KV = [150, 190, 170, 130, 60, 220, 90];
         </table>
       </div>
       <div class="paper" style="flex: 1">
-        <div class="ph"><h3>最近备份</h3><span class="sp" /></div>
+        <div class="ph"><h3>{{ t("最近备份") }}</h3><span class="sp" /></div>
         <div v-for="i in 4" :key="i" class="li"><Skeleton :w="26" :h="26" class="svs-ic" /><span class="t"><span class="svs-l16"><Skeleton :w="90" :h="11" /></span><span class="svs-l16"><Skeleton class="soft" :w="`${[70, 64, 74, 80][i - 1]}%`" :h="10" /></span></span></div>
         <div class="pf"><Skeleton :w="14" :h="14" class="soft" /><Skeleton class="soft" :w="190" :h="10" /></div>
       </div>
@@ -63,14 +64,14 @@ const KV = [150, 190, 170, 130, 60, 220, 90];
   <!-- 仓库概况 -->
   <div v-else-if="kind === 'repo'" class="sv-row" style="align-items: flex-start" aria-busy="true" aria-hidden="true">
     <div class="paper" style="flex: 1.5">
-      <div class="ph"><h3>仓库信息</h3></div>
+      <div class="ph"><h3>{{ t("仓库信息") }}</h3></div>
       <div class="kvc">
         <div v-for="(w, i) in KV" :key="i" class="kvr"><span><Skeleton class="soft" :w="44" :h="10" /></span><span><Skeleton :w="w" :h="11" /></span><span /></div>
       </div>
     </div>
     <div class="sv-in" style="flex: 1">
       <div class="paper">
-        <div class="ph"><h3>访问设置</h3></div>
+        <div class="ph"><h3>{{ t("访问设置") }}</h3></div>
         <div class="kvc">
           <div v-for="w in [70, 90, 100, 100]" :key="w" class="kvr"><span><Skeleton class="soft" :w="44" :h="10" /></span><span><Skeleton :w="w" :h="11" /></span><span /></div>
         </div>
@@ -90,7 +91,7 @@ const KV = [150, 190, 170, 130, 60, 220, 90];
     <table class="mx">
       <thead>
         <tr>
-          <th>路径</th>
+          <th>{{ t("路径") }}</th>
           <th v-for="i in 4" :key="i"><div class="who-h"><Skeleton :w="52" :h="11" /><Skeleton class="soft" :w="34" :h="9" /></div></th>
         </tr>
       </thead>
