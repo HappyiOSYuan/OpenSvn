@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../../i18n";
 import { ChevronDown, Eye, FolderDown, EyeOff, Database, Link2, Pencil, Plus, Trash2 } from "lucide-vue-next";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -55,21 +56,21 @@ function checkout(b: RepoBookmark) {
   ui.checkout.fixedUrl = true;
   ui.checkout.fromRepo = true;
   const name = path ? path.split("/").pop()! : repo.nameOfBm(b);
-  ui.checkout.title = `检出 ${name}`;
+  ui.checkout.title = t("检出 {name}", { name });
   ui.checkout.nameHint = path.split("/").pop() === "trunk" || !path ? repo.nameOfBm(b) : name;
 }
 function menuFor(e: MouseEvent, b: RepoBookmark) {
   e.preventDefault();
   const items: FMenuItem[] = [
-    { label: "打开", run: () => void open(b) },
-    { label: "改名", icon: Pencil, run: () => startRename(b) },
-    { label: "复制地址", icon: Link2, run: () => void copyText(b.url) },
-    { label: "检出…", icon: FolderDown, run: () => void checkout(b) },
+    { label: t("打开"), run: () => void open(b) },
+    { label: t("改名"), icon: Pencil, run: () => startRename(b) },
+    { label: t("复制地址"), icon: Link2, run: () => void copyText(b.url) },
+    { label: t("检出…"), icon: FolderDown, run: () => void checkout(b) },
     { sep: true },
-    { label: "从列表隐藏", icon: EyeOff, run: () => void repo.hideBookmark(b.id) },
+    { label: t("从列表隐藏"), icon: EyeOff, run: () => void repo.hideBookmark(b.id) },
     b.workspaces.length
-      ? { label: "删除书签", icon: Trash2, danger: true, disabled: true, why: `工作副本「${b.workspaces[0].name}」用着它，请先从列表隐藏` }
-      : { label: "删除书签", icon: Trash2, danger: true, run: () => (repo.dlg = { kind: "bm-del", id: b.id }) },
+      ? { label: t("删除书签"), icon: Trash2, danger: true, disabled: true, why: t("工作副本「{name}」用着它，请先从列表隐藏", { name: b.workspaces[0].name }) }
+      : { label: t("删除书签"), icon: Trash2, danger: true, run: () => (repo.dlg = { kind: "bm-del", id: b.id }) },
   ];
   menu.value = { x: e.clientX, y: e.clientY, items };
 }
@@ -79,13 +80,13 @@ void pod;
 </script>
 
 <template>
-  <section class="rb-sec" aria-label="仓库">
+  <section class="rb-sec" :aria-label="t('仓库')">
     <div class="side-h">
-      <span>仓库</span>
-      <Btn variant="ghost" size="sm" icon title="添加仓库书签" aria-label="添加仓库书签" @click="repo.dlg = { kind: 'bm-add' }"><Plus /></Btn>
+      <span>{{ t('仓库') }}</span>
+      <Btn variant="ghost" size="sm" icon :title="t('添加仓库书签')" :aria-label="t('添加仓库书签')" @click="repo.dlg = { kind: 'bm-add' }"><Plus /></Btn>
     </div>
     <div v-if="repo.loaded && !repo.shown.length" class="rb-none">
-      还没有仓库书签。点右上角「+」添加服务器上的仓库地址{{ hiddenList.length ? "，或把隐藏的取回来" : "" }}。
+      {{ hiddenList.length ? t("还没有仓库书签。点右上角「+」添加服务器上的仓库地址，或把隐藏的取回来。") : t("还没有仓库书签。点右上角「+」添加服务器上的仓库地址。") }}
     </div>
     <template v-for="g in repo.groups" :key="g.key">
       <button type="button" :class="['rb-sv', { fold: folded(g.key) }]" :aria-expanded="!folded(g.key)" :title="g.title" @click="repo.setFold(g.key, !folded(g.key))">
@@ -110,7 +111,7 @@ void pod;
                     v-if="repo.renaming === b.id"
                     v-model="renameVal"
                     type="text"
-                    aria-label="书签名称"
+                    :aria-label="t('书签名称')"
                     @click.stop
                     @keydown.enter.prevent="repo.renameBookmark(b.id, renameVal)"
                     @keydown.esc.prevent.stop="repo.renaming = null"
@@ -119,23 +120,23 @@ void pod;
                   <template v-else>{{ repo.nameOfBm(b) }}</template>
                 </div>
                 <div class="wc-b">
-                  <span v-if="onRepoPage && repo.currentId === b.id && repo.past" class="past">r{{ repo.rev }}（过去）</span>
+                  <span v-if="onRepoPage && repo.currentId === b.id && repo.past" class="past">{{ t('r{rev}（过去）', { rev: repo.rev ?? "" }) }}</span>
                   <template v-else>{{ b.start.replace(/^\/+/, "") ? `/${b.start.replace(/^\/+/, "")}` : "/" }}</template>
                 </div>
               </span>
-              <Link2 v-if="b.workspaces.length" class="bm-auto" :title="`来自工作副本「${b.workspaces[0].name}」`" />
+              <Link2 v-if="b.workspaces.length" class="bm-auto" :title="t('来自工作副本「{name}」', { name: b.workspaces[0].name })" />
             </button>
           </div>
         </div>
       </div>
     </template>
     <button v-if="hiddenList.length" type="button" class="rb-sv" style="margin-top: 6px" @click="showHidden = !showHidden">
-      <component :is="showHidden ? Eye : EyeOff" /><span>已隐藏 {{ hiddenList.length }} 个</span>
+      <component :is="showHidden ? Eye : EyeOff" /><span>{{ t('已隐藏 {n} 个', { n: hiddenList.length }) }}</span>
     </button>
     <template v-if="showHidden">
       <div v-for="b in hiddenList" :key="b.id" class="rb-sv" style="cursor: default">
         <span class="mono">{{ repo.nameOfBm(b) }}</span>
-        <Btn variant="link" size="xs" @click="repo.unhideBookmark(b.id)">恢复</Btn>
+        <Btn variant="link" size="xs" @click="repo.unhideBookmark(b.id)">{{ t('恢复') }}</Btn>
       </div>
     </template>
     <FilesMenu v-if="menu" :x="menu.x" :y="menu.y" :items="menu.items" @close="menu = null" />

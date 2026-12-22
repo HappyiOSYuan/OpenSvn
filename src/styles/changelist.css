@@ -145,3 +145,5 @@ html.rm .ws-row.flash { animation: fadeIn 120ms linear both; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ws-row { transition: background-color 120ms var(--e-move), opacity 120ms var(--e-out); }
+
+:root:lang(en) .dlg-st .fld { grid-template-columns: 76px 1fr; }
