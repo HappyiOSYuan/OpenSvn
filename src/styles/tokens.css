@@ -472,7 +472,7 @@ html.dark {
   --pod-solid: var(--surface-inverse-solid);
   --pod-border: var(--pod-line);
   --pod-edge: rgba(204, 214, 255, 0.13);
-  --pod-btn-border: var(--pod-line);
+  --pod-btn-border: var(--border-bold);
   --pod-btn-hovered: var(--pod-hl);
   --pod-btn-pressed: var(--background-neutral-pressed);
   --pod-btn-on: var(--pod-hl);
@@ -491,6 +491,8 @@ html.dark {
   --pod-err-ring: transparent;
   --pod-panel-bg: var(--elevation-surface-overlay);
   --pod-panel-bg-solid: var(--elevation-surface-overlay);
+  --seg-track: #14141b;
+  --seg-on: #2f3550;
   --pod-shadow:
     0 0 0 1px rgba(4, 5, 10, 0.72),
     inset 0 0 0 1px var(--pod-line),

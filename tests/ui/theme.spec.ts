@@ -55,8 +55,10 @@ const failures = (page: Page, dark: boolean, pairs: Pair[]) =>
   page.evaluate(
     ({ dark, pairs, HUES, SCS }) => {
       const root = document.documentElement;
+      // html.rm gives every element a 120ms transition: the probe would be read half way between two colors.
+      root.classList.remove("rm");
       const style = document.createElement("style");
-      style.textContent = "*, :root { transition: none !important; }";
+      style.textContent = "html:root:root *, :root { transition: none !important; }";
       document.head.append(style);
       root.classList.toggle("dark", dark);
       const probe = document.body.appendChild(document.createElement("i"));
@@ -131,3 +133,71 @@ test("UI-142 状态舱浅色是浅底深字，深色是深底浅字", async ({ o
   await expect.poll(async () => (await read()).bg).toBeLessThan(80);
   expect((await read()).ink).toBeGreaterThan(160);
 });
+
+/** Contrast between two colors of one element and what is painted behind it, composited on a canvas. */
+const measure = (page: Page, selector: string, what: "border" | "knob") =>
+  page.locator(selector).evaluateAll((els, what) => {
+    const g = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const paint = (layers: string[]) => {
+      g.clearRect(0, 0, 1, 1);
+      for (const c of layers) {
+        g.fillStyle = c;
+        g.fillRect(0, 0, 1, 1);
+      }
+      const [r, gr, b] = [...g.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * gr + 0.0722 * b;
+    };
+    const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    const backdrop = (el: Element) => {
+      const out: string[] = [];
+      for (let n: Element | null = el; n; n = n.parentElement) out.unshift(getComputedStyle(n).backgroundColor);
+      return out;
+    };
+    // The color of the 1px inset ring: the computed box-shadow lists "color 0px 0px 0px 1px inset".
+    const ring = (el: Element) => getComputedStyle(el).boxShadow.match(/((?:rgba?|oklch|oklab|color)\([^()]*\)) 0px 0px 0px 1px inset/)?.[1];
+    return els
+      .filter((el) => (el as HTMLElement).offsetWidth > 0)
+      .map((el) => {
+        const name = (el.closest("[role=group], [role=tablist]") ?? el).textContent!.trim().replace(/\s+/g, " ");
+        const edge = ring(el);
+        const behind = backdrop(el.parentElement!);
+        const fill = getComputedStyle(el).backgroundColor;
+        return {
+          name,
+          edge: edge ? ratio(paint([...behind, edge]), paint(behind)) : 0,
+          fill: what === "knob" ? ratio(paint([...behind, fill]), paint(behind)) : 0,
+        };
+      });
+  }, what);
+
+test("UI-143 深色：分段控件的选中格和次要按钮的描边看得出来", async ({ openScenario }) => {
+  const page = await openScenario("settings", { theme: "dark" });
+  await page.evaluate(() => document.documentElement.classList.remove("rm"));
+  await page.addStyleTag({ content: "html:root:root *, :root { transition: none !important; }" });
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  const knobs = await measure(page, ".seg .knob, .mode-sw .knob", "knob");
+  expect(knobs.length).toBeGreaterThan(1);
+  for (const k of knobs) {
+    expect(k.edge, `${k.name} 选中格描边`).toBeGreaterThanOrEqual(3);
+    expect(k.fill, `${k.name} 选中格底色`).toBeGreaterThanOrEqual(1.4);
+  }
+  const buttons = await measure(page, "button.btn.out:not(:disabled)", "border");
+  expect(buttons.length).toBeGreaterThan(0);
+  for (const b of buttons) expect(b.edge, `按钮「${b.name}」描边`).toBeGreaterThanOrEqual(3);
+});
+
+for (const [width, height] of [[1280, 800], [960, 600]]) {
+  test(`UI-144 改名提示条的按钮完整显示（${width}×${height}）`, async ({ openScenario }) => {
+    const page = await openScenario("live");
+    await page.setViewportSize({ width, height });
+    const button = page.locator(".pairban button");
+    await expect(button).toBeVisible();
+    const cut = await button.evaluate((b) => {
+      const btn = b.getBoundingClientRect();
+      const bar = b.parentElement!.getBoundingClientRect();
+      return { overflow: btn.right - bar.right, clipped: b.scrollWidth - b.clientWidth };
+    });
+    expect(cut.overflow).toBeLessThanOrEqual(0);
+    expect(cut.clipped).toBeLessThanOrEqual(0);
+  });
+}
