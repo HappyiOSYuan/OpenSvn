@@ -170,7 +170,7 @@ async function saveDir() {
               <span class="row-acts">
                 <template v-if="b.ok">
                   <Btn v-if="run" variant="red-soft" size="xs" :disabled="run.cancelling" @click="cancelCheck"><Square class="ic" />取消</Btn>
-                  <span v-else :title="why"><Btn variant="out" size="xs" :disabled="!!why" @click="startCheck(b.id)"><RefreshCw v-if="result" class="ic" /><ShieldCheck v-else class="ic" />{{ result ? "重检" : "检查备份" }}</Btn></span>
+                  <span v-else :title="why"><Btn variant="out" size="xs" :disabled="!!why" @click="startCheck(b.id)"><RefreshCw v-if="result" class="ic" /><ShieldCheck v-else class="ic" />{{ result ? "重新检查" : "检查备份" }}</Btn></span>
                 </template>
                 <Btn v-if="b.ok" variant="out" size="xs" @click="sv.dlg = { kind: 'restore', entry: b }"><ArchiveRestore class="ic" />恢复…</Btn>
                 <PopMenu :items="moreItems" align="right" :width="220" @pick="(k) => onMore(b, k)">

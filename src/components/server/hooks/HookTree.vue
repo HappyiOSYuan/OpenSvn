@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { PanelLeft, Plus, Search } from "lucide-vue-next";
 import { computed, ref } from "vue";
+import "../../../styles/people.css";
 import type { HookEntry } from "../../../api/types";
 import { STANDARD_HOOKS, useHooksStore } from "../../../stores/hooks";
 import Btn from "../../ui/Btn.vue";
@@ -37,7 +38,7 @@ const dirtyName = computed(() => (h.editorDirty ? h.ed?.name : ""));
       <Btn variant="ghost" size="xs" icon title="新建钩子或脚本" aria-label="新建钩子或脚本" @click="h.dlg = { kind: 'new' }"><Plus class="ic" /></Btn>
       <Btn variant="ghost" size="xs" icon title="收起文件列表" aria-label="收起文件列表" @click="h.rail = false"><PanelLeft class="ic" /></Btn>
     </div>
-    <div class="hk-search"><Search class="ic" /><input v-model="q" class="input" :placeholder="`筛选 ${count} 个文件或标准钩子`" aria-label="筛选钩子文件" /></div>
+    <div class="hk-search"><label class="search-box"><Search class="ic" /><input v-model="q" class="input" type="text" spellcheck="false" :placeholder="`筛选 ${count} 个文件或标准钩子`" aria-label="筛选钩子文件" /></label></div>
     <ErrLine v-if="h.filesError" :text="h.filesError" class="hk-reg-e" />
     <div class="hk-list">
       <div class="hk-group"><span>标准钩子（9）</span><span>开关</span></div>

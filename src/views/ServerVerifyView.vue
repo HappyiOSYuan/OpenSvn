@@ -138,7 +138,7 @@ const goRepo = (name: string, tab: "info" | "bak") => {
                     <Btn v-else-if="row.queued" variant="out" size="xs" @click="verify.unqueue(node, row.repo.name)">移出队列</Btn>
                     <span v-else :title="row.why">
                       <Btn :variant="row.state === 'never' ? 'primary' : 'out'" size="xs" :disabled="!!row.why" @click="verify.start(node, row.repo.name)">
-                        <Play v-if="row.state === 'never'" class="ic inv" /><RefreshCw v-else class="ic" />{{ row.state === "never" ? "开始检查" : row.state === "error" ? "重检" : "重新检查" }}
+                        <Play v-if="row.state === 'never'" class="ic inv" /><RefreshCw v-else class="ic" />{{ row.state === "never" ? "开始检查" : "重新检查" }}
                       </Btn>
                     </span>
                     <Btn variant="ghost" size="xs" class="hide-min" @click="goRepo(row.repo.name, 'info')">概况</Btn>
