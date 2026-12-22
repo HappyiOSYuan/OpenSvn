@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { ArchiveRestore, Check, ChevronDown, ChevronUp, Folder, GitMerge, Upload } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -81,21 +82,21 @@ interface Row {
   tag: { text: string; cls: string };
 }
 function stateTag(p: string, solved: boolean): { text: string; cls: string } {
-  if (solved) return { text: "已解决", cls: "ok" };
+  if (solved) return { text: t("已解决"), cls: "ok" };
   const st = cf.get(path.value, p);
-  if (st?.save === "saving") return { text: "保存中", cls: "pri" };
-  if (st?.save === "failed") return { text: "保存失败", cls: "conf" };
+  if (st?.save === "saving") return { text: t("保存中"), cls: "pri" };
+  if (st?.save === "failed") return { text: t("保存失败"), cls: "conf" };
   const s = snap.value?.items.find((x) => x.path === p);
   const kind = st?.detail?.kind ?? (s?.conflict_kinds?.[0] ?? s?.conflict_kind ?? "text");
-  if (kind === "tree") return { text: "树冲突", cls: "conf" };
-  if (kind === "property") return { text: "属性", cls: "conf" };
-  if (kind === "binary") return { text: "二进制", cls: "conf" };
+  if (kind === "tree") return { text: t("树冲突"), cls: "conf" };
+  if (kind === "property") return { text: t("属性"), cls: "conf" };
+  if (kind === "binary") return { text: t("二进制"), cls: "conf" };
   const n = st?.detail?.blocks.length ?? 0;
-  if (!n) return { text: "文本", cls: "conf" };
+  if (!n) return { text: t("文本"), cls: "conf" };
   const done = cf.chosenCount(st);
-  if (done >= n && !st?.editing) return { text: `待保存 ${n} / ${n}`, cls: "ok" };
-  if (done > 0) return { text: `文本 ${done} / ${n}`, cls: "mod" };
-  return { text: `文本 ${n} 处`, cls: "conf" };
+  if (done >= n && !st?.editing) return { text: t("待保存 {done} / {n}", { done: n, n }), cls: "ok" };
+  if (done > 0) return { text: t("文本 {done} / {n}", { done, n }), cls: "mod" };
+  return { text: t("文本 {n} 处", { n }), cls: "conf" };
 }
 const rowViews = computed<Row[]>(() =>
   rows.value.map((p) => {
@@ -215,44 +216,44 @@ const podInput = computed<PodIn | null>(() => {
   if (allDone.value) {
     return {
       tone: "ok" as const,
-      title: `全部 ${total.value} 个冲突已解决，当前工作副本有 ${commitCount.value} 个改动可以提交`,
-      buttons: [{ label: "前往提交", kind: "primary" as const, icon: Upload, run: goCommit }],
+      title: t("全部 {total} 个冲突已解决，当前工作副本有 {n} 个改动可以提交", { total: total.value, n: commitCount.value }),
+      buttons: [{ label: t("前往提交"), kind: "primary" as const, icon: Upload, run: goCommit }],
     };
   }
   const file = sel.value;
   const st = file ? cf.get(path.value, file) : null;
   const left = unresolved.value.length;
-  const idle = { tone: "dot" as const, title: `还有 ${left} 个文件有冲突`, sub: "全部解决后才能提交" };
+  const idle = { tone: "dot" as const, title: t("还有 {n} 个文件有冲突", { n: left }), sub: t("全部解决后才能提交") };
   if (!file || !st || focusSolved.value) return idle;
-  if (st.save === "saving") return { tone: "spin" as const, title: "正在将合并结果写入工作副本并执行标记已解决", progress: null };
+  if (st.save === "saving") return { tone: "spin" as const, title: t("正在将合并结果写入工作副本并执行标记已解决"), progress: null };
   const isText = st.detail?.kind === "text";
   if (st.save === "failed") {
     return {
       tone: "err" as const,
-      title: "标记已解决失败",
-      sub: isText ? "下方选择都还在" : "你的选择还在",
-      buttons: isText && cf.allChosen(st) ? [{ label: "重试保存并标记已解决", kind: "primary" as const, run: () => void cf.saveBlocks(path.value, file) }] : [],
+      title: t("标记已解决失败"),
+      sub: isText ? t("下方选择都还在") : t("你的选择还在"),
+      buttons: isText && cf.allChosen(st) ? [{ label: t("重试保存并标记已解决"), kind: "primary" as const, run: () => void cf.saveBlocks(path.value, file) }] : [],
     };
   }
   if (!st.detail || !isText) return idle;
   const n = st.detail.blocks.length;
-  if (st.editing) return { tone: "warn" as const, title: `请先点击「完成编辑」或「取消」结束第 ${st.editing.index + 1} 处手动编辑` };
+  if (st.editing) return { tone: "warn" as const, title: t("请先点击「完成编辑」或「取消」结束第 {n} 处手动编辑", { n: st.editing.index + 1 }) };
   const done = cf.chosenCount(st);
   if (n > 0 && done === n) {
     return {
       tone: "ok" as const,
-      title: `${n} 处冲突已全部处理`,
-      sub: narrow.value ? "" : "保存后将写回文件、标记已解决并清理 .mine 等辅助文件",
-      buttons: [{ label: "保存并标记已解决", kind: "primary" as const, icon: Check, run: () => void cf.saveBlocks(path.value, file) }],
+      title: t("{n} 处冲突已全部处理", { n }),
+      sub: narrow.value ? "" : t("保存后将写回文件、标记已解决并清理 .mine 等辅助文件"),
+      buttons: [{ label: t("保存并标记已解决"), kind: "primary" as const, icon: Check, run: () => void cf.saveBlocks(path.value, file) }],
     };
   }
   return {
     tone: "dot" as const,
-    title: `${done} / ${n}  本文件还有 ${n - done} 处没选`,
+    title: t("{done} / {n}  本文件还有 {left} 处没选", { done, n, left: n - done }),
     buttons: n > 1
       ? [
-          { label: "上一处", kind: "secondary" as const, icon: ChevronUp, run: () => cf.goBlock(st, -1) },
-          { label: "下一处", kind: "secondary" as const, icon: ChevronDown, run: () => cf.goBlock(st, 1) },
+          { label: t("上一处"), kind: "secondary" as const, icon: ChevronUp, run: () => cf.goBlock(st, -1) },
+          { label: t("下一处"), kind: "secondary" as const, icon: ChevronDown, run: () => cf.goBlock(st, 1) },
         ]
       : [],
   };
@@ -273,10 +274,10 @@ onBeforeUnmount(() => {
 
 <template>
   <header class="ws-bar">
-    <h1>解决冲突</h1>
-    <span v-if="unresolved.length && !fmtIssue" class="cf-sub">{{ unresolved.length }} 个文件</span>
+    <h1>{{ t("解决冲突") }}</h1>
+    <span v-if="unresolved.length && !fmtIssue" class="cf-sub">{{ t("{n} 个文件", { n: unresolved.length }) }}</span>
     <span class="cf-sp" />
-    <Btn v-if="!fmtIssue" variant="glass" :icon="narrow" :on="tm.open" data-tm-button :title="narrow ? '时光机' : undefined" @click="tm.toggle()"><ArchiveRestore class="ic" /><template v-if="!narrow">时光机</template></Btn>
+    <Btn v-if="!fmtIssue" variant="glass" :icon="narrow" :on="tm.open" data-tm-button :title="narrow ? t('时光机') : undefined" @click="tm.toggle()"><ArchiveRestore class="ic" /><template v-if="!narrow">{{ t("时光机") }}</template></Btn>
   </header>
 
   <WcFormatCard v-if="fmtIssue" :path="path" :narrow="narrow" />
@@ -294,24 +295,24 @@ onBeforeUnmount(() => {
     <div class="paper cf-body"><ConflictSkeleton /></div>
   </div>
   <div v-else-if="loadError" class="paper cf-fill">
-    <ErrorState title="读取工作副本状态失败" :detail="loadError.message">
-      <Btn @click="wc.refresh(path)">重试</Btn>
+    <ErrorState :title="t('读取工作副本状态失败')" :detail="loadError.message">
+      <Btn @click="wc.refresh(path)">{{ t("重试") }}</Btn>
     </ErrorState>
   </div>
   <div v-else-if="!rows.length" class="paper cf-fill">
-    <EmptyState title="没有冲突" desc="更新后如果服务器的改动和本地改动落在同一处，冲突文件会出现在这里。" tone="ok">
+    <EmptyState :title="t('没有冲突')" :desc="t('更新后如果服务器的改动和本地改动落在同一处，冲突文件会出现在这里。')" tone="ok">
       <template #icon><GitMerge /></template>
     </EmptyState>
   </div>
   <div v-else-if="allDone" class="paper cf-fill">
-    <EmptyState title="全部冲突已解决" :desc="`${total} 个文件都已标记解决，处理前的版本都存了快照，可以在时光机里恢复。`" tone="ok">
+    <EmptyState :title="t('全部冲突已解决')" :desc="t('{n} 个文件都已标记解决，处理前的版本都存了快照，可以在时光机里恢复。', { n: total })" tone="ok">
       <template #icon><Check /></template>
-      <Btn variant="primary" size="big" @click="goCommit"><Upload class="ic" />前往提交</Btn>
+      <Btn variant="primary" size="big" @click="goCommit"><Upload class="ic" />{{ t("前往提交") }}</Btn>
     </EmptyState>
   </div>
   <div v-else class="cf-canvas">
-    <aside class="paper cf-list" aria-label="有冲突的文件">
-      <div class="cf-lh">有冲突的文件<span class="ct">{{ unresolved.length }}</span></div>
+    <aside class="paper cf-list" :aria-label="t('有冲突的文件')">
+      <div class="cf-lh">{{ t("有冲突的文件") }}<span class="ct">{{ unresolved.length }}</span></div>
       <div class="cf-rows" role="listbox" @keydown="onListKey">
         <button
           v-for="r in rowViews"
@@ -323,17 +324,17 @@ onBeforeUnmount(() => {
           :title="r.p"
           @click="sel = r.p"
         >
-          <span :class="['badge', r.solved ? 'A' : 'C']" :aria-label="r.solved ? '已解决' : '冲突'"><Check v-if="r.solved" class="ic" /><template v-else>C</template></span>
+          <span :class="['badge', r.solved ? 'A' : 'C']" :aria-label="r.solved ? t('已解决') : t('冲突')"><Check v-if="r.solved" class="ic" /><template v-else>C</template></span>
           <span class="cf-row-t">
             <span class="nm"><Folder v-if="r.isDir" class="ic" /><span class="trunc">{{ r.name }}</span></span>
-            <span class="k2 trunc">{{ r.dir ? `\u200E${r.dir}\u200E` : "工作副本根目录" }}</span>
+            <span class="k2 trunc">{{ r.dir ? `\u200E${r.dir}\u200E` : t('工作副本根目录') }}</span>
           </span>
           <span :class="['tag', r.tag.cls]">{{ r.tag.text }}</span>
         </button>
       </div>
     </aside>
     <section class="paper cf-body">
-      <EmptyState v-if="focus && focusSolved" :title="`${focus.name} 已解决`" desc="处理前的版本已存快照，可以在时光机里恢复。" tone="ok">
+      <EmptyState v-if="focus && focusSolved" :title="t('{name} 已解决', { name: focus.name })" :desc="t('处理前的版本已存快照，可以在时光机里恢复。')" tone="ok">
         <template #icon><Check /></template>
       </EmptyState>
       <ConflictPanel v-else-if="focus" :path="path" :file="focus.p" :name="focus.name" :dir="focus.dir" :stat="stat" :stamp="view.stamp" />

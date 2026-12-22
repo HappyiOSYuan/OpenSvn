@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { T } from "../i18n/T";
+import { t, clauses, monthDay } from "../i18n";
 import {
   Ban, CircleAlert, CircleCheck, Binary, Copy, FileDown, FolderGit2, Info, ListFilter, LockKeyhole, NotebookPen, RefreshCw, ScrollText, Search, Settings, X, Ellipsis,
 } from "lucide-vue-next";
@@ -28,6 +30,8 @@ const ws = useWorkspaceStore();
 const settings = useSettingsStore();
 const pod = usePodStore();
 
+/** The wide space between two fields, the same in both languages. */
+const WIDE_SPACE = "\u3000"; // i18n-ignore: spacing, not text
 const PAGE = 100;
 const items = ref<CmdLogItem[]>([]);
 const total = ref(0);
@@ -133,12 +137,12 @@ onBeforeUnmount(() => {
 // ---- list ----
 const day = (ms: number) => {
   const d = new Date(ms);
-  const t = new Date();
+  const now = new Date();
   const k = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((k(t) - k(d)) / 86_400_000);
-  if (diff === 0) return "今天";
-  if (diff === 1) return "昨天";
-  return `${d.getFullYear() === t.getFullYear() ? "" : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日`;
+  const diff = Math.round((k(now) - k(d)) / 86_400_000);
+  if (diff === 0) return t("今天");
+  if (diff === 1) return t("昨天");
+  return monthDay(d, now);
 };
 const startedToday = computed(() => !!detail.value && new Date(detail.value.started_ms).toDateString() === new Date().toDateString());
 const p2 = (n: number) => String(n).padStart(2, "0");
@@ -159,11 +163,11 @@ const groups = computed(() => {
 const durText = (ms: number | null, running = false) => {
   if (ms == null) return "—";
   const s = ms / 1000;
-  return ms < 1000 ? `${Math.round(ms)} 毫秒` : running ? `${s.toFixed(1)} 秒` : `${s.toFixed(1)} 秒`;
+  return ms < 1000 ? t("{n} 毫秒", { n: Math.round(ms) }) : running ? t("{n} 秒", { n: s.toFixed(1) }) : t("{n} 秒", { n: s.toFixed(1) });
 };
 const isSlow = (it: CmdLogItem) => (it.duration_ms ?? 0) >= 10_000;
 const ICONS = { ok: CircleCheck, failed: CircleAlert, cancelled: Ban, running: RefreshCw } as const;
-const RESULT_TEXT = { ok: "成功", failed: "失败", cancelled: "已取消", running: "正在运行" } as const;
+const RESULT_TEXT = { get ok() { return t("成功"); }, get failed() { return t("失败"); }, get cancelled() { return t("已取消"); }, get running() { return t("正在运行"); } } as const;
 const wcName = (path: string | null) => (path ? (ws.list.find((w) => w.path === path)?.name ?? path.slice(path.lastIndexOf("/") + 1)) : "");
 const wcHue = (path: string | null) => String(settings.hueOf(path).h);
 
@@ -224,14 +228,14 @@ function mark(s: string): { text: string; hit: boolean }[] {
 }
 
 // ---- filters ----
-const wcItems = computed<FilterItem[]>(() => [{ value: "", label: "全部工作副本" }, ...ws.list.map((w) => ({ value: w.path, label: w.name, sub: w.path }))]);
-const wcLabel = computed(() => (st.wc ? wcName(st.wc) : "全部工作副本"));
+const wcItems = computed<FilterItem[]>(() => [{ value: "", label: t("全部工作副本") }, ...ws.list.map((w) => ({ value: w.path, label: w.name, sub: w.path }))]);
+const wcLabel = computed(() => (st.wc ? wcName(st.wc) : t("全部工作副本")));
 const RES_ITEMS: FilterItem[] = [
-  { value: "all", label: "全部结果" },
-  { value: "failed", label: "失败和取消" },
-  { value: "slow", label: "超过 10 秒" },
+  { value: "all", get label() { return t("全部结果"); } },
+  { value: "failed", get label() { return t("失败和取消"); } },
+  { value: "slow", get label() { return t("超过 10 秒"); } },
 ];
-const resLabel = computed(() => ({ all: "全部结果", failed: "失败和取消", slow: "超过 10 秒" })[st.result]);
+const resLabel = computed(() => ({ all: t("全部结果"), failed: t("失败和取消"), slow: t("超过 10 秒") })[st.result]);
 function resetFilters() {
   st.reset();
 }
@@ -245,9 +249,9 @@ const lines = computed(() => (curTab.value === "err" ? errLines.value : outLines
 async function copyText(text: string, what: string) {
   try {
     await navigator.clipboard.writeText(text);
-    pod.result({ wcPath: null, tone: "ok", title: `已复制${what}`, ttl: 2200 });
+    pod.result({ wcPath: null, tone: "ok", title: what, ttl: 2200 });
   } catch {
-    pod.result({ wcPath: null, tone: "err", title: "没能复制", persistent: true });
+    pod.result({ wcPath: null, tone: "err", title: t("没能复制"), persistent: true });
   }
 }
 const cmdPlain = () => detail.value ? `svn ${detail.value.args.join(" ")}` : "";
@@ -265,9 +269,9 @@ function moreMenu(e: MouseEvent) {
   const d = detail.value;
   if (!d) return;
   openContextMenuAt(e.currentTarget as HTMLElement, [
-    { label: "复制完整命令", icon: Copy, run: () => void copyText(cmdPlain(), "命令") },
-    { label: "只看这个工作副本", icon: FolderGit2, disabled: !d.wc, run: () => (st.wc = d.wc ?? "") },
-    { label: "加一条备注", icon: NotebookPen, run: () => startNote() },
+    { label: t("复制完整命令"), icon: Copy, run: () => void copyText(cmdPlain(), t("已复制命令")) },
+    { label: t("只看这个工作副本"), icon: FolderGit2, disabled: !d.wc, run: () => (st.wc = d.wc ?? "") },
+    { label: t("加一条备注"), icon: NotebookPen, run: () => startNote() },
   ]);
 }
 
@@ -294,7 +298,7 @@ async function saveNote() {
     if (it) it.has_note = d.has_note;
     editing.value = false;
   } catch (e) {
-    pod.result({ wcPath: null, tone: "err", title: "没能保存备注", sub: String((e as { message?: string }).message ?? e), persistent: true });
+    pod.result({ wcPath: null, tone: "err", title: t("没能保存备注"), sub: String((e as { message?: string }).message ?? e), persistent: true });
   }
 }
 function onNoteKey(e: KeyboardEvent) {
@@ -318,12 +322,12 @@ async function doExport() {
     const f: CmdLogFilter = exportScope.value === "filtered" ? { ...filter.value } : {};
     const text = await cmdlogExport(f, exportFmt.value);
     const stamp = new Date();
-    const name = `opensvn-命令记录-${stamp.getFullYear()}${p2(stamp.getMonth() + 1)}${p2(stamp.getDate())}.${exportFmt.value === "json" ? "json" : "log"}`;
-    const where = await saveTextFile({ text, defaultName: name, title: "导出命令记录" });
+    const name = `${t("opensvn-命令记录")}-${stamp.getFullYear()}${p2(stamp.getMonth() + 1)}${p2(stamp.getDate())}.${exportFmt.value === "json" ? "json" : "log"}`;
+    const where = await saveTextFile({ text, defaultName: name, title: t("导出命令记录") });
     exportOpen.value = false;
-    if (where) pod.result({ wcPath: null, tone: "ok", title: "命令记录已导出", sub: where, ttl: 4000 });
+    if (where) pod.result({ wcPath: null, tone: "ok", title: t("命令记录已导出"), sub: where, ttl: 4000 });
   } catch (e) {
-    pod.result({ wcPath: null, tone: "err", title: "没能导出", sub: String((e as { message?: string }).message ?? e), persistent: true });
+    pod.result({ wcPath: null, tone: "err", title: t("没能导出"), sub: String((e as { message?: string }).message ?? e), persistent: true });
   } finally {
     exportBusy.value = false;
   }
@@ -354,37 +358,37 @@ const empty = computed(() => !loading.value && !err.value && items.value.length 
 
 <template>
   <div class="h2-bar">
-    <h1>命令记录</h1>
-    <span class="h2-sub">OpenSvn 运行过的 svn 命令</span>
+    <h1>{{ t("命令记录") }}</h1>
+    <span class="h2-sub">{{ t("OpenSvn 运行过的 svn 命令") }}</span>
     <span class="h2-sp" />
     <label :class="['h2-field', { filled: st.query }]">
       <Search class="ic" aria-hidden="true" />
-      <input v-model="st.query" type="text" placeholder="搜命令、输出或备注" aria-label="搜索命令记录" />
-      <button v-if="st.query" type="button" class="h2-clr" aria-label="清除" title="清除" @click="st.query = ''"><X class="ic" /></button>
+      <input v-model="st.query" type="text" :placeholder="t('搜命令、输出或备注')" :aria-label="t('搜索命令记录')" />
+      <button v-if="st.query" type="button" class="h2-clr" :aria-label="t('清除')" :title="t('清除')" @click="st.query = ''"><X class="ic" /></button>
     </label>
-    <FilterMenu :icon="FolderGit2" :label="wcLabel" :active="!!st.wc" :items="wcItems" :selected="st.wc" :width="240" title="只看一个工作副本" @pick="st.wc = String($event)" />
+    <FilterMenu :icon="FolderGit2" :label="wcLabel" :active="!!st.wc" :items="wcItems" :selected="st.wc" :width="240" :title="t('只看一个工作副本')" @pick="st.wc = String($event)" />
     <FilterMenu :icon="ListFilter" :label="resLabel" :active="st.result !== 'all'" :items="RES_ITEMS" :selected="st.result" :width="180" @pick="st.result = $event as 'all' | 'failed' | 'slow'" />
-    <Btn variant="glass" :disabled="!total && !filtered" @click="exportOpen = true"><FileDown class="ic" />导出…</Btn>
+    <Btn variant="glass" :disabled="!total && !filtered" @click="exportOpen = true"><FileDown class="ic" />{{ t("导出…") }}</Btn>
   </div>
 
   <div class="h2-canvas canvas-cl">
-    <section class="paper cl-list" aria-label="命令列表">
+    <section class="paper cl-list" :aria-label="t('命令列表')">
       <div v-if="loading" class="cl-sk"><div v-for="n in 7" :key="n" class="cl-r"><Skeleton shape="sq" :w="18" :h="18" /><div class="m"><Skeleton :w="`${60 - n * 3}%`" :h="12" /><Skeleton :w="120" :h="10" style="margin-top: 7px" /></div></div></div>
-      <div v-else-if="err" class="cl-empty"><div><div class="ic-box"><CircleAlert class="ic" /></div><h3>没能读取命令记录</h3><p>{{ err }}</p><Btn size="sm" variant="out" @click="load()"><RefreshCw class="ic sm" />重试</Btn></div></div>
+      <div v-else-if="err" class="cl-empty"><div><div class="ic-box"><CircleAlert class="ic" /></div><h3>{{ t("没能读取命令记录") }}</h3><p>{{ err }}</p><Btn size="sm" variant="out" @click="load()"><RefreshCw class="ic sm" />{{ t("重试") }}</Btn></div></div>
       <div v-else-if="empty && !filtered" class="cl-empty">
         <div>
           <div class="ic-box"><ScrollText class="ic" /></div>
-          <h3>还没有命令记录</h3>
-          <p>OpenSvn 每运行一条 svn 命令，都会记在这里：命令、用了多久、结果和输出。只存在这台电脑上，保留最近 {{ settings.cmdlogDays }} 天。</p>
-          <Btn size="sm" variant="out" style="margin-top: 12px" @click="toSettings"><Settings class="ic sm" />命令记录设置</Btn>
+          <h3>{{ t("还没有命令记录") }}</h3>
+          <p>{{ t("OpenSvn 每运行一条 svn 命令，都会记在这里：命令、用了多久、结果和输出。只存在这台电脑上，保留最近 {days} 天。", { days: settings.cmdlogDays }) }}</p>
+          <Btn size="sm" variant="out" style="margin-top: 12px" @click="toSettings"><Settings class="ic sm" />{{ t("命令记录设置") }}</Btn>
         </div>
       </div>
       <div v-else-if="empty" class="cl-empty">
         <div>
           <div class="ic-box"><Search class="ic" /></div>
-          <h3>没有匹配的记录</h3>
-          <p>搜索会找命令、输出和备注。换个关键词，或者把筛选放宽。</p>
-          <Btn size="sm" variant="out" @click="resetFilters">清除筛选</Btn>
+          <h3>{{ t("没有匹配的记录") }}</h3>
+          <p>{{ t("搜索会找命令、输出和备注。换个关键词，或者把筛选放宽。") }}</p>
+          <Btn size="sm" variant="out" @click="resetFilters">{{ t("清除筛选") }}</Btn>
         </div>
       </div>
       <template v-else>
@@ -398,94 +402,99 @@ const empty = computed(() => !loading.value && !err.value && items.value.length 
                   <template v-for="(k, i) in lineTokens(c)" :key="i">
                     <span v-if="k.t === 'svn'" class="sv">svn </span>
                     <b v-else-if="k.t === 'sub'">{{ k.s }} </b>
-                    <span v-else-if="k.t === 'mask'" class="ar">{{ k.pre }}<span class="mk" title="密码已打码，记录里不存原文"><LockKeyhole class="ic" />••••••</span>{{ k.post }} </span>
+                    <span v-else-if="k.t === 'mask'" class="ar">{{ k.pre }}<span class="mk" :title="t('密码已打码，记录里不存原文')"><LockKeyhole class="ic" />••••••</span>{{ k.post }} </span>
                     <span v-else class="ar"><template v-for="(m, j) in mark(k.s)" :key="j"><mark v-if="m.hit">{{ m.text }}</mark><template v-else>{{ m.text }}</template></template> </span>
                   </template>
                 </div>
                 <div class="sub">
                   <span class="wcd" :style="{ '--wh': wcHue(c.wc) }"></span>
-                  <span class="nm">{{ c.wc ? wcName(c.wc) : "不在工作副本里" }}</span>
-                  <span v-if="c.has_note" class="nt" title="有备注"><NotebookPen class="ic" /></span>
+                  <span class="nm">{{ c.wc ? wcName(c.wc) : t('不在工作副本里') }}</span>
+                  <span v-if="c.has_note" class="nt" :title="t('有备注')"><NotebookPen class="ic" /></span>
                 </div>
               </div>
               <div class="rt"><span class="mono t">{{ clock(c.started_ms) }}</span><span :class="['mono', 'du', { slow: isSlow(c) }]">{{ c.result === "running" ? durText(Date.now() - c.started_ms, true) : durText(c.duration_ms) }}</span></div>
             </div>
           </template>
-          <div v-if="items.length < total" class="cl-more"><Btn size="sm" variant="out" @click="load(true)">再读 {{ Math.min(PAGE, total - items.length) }} 条</Btn></div>
+          <div v-if="items.length < total" class="cl-more"><Btn size="sm" variant="out" @click="load(true)">{{ t("再读 {n} 条", { n: Math.min(PAGE, total - items.length) }) }}</Btn></div>
         </div>
         <div class="cl-foot">
-          <span>{{ filtered ? `筛出 ${total} 条，` : "" }}保留最近 {{ settings.cmdlogDays }} 天，共 {{ stats?.count ?? total }} 条</span>
+          <span>{{ filtered ? clauses([t("筛出 {n} 条", { n: total }), t("保留最近 {days} 天，共 {n} 条", { days: settings.cmdlogDays, n: stats?.count ?? total })]) : t("保留最近 {days} 天，共 {n} 条", { days: settings.cmdlogDays, n: stats?.count ?? total }) }}</span>
           <span class="sp" />
-          <Btn variant="link" size="xs" @click="toSettings"><Settings class="ic sm" />设置</Btn>
+          <Btn variant="link" size="xs" @click="toSettings"><Settings class="ic sm" />{{ t("设置") }}</Btn>
         </div>
       </template>
     </section>
 
-    <section class="paper cl-insp" aria-label="命令详情">
-      <div v-if="!detail" class="cl-empty"><div><div class="ic-box"><ScrollText class="ic" /></div><h3>{{ detailBusy ? "正在读取…" : "选一条记录" }}</h3></div></div>
+    <section class="paper cl-insp" :aria-label="t('命令详情')">
+      <div v-if="!detail" class="cl-empty"><div><div class="ic-box"><ScrollText class="ic" /></div><h3>{{ detailBusy ? t('正在读取…') : t('选一条记录') }}</h3></div></div>
       <div v-else :key="detail.id" :class="['swap-w']">
         <div class="cl-h">
           <span :class="['cl-sti', `st-${detail.result}`]"><component :is="ICONS[detail.result]" :class="['ic', { spin: detail.result === 'running' }]" /></span>
           <div class="t">
             <div class="fn mono">svn {{ detail.subcommand }}</div>
-            <div class="fk">{{ RESULT_TEXT[detail.result] }}　{{ detail.result === "running" ? `已运行 ${durText(Date.now() - detail.started_ms)}` : `用了 ${durText(detail.duration_ms)}` }}{{ isSlow(detail) ? "（比较慢）" : "" }}</div>
+            <div class="fk">{{ RESULT_TEXT[detail.result] }}{{ WIDE_SPACE }}{{ detail.result === "running" ? t("已运行 {time}", { time: durText(Date.now() - detail.started_ms) }) : t("用了 {time}", { time: durText(detail.duration_ms) }) }}{{ isSlow(detail) ? t('（比较慢）') : "" }}</div>
           </div>
-          <Btn v-if="detail.result === 'running'" size="sm" variant="out" @click="stop"><X class="ic sm" />停止</Btn>
-          <Btn v-if="xfSession" size="sm" variant="out" @click="tfs.openPanel(xfSession.id); router.push('/workspace')">传输清单</Btn>
-          <Btn size="sm" variant="out" @click="copyText(cmdPlain(), '命令')"><Copy class="ic sm" />复制命令</Btn>
-          <Btn size="sm" variant="ghost" icon title="更多" aria-label="更多" @click="moreMenu"><Ellipsis class="ic" /></Btn>
+          <Btn v-if="detail.result === 'running'" size="sm" variant="out" @click="stop"><X class="ic sm" />{{ t("停止") }}</Btn>
+          <Btn v-if="xfSession" size="sm" variant="out" @click="tfs.openPanel(xfSession.id); router.push('/workspace')">{{ t("传输清单") }}</Btn>
+          <Btn size="sm" variant="out" @click="copyText(cmdPlain(), t('已复制命令'))"><Copy class="ic sm" />{{ t("复制命令") }}</Btn>
+          <Btn size="sm" variant="ghost" icon :title="t('更多')" :aria-label="t('更多')" @click="moreMenu"><Ellipsis class="ic" /></Btn>
         </div>
         <div class="cl-cmd mono">
           <template v-for="(k, i) in full" :key="i">
             <span v-if="k.t === 'svn'" class="sv">svn </span>
             <b v-else-if="k.t === 'sub'">{{ k.s }} </b>
-            <span v-else-if="k.t === 'fixed'" class="fx" title="OpenSvn 每次都会加的参数">{{ k.s }} </span>
-            <span v-else-if="k.t === 'mask'" class="ar">{{ k.pre }}<span class="mk" :title="k.pre ? '地址里的密码已打码，记录里不存原文' : '密码已打码，记录里不存原文'"><LockKeyhole class="ic" />••••••</span>{{ k.post }} </span>
+            <span v-else-if="k.t === 'fixed'" class="fx" :title="t('OpenSvn 每次都会加的参数')">{{ k.s }} </span>
+            <span v-else-if="k.t === 'mask'" class="ar">{{ k.pre }}<span class="mk" :title="k.pre ? t('地址里的密码已打码，记录里不存原文') : t('密码已打码，记录里不存原文')"><LockKeyhole class="ic" />••••••</span>{{ k.post }} </span>
             <span v-else class="ar"><template v-for="(m, j) in mark(k.s)" :key="j"><mark v-if="m.hit">{{ m.text }}</mark><template v-else>{{ m.text }}</template></template> </span>
           </template>
         </div>
         <div class="cl-facts">
-          <span>工作副本</span><span><template v-if="detail.wc"><span class="wcd" :style="{ '--wh': wcHue(detail.wc) }"></span>{{ wcName(detail.wc) }}</template><template v-else>不在工作副本里</template></span>
-          <span>目录</span><span><span class="mono" :title="cwdText">{{ cwdText }}</span></span>
-          <span>开始</span><span class="mono">{{ startedToday ? "" : day(detail.started_ms) + " " }}{{ clock(detail.started_ms) }}</span>
+          <span>{{ t("工作副本") }}</span><span><template v-if="detail.wc"><span class="wcd" :style="{ '--wh': wcHue(detail.wc) }"></span>{{ wcName(detail.wc) }}</template><template v-else>{{ t("不在工作副本里") }}</template></span>
+          <span>{{ t("目录") }}</span><span><span class="mono" :title="cwdText">{{ cwdText }}</span></span>
+          <span>{{ t("开始") }}</span><span class="mono">{{ startedToday ? "" : day(detail.started_ms) + " " }}{{ clock(detail.started_ms) }}</span>
         </div>
         <div class="cl-tabs">
-          <Seg :model-value="curTab" :options="[{ value: 'out', label: `输出${outLines.length ? ' ' + outLines.length : ''}` }, { value: 'err', label: `错误${errLines.length ? ' ' + errLines.length : ''}` }]" @update:model-value="tab = $event as 'out' | 'err'" />
+          <Seg :model-value="curTab" :options="[{ value: 'out', label: t('输出') + (outLines.length ? ' ' + outLines.length : '') }, { value: 'err', label: t('错误') + (errLines.length ? ' ' + errLines.length : '') }]" @update:model-value="tab = $event as 'out' | 'err'" />
           <span class="sp"></span>
-          <Btn size="xs" variant="ghost" icon title="复制输出" aria-label="复制输出" :disabled="!lines.length" @click="copyText(lines.join('\n'), '输出')"><Copy class="ic" /></Btn>
+          <Btn size="xs" variant="ghost" icon :title="t('复制输出')" :aria-label="t('复制输出')" :disabled="!lines.length" @click="copyText(lines.join('\n'), t('已复制输出'))"><Copy class="ic" /></Btn>
         </div>
         <div class="cl-ob">
-          <div v-if="detail.binary_size && curTab === 'out'" class="cl-bin"><Binary class="ic" /><span>二进制输出，{{ sizeText(detail.binary_size) }}，没有存</span></div>
-          <div v-else-if="!lines.length" class="cl-bin"><Info class="ic" /><span>{{ curTab === "err" ? "没有错误输出" : detail.result === "running" ? "等待输出…" : "没有输出" }}</span></div>
+          <div v-if="detail.binary_size && curTab === 'out'" class="cl-bin"><Binary class="ic" /><span>{{ t("二进制输出，{size}，没有存", { size: sizeText(detail.binary_size) }) }}</span></div>
+          <div v-else-if="!lines.length" class="cl-bin"><Info class="ic" /><span>{{ curTab === "err" ? t('没有错误输出') : detail.result === "running" ? t('等待输出…') : t('没有输出') }}</span></div>
           <div v-else :class="['cl-out', 'mono', curTab]">
             <div v-for="(l, k) in lines" :key="k" class="ol"><span class="g">{{ k + 1 }}</span><span class="c"><template v-for="(m, j) in mark(l)" :key="j"><mark v-if="m.hit">{{ m.text }}</mark><template v-else>{{ m.text }}</template></template>{{ l ? "" : " " }}</span></div>
             <div v-if="detail.result === 'running'" class="ol"><span class="g"></span><span class="c"><span class="cl-caret"></span></span></div>
-            <div v-if="detail.truncated" class="ol more"><span class="g"></span><span class="c">输出太长，只存了前 64 KB。导出后看已存的部分</span></div>
+            <div v-if="detail.truncated" class="ol more"><span class="g"></span><span class="c">{{ t("输出太长，只存了前 64 KB。导出后看已存的部分") }}</span></div>
           </div>
         </div>
         <div v-if="editing" class="cl-note edit">
-          <textarea ref="noteEl" v-model="draft" rows="2" placeholder="写点什么：为什么失败、后来怎么解决的。写了备注的记录不会被自动清理。" @keydown="onNoteKey"></textarea>
-          <div class="b"><span class="muted">{{ mod }} Enter 保存</span><Btn size="xs" variant="out" @click="editing = false">取消</Btn><Btn size="xs" variant="primary" @click="saveNote">保存</Btn></div>
+          <textarea ref="noteEl" v-model="draft" rows="2" :placeholder="t('写点什么：为什么失败、后来怎么解决的。写了备注的记录不会被自动清理。')" @keydown="onNoteKey"></textarea>
+          <div class="b"><span class="muted">{{ t("{mod} Enter 保存", { mod }) }}</span><Btn size="xs" variant="out" @click="editing = false">{{ t("取消") }}</Btn><Btn size="xs" variant="primary" @click="saveNote">{{ t("保存") }}</Btn></div>
         </div>
-        <div v-else-if="detail.note" class="cl-note has" title="点一下修改" @click="startNote"><NotebookPen class="ic" /><span>{{ detail.note }}</span></div>
-        <button v-else class="cl-note add" @click="startNote"><NotebookPen class="ic" />加一条备注</button>
+        <div v-else-if="detail.note" class="cl-note has" :title="t('点一下修改')" @click="startNote"><NotebookPen class="ic" /><span>{{ detail.note }}</span></div>
+        <button v-else class="cl-note add" @click="startNote"><NotebookPen class="ic" />{{ t("加一条备注") }}</button>
       </div>
     </section>
   </div>
 
-  <Dialog :open="exportOpen" title="导出命令记录" :icon="FileDown" :width="440" @close="exportOpen = false">
-    <p class="dlg-desc">写成一个文件，方便发给同事或附在问题单里。</p>
+  <Dialog :open="exportOpen" :title="t('导出命令记录')" :icon="FileDown" :width="440" @close="exportOpen = false">
+    <p class="dlg-desc">{{ t("写成一个文件，方便发给同事或附在问题单里。") }}</p>
     <div class="ex-opts">
-      <div class="ex-l">范围</div>
-      <label :class="['rd', { on: exportScope === 'filtered' }]" @click.prevent="exportScope = 'filtered'"><span class="rdo"></span><span><b>现在筛出来的 {{ total }} 条</b><small>{{ st.wc ? wcName(st.wc) + "，" : "" }}{{ st.query ? `搜「${st.query}」，` : "" }}{{ resLabel }}</small></span></label>
-      <label :class="['rd', { on: exportScope === 'all' }]" @click.prevent="exportScope = 'all'"><span class="rdo"></span><span><b>全部 {{ stats?.count ?? "" }} 条</b><small>最近 {{ settings.cmdlogDays }} 天</small></span></label>
-      <div class="ex-l">格式</div>
-      <Seg v-model="exportFmt" :options="[{ value: 'text', label: '文本（.log）' }, { value: 'json', label: 'JSON' }]" />
+      <div class="ex-l">{{ t("范围") }}</div>
+      <label :class="['rd', { on: exportScope === 'filtered' }]" @click.prevent="exportScope = 'filtered'"><span class="rdo"></span><span><b>{{ t("现在筛出来的 {n} 条", { n: total }) }}</b><small>{{ clauses([st.wc ? wcName(st.wc) : "", st.query ? t("搜「{q}」", { q: st.query }) : "", resLabel].filter(Boolean)) }}</small></span></label>
+      <label :class="['rd', { on: exportScope === 'all' }]" @click.prevent="exportScope = 'all'"><span class="rdo"></span><span><b>{{ t("全部 {n} 条", { n: stats?.count ?? "" }) }}</b><small>{{ t("最近 {days} 天", { days: settings.cmdlogDays }) }}</small></span></label>
+      <div class="ex-l">{{ t("格式") }}</div>
+      <Seg v-model="exportFmt" :options="[{ value: 'text', label: t('文本（.log）') }, { value: 'json', label: 'JSON' }]" />
     </div>
-    <div class="note info"><LockKeyhole class="ic" /><span>密码和地址里的密码在写进记录之前就打了码，导出的文件里也是 <span class="mono">••••••</span>。</span></div>
+    <div class="note info"><LockKeyhole class="ic" /><span><T k="密码和地址里的密码在写进记录之前就打了码，导出的文件里也是 {mask}。"><template #mask><span class="mono">••••••</span></template></T></span></div>
     <template #footer>
-      <Btn variant="out" @click="exportOpen = false">取消</Btn>
-      <Btn variant="primary" :loading="exportBusy" @click="doExport"><FileDown class="ic" />导出…</Btn>
+      <Btn variant="out" @click="exportOpen = false">{{ t("取消") }}</Btn>
+      <Btn variant="primary" :loading="exportBusy" @click="doExport"><FileDown class="ic" />{{ t("导出…") }}</Btn>
     </template>
   </Dialog>
 </template>
+
+<style>
+/* English is longer than Chinese: these rules only apply to it. */
+html[lang="en"] .h2-bar .btn.gbtn { flex: none; }
+</style>

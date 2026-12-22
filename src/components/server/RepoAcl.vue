@@ -287,7 +287,7 @@ watch(
     <template v-else>
       <div class="me-strip acl-scope">
         <Seg :model-value="sv.scope" :options="scopeOpts" @update:model-value="(v) => setScope(String(v))" />
-        <span v-if="sv.scope === 'repo'"><T k="改动只写进 {section}，带 {icon} 的格子是所有仓库共用的规则。"><template #section><span class="mono">[{{ sv.curRepo }}:/{{ t("路径") }}]</span></template><template #icon><Globe class="ic xs" /></template></T></span>
+        <span v-if="sv.scope === 'repo'"><T k="改动只写进 {section}，带 {icon} 的格子是所有仓库共用的规则。"><template #section><span class="mono">[{{ sv.curRepo }}:/{{ t("路径", { ctx: "placeholder" }) }}]</span></template><template #icon><Globe class="ic xs" /></template></T></span>
         <span v-else><T k="改动写进 {section}，对 {n} 个仓库生效：{list}。" :params="{ n: usedBy.length, list: listText(usedBy) }"><template #section><span class="mono">{{ t("[/路径]") }}</span></template></T></span>
       </div>
       <div v-if="selUser" class="me-strip">

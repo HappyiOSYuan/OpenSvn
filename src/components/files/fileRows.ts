@@ -1,4 +1,5 @@
 // Turns the loaded listings, the open directories and the view options into the flat rows of the table.
+import { t } from "../../i18n";
 import type { DirItem, SvnStatus } from "../../api/types";
 import type { WcFiles } from "../../stores/files";
 import { dirKey, isUnversioned, itemChanged, sortItems, type SortKey } from "../../utils/files";
@@ -101,7 +102,7 @@ export function buildRows(files: WcFiles, o: RowOpts): RowsOut {
     if (o.onlyChanged) items = items.filter(changedHere);
     const sorted = sortItems(items, o.sortKey, o.sortDir);
     if (sorted.length === 0 && dir !== "") {
-      rows.push({ t: "hint", key: `em:${dir}`, depth, dir, message: o.onlyChanged ? "里面没有有改动的项" : "这个目录是空的" });
+      rows.push({ t: "hint", key: `em:${dir}`, depth, dir, message: o.onlyChanged ? t("里面没有有改动的项") : t("这个目录是空的") });
       return;
     }
     for (const it of sorted) {

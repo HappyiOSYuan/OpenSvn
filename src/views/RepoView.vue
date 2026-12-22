@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import {
   ExternalLink,
   ArrowUp,
@@ -145,51 +146,51 @@ function rowDbl(r: Extract<Row, { t: "item" }>) {
 function lockText(e: Extract<Row, { t: "item" }>["e"]) {
   return e.lock ? e.lock.owner : "";
 }
-const PAST_TIP = "在看过去的版本，不能在这里改。回到最新后再操作。";
+const pastTip = () => t("在看过去的版本，不能在这里改。回到最新后再操作。");
 
 // ---- menus ----
 function rowItems(r: Extract<Row, { t: "item" }>): FMenuItem[] {
   const e = r.e;
-  const dis = past.value ? { disabled: true, why: PAST_TIP, sub: "在看过去的版本" } : {};
+  const dis = past.value ? { disabled: true, why: pastTip(), sub: t("在看过去的版本") } : {};
   const p = r.path;
   const multi = repo.multi.length > 1 && repo.multi.includes(p);
   const paths = multi ? repo.multi : [p];
   const items: FMenuItem[] = [];
   if (!multi) {
     if (e.kind === "dir") {
-      items.push({ label: "打开", run: () => void repo.cd(p) });
-      items.push({ label: "检出…", icon: FolderDown, run: () => repo.openCheckout(p) });
-      items.push({ label: "导出…", icon: FileDown, run: () => exportAt(p, false) });
+      items.push({ label: t("打开"), run: () => void repo.cd(p) });
+      items.push({ label: t("检出…"), icon: FolderDown, run: () => repo.openCheckout(p) });
+      items.push({ label: t("导出…"), icon: FileDown, run: () => exportAt(p, false) });
       items.push({ sep: true });
-      items.push({ label: "在里面新建目录", icon: FolderPlus, ...dis, run: () => repo.startMkdir(p) });
-      items.push({ label: "导入到这里…", icon: FolderInput, ...dis, run: () => void importTo(p) });
+      items.push({ label: t("在里面新建目录"), icon: FolderPlus, ...dis, run: () => repo.startMkdir(p) });
+      items.push({ label: t("导入到这里…"), icon: FolderInput, ...dis, run: () => void importTo(p) });
     } else {
-      items.push({ label: "预览", run: () => repo.setWide("pv") });
-      items.push({ label: "快速查看", kb: "空格", run: () => quickLook(p) });
-      items.push({ label: "用默认程序打开", icon: ExternalLink, run: () => void repo.openWithApp([p]) });
-      items.push({ label: "导出…", icon: FileDown, run: () => exportAt(p, true) });
-      items.push({ label: "逐行追溯", run: () => repo.setWide("blame") });
+      items.push({ label: t("预览"), run: () => repo.setWide("pv") });
+      items.push({ label: t("快速查看"), kb: t("空格"), run: () => quickLook(p) });
+      items.push({ label: t("用默认程序打开"), icon: ExternalLink, run: () => void repo.openWithApp([p]) });
+      items.push({ label: t("导出…"), icon: FileDown, run: () => exportAt(p, true) });
+      items.push({ label: t("逐行追溯"), run: () => repo.setWide("blame") });
       items.push({ sep: true });
       items.push(
         e.lock
-          ? { label: "解锁…", icon: LockOpen, ...dis, run: () => (repo.dlg = { kind: "break", path: p, owner: e.lock!.owner, comment: e.lock!.comment ?? "" }) }
-          : { label: "加锁…", icon: Lock, ...dis, run: () => (repo.dlg = { kind: "lock", path: p }) },
+          ? { label: t("解锁…"), icon: LockOpen, ...dis, run: () => (repo.dlg = { kind: "break", path: p, owner: e.lock!.owner, comment: e.lock!.comment ?? "" }) }
+          : { label: t("加锁…"), icon: Lock, ...dis, run: () => (repo.dlg = { kind: "lock", path: p }) },
       );
     }
     items.push({ sep: true });
-    items.push({ label: "复制地址", icon: Link2, run: () => void repo.copyUrl(p) });
+    items.push({ label: t("复制地址"), icon: Link2, run: () => void repo.copyUrl(p) });
     items.push({ sep: true });
-    items.push({ label: "改名…", icon: Pencil, kb: "Enter", ...dis, run: () => repo.startRename(p) });
+    items.push({ label: t("改名…"), icon: Pencil, kb: "Enter", ...dis, run: () => repo.startRename(p) });
   }
   if (multi) {
     const files = paths.filter((x) => repo.itemRows.some((q) => q.path === x && q.e.kind === "file"));
-    if (files.length) items.push({ label: `用默认程序打开 ${files.length} 个文件`, icon: ExternalLink, run: () => void repo.openWithApp(files) });
+    if (files.length) items.push({ label: t("用默认程序打开 {n} 个文件", { n: files.length }), icon: ExternalLink, run: () => void repo.openWithApp(files) });
   }
-  items.push({ label: "移动到…", icon: FolderInput, ...dis, run: () => (repo.dlg = { kind: "move", paths, dest: null, copy: false }) });
-  if (!multi && isBranchLayer(p)) items.push({ label: "新建分支或标签…", icon: GitBranchPlus, sub: `从 ${nameOf(p)} 复制，在服务器上完成`, run: () => (repo.dlg = { kind: "copy", path: p, as: "branch" }) });
-  else items.push({ label: "复制到…", icon: CopyPlus, run: () => (multi || past.value ? (repo.dlg = { kind: "move", paths, dest: null, copy: true }) : (repo.dlg = { kind: "copy", path: p, as: "copy" })) });
+  items.push({ label: t("移动到…"), icon: FolderInput, ...dis, run: () => (repo.dlg = { kind: "move", paths, dest: null, copy: false }) });
+  if (!multi && isBranchLayer(p)) items.push({ label: t("新建分支或标签…"), icon: GitBranchPlus, sub: t("从 {name} 复制，在服务器上完成", { name: nameOf(p) }), run: () => (repo.dlg = { kind: "copy", path: p, as: "branch" }) });
+  else items.push({ label: t("复制到…"), icon: CopyPlus, run: () => (multi || past.value ? (repo.dlg = { kind: "move", paths, dest: null, copy: true }) : (repo.dlg = { kind: "copy", path: p, as: "copy" })) });
   items.push({ sep: true });
-  items.push({ label: "删除…", icon: Trash2, danger: true, ...dis, run: () => (repo.dlg = { kind: "delete", paths }) });
+  items.push({ label: t("删除…"), icon: Trash2, danger: true, ...dis, run: () => (repo.dlg = { kind: "delete", paths }) });
   return items;
 }
 function rowMenu(ev: MouseEvent, r: Extract<Row, { t: "item" }>) {
@@ -209,13 +210,13 @@ function blankMenu(ev: MouseEvent) {
     x: ev.clientX,
     y: ev.clientY,
     items: [
-      { label: "新建目录", icon: FolderPlus, disabled: past.value, why: PAST_TIP, run: () => mkHere() },
-      { label: "导入…", icon: FolderInput, disabled: past.value, why: PAST_TIP, run: () => void importTo(repo.dir) },
+      { label: t("新建目录"), icon: FolderPlus, disabled: past.value, why: pastTip(), run: () => mkHere() },
+      { label: t("导入…"), icon: FolderInput, disabled: past.value, why: pastTip(), run: () => void importTo(repo.dir) },
       { sep: true },
-      { label: "导出…", icon: FileDown, run: () => exportAt(repo.dir, false) },
-      { label: "检出…", icon: FolderDown, run: () => repo.openCheckout(repo.dir) },
+      { label: t("导出…"), icon: FileDown, run: () => exportAt(repo.dir, false) },
+      { label: t("检出…"), icon: FolderDown, run: () => repo.openCheckout(repo.dir) },
       { sep: true },
-      { label: "复制地址", icon: Link2, run: () => void repo.copyUrl(repo.dir) },
+      { label: t("复制地址"), icon: Link2, run: () => void repo.copyUrl(repo.dir) },
     ],
   };
 }
@@ -226,22 +227,22 @@ function openMore() {
     x: r.right - 200,
     y: r.bottom + 6,
     items: [
-      { label: "复制地址", icon: Link2, run: () => void repo.copyUrl(repo.dir) },
-      { label: "检出这一层…", icon: FolderDown, run: () => repo.openCheckout(repo.dir) },
-      { label: "导出这一层…", icon: FileDown, run: () => exportAt(repo.dir, false) },
+      { label: t("复制地址"), icon: Link2, run: () => void repo.copyUrl(repo.dir) },
+      { label: t("检出这一层…"), icon: FolderDown, run: () => repo.openCheckout(repo.dir) },
+      { label: t("导出这一层…"), icon: FileDown, run: () => exportAt(repo.dir, false) },
       { sep: true },
-      { label: "改名…", icon: Pencil, run: () => b.value && ((repo.renaming = b.value.id), void 0) },
+      { label: t("改名…"), icon: Pencil, run: () => b.value && ((repo.renaming = b.value.id), void 0) },
     ],
   };
 }
 
 // ---- export / import ----
 function exportAt(p: string, file: boolean) {
-  repo.dlg = { kind: "export", url: repo.urlFor(p), file, name: p ? nameOf(p) : b.value ? repo.nameOfBm(b.value) : "仓库", rev: past.value ? repo.rev : null, fromHistory: null };
+  repo.dlg = { kind: "export", url: repo.urlFor(p), file, name: p ? nameOf(p) : b.value ? repo.nameOfBm(b.value) : t("仓库"), rev: past.value ? repo.rev : null, fromHistory: null };
 }
 async function importTo(dest: string) {
   if (past.value) return;
-  const local = await pickFolder({ directory: true, title: "选择要导入的文件夹" }).catch(() => null);
+  const local = await pickFolder({ directory: true, title: t("选择要导入的文件夹") }).catch(() => null);
   const picked = Array.isArray(local) ? local[0] : local;
   if (!picked) return;
   repo.dlg = { kind: "import", dest, local: picked };
@@ -276,7 +277,7 @@ function dropDrop(e: DragEvent) {
   const entry = e.dataTransfer?.items?.[0]?.webkitGetAsEntry?.();
   if (!f) return;
   if (entry && !entry.isDirectory) {
-    pod.result({ wcPath: null, tone: "info", title: "这里只能导入文件夹", sub: "把整个文件夹拖进来", ttl: 4000 });
+    pod.result({ wcPath: null, tone: "info", title: t("这里只能导入文件夹"), sub: t("把整个文件夹拖进来"), ttl: 4000 });
     return;
   }
   const local = window.opensvn?.pathForFile?.(f) || "";
@@ -291,7 +292,7 @@ function quickLook(at?: string) {
   for (const r of repo.itemRows) {
     if (r.e.kind === "dir") continue;
     if (r.path === (at ?? repo.sel)) index = items.length;
-    items.push({ id: r.path, name: r.e.name, remote: { url: repo.urlFor(r.path), rev: repo.past ? repo.rev : null, headRev: repo.head }, source: repo.past && repo.rev != null ? `仓库 r${repo.rev}` : "仓库最新版本" });
+    items.push({ id: r.path, name: r.e.name, remote: { url: repo.urlFor(r.path), rev: repo.past ? repo.rev : null, headRev: repo.head }, source: repo.past && repo.rev != null ? t("仓库 r{rev}", { rev: repo.rev }) : t("仓库最新版本") });
   }
   void extras.quickLookOpen(items, index);
 }
@@ -393,7 +394,7 @@ const drag = ref<Drag | null>(null);
 function rowDown(e: PointerEvent, r: Extract<Row, { t: "item" }>) {
   if (e.button !== 0 || past.value || repo.edit) return;
   const paths = repo.multi.length > 1 && repo.multi.includes(r.path) ? [...repo.multi] : [r.path];
-  drag.value = { paths, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, copy: false, over: null, label: paths.length > 1 ? `${paths.length} 项` : r.e.name, icon: r.e.kind === "dir" ? Folder : fileIcon(r.e.name) };
+  drag.value = { paths, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, copy: false, over: null, label: paths.length > 1 ? t("{n} 项", { n: paths.length }) : r.e.name, icon: r.e.kind === "dir" ? Folder : fileIcon(r.e.name) };
   window.addEventListener("pointermove", dragMove);
   window.addEventListener("pointerup", dragUp, { once: true });
 }
@@ -427,14 +428,14 @@ function dragUp(e: PointerEvent) {
 }
 onBeforeUnmount(() => window.removeEventListener("pointermove", dragMove));
 
-const subtitle = computed(() => (repo.levelCount === 1 ? "1 项" : `${repo.levelCount} 项`));
+const subtitle = computed(() => (repo.levelCount === 1 ? t("{n} 项", { n: 1 }) : t("{n} 项", { n: repo.levelCount })));
 const placeholder = computed(() => (repo.first ? false : repo.dirs[repo.dir]?.phase === "ready" && !repo.levelCount));
 const dirErr = computed(() => (repo.dirs[repo.dir]?.phase === "error" ? repo.dirs[repo.dir].error : null));
 const dirDesc = computed(() => {
   const e = dirErr.value;
   if (!e || e.kind !== "authz_denied") return e?.message ?? "";
   const who = e.account || repo.me;
-  return `${who ? `当前账号 ${who}。` : ""}服务器认得这个账号，但没有给它读这个目录的权限。`;
+  return who ? t("当前账号 {who}。服务器认得这个账号，但没有给它读这个目录的权限。", { who }) : t("服务器认得这个账号，但没有给它读这个目录的权限。");
 });
 const filtering = computed(() => repo.q.trim() !== "");
 void ArrowUp;
@@ -445,10 +446,10 @@ void Upload;
 
 <template>
   <header class="ws-bar">
-    <h1>{{ b ? repo.nameOfBm(b) : "仓库" }}</h1>
-    <div v-if="b" class="rb-crumb" aria-label="路径">
-      <button type="button" class="root" title="仓库根目录" data-drop="\u0000root" :class="{ 'drop-t': drag?.moved && drag.over === '' }" @click="repo.cd('')"><Database /></button>
-      <template v-if="shownCrumbs.hidden.length"><span class="sl">/</span><button type="button" title="更前面的目录" @click="hiddenMenu"><Ellipsis style="width: 14px; height: 14px; vertical-align: -3px" /></button></template>
+    <h1>{{ b ? repo.nameOfBm(b) : t('仓库') }}</h1>
+    <div v-if="b" class="rb-crumb" :aria-label="t('路径')">
+      <button type="button" class="root" :title="t('仓库根目录')" data-drop="\u0000root" :class="{ 'drop-t': drag?.moved && drag.over === '' }" @click="repo.cd('')"><Database /></button>
+      <template v-if="shownCrumbs.hidden.length"><span class="sl">/</span><button type="button" :title="t('更前面的目录')" @click="hiddenMenu"><Ellipsis style="width: 14px; height: 14px; vertical-align: -3px" /></button></template>
       <template v-for="(c, i) in shownCrumbs.list" :key="c">
         <span class="sl">/</span>
         <button type="button" :data-drop="c" :class="{ cur: i === shownCrumbs.list.length - 1, 'drop-t': drag?.moved && drag.over === c }" @click="repo.cd(c)">{{ nameOf(c) }}</button>
@@ -457,12 +458,12 @@ void Upload;
     <span class="ws-sp" />
     <label v-if="b" :class="['field-in', 'ws-search', { filled: repo.q }]">
       <Search class="ic sm" aria-hidden="true" />
-      <input v-model="repo.q" type="text" placeholder="在这一层查找" aria-label="在这一层查找" />
-      <button v-if="repo.q" type="button" class="ws-clr" aria-label="清除查找" @click="repo.q = ''"><X class="ic xs" /></button>
+      <input v-model="repo.q" type="text" :placeholder="t('在这一层查找')" :aria-label="t('在这一层查找')" />
+      <button v-if="repo.q" type="button" class="ws-clr" :aria-label="t('清除查找')" @click="repo.q = ''"><X class="ic xs" /></button>
     </label>
     <RepoRevPop v-if="b" />
-    <Btn v-if="b" variant="glass" icon title="刷新" :loading="repo.dirs[repo.dir]?.refreshing" @click="repo.refresh()"><RefreshCw /></Btn>
-    <span v-if="b" ref="moreBtn"><Btn variant="glass" icon title="更多" @click="openMore"><Ellipsis /></Btn></span>
+    <Btn v-if="b" variant="glass" icon :title="t('刷新')" :loading="repo.dirs[repo.dir]?.refreshing" @click="repo.refresh()"><RefreshCw /></Btn>
+    <span v-if="b" ref="moreBtn"><Btn variant="glass" icon :title="t('更多')" @click="openMore"><Ellipsis /></Btn></span>
   </header>
 
   <div v-if="!b" class="ws-canvas">
@@ -470,69 +471,69 @@ void Upload;
       <div class="rb-empty" style="position: static; flex: 1">
         <div>
           <div class="ic-box"><FolderTree /></div>
-          <h3>{{ repo.loaded && !repo.shown.length ? "还没有仓库书签" : "选一个仓库" }}</h3>
-          <p>{{ repo.loaded && !repo.shown.length ? "添加服务器上的仓库地址，不用先检出就能看目录、预览文件、看历史。" : "在左侧「仓库」里点一个书签。" }}</p>
-          <Btn v-if="repo.loaded && !repo.shown.length" variant="primary" style="margin-top: 14px" @click="repo.dlg = { kind: 'bm-add' }">添加仓库</Btn>
+          <h3>{{ repo.loaded && !repo.shown.length ? t('还没有仓库书签') : t('选一个仓库') }}</h3>
+          <p>{{ repo.loaded && !repo.shown.length ? t('添加服务器上的仓库地址，不用先检出就能看目录、预览文件、看历史。') : t('在左侧「仓库」里点一个书签。') }}</p>
+          <Btn v-if="repo.loaded && !repo.shown.length" variant="primary" style="margin-top: 14px" @click="repo.dlg = { kind: 'bm-add' }">{{ t("添加仓库") }}</Btn>
         </div>
       </div>
     </section>
   </div>
 
   <div v-else :class="['ws-canvas', 'rb-canvas', { wide: !!repo.wide }]">
-    <section class="paper rb-tbl" aria-label="仓库目录" @dragenter="dropEnter" @dragover="dropOver" @dragleave="dropLeave" @drop="dropDrop">
+    <section class="paper rb-tbl" :aria-label="t('仓库目录')" @dragenter="dropEnter" @dragover="dropOver" @dragleave="dropLeave" @drop="dropDrop">
       <Transition name="dpd">
         <div v-if="repo.dropping" class="rb-drop" style="inset: 4px" aria-hidden="true">
           <div class="card">
             <div class="ic-box"><FolderInput /></div>
-            <h3>{{ past ? "在看过去的版本，不能导入" : `导入到 ${repo.dir ? nameOf(repo.dir) : "根目录"}` }}</h3>
-            <p>{{ past ? "回到最新后再把文件夹拖进来。" : "松开后先预览要导入的内容，确认后才会提交。" }}</p>
+            <h3>{{ past ? t('在看过去的版本，不能导入') : t('导入到 {name}', { name: repo.dir ? nameOf(repo.dir) : t('根目录') }) }}</h3>
+            <p>{{ past ? t('回到最新后再把文件夹拖进来。') : t('松开后先预览要导入的内容，确认后才会提交。') }}</p>
           </div>
         </div>
       </Transition>
       <div class="rb-tb">
         <template v-if="repo.multi.length > 1">
           <div class="rb-ctx">
-            <span>已选 {{ repo.multi.length }} 项</span>
+            <span>{{ t("已选 {n} 项", { n: repo.multi.length }) }}</span>
             <span class="ws-sp" />
-            <Btn variant="ghost" size="xs" :disabled="past" @click="repo.dlg = { kind: 'move', paths: [...repo.multi], dest: null, copy: false }"><FolderInput class="ic sm" />移动到…</Btn>
-            <Btn variant="ghost" size="xs" @click="repo.dlg = { kind: 'move', paths: [...repo.multi], dest: null, copy: true }"><CopyPlus class="ic sm" />复制到…</Btn>
-            <Btn variant="ghost" size="xs" :disabled="past" @click="repo.dlg = { kind: 'delete', paths: [...repo.multi] }"><Trash2 class="ic sm" />删除…</Btn>
-            <Btn variant="ghost" size="xs" icon aria-label="取消多选" @click="repo.clearMulti()"><X /></Btn>
+            <Btn variant="ghost" size="xs" :disabled="past" @click="repo.dlg = { kind: 'move', paths: [...repo.multi], dest: null, copy: false }"><FolderInput class="ic sm" />{{ t("移动到…") }}</Btn>
+            <Btn variant="ghost" size="xs" @click="repo.dlg = { kind: 'move', paths: [...repo.multi], dest: null, copy: true }"><CopyPlus class="ic sm" />{{ t("复制到…") }}</Btn>
+            <Btn variant="ghost" size="xs" :disabled="past" @click="repo.dlg = { kind: 'delete', paths: [...repo.multi] }"><Trash2 class="ic sm" />{{ t("删除…") }}</Btn>
+            <Btn variant="ghost" size="xs" icon :aria-label="t('取消多选')" @click="repo.clearMulti()"><X /></Btn>
           </div>
         </template>
         <template v-else>
-          <Btn variant="out" size="sm" :aria-disabled="past" :title="past ? PAST_TIP : '在这一层新建目录'" @click="!past && mkHere()"><FolderPlus class="ic sm" /><span class="rb-wl">新建目录</span></Btn>
-          <Btn variant="out" size="sm" :aria-disabled="past" :title="past ? PAST_TIP : '把本地文件夹导入这一层'" @click="importTo(repo.dir)"><FolderInput class="ic sm" /><span class="rb-wl">导入…</span></Btn>
+          <Btn variant="out" size="sm" :aria-disabled="past" :title="past ? pastTip() : t('在这一层新建目录')" @click="!past && mkHere()"><FolderPlus class="ic sm" /><span class="rb-wl">{{ t("新建目录") }}</span></Btn>
+          <Btn variant="out" size="sm" :aria-disabled="past" :title="past ? pastTip() : t('把本地文件夹导入这一层')" @click="importTo(repo.dir)"><FolderInput class="ic sm" /><span class="rb-wl">{{ t("导入…") }}</span></Btn>
           <span class="sp" />
-          <span class="found">{{ filtering ? `找到 ${repo.foundCount} 项` : subtitle }}</span>
-          <Btn variant="out" size="sm" title="导出这一层" @click="exportAt(repo.sel !== null && repo.selected ? repo.sel : repo.dir, repo.selected?.kind === 'file')"><FileDown class="ic sm" /><span class="rb-wl">导出…</span></Btn>
-          <Btn variant="ton" size="sm" title="检出" @click="repo.openCheckout()"><FolderDown class="ic sm" /><span class="rb-wl">检出…</span></Btn>
+          <span class="found">{{ filtering ? t("找到 {n} 项", { n: repo.foundCount }) : subtitle }}</span>
+          <Btn variant="out" size="sm" :title="t('导出这一层')" @click="exportAt(repo.sel !== null && repo.selected ? repo.sel : repo.dir, repo.selected?.kind === 'file')"><FileDown class="ic sm" /><span class="rb-wl">{{ t("导出…") }}</span></Btn>
+          <Btn variant="ton" size="sm" :title="t('检出')" @click="repo.openCheckout()"><FolderDown class="ic sm" /><span class="rb-wl">{{ t("检出…") }}</span></Btn>
         </template>
       </div>
       <div v-if="past" class="rb-past">
         <History />
-        <span>在看 r{{ repo.rev }}（{{ repo.pastDay }}）的样子。可以检出、导出，或从这个版本复制出分支；不能新建、改名、移动或删除。</span>
-        <Btn variant="ghost" size="xs" @click="repo.backToLatest()">回到最新</Btn>
+        <span>{{ t("在看 r{rev}（{day}）的样子。可以检出、导出，或从这个版本复制出分支；不能新建、改名、移动或删除。", { rev: repo.rev ?? "", day: repo.pastDay }) }}</span>
+        <Btn variant="ghost" size="xs" @click="repo.backToLatest()">{{ t("回到最新") }}</Btn>
       </div>
       <div class="rb-th" role="row">
-        <div class="c">名称</div>
-        <div class="c rt">版本</div>
-        <div class="c">作者</div>
-        <div class="c">最后修改</div>
-        <div class="c rt sz">大小</div>
-        <div class="c lk">锁定</div>
+        <div class="c">{{ t("名称") }}</div>
+        <div class="c rt">{{ t("版本", { ctx: "rev" }) }}</div>
+        <div class="c">{{ t("作者") }}</div>
+        <div class="c">{{ t("最后修改") }}</div>
+        <div class="c rt sz">{{ t("大小") }}</div>
+        <div class="c lk">{{ t("锁定") }}</div>
       </div>
       <div v-if="repo.dirs[repo.dir]?.refreshing" class="rb-thin"><i /></div>
 
       <div v-if="dirErr" class="rb-scroll">
         <ErrorState
           class="rb-err"
-          :title="dirErr.kind === 'authz_denied' ? '没有权限读这个目录' : dirErr.kind === 'not_found' ? '这个地址不存在' : '没能读取这个目录'"
+          :title="dirErr.kind === 'authz_denied' ? t('没有权限读这个目录') : dirErr.kind === 'not_found' ? t('这个地址不存在') : t('没能读取这个目录')"
           :desc="dirDesc"
           :detail="dirErr.kind === 'authz_denied' ? dirErr.message : undefined"
         >
-          <Btn v-if="dirErr.kind === 'authz_denied'" variant="out" size="sm" @click="repo.switchAccount()">换个账号登录</Btn>
-          <Btn variant="primary" size="sm" @click="repo.retryRoot()">重试</Btn>
+          <Btn v-if="dirErr.kind === 'authz_denied'" variant="out" size="sm" @click="repo.switchAccount()">{{ t("换个账号登录") }}</Btn>
+          <Btn variant="primary" size="sm" @click="repo.retryRoot()">{{ t("重试") }}</Btn>
         </ErrorState>
       </div>
       <div
@@ -541,7 +542,7 @@ void Upload;
         :class="['rb-scroll', { 'slide-in': repo.slide === 'in', 'slide-back': repo.slide === 'back' }]"
         tabindex="0"
         role="tree"
-        aria-label="目录"
+        :aria-label="t('目录')"
         aria-multiselectable="true"
         @scroll.passive="measure"
         @keydown="onKey"
@@ -590,24 +591,24 @@ void Upload;
               @pointerdown="rowDown($event, r)"
             >
               <div class="c nm" :style="{ paddingLeft: `${filtering ? 10 : 6 + r.depth * 16}px` }">
-                <span v-if="r.e.kind === 'dir'" class="tw" role="button" tabindex="-1" :aria-label="r.open ? '收起' : '展开'" @click.stop="repo.toggle(r.path)" @dblclick.stop><ChevronRight /></span>
+                <span v-if="r.e.kind === 'dir'" class="tw" role="button" tabindex="-1" :aria-label="r.open ? t('收起') : t('展开')" @click.stop="repo.toggle(r.path)" @dblclick.stop><ChevronRight /></span>
                 <span v-else class="tw none" />
                 <component :is="r.e.kind === 'dir' ? (r.open ? FolderOpen : Folder) : fileIcon(r.e.name)" :class="['fi', r.e.kind]" />
                 <span class="n">{{ r.e.name }}</span>
                 <Lock v-if="r.e.lock" class="mk lkmin" />
-                <span v-if="r.gone" class="tag sm">最新版本里已删除</span>
+                <span v-if="r.gone" class="tag sm">{{ t("最新版本里已删除") }}</span>
               </div>
               <div class="c rt rv">r{{ r.e.rev }}</div>
               <div class="c">{{ r.e.author }}</div>
               <div class="c">{{ fmtWhen(r.e.date, true) }}</div>
               <div class="c rt sz">{{ r.e.kind === "file" ? fmtSize(r.e.size) : "—" }}</div>
-              <div class="c lk"><span v-if="r.e.lock" class="lkc" :title="`${lockText(r.e)} 锁定`"><Lock />{{ lockText(r.e) }}</span></div>
+              <div class="c lk"><span v-if="r.e.lock" class="lkc" :title="t('{who} 锁定', { who: lockText(r.e) })"><Lock />{{ lockText(r.e) }}</span></div>
             </div>
             <div v-else-if="r.t === 'sk'" class="rb-r sk-row" :style="{ top: `${i * ROW}px` }">
               <div class="c nm" :style="{ paddingLeft: `${6 + r.depth * 16 + 22}px` }"><Skeleton :w="r.w" :h="11" /></div>
             </div>
             <div v-else-if="r.t === 'empty'" class="rb-r empty-row sk-row" :style="{ top: `${i * ROW}px` }">
-              <div class="c nm" :style="{ paddingLeft: `${6 + r.depth * 16 + 22}px` }">{{ repo.dirs[parentOf(r.key.slice(3))]?.phase === "error" || repo.dirs[r.key.slice(3)]?.phase === "error" ? "读取失败" : "空目录" }}</div>
+              <div class="c nm" :style="{ paddingLeft: `${6 + r.depth * 16 + 22}px` }">{{ repo.dirs[parentOf(r.key.slice(3))]?.phase === "error" || repo.dirs[r.key.slice(3)]?.phase === "error" ? t('读取失败') : t('空目录') }}</div>
             </div>
             <div v-else :class="['rb-r', 'edit', 'new']" :style="{ top: `${i * ROW}px` }">
               <div class="c nm" :style="{ paddingLeft: `${6 + r.depth * 16}px` }">
@@ -620,25 +621,25 @@ void Upload;
                   :class="['rb-ed', { err: !!repo.edit.err }]"
                   type="text"
                   spellcheck="false"
-                  :aria-label="r.kind === 'mkdir' ? '新目录名称' : '新名称'"
+                  :aria-label="r.kind === 'mkdir' ? t('新目录名称') : t('新名称')"
                   :disabled="repo.edit.busy"
                   @keydown="edKey"
                   @blur="repo.edit && !repo.cmt && !repo.edit.busy && repo.cancelEdit()"
                 />
                 <div v-if="repo.edit?.err" class="ed-err"><CircleAlert />{{ repo.edit.err }}</div>
               </div>
-              <div class="hint"><kbd>Enter</kbd>写提交说明<kbd>Esc</kbd>取消</div>
+              <div class="hint"><kbd>Enter</kbd>{{ t("写提交说明") }}<kbd>Esc</kbd>{{ t("取消") }}</div>
             </div>
           </template>
         </div>
         <div v-if="placeholder && !repo.edit" class="rb-empty">
           <div>
             <div class="ic-box"><FolderTree /></div>
-            <h3>{{ filtering ? "没有找到" : "这是个空目录" }}</h3>
-            <p>{{ filtering ? `这一层没有名字里带「${repo.q}」的项。` : past ? "在这个版本里，这一层没有内容。" : "可以在这里新建目录，或者把本地文件夹导入进来。" }}</p>
+            <h3>{{ filtering ? t('没有找到') : t('这是个空目录') }}</h3>
+            <p>{{ filtering ? t('这一层没有名字里带「{q}」的项。', { q: repo.q }) : past ? t('在这个版本里，这一层没有内容。') : t('可以在这里新建目录，或者把本地文件夹导入进来。') }}</p>
             <div v-if="!filtering && !past" style="display: flex; gap: 8px; justify-content: center; margin-top: 14px">
-              <Btn variant="out" size="sm" @click="repo.startMkdir()"><FolderPlus class="ic sm" />新建目录</Btn>
-              <Btn variant="out" size="sm" @click="importTo(repo.dir)"><FolderInput class="ic sm" />导入…</Btn>
+              <Btn variant="out" size="sm" @click="repo.startMkdir()"><FolderPlus class="ic sm" />{{ t("新建目录") }}</Btn>
+              <Btn variant="out" size="sm" @click="importTo(repo.dir)"><FolderInput class="ic sm" />{{ t("导入…") }}</Btn>
             </div>
           </div>
         </div>
@@ -648,24 +649,24 @@ void Upload;
   </div>
 
   <Teleport to="body">
-    <div v-if="repo.cmt" class="cmt-pop menu-pop" :style="{ left: `${cmtPos.x}px`, top: `${cmtPos.y}px` }" role="dialog" aria-label="提交说明">
+    <div v-if="repo.cmt" class="cmt-pop menu-pop" :style="{ left: `${cmtPos.x}px`, top: `${cmtPos.y}px` }" role="dialog" :aria-label="t('提交说明')">
       <div class="what">
         <Upload />
         <div><b>{{ repo.cmt.what }}</b><span class="mono">{{ repo.cmt.detail }}</span></div>
       </div>
-      <label for="rb-cmt">提交说明</label>
+      <label for="rb-cmt">{{ t("提交说明") }}</label>
       <textarea id="rb-cmt" v-model="repo.cmt.msg" spellcheck="false" @keydown="cmtKey" />
-      <div :class="['fh', { err: !!repo.cmt.err }]">{{ repo.cmt.err || (repo.head ? `直接提交到服务器，会产生新版本 r${repo.head + 1}。工作副本更新后才看得到。` : "直接提交到服务器，会产生新版本。工作副本更新后才看得到。") }}</div>
+      <div :class="['fh', { err: !!repo.cmt.err }]">{{ repo.cmt.err || (repo.head ? t('直接提交到服务器，会产生新版本 r{rev}。工作副本更新后才看得到。', { rev: repo.head + 1 }) : t('直接提交到服务器，会产生新版本。工作副本更新后才看得到。')) }}</div>
       <div class="ft">
-        <Btn variant="out" size="sm" @click="repo.cmt = null">取消</Btn>
-        <Btn variant="primary" size="sm" :loading="repo.cmt.busy" @click="repo.commitEdit()">提交</Btn>
+        <Btn variant="out" size="sm" @click="repo.cmt = null">{{ t("取消") }}</Btn>
+        <Btn variant="primary" size="sm" :loading="repo.cmt.busy" @click="repo.commitEdit()">{{ t("提交") }}</Btn>
       </div>
     </div>
     <div v-if="drag?.moved" class="rb-ghost" :style="{ left: `${drag.x}px`, top: `${drag.y}px` }">
       <span v-if="drag.copy" class="plus"><Copy /></span>
       <component :is="drag.icon" />
       {{ drag.label }}
-      <span v-if="drag.over !== null" class="k">{{ drag.copy ? "复制到" : "移动到" }} {{ drag.over ? nameOf(drag.over) : "根目录" }}</span>
+      <span v-if="drag.over !== null" class="k">{{ drag.copy ? t('复制到') : t('移动到') }} {{ drag.over ? nameOf(drag.over) : t('根目录') }}</span>
     </div>
   </Teleport>
   <FilesMenu v-if="menu" :x="menu.x" :y="menu.y" :items="menu.items" @close="menu = null" />
