@@ -1222,7 +1222,11 @@ export function installMock() {
       appVersion: async () => APP_VERSION,
       revealInFolder: async () => {},
       appPath: async (n: string) => (n === "desktop" ? "/Users/linzhiyuan/Desktop" : n === "open" ? "/tmp/opensvn-open" : "/Users/linzhiyuan"),
-      openPath: async () => "",
+      // Nothing is opened in the demo; the paths are kept so the UI tests can read them.
+      openPath: async (target: string) => {
+        (window.__opened ??= []).push(target);
+        return "";
+      },
       openDialog: async (o: { filters?: { extensions: string[] }[] }) => (o?.filters?.some((f) => f.extensions.includes("patch")) ? "/Users/linzhiyuan/Downloads/fee-tier-hotfix.patch" : o?.filters?.some((f) => f.extensions.includes("dump")) ? (window.__dumpPick ?? "/Users/linzhiyuan/Downloads/payment-core.dump") : "/Users/linzhiyuan/Workspace"),
       savePath: async (o: { defaultPath?: string }) => o.defaultPath ?? null,
       saveTextFile: async (o: { defaultName?: string }) => `/Users/linzhiyuan/Downloads/${o.defaultName ?? "file.txt"}`,

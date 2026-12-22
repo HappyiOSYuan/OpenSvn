@@ -67,7 +67,7 @@ export async function runWithAuth<T>(fn: (credentials?: Credentials) => Promise<
         continue;
       }
       if ((err.kind === "client_cert_required" || err.kind === "client_cert_rejected") && err.server && certTries++ < 3) {
-        const entry = await access.requestCert({ server: err.server, action: opts.action, rejected: err.kind === "client_cert_rejected" ? err : null });
+        const entry = await access.requestCert({ server: err.server, action: opts.action, rejected: err.kind === "client_cert_rejected" ? err : null, since: sentAt });
         if (!entry) throw err;
         continue;
       }

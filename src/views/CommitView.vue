@@ -17,6 +17,8 @@ import Btn from "../components/ui/Btn.vue";
 import Seg from "../components/ui/Seg.vue";
 import DragLayer from "../components/changelist/DragLayer.vue";
 import { useClDrag } from "../components/changelist/useClDrag";
+import { useOpenFileStore } from "../stores/openFile";
+import { absIn } from "../utils/openCopy";
 import { openContextMenu, openContextMenuAt, type ContextMenuItem } from "../composables/useContextMenu";
 import MovePicker from "../components/changelist/MovePicker.vue";
 import { useUptoStore } from "../stores/upto";
@@ -338,7 +340,21 @@ function fileMenu(e: MouseEvent, file: string) {
   const { clientX: x, clientY: y } = e;
   const items: ContextMenuItem[] = [{ label: "移到分组…", icon: Layers, run: () => void (picker.value = { ids, x, y }) }];
   if (ids.some((id) => cl.groupOf(id))) items.push({ label: "移出分组", icon: Undo2, run: () => void cl.moveTo(null, ids) });
-  openContextMenu(e, items);
+  openContextMenu(e, [...items, ...openEntries(file, true)]);
+}
+const openStore = useOpenFileStore();
+/** "用默认程序打开": none for folders; disabled, with the reason, for a file that is not on disk. */
+function openEntries(file: string, sepBefore = false): ContextMenuItem[] {
+  const i = allItems.value.find((x) => x.s.path === file);
+  if (!i || i.s.kind === "dir") return [];
+  const deleted = i.s.status_code === "deleted";
+  const gone = deleted || i.cat === "missing" || i.s.status_code === "missing";
+  const run = () => void openStore.open([{ name: i.name, local: absIn(path.value, i.s.path) }]);
+  return [{ label: "用默认程序打开", icon: ExternalLink, sepBefore, disabled: gone, sub: gone ? (deleted ? "这个文件已经删除" : "磁盘上没有它") : undefined, run }];
+}
+/** Rows that cannot be committed (conflicts, missing files) have no grouping actions, only this one. */
+function blockedMenu(e: MouseEvent, file: string) {
+  openContextMenu(e, openEntries(file));
 }
 const { drag, onDown } = useClDrag({
   enabled: () => inGroups.value && !locked.value && !cl.edit,
@@ -1036,7 +1052,7 @@ onBeforeUnmount(() => {
                 <span :class="['badge', BADGE[bk(i.s)]]" :aria-label="BADGE_LABEL[bk(i.s)]">{{ BADGE_CH[bk(i.s)] }}</span>
                 <span class="nm trunc">{{ i.name }}</span><span class="dir-l trunc">{{ i.dir }}</span>
               </div>
-              <div v-for="b in g.blocked" :key="b.s.path" class="cm-tr blocked cfrow cg-f" :title="b.s.path">
+              <div v-for="b in g.blocked" :key="b.s.path" class="cm-tr blocked cfrow cg-f" :title="b.s.path" @contextmenu="blockedMenu($event, b.s.path)">
                 <span :class="['badge', BADGE[bk(b.s)]]" :aria-label="BADGE_LABEL[bk(b.s)]">{{ BADGE_CH[bk(b.s)] }}</span>
                 <span class="nm trunc">{{ b.name }}</span><span class="why">{{ b.cat === "conflict" ? conflictReason(b.s) : reasonOf(b.cat)[1] }}</span>
                 <button v-if="b.cat === 'conflict' && !locked" type="button" class="link-btn" @click.stop="goResolve(b.s.path)">去解决</button>

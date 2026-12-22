@@ -7,6 +7,7 @@ import { CloseIntent } from "./closeIntent";
 import { QUIT_CANCEL, QUIT_TITLE, QUIT_WAIT, quitText, type QuitTask } from "../src/utils/quitTasks";
 import { Core, type CoreReply } from "./core";
 import { decideOpen } from "./openPath";
+import { lockCopy, sweepCopies } from "./openTemp";
 import { initUpdater, updaterCancelInstall, updaterWillQuit } from "./updater";
 
 const DEV_URL = "http://localhost:1420";
@@ -423,6 +424,9 @@ function openExternal(url: string): void {
   }
 }
 
+/** Where the temporary copies of repository and history files are exported to before they are opened. */
+const openDir = (): string => path.join(app.getPath("temp"), "opensvn-open");
+
 function registerIpc(): void {
   ipcMain.handle("core:invoke", (_event, method: unknown, params: unknown): Promise<CoreReply> | CoreReply => {
     if (typeof method !== "string" || !METHODS.has(method)) {
@@ -449,14 +453,15 @@ function registerIpc(): void {
   // A few well-known folders (default places of a checkout or an export) and the folder "open with the default app" files go to.
   ipcMain.handle("app:path", (_event, name: unknown): string => {
     if (name === "home" || name === "desktop" || name === "documents" || name === "downloads") return app.getPath(name);
-    if (name === "open") return path.join(app.getPath("temp"), "opensvn-open");
+    if (name === "open") return openDir();
     return "";
   });
 
-  // Hands a file to the system (the default application). What is allowed is decided here, not by the page: see openPath.ts.
-  ipcMain.handle("shell:open-path", async (event, target: unknown): Promise<string> => {
+  // Hands a file to the system (the default application): "" = opened, null = the user cancelled, otherwise why not. What is allowed is decided here, not by the page: see openPath.ts.
+  ipcMain.handle("shell:open-path", async (event, target: unknown): Promise<string | null> => {
     const decision = decideOpen(target, { home: app.getPath("home"), platform: process.platform });
     if (decision.action === "reject") return decision.reason;
+    lockCopy(decision.path, openDir());
     if (decision.action === "confirm") {
       const options: MessageBoxOptions = {
         type: "warning",
@@ -468,7 +473,7 @@ function registerIpc(): void {
       };
       const parent = BrowserWindow.fromWebContents(event.sender);
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-      if (response !== 1) return "";
+      if (response !== 1) return null;
     }
     return shell.openPath(decision.path);
   });
@@ -578,6 +583,7 @@ void app.whenReady().then(() => {
   });
   core.start();
   registerIpc();
+  sweepCopies(openDir());
   // A restart for an update is refused during other writes; the long tasks get the quit question instead.
   initUpdater({ isBusy: () => writesRunning > 0, blocksRestart: () => writesRunning > longTasks.size });
   mainWindow = createWindow();

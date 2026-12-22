@@ -63,7 +63,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             <div class="fn">{{ item.name }}</div>
             <div id="ql-meta" class="fk">{{ meta }}<span class="src">{{ item.source }}</span></div>
           </div>
-          <Btn size="sm" variant="out" title="用默认应用打开" @click="ex.openDefault(item)"><ExternalLink class="ic sm" /><span class="ql-wl">用默认应用打开</span></Btn>
+          <Btn size="sm" variant="out" title="用默认程序打开" @click="ex.openDefault(item)"><ExternalLink class="ic sm" /><span class="ql-wl">用默认程序打开</span></Btn>
           <Btn size="sm" variant="ghost" icon title="关闭（空格 / Esc）" aria-label="关闭" @click="ex.quickLookClose()"><X class="ic" /></Btn>
         </div>
         <div :key="`${q.index}`" :class="['ql-b', q.dir === 'dn' ? 'sw-dn' : q.dir === 'up' ? 'sw-up' : '']">
@@ -75,7 +75,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
           </div>
           <div v-else-if="pv?.kind === 'image'" class="ql-img bg-check"><img :src="fileUrl(pv.path)" :alt="item.name" /></div>
           <div v-else-if="pv?.kind === 'pdf'" class="ql-pdf"><embed :src="fileUrl(pv.path)" type="application/pdf" /></div>
-          <div v-else class="ql-none"><div class="ic-box"><FileQuestionMark class="ic" /></div><h4>{{ kindText }}不能在这里预览</h4><p>用能打开它的软件看。</p><Btn size="sm" variant="out" @click="ex.openDefault(item)"><ExternalLink class="ic sm" />用默认应用打开</Btn></div>
+          <div v-else class="ql-none"><div class="ic-box"><FileQuestionMark class="ic" /></div><h4>{{ kindText }}不能在这里预览</h4><p>用能打开它的软件看。</p><Btn size="sm" variant="out" @click="ex.openDefault(item)"><ExternalLink class="ic sm" />用默认程序打开</Btn></div>
         </div>
         <div class="ql-f">
           <span><kbd>↑</kbd><kbd>↓</kbd> 换文件</span>

@@ -4,7 +4,7 @@ import { postCommitPod } from "../utils/postCommit";
 import { defineStore } from "pinia";
 import { computed, nextTick, reactive, ref, shallowRef, watch } from "vue";
 import { runWithAuth } from "../api/runWithAuth";
-import { appPath, openPath, revealInFolder } from "../api/bridge";
+import { revealInFolder } from "../api/bridge";
 import {
   onSvnProgress,
   repoBlame,
@@ -36,6 +36,7 @@ import type { BlameLine, CommandError, Credentials, ImportPreview, RepoBookmark,
 import { copyText } from "../utils/clipboard";
 import { checkName, nameOf, parentOf, joinPath } from "../utils/files";
 import { copyMessage, firstLine, groupKeyOf, groupLabelOf, isRejection, isStale, sortEntries, urlOf } from "../utils/repo";
+import { useOpenFileStore } from "./openFile";
 import { usePodStore } from "./pod";
 import { useSettingsStore } from "./settings";
 import { useUiStore } from "./ui";
@@ -569,6 +570,8 @@ export const useRepoStore = defineStore("repo", () => {
     const d = detailOf(p);
     const url = urlFor(p);
     const isDir = p === "" || entryAt(p)?.kind === "dir" || p === dir.value;
+    // The inspector counts what is in a folder: read it even when it was never expanded in the table.
+    if (isDir && p !== dir.value) void readDir(p, { force, quiet: true });
     if (force || d.logPhase === "idle") {
       d.logPhase = "loading";
       try {
@@ -1151,22 +1154,13 @@ export const useRepoStore = defineStore("repo", () => {
     }
   }
   const fileManagerWord = () => (navigator.userAgent.includes("Windows") ? "资源管理器" : "访达");
-  /** "用默认应用打开": export to the temp folder, then hand the file to the system. */
-  async function openWithApp(p: string) {
-    const name = nameOf(p);
-    const base = await appPath("open");
-    if (!base) return;
-    const dest = `${base}${base.includes("\\") ? "\\" : "/"}${Date.now()}${base.includes("\\") ? "\\" : "/"}${name}`;
-    const id = pod.task({ id: "repo-run", wcPath: null, title: `正在下载 ${name}`, sub: "svn export" });
-    try {
-      await net((c) => svnExport(`${urlFor(p)}`, dest, { rev: at.value, credentials: c }));
-      pod.clear(id);
-      const err = await openPath(dest);
-      if (err) pod.result({ wcPath: null, tone: "err", persistent: true, title: `没能打开 ${name}`, sub: err });
-    } catch (e) {
-      pod.clear(id);
-      pod.result({ wcPath: null, tone: "err", persistent: true, title: `没能打开 ${name}`, sub: firstLine(netErr(e).message) });
-    }
+  /** "用默认程序打开": temporary copies of the revision being looked at. Folders are left out. */
+  async function openWithApp(paths: string[]) {
+    const targets = paths.flatMap((p) => {
+      const e = entryAt(p);
+      return e?.kind === "file" ? [{ name: e.name, url: urlFor(p), rev: at.value ?? head.value ?? e.rev, net }] : [];
+    });
+    await useOpenFileStore().open(targets);
   }
 
   // -- checkout (the existing dialog, with the address fixed and a depth) --
