@@ -35,6 +35,9 @@ html.rm .pk-dlg.upfs.to-pod { animation: fadeOut 120ms linear forwards; }
 .upf-r { border-radius: 14px; background: var(--paper); box-shadow: 0 0 0 .5px var(--rim-2), 0 1px 2px oklch(0.3 0.03 var(--h) / .05); margin-bottom: 6px; transition: box-shadow 200ms var(--e-move), background 200ms var(--e-move); }
 .upf-r:hover { box-shadow: 0 0 0 .5px var(--line-2), 0 2px 8px -2px oklch(0.3 0.05 var(--h) / .12); }
 .upf-r.open { box-shadow: 0 0 0 1.5px var(--border-focused, var(--pri)), 0 10px 26px -12px oklch(0.3 0.1 var(--h) / .35); }
+html.dark .upf-r { box-shadow: 0 0 0 .5px var(--rim-2), var(--shadow-p); }
+html.dark .upf-r:hover { box-shadow: 0 0 0 .5px var(--line-2), var(--shadow-p); }
+html.dark .upf-r.open { box-shadow: 0 0 0 1.5px var(--border-focused), var(--shadow-f); }
 .upf-r.sel { background: var(--sel); }
 .upf-rh { display: flex; align-items: center; gap: 7px; min-height: 42px; padding: 6px 10px 0 10px; cursor: pointer; }
 .upf-rh .cb { width: 15px; height: 15px; opacity: 0; margin-right: -2px; transition: opacity 140ms var(--e-move); }

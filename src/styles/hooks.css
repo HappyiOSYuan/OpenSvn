@@ -132,6 +132,6 @@ html.rm .hk-tw { transition-duration: 120ms; }
 .hk-bak.on { background: var(--sel); }
 
 /* 深色下大面积的警告、错误块：低饱和的橙 / 红，用 oklab 混色 */
-html.dark .hk-pane .note.warn, html.dark .hk-warn { background: color-mix(in oklab, var(--background-warning) 55%, var(--paper-2)); }
-html.dark .hk-pane .note.red { background: color-mix(in oklab, var(--background-danger) 45%, var(--paper-2)); }
+html.dark .hk-pane .note.warn, html.dark .hk-warn { background: var(--background-warning); }
+html.dark .hk-pane .note.red { background: var(--background-danger); }
 html.dark .hk-console pre { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border-danger) 35%, var(--line)); color: var(--ink-2); }

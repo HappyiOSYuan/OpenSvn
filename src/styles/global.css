@@ -35,3 +35,22 @@ a { color: inherit; text-decoration: none; }
 .pod :focus-visible { outline-color: var(--pod-pri); }
 input:focus-visible, textarea:focus-visible { outline: none; }
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+/* ---------- 深色：--pri 是压得住白字的深色底（L .49），当前景、细进度条、焦点描边用时对比度不到 3:1，
+   这些地方换成同一仓库色里更亮的档。浅色不受影响。 ---------- */
+html.dark :is(.cl-r.st-running .st, .ah-run .pic, .ah-file > svg, .ah-ssh .pic svg, .ah-offer.busy > svg) { color: var(--pri-ink); }
+html.dark .ah-cchip .ah-ring .v, html.dark .au-ring .rc { stroke: var(--border-selected); }
+html.dark :is(.pbar-fill, .progress-bar, .cf-prog i, .prog-fill, .tm-use i, .su-prog-l i, .xf-bar:not(.ok, .warn, .err) i, .xf-mini i.now, .au-row:not(.au-ready) .au-bar i, .au-prog .au-pb i, .ws-thin i, .rb-thin i, .fthin i, .h2-heat, .k-dot:not(.k-add, .k-copy, .k-del), .nv-dot.run, .dpt-dot, .ew-dot, .rvr .node, .tl-gl i.now, .ed .caret, .cl-caret, .rz-guide) { background: var(--border-selected); }
+/* 勾选框、开关：未选中的框和选中的实底都要看得见边界 */
+html.dark :is(.cb:not(.on, .half, .dis), .radio:not(.on)) { box-shadow: inset 0 0 0 1.5px var(--border-bold); }
+html.dark :is(.cb.on, .cb.half, .ix-chk.on, .dpo-item[aria-checked="true"] .dpo-cb, .h2-lg .rv .cbx.on, .ah-sw.on) { box-shadow: inset 0 0 0 1px var(--border-selected); }
+html.dark :is(.rd.on .rdo, .dep .o.on .rd, .ac-opt.on .rd) { box-shadow: inset 0 0 0 5px var(--border-selected); }
+html.dark .up-r.on .rd, html.dark .ah-pre .o.on .rd { box-shadow: inset 0 0 0 4.5px var(--border-selected); }
+html.dark :is(.ah-drop:hover, .ah-drop.on) { border-color: var(--border-selected); }
+html.dark .ah-pre .o.on { box-shadow: inset 0 0 0 1.5px var(--border-selected); }
+html.dark .wiz-mode.on, html.dark :is(.fr.ql-on, .rb-r.ql-on, .ws-row.ql-on) { box-shadow: inset 0 0 0 2px var(--border-selected); }
+html.dark .tl-pt.pk > i { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4.5px var(--border-selected); }
+html.dark .k-dot:is(.k-add, .k-copy) { box-shadow: inset 0 0 0 2px var(--border-selected); }
+html.dark :is(.wc.bm .wc-n input, .rb-ed:not(.err), .cl-note.edit textarea) { box-shadow: inset 0 0 0 2px var(--border-focused); }
+html.dark .cmt-pop textarea:focus { box-shadow: inset 0 0 0 2px var(--border-focused); }
+html.dark .ix-split:focus-visible .kn { box-shadow: 0 0 0 3px var(--border-focused), 0 2px 8px oklch(0 0 0 / .25); }
