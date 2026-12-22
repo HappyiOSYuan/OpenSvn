@@ -3,6 +3,7 @@ import { X } from "lucide-vue-next";
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { usePodStore } from "../../stores/pod";
 import Btn from "../ui/Btn.vue";
+import { focusTopDialog, useDialogLayer } from "../ui/dialogStack";
 import { originOffset } from "../ui/pointer";
 
 /**
@@ -30,10 +31,13 @@ const card = ref<HTMLElement | null>(null);
 const pod = usePodStore();
 const origin = ref<Record<string, string>>({});
 let counted = false;
+const layer = useDialogLayer(() => card.value);
+const z = layer.z;
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function onKey(e: KeyboardEvent) {
+  if (!layer.isTop()) return;
   if (e.key === "Escape") {
     e.stopPropagation();
     emit("close");
@@ -70,25 +74,28 @@ watch(
   async (open) => {
     if (open) {
       origin.value = originOffset();
+      layer.open();
       document.addEventListener("keydown", onKey, true);
       if (!counted) {
         counted = true;
         pod.pushOverlay();
       }
       await nextTick();
-      focusSafe();
+      if (layer.isTop()) focusSafe();
     } else {
       document.removeEventListener("keydown", onKey, true);
       if (counted) {
         counted = false;
         pod.popOverlay();
       }
+      if (layer.close()) focusTopDialog();
     }
   },
   { immediate: true },
 );
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey, true);
+  if (layer.close()) focusTopDialog();
   if (counted) {
     counted = false;
     pod.popOverlay();
@@ -99,7 +106,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="dlg" appear>
-      <div v-if="open" class="dlg-root pk-root">
+      <div v-if="open" class="dlg-root pk-root" :style="{ zIndex: z }">
         <div class="scrim" />
         <div class="dlg-wrap" @mousedown.self="emit('close')">
           <div
