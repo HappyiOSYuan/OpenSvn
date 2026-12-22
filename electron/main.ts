@@ -23,6 +23,7 @@ const WRITE_METHODS = new Set([
   "hook_file_save", "hook_file_restore", "hook_file_delete", "hook_enable", "hook_disable",
   "hook_rules_save", "hook_rules_remove", "hook_message_save", "hook_message_remove",
   "user_disable", "user_enable", "note_set", "repo_verify", "backup_verify",
+  "users_import_apply", "authz_copy_apply",
 ]);
 let writesRunning = 0;
 
@@ -163,6 +164,10 @@ const METHODS = new Set([
   "users_group_add",
   "users_group_remove",
   "users_group_set_members",
+  "users_import_preview",
+  "users_import_apply",
+  "authz_copy_preview",
+  "authz_copy_apply",
   "authz_get",
   "authz_parse",
   "authz_preview",

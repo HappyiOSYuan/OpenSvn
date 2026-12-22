@@ -25,9 +25,9 @@ pub enum Kind {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct NotesFile {
+pub(crate) struct NotesFile {
     #[serde(default)]
-    users: BTreeMap<String, String>,
+    pub(crate) users: BTreeMap<String, String>,
     #[serde(default)]
     repos: BTreeMap<String, String>,
 }
@@ -80,7 +80,7 @@ fn shown(file: NotesFile, damaged: bool) -> Notes {
     }
 }
 
-fn path_of(env: &Env) -> std::path::PathBuf {
+pub(crate) fn path_of(env: &Env) -> std::path::PathBuf {
     env.conf_dir().join(NOTES_FILE)
 }
 
@@ -90,7 +90,7 @@ pub fn get(env: &Env) -> NodeResult<Notes> {
 }
 
 /// Trimmed, on one line.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.trim().split(['\r', '\n']).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 

@@ -11,8 +11,8 @@ use super::authz::{self, ProtectParams, RuleEdit, SaveOptions};
 use super::config::{self, NodePatch};
 use super::env::Env;
 use super::{
-    access, autorun, backup, hook_files, hook_message, hook_rules, hooks, notes, remote, repos, ssh, svnserve, timeutil, tools, users,
-    verify,
+    access, autorun, backup, bulk_users, copy_perms, hook_files, hook_message, hook_rules, hooks, notes, remote, repos, ssh, svnserve,
+    timeutil, tools, users, verify,
 };
 use crate::rpc::Ctx;
 use crate::svn::error::CommandError;
@@ -300,6 +300,27 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             let a = args!(p, { node: String, name: String, members: Vec<String> });
             let env = env_for(ctx, &a.node).await?;
             out(blocking(move || users::set_members(&env, &a.name, &a.members)).await?)
+        }
+
+        "users_import_preview" => {
+            let a = args!(p, { node: String, text: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || bulk_users::preview(&env, &a.text)).await?)
+        }
+        "users_import_apply" => {
+            let a = decode::<bulk_users::ApplyParams>(p)?;
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || bulk_users::apply(&env, &a)).await?)
+        }
+        "authz_copy_preview" => {
+            let a = decode::<copy_perms::CopyParams>(p)?;
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || copy_perms::preview(&env, &a)).await?)
+        }
+        "authz_copy_apply" => {
+            let a = decode::<copy_perms::CopyParams>(p)?;
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || copy_perms::apply(&env, &a)).await?)
         }
 
         "user_disable" => {
