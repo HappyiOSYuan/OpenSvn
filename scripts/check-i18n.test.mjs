@@ -1,7 +1,10 @@
 // Good and bad samples for check-i18n.mjs (node --test).
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { check } from "./check-i18n.mjs";
+import { check, projectInput } from "./check-i18n.mjs";
 
 const table = (pairs) => [{ path: "src/locales/en/a.ts", text: `const table = { ${pairs} };\nexport default table;\n` }];
 const rsTable = (pairs) => [{ path: "core/src/i18n/en/a.rs", text: `pub const TABLE: &[(&str, &str)] = &[${pairs}];\n` }];
@@ -54,4 +57,23 @@ test("Rust: tr! passes, other strings are reported, tests are skipped", () => {
 test("the pending list hides a file, and must be trimmed once it is clean", () => {
   assert.deepEqual(run("src/a.ts", 'export const a = "中文";', { pending: ["src/a.ts"] }), []);
   has(run("src/a.ts", "export const a = 1;", { pending: ["src/a.ts"] }), "remove it from the list");
+});
+
+test("a Windows checkout (CRLF) gives the same result", () => {
+  const base = mkdtempSync(path.join(tmpdir(), "i18n-crlf-"));
+  try {
+    const put = (p, text) => {
+      mkdirSync(path.dirname(path.join(base, p)), { recursive: true });
+      writeFileSync(path.join(base, p), text.replace(/\n/g, "\r\n"));
+    };
+    put("src/locales/en/a.ts", "const table = {};\nexport default table;\n");
+    put("src/a.ts", '// i18n-ignore: a name\nexport const b = "中文";\n');
+    put("electron/a.ts", "export const a = 1;\n");
+    put("core/src/a.rs", 'fn f() -> String { tr!("第一行。\\\n    第二行") }\n');
+    put("core/src/i18n/en/a.rs", 'pub const TABLE: &[(&str, &str)] = &[("第一行。第二行", "One. Two")];\n');
+    put("scripts/i18n-pending.json", "[]\n");
+    assert.deepEqual(check(projectInput(base)).errors, []);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
