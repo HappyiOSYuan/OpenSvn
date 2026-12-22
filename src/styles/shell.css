@@ -122,9 +122,10 @@ html.rm .page { animation: fadeIn 120ms linear both; }
 .pod-wrap.gone .pod { pointer-events: none; }
 .pod { pointer-events: auto; position: relative; overflow: hidden; border-radius: 22px; background: var(--pod); color: var(--pod-ink); height: 44px; width: 0;
   -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
-  box-shadow: inset 0 0 0 .5px var(--pod-line), inset 0 1px 0 var(--pod-hl), var(--shadow-f);
+  box-shadow: inset 0 1px 0 var(--pod-edge), var(--pod-shadow);
   transition: width 300ms var(--spring-b), height 300ms var(--spring-b), border-radius 300ms var(--spring-b); }
 .pod.q { border-radius: 16px; }
+html.dark .pod { -webkit-backdrop-filter: none; backdrop-filter: none; }
 html.rm .pod { transition: none; }
 .pod:focus-visible { outline: 2px solid var(--pod-pri); outline-offset: 2px; }
 .pod-in { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 14px; white-space: nowrap; }
@@ -141,13 +142,19 @@ html.rm .podc-leave-active { animation: fadeOut 120ms linear forwards; }
 .pod .ps { font-size: 12px; color: var(--pod-ink-2); overflow: hidden; text-overflow: ellipsis; }
 .pod .sep { width: 1px; height: 18px; background: var(--pod-line); margin: 0 2px; flex: none; }
 .pod .btn { color: var(--pod-ink); height: 32px; border-radius: 16px; box-shadow: none; }
-.pod .btn::after { background: var(--pod-btn); }
+.pod .btn::after { display: none; }
 .pod .btn .ic, .pod .btn svg { color: currentColor; }
 .pod .btn.pp { background: var(--pod-pri); color: var(--on-pod-pri); }
-.pod .btn.pp::after { background: oklch(0 0 0 / .08); }
-.pod .btn.pg { background: var(--pod-btn); }
+.pod .btn.pg { background: var(--pod-btn); box-shadow: inset 0 0 0 1px var(--pod-btn-border); }
 .pod .btn.lk { color: var(--pod-pri); padding: 0 8px; background: transparent; }
 .pod .btn.ic { width: 32px; padding: 0; }
+/* 状态层直接换底色：浅色的 --pod-btn 接近实白，叠在文字上会把字冲淡 */
+.pod .btn.pg:hover, .pod .btn.lk:hover, .pod .btn.ic:hover { background: var(--pod-btn-hovered); }
+.pod .btn.pg:active, .pod .btn.lk:active, .pod .btn.ic:active { background: var(--pod-btn-pressed); }
+.pod .btn.pp:hover { background: var(--pod-pri-hovered); }
+.pod .btn.pp:active { background: var(--pod-pri-pressed); }
+.pod .btn.pg[aria-expanded="true"] { background: var(--pod-btn-on); box-shadow: inset 0 0 0 1px var(--pod-btn-on-border); color: var(--pod-btn-on-ink); }
+.pod .btn:disabled { background: var(--pod-btn-disabled); color: var(--pod-ink-disabled); }
 .pod .wcdot { width: 8px; height: 8px; border-radius: 50%; background: var(--pod-pri); box-shadow: 0 0 0 3px color-mix(in oklch, var(--pod-pri) 22%, transparent); flex: none; }
 .pod-in.q .wcdot { width: 7px; height: 7px; box-shadow: none; }
 .pod .qn { display: inline-flex; align-items: center; gap: 3px; font: 600 11.5px var(--mono); color: var(--pod-pri); }
@@ -156,10 +163,15 @@ html.rm .podc-leave-active { animation: fadeOut 120ms linear forwards; }
 .pod .pi { display: inline-flex; flex: none; }
 .pod .pi .ic { width: 17px; height: 17px; }
 .pod .pi.ok { color: var(--pod-ok); } .pod .pi.warn { color: var(--pod-warn); } .pod .pi.err { color: var(--pod-err); }
+/* 状态图标垫白底加语义外环：和同色仓库的舱底分开（深色两者都是透明） */
+.pod .pi.ok, .pod .pi.warn, .pod .pi.err { border-radius: 50%; background: var(--pod-status-well); }
+.pod .pi.ok { box-shadow: 0 0 0 3px var(--pod-status-well), 0 0 0 4px var(--pod-ok-ring); }
+.pod .pi.warn { box-shadow: 0 0 0 3px var(--pod-status-well), 0 0 0 4px var(--pod-warn-ring); }
+.pod .pi.err { box-shadow: 0 0 0 3px var(--pod-status-well), 0 0 0 4px var(--pod-err-ring); }
 .pod .pi.info, .pod .pi.pri, .pod .pi.past { color: var(--pod-pri); } .pod .pi.spin, .pod .pi.scan { color: var(--pod-ink-2); }
 .pod .pstack { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
 .pod .pstack .ps { font-size: 11.5px; }
-.pod .prog { position: absolute; left: 14px; right: 14px; bottom: 5px; height: 3px; border-radius: 2px; background: var(--pod-hl); overflow: hidden; }
+.pod .prog { position: absolute; left: 14px; right: 14px; bottom: 5px; height: 3px; border-radius: 2px; background: var(--pod-track); overflow: hidden; }
 .pod .prog i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--pod-pri); border-radius: 2px; transition: width 240ms var(--e-out); }
 .pod .prog.ind i { width: 34%; animation: indet 1200ms var(--e-move) infinite; }
 html.rm .pod .prog.ind i { animation: none; width: 100%; opacity: .5; }
@@ -168,8 +180,9 @@ html.rm .pod .prog.ind i { animation: none; width: 100%; opacity: .5; }
 .pod .ringbox .ic { width: 15px; height: 15px; }
 .pod .ring { position: absolute; left: 0; top: 0; width: 30px; height: 30px; transform: rotate(-90deg); pointer-events: none; }
 .pod .ring circle { fill: none; stroke-width: 2; }
-.pod .ring .rb { stroke: oklch(0 0 0 / .14); }
+.pod .ring .rb { stroke: var(--pod-ring-track); }
 .pod .ring .rc { stroke: var(--on-pod-pri); stroke-linecap: round; transition: stroke-dashoffset 250ms linear; }
 html.rm .pod .ring .rc { transition: none; }
 .pod .btn.undo { padding: 0 14px 0 6px; gap: 8px; }
 .app.side-rail .side-empty { display: none; }
+html.dark .wc-tile { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }

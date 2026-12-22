@@ -19,7 +19,7 @@
 .bdg.mg { color: var(--text-selected); background: var(--background-selected); }
 /* 状态舱里的分支名：点开分支菜单 */
 .pod .br-lk { cursor: pointer; border: 0; background: transparent; border-radius: 8px; padding: 3px 6px; margin: 0 -4px; color: var(--pod-ink-2); transition: background 140ms var(--e-move); }
-.pod .br-lk:hover, .pod .br-lk.open-pop { background: var(--pod-btn); }
+.pod .br-lk:hover, .pod .br-lk.open-pop { background: var(--pod-btn-hovered); color: var(--pod-ink); }
 .pod .br-lk:focus-visible { outline: 2px solid var(--pod-pri); }
 
 /* ---------- 分支菜单（360 / 960：320） ---------- */
@@ -43,6 +43,7 @@
 .br-sk-n { height: 16.9px; display: flex; align-items: center; }
 .br-sk-m { height: 16px; display: flex; align-items: center; }
 .br-tile { width: 24px; height: 24px; border-radius: 7px; flex: none; display: grid; place-items: center; color: var(--on-tile); background: oklch(var(--accent-l) var(--accent-c) var(--h)); box-shadow: inset 0 1px 0 oklch(1 0 0 / .3), 0 1px 2px var(--shadow-c); }
+html.dark .br-tile { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
 .br-tile.tag { background: oklch(var(--accent-l) calc(var(--accent-c) * .28) var(--h)); }
 .br-tile svg { width: 13px; height: 13px; color: var(--on-tile); }
 .br-t { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
