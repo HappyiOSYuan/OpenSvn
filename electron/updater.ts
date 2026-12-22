@@ -4,12 +4,13 @@
 // Only api.github.com / github.com / *.githubusercontent.com are contacted (or OPENSVN_UPDATE_FEED, for tests), with a generic User-Agent.
 import { app, BrowserWindow, ipcMain, shell } from "electron";
 import { execFile, spawn } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, accessSync, constants, renameSync, chmodSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, accessSync, constants, renameSync, chmodSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { DEFAULT_UPDATE_PREFS, type UpdateErrorKind, type UpdateRelease, type UpdateInstallResult, type UpdatePrefs, type UpdateSnapshot, type UpdateState } from "../src/api/updateTypes";
+import { DEFAULT_UPDATE_PREFS, type UpdateRelease, type UpdateInstallResult, type UpdatePrefs, type UpdateSnapshot, type UpdateState } from "../src/api/updateTypes";
 import { installAtQuit } from "./closeIntent";
+import { assertAllowed, download, feedEnv, fileUrlPath, UpdateError, USER_AGENT } from "./download";
 import { t } from "../src/i18n/core.ts";
 import {
   appBundleFromExe,
@@ -31,12 +32,8 @@ const execFileP = promisify(execFile);
 const OWNER = "HappyiOSYuan";
 const REPO = "OpenSvn";
 const RELEASES_PAGE = `https://github.com/${OWNER}/${REPO}/releases/latest`;
-const USER_AGENT = "OpenSvn-Updater";
 const FIRST_CHECK_MS = 30_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
-const ALLOWED_HOSTS = [/^api\.github\.com$/, /^github\.com$/, /(^|\.)githubusercontent\.com$/];
-
-const feedEnv = process.env.OPENSVN_UPDATE_FEED?.trim() || "";
 
 /** What a check found: enough to download and to show. */
 interface Found {
@@ -51,26 +48,7 @@ interface Found {
   assets: { name: string; size: number }[];
 }
 
-class UpdateError extends Error {
-  constructor(
-    readonly errorKind: UpdateErrorKind,
-    /** The message in the current language. */
-    readonly say: () => string,
-    readonly extra: { reason?: "dmg" | "dir" | "admin"; path?: string } = {},
-  ) {
-    super(say());
-  }
-}
-
 // ---- transport ----
-
-function assertAllowed(url: string): void {
-  const u = new URL(url);
-  if (feedEnv) return;
-  if (u.protocol !== "https:" || !ALLOWED_HOSTS.some((re) => re.test(u.hostname))) throw new UpdateError("other", () => t("不允许访问 {host}", { host: u.hostname }));
-}
-
-const fileUrlPath = (url: string): string => decodeURIComponent(new URL(url).pathname);
 
 async function fetchText(url: string, signal?: AbortSignal): Promise<string> {
   assertAllowed(url);
@@ -90,60 +68,6 @@ async function fetchText(url: string, signal?: AbortSignal): Promise<string> {
   }
   if (!res.ok) throw new UpdateError("network", () => (res.status === 403 || res.status === 429 ? t("更新服务器暂时拒绝了请求，请稍后再试") : t("更新服务器返回 {status}", { status: res.status })));
   return res.text();
-}
-
-/** Stream a url (http or file) into `dest`, reporting bytes. */
-async function download(url: string, dest: string, signal: AbortSignal, onBytes: (bytes: number, total: number) => void): Promise<void> {
-  assertAllowed(url);
-  const out = createWriteStream(dest);
-  const finish = (): Promise<void> => new Promise((resolve, reject) => out.end((e: Error | null | undefined) => (e ? reject(e) : resolve())));
-  const abortIfNeeded = () => {
-    if (signal.aborted) throw new DOMException("aborted", "AbortError");
-  };
-  try {
-    if (url.startsWith("file:")) {
-      const src = fileUrlPath(url);
-      const total = statSync(src).size;
-      const { createReadStream } = await import("node:fs");
-      let bytes = 0;
-      for await (const chunk of createReadStream(src)) {
-        abortIfNeeded();
-        if (!out.write(chunk)) await new Promise<void>((r) => out.once("drain", () => r()));
-        bytes += (chunk as Buffer).length;
-        onBytes(bytes, total);
-      }
-    } else {
-      let res: Response;
-      try {
-        res = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal });
-      } catch (e) {
-        if ((e as Error)?.name === "AbortError") throw e;
-        throw new UpdateError("network", () => t("无法连接下载服务器，请检查网络"));
-      }
-      if (!res.ok || !res.body) throw new UpdateError("network", () => t("下载服务器返回 {status}", { status: res.status }));
-      const total = Number(res.headers.get("content-length")) || 0;
-      let bytes = 0;
-      const reader = res.body.getReader();
-      for (;;) {
-        let r: ReadableStreamReadResult<Uint8Array>;
-        try {
-          r = await reader.read();
-        } catch (e) {
-          if ((e as Error)?.name === "AbortError") throw e;
-          throw new UpdateError("network", () => t("下载中断，网络可能断开了"));
-        }
-        if (r.done) break;
-        abortIfNeeded();
-        if (!out.write(r.value)) await new Promise<void>((resolve) => out.once("drain", () => resolve()));
-        bytes += r.value.length;
-        onBytes(bytes, total);
-      }
-    }
-    await finish();
-  } catch (e) {
-    out.destroy();
-    throw e;
-  }
 }
 
 // ---- the updater ----
@@ -566,6 +490,8 @@ class Updater {
     writeFileSync(scriptPath, buildInstallScript({ pid: process.pid, oldApp: bundle, newApp, trashApp, relaunch, openArgs, logFile: path.join(dir, "install.log") }));
     chmodSync(scriptPath, 0o700);
     const child = spawn("/bin/sh", [scriptPath], { detached: true, stdio: "ignore" });
+    // A spawn that fails is reported as an event; unheard it would be an uncaught exception.
+    child.on("error", () => undefined);
     child.unref();
     this.installStarted = true;
   }

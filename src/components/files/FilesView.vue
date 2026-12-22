@@ -1046,7 +1046,7 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
               </div>
               <div v-for="c in cols" :key="c.key" :class="['fc', `fc-${c.key}`, 'col-anim']">
                 <StatusCell v-if="c.key === 'st'" :item="v.r.item" :pair="!!files.pairOf(wc, v.r.item.path)" :count="v.r.item.kind === 'dir' ? countOf(v.r.item) : 0" :conf="confOf(v.r.item)" :pop="!!fs.flash[v.r.item.path]" />
-                <template v-else-if="c.key === 'date'"><span v-if="!v.r.item.commit_date && v.r.item.mtime && !isUnversioned(v.r.item) === false || (!v.r.item.commit_date && v.r.item.mtime)" class="dim">{{ t("本地") }} </span>{{ v.r.item.commit_date ? fmtWhen(v.r.item.commit_date, narrow) : fmtWhen(v.r.item.mtime, narrow) }}</template>
+                <template v-else-if="c.key === 'date'"><span v-if="!v.r.item.commit_date && v.r.item.mtime && !isUnversioned(v.r.item) === false || (!v.r.item.commit_date && v.r.item.mtime)" class="dim">{{ t("本地") }}</span>{{ !v.r.item.commit_date && v.r.item.mtime ? " " : "" }}{{ v.r.item.commit_date ? fmtWhen(v.r.item.commit_date, narrow) : fmtWhen(v.r.item.mtime, narrow) }}</template>
                 <template v-else-if="plainCell(c.key, v.r.item) === '—'"><span class="dim">—</span></template>
                 <template v-else>{{ plainCell(c.key, v.r.item) }}</template>
               </div>

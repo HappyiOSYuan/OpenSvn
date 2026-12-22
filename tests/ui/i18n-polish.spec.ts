@@ -55,3 +55,31 @@ test("UI-261 英文权限表选中用户后，两个尺寸所有列都放得下"
     await expect.poll(() => page.locator(".acl-scroll").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   }
 });
+
+test("UI-262 文件表里只有本地时间的行，「本地」和时间之间有空格", async ({ openScenario }) => {
+  const page = await openScenario("files");
+  const cell = page.locator(".ftbl .fr").filter({ hasText: "settings.local.xml" }).locator(".fc-date");
+  await expect.poll(() => cell.textContent()).toMatch(/^本地 \S/);
+  await page.evaluate(() => window.opensvn!.lang!.set("en"));
+  await expect.poll(() => cell.textContent()).toMatch(/^Local \S/);
+});
+
+test("UI-263 服务端地址框的「局域网」不折行，两个地址左侧对齐", async ({ openScenario }) => {
+  const page = await openScenario("srv-local");
+  const label = page.locator(".addr-r .k", { hasText: "局域网" });
+  await expect(label).toBeVisible();
+  for (const size of [{ width: 1280, height: 800 }, { width: 960, height: 600 }]) {
+    await page.setViewportSize(size);
+    const fit = () =>
+      label.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const box = el.getBoundingClientRect();
+        const text = [...range.getClientRects()];
+        return { lines: new Set(text.map((r) => Math.round(r.top))).size, inside: text.every((r) => r.left >= box.left - 0.5 && r.right <= box.right + 0.5 && r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5) };
+      });
+    await expect.poll(fit).toEqual({ lines: 1, inside: true });
+    const lefts = await page.locator(".addr-r .v").evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().left)));
+    expect(new Set(lefts).size).toBe(1);
+  }
+});

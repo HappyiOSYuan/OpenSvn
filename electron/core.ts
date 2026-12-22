@@ -14,6 +14,9 @@ export type CoreReply = { ok: unknown } | { err: CommandError };
 
 type Pending = { resolve: (r: CoreReply) => void };
 
+// The app may outlive whatever reads its standard error (the terminal it was started from).
+process.stderr.on("error", () => undefined);
+
 const exitError = (): CommandError => ({ kind: "other", code: null, message: t("后端进程已退出") });
 
 export class Core {
@@ -32,7 +35,11 @@ export class Core {
   start(): void {
     const child = spawn(this.binary, ["--config-dir", this.configDir, "--lang", getLang()], { windowsHide: true });
     this.child = child;
-    createInterface({ input: child.stdout }).on("line", (line) => this.handleLine(line));
+    // A broken pipe must not be an uncaught exception (the exit handler deals with the dead process). readline passes on errors of its input.
+    createInterface({ input: child.stdout })
+      .on("line", (line) => this.handleLine(line))
+      .on("error", () => undefined);
+    child.stderr.on("error", () => undefined);
     // Logs only; the protocol never uses standard error.
     child.stderr.on("data", (chunk: Buffer) => process.stderr.write(chunk));
     child.stdin.on("error", () => undefined);
