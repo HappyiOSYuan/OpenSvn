@@ -1409,6 +1409,8 @@ export interface AuthzPreview {
   valid: boolean;
   /** Nobody could write anywhere after saving. */
   locked_out: boolean;
+  /** Repositories whose `/` nobody can write in the new text; "" stands for a new one. */
+  locked_repos: string[];
   /** The file changed on the server after `baseSha256` was read. */
   changed_since_read: boolean;
   current_sha256: string;
@@ -2605,4 +2607,15 @@ export interface UpdateChoicesResult {
 export interface AppSettings {
   /** Look for files the server would conflict with before an update (default on). */
   update_preflight?: boolean;
+}
+
+/** A `[/path]` section moved to `[repo:/path]`; `changed` lists accounts whose access there differs. */
+export interface AuthzMoved {
+  text: string;
+  changed: { user: string; before: AuthzRule["access"]; after: AuthzRule["access"] }[];
+}
+
+export interface CommandError {
+  /** authz_denied of a read: the account the refused request was sent with (set by runWithAuth). */
+  account?: string;
 }

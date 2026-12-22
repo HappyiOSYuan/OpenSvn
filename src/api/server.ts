@@ -9,6 +9,7 @@ import type {
   AdminRepoUrls,
   AdminTreeEntry,
   AuthzBackup,
+  AuthzMoved,
   AuthzEffective,
   AuthzParsed,
   AuthzPreview,
@@ -134,6 +135,9 @@ export const authzEffective = (node: string, path: string, user?: string, repo?:
 /** The file text with the rule sections replaced / removed; comments and the rest are kept. Nothing is written. */
 export const authzApplyEdits = (node: string, edits: AuthzRuleEdit[], baseText?: string) =>
   call<string>("authz_apply_edits", { node, edits, baseText: baseText ?? null });
+/** `[/path]` becomes `[repo:/path]` in `text`; nothing is written. */
+export const authzMoveToRepo = (text: string, repo: string, path: string) =>
+  call<AuthzMoved>("authz_move_to_repo", { text, repo, path });
 /** The protect-branch rules as new authz text with the review checks. Nothing is written. */
 export const authzProtectPreview = (node: string, params: ProtectBranchParams) =>
   call<ProtectBranchPreview>("authz_protect_preview", { node, ...params });

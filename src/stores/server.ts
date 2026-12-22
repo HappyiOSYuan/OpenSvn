@@ -82,6 +82,8 @@ export interface Cell {
   /** True when this path has no rule of its own for the principal. */
   inh: boolean;
   from: string | null;
+  /** Shown in one repository's view, but the rule is in `[/path]`: it is every repository's. */
+  global?: boolean;
 }
 
 export const parentOf = (p: string): string | null => (p === "/" ? null : p.lastIndexOf("/") === 0 ? "/" : p.slice(0, p.lastIndexOf("/")));
@@ -368,15 +370,20 @@ export const useServerStore = defineStore("server", () => {
   async function createRepo(name: string, layout: boolean) {
     const r = await api.repoAdminCreate(nid(), name, layout);
     await refreshRepos();
+    // Sections left over from an earlier repository of this name apply to the new one.
+    const old = await api
+      .authzGet(nid())
+      .then((a) => a.parsed.sections.filter((x) => x.repo === r.name).reduce((n, x) => n + x.rules.length, 0))
+      .catch(() => 0);
     newRepoName.value = r.name;
     window.setTimeout(() => (newRepoName.value = null), 1500);
     pod.result({
       id: "srv-repo-new",
       wcPath: null,
       title: `已创建仓库 ${r.name}`,
-      sub: layout ? "r1，已建好 trunk、branches、tags" : "空仓库，还没有版本",
-      ttl: 6000,
-      buttons: [{ label: "添加用户", kind: "secondary", run: () => { tab.value = "acl"; pod.clear("srv-repo-new"); } }],
+      sub: old ? `authz 里有同名仓库的旧规则，沿用了 ${old} 条` : layout ? "r1，已建好 trunk、branches、tags" : "空仓库，还没有版本",
+      ttl: old ? 15_000 : 6000,
+      buttons: [{ label: old ? "查看权限" : "添加用户", kind: "secondary", run: () => { tab.value = "acl"; pod.clear("srv-repo-new"); } }],
     });
     return r;
   }
@@ -456,6 +463,11 @@ export const useServerStore = defineStore("server", () => {
   const previewBusy = ref(false);
   const previewError = ref("");
   let parseSeq = 0;
+  /** Where the table's changes go: `[repo:/path]` (default) or `[/path]`, which every repository reads. */
+  const scope = ref<"repo" | "all">("repo");
+  const scopeRepo = computed(() => (scope.value === "repo" ? curRepo.value : null));
+  /** Accounts given a column of their own that no rule names yet. */
+  const extraPrincipals = ref<string[]>([]);
 
   const dirty = computed(() => !!snapshot.value && workText.value !== snapshot.value.text);
   const rawErrors = computed(() => (rawMode.value ? (rawParse.value?.errors ?? []) : []));
@@ -467,9 +479,10 @@ export const useServerStore = defineStore("server", () => {
     return n || (dirty.value ? 1 : 0);
   });
 
+  /** Every rule of the file, keyed by repository ("" for all), path and principal. */
   function cellMap(p: AuthzParsed | null): Map<string, string> {
     const m = new Map<string, string>();
-    for (const s of p?.sections ?? []) if (s.repo === null || s.repo === curRepo.value) for (const r of s.rules) m.set(`${s.path}\u0000${r.principal}`, r.access);
+    for (const s of p?.sections ?? []) for (const r of s.rules) m.set(`${s.repo ?? ""}\u0000${s.path}\u0000${r.principal}`, r.access);
     return m;
   }
   function resetAcl() {
@@ -477,6 +490,8 @@ export const useServerStore = defineStore("server", () => {
     workText.value = "";
     workParsed.value = null;
     extraPaths.value = [];
+    extraPrincipals.value = [];
+    scope.value = "repo";
     rawMode.value = false;
     rawParse.value = null;
     freshPaths.value = [];
@@ -505,9 +520,12 @@ export const useServerStore = defineStore("server", () => {
       podDirty();
     }
   }
-  /** Set one cell: `access` null removes the principal's own rule (follow the parent). */
+  /** The section of the current scope at `path`. */
+  const scopeSection = (path: string) => workParsed.value?.sections.find((s) => s.path === path && s.repo === scopeRepo.value);
+  /** Set one cell: `access` null removes the principal's own rule in this scope (the rest then applies). */
   async function setCell(path: string, principal: string, access: "rw" | "r" | "" | null) {
-    const sec = workParsed.value?.sections.find((s) => s.path === path && (s.repo === null || s.repo === curRepo.value));
+    const sec = scopeSection(path);
+    if (access === null && !sec?.rules.some((r) => r.principal === principal)) return;
     const rules: AuthzRule[] = (sec?.rules ?? []).filter((r) => r.principal !== principal).map((r) => ({ ...r }));
     if (access !== null) {
       const at = (sec?.rules ?? []).findIndex((r) => r.principal === principal);
@@ -515,10 +533,31 @@ export const useServerStore = defineStore("server", () => {
       if (at >= 0) rules.splice(Math.min(at, rules.length), 0, next);
       else rules.push(next);
     }
-    const text = await api.authzApplyEdits(nid(), [{ repo: sec?.repo ?? null, path, rules: rules.length ? rules : null }], workText.value);
+    const text = await api.authzApplyEdits(nid(), [{ repo: scopeRepo.value, path, rules: rules.length ? rules : null }], workText.value);
     await setWorkText(text);
-    extraPaths.value = extraPaths.value.filter((p) => p !== path || !rules.length);
+    if (rules.length) extraPaths.value = extraPaths.value.filter((p) => p !== path);
     void loadEffective();
+  }
+  /** `[/path]` to `[repo:/path]` in the working text; saved through the usual review. */
+  async function moveToRepo(path: string) {
+    const repo = curRepo.value;
+    if (!repo) return;
+    const moved = await api.authzMoveToRepo(workText.value, repo, path);
+    await setWorkText(moved.text);
+    void loadEffective();
+    if (moved.changed.length) {
+      pod.result({
+        id: "srv-acl-moved",
+        wcPath: null,
+        tone: "info",
+        title: `合并后 ${moved.changed.length} 个账号在 ${path} 的权限变了`,
+        sub: moved.changed.map((c) => `${c.user}：${ACCESS_LABEL[c.before]}变${ACCESS_LABEL[c.after]}`).join("，"),
+        ttl: 8000,
+      });
+    }
+  }
+  function addPrincipal(name: string) {
+    if (!extraPrincipals.value.includes(name)) extraPrincipals.value.push(name);
   }
   function addPath(path: string) {
     if (!extraPaths.value.includes(path)) extraPaths.value.push(path);
@@ -548,27 +587,46 @@ export const useServerStore = defineStore("server", () => {
     }
   }
 
+  /** Whether the current scope's view shows a section. */
+  const visible = (s: { repo: string | null }) => s.repo === null || s.repo === scopeRepo.value;
   const paths = computed(() => {
     const set = new Set<string>(["/"]);
-    for (const s of workParsed.value?.sections ?? []) if (s.repo === null || s.repo === curRepo.value) set.add(s.path);
+    for (const s of workParsed.value?.sections ?? []) if (visible(s)) set.add(s.path);
     for (const p of extraPaths.value) set.add(p);
     return sortPaths([...set]);
   });
-  const columns = computed(() => [...(workParsed.value?.groups ?? []).map((g) => `@${g.name}`), "*"]);
-  /** The cell of a path x principal, with inheritance from the nearest ancestor that names the principal. */
-  function cellOf(path: string, principal: string, parsed: AuthzParsed | null = workParsed.value): Cell {
-    const secs = (parsed?.sections ?? []).filter((s) => s.repo === null || s.repo === curRepo.value);
+  /** Groups, `*`, then everybody else a visible rule names (saved or working), plus the ones added by hand. */
+  const columns = computed(() => {
+    const base = [...(workParsed.value?.groups ?? []).map((g) => `@${g.name}`), "*"];
+    const others = new Set<string>(extraPrincipals.value);
+    for (const p of [snapshot.value?.parsed, workParsed.value])
+      for (const s of p?.sections ?? []) if (visible(s)) for (const r of s.rules) if (!r.principal.startsWith("@")) others.add(r.principal);
+    for (const x of base) others.delete(x);
+    return [...base, ...[...others].sort((a, b) => a.localeCompare(b))];
+  });
+  /**
+   * The cell of a path x principal, with inheritance from the nearest ancestor that names the principal.
+   * At one path svn reads `[repo:/path]` before `[/path]`; a `*` rule there hides the whole global section.
+   */
+  function cellOf(path: string, principal: string, parsed: AuthzParsed | null = workParsed.value, repo: string | null = scopeRepo.value): Cell {
+    const secs = parsed?.sections ?? [];
     for (let p: string | null = path; p; p = parentOf(p)) {
-      const r = secs.find((s) => s.path === p)?.rules.find((x) => x.principal === principal);
-      if (r) return { v: r.access, inh: p !== path, from: p };
+      const own = repo === null ? undefined : secs.find((s) => s.path === p && s.repo === repo);
+      const mine = own?.rules.find((x) => x.principal === principal);
+      if (mine) return { v: mine.access, inh: p !== path, from: p };
+      if (own?.rules.some((x) => x.principal === "*")) continue;
+      const r = secs.find((s) => s.path === p && s.repo === null)?.rules.find((x) => x.principal === principal);
+      if (r) return { v: r.access, inh: p !== path, from: p, global: repo !== null };
     }
     return { v: "", inh: true, from: null };
   }
+  /** Whether the current scope itself has a rule for the principal at the path. */
+  const ownRule = (path: string, principal: string) => !!scopeSection(path)?.rules.some((r) => r.principal === principal);
   const originalCell = (path: string, principal: string) => cellOf(path, principal, snapshot.value?.parsed ?? null);
   const changedCell = (path: string, principal: string) => {
     const a = originalCell(path, principal);
     const b = cellOf(path, principal);
-    return a.v !== b.v || a.inh !== b.inh;
+    return a.v !== b.v || a.inh !== b.inh || !!a.global !== !!b.global;
   };
   async function loadEffective() {
     const u = selPerson.value;
@@ -620,12 +678,14 @@ export const useServerStore = defineStore("server", () => {
     const bm = cellMap(before);
     const mm = cellMap(mine);
     const touched = new Set<string>();
-    for (const k of new Set([...bm.keys(), ...mm.keys()])) if (bm.get(k) !== mm.get(k)) touched.add(k.split("\u0000")[0]);
+    for (const k of new Set([...bm.keys(), ...mm.keys()])) if (bm.get(k) !== mm.get(k)) touched.add(k.split("\u0000").slice(0, 2).join("\u0000"));
     snapshot.value = fresh;
     let text = fresh.text;
-    for (const p of touched) {
-      const rules = mine?.sections.find((s) => s.path === p && (s.repo === null || s.repo === curRepo.value))?.rules ?? [];
-      edits.push({ repo: null, path: p, rules: rules.length ? plain(rules) : null });
+    for (const key of touched) {
+      const [r, path] = key.split("\u0000");
+      const repo = r || null;
+      const rules = mine?.sections.find((s) => s.path === path && s.repo === repo)?.rules ?? [];
+      edits.push({ repo, path, rules: rules.length ? plain(rules) : null });
     }
     if (edits.length) text = await api.authzApplyEdits(nid(), edits, fresh.text);
     await setWorkText(text);
@@ -1188,7 +1248,7 @@ export const useServerStore = defineStore("server", () => {
     curRepo, repoInfo, repoUrls, openRepo, createRepo, deleteRepo,
     users, selPerson, peopleView, loadUsers, addUser, resetPassword, removeUser, addGroup, setMembers, removeGroup, groupsOf,
     snapshot, workText, workParsed, extraPaths, rawMode, rawParse, rawErrors, backupsAuthz, effective, freshPaths, saving, preview, previewBusy, previewError, reviewText,
-    dirty, dirtyCount, paths, columns, loadAuthz, setWorkText, setCell, addPath, discard, setRaw, cellOf, changedCell, originalCell, loadEffective, selectPerson,
+    scope, scopeRepo, ownRule, moveToRepo, addPrincipal, dirty, dirtyCount, paths, columns, loadAuthz, setWorkText, setCell, addPath, discard, setRaw, cellOf, changedCell, originalCell, loadEffective, selectPerson,
     openReview, reloadForReview, saveAuthz, openBackups, protectPreview, protectBusy, runProtect, applyProtect, podDirty,
     hook, hookPv, hookSelf, hookBusy, hookStep, hookError, hookCfg, loadHook, loadHookPreview, installHook, selftest, saveHookConfig, fixHookPermissions, uninstallHook,
     backups, backupsLoaded, bakRunning, freshBackup, loadBackups, backupNow, restoreBackup, deleteBackup, setSchedule, setBackupDir, listenSchedule,

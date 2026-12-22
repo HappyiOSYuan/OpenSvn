@@ -25,7 +25,17 @@ fn read_error(error: SvnError) -> SvnError {
 /// One level of `url` (at `revision` or HEAD): name, kind, size, last change and lock.
 pub async fn list(net: &NetSession, url: &str, revision: Option<u64>) -> Result<Vec<ListEntry>, SvnError> {
     check_url(url)?;
-    branches::list_at(url, revision, net).await.map_err(read_error)
+    match branches::list_at(url, revision, net).await {
+        // With anonymous read on, svnserve answers `list` of a directory the account may not read
+        // with "Malformed network data"; `info` on it says what is really wrong.
+        Err(SvnError::CommandFailed(text)) if text.contains("E210004") => match info(net, url, revision).await {
+            Err(SvnError::CommandFailed(why)) if why.contains("Authorization failed") => {
+                Err(SvnError::CommandFailed(why))
+            }
+            _ => Err(SvnError::CommandFailed(text)),
+        },
+        other => other.map_err(read_error),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]

@@ -396,10 +396,15 @@ fn classify(text: &str, first: Option<String>) -> (ErrorKind, Option<String>) {
     if text.contains("Commit failed") && text.contains("Authorization failed") && codes.iter().any(|c| c == "E170001") {
         return (ErrorKind::AuthzDenied, Some("E170001".to_string()));
     }
-    for wanted in [ErrorKind::CertUntrusted, ErrorKind::AuthRequired] {
-        if let Some(code) = codes.iter().find(|c| kind_for_code(c) == wanted) {
-            return (wanted, Some(code.clone()));
-        }
+    if let Some(code) = codes.iter().find(|c| kind_for_code(c) == ErrorKind::CertUntrusted) {
+        return (ErrorKind::CertUntrusted, Some(code.clone()));
+    }
+    // A read refused to an account the server has already accepted: a login would not help.
+    if refused_after_login(text) {
+        return (ErrorKind::AuthzDenied, Some("E170001".to_string()));
+    }
+    if let Some(code) = codes.iter().find(|c| kind_for_code(c) == ErrorKind::AuthRequired) {
+        return (ErrorKind::AuthRequired, Some(code.clone()));
     }
     // A refused write: the code can sit on a later line than the first one.
     if let Some(code) = codes.iter().find(|c| kind_for_code(c) == ErrorKind::HookRejected) {
@@ -416,6 +421,16 @@ fn classify(text: &str, first: Option<String>) -> (ErrorKind, Option<String>) {
     }
     let kind = first.as_deref().map(kind_for_code).unwrap_or(ErrorKind::Other);
     (kind, first)
+}
+
+/// svnserve says exactly `Authorization failed` once it knows who is asking. Without credentials
+/// (`Can't get username or password`) or with wrong ones (`Authentication error from server`) it
+/// says something else; anything not recognised stays "login needed".
+fn refused_after_login(text: &str) -> bool {
+    text.lines().any(|l| l.trim_end() == "svn: E170001: Authorization failed")
+        && !text.contains("Authentication error")
+        // A refusal while still connecting is not one of the known shapes.
+        && !all_codes(text).iter().any(|c| c == "E170013" || c == "E215004")
 }
 
 /// What a pre-commit hook printed: the lines after svn's
