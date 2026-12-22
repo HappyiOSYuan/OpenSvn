@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import ErrLine from "./ErrLine.vue";
-import { Check, CircleAlert, Download, FolderOpen, Info, KeyRound, Lock, RefreshCw, UserPlus, UserRoundCheck, UserX, Users } from "lucide-vue-next";
+import { Check, CircleAlert, Database, Download, FolderOpen, Info, KeyRound, Lock, RefreshCw, TriangleAlert, UserPlus, UserRoundCheck, UserX, Users } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import { usePeopleStore } from "../../stores/people";
 import { openDialog } from "../../api/bridge";
 import { platformName } from "../../platform";
 import { useServerStore } from "../../stores/server";
@@ -14,6 +15,9 @@ import CopyBtn from "./CopyBtn.vue";
 
 const sv = useServerStore();
 const router = useRouter();
+const route = useRoute();
+/** The dialog about a new account only offers an address inside a repository page. */
+const inRepo = computed(() => route.name === "server-repo");
 const kind = computed(() => sv.dlg?.kind);
 const close = () => (sv.dlg = null);
 const err = ref("");
@@ -92,7 +96,11 @@ async function createUser() {
 // ---- 已创建 ----
 const created = computed(() => (sv.dlg?.kind === "userCreated" ? sv.dlg : null));
 const baseUrl = computed(() => sv.repoUrls?.lan[0] ?? sv.repoUrls?.local ?? "");
-const shareRows = computed(() => (created.value ? [["地址", `${baseUrl.value}/trunk`], ["用户名", created.value.cred.name], ["密码", created.value.cred.password]] : []));
+const shareRows = computed(() => {
+  const c = created.value?.cred;
+  if (!c) return [];
+  return [...(inRepo.value ? [["地址", `${baseUrl.value}/trunk`]] : []), ["用户名", c.name], ["密码", c.password]];
+});
 const copyAll = () => copyText(shareRows.value.map(([k, v]) => `${k}：${v}`).join("\n"));
 
 // ---- 删除用户：他自己的权限规则也一起删 ----
@@ -120,6 +128,24 @@ async function del() {
   busy.value = true;
   try {
     await sv.removeUser(target.value);
+    close();
+  } catch (e) {
+    err.value = sv.noteErr(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+// ---- 停用 / 恢复 ----
+const people = usePeopleStore();
+/** `use-sasl` repositories do not read passwd: disabling changes nothing there. */
+const saslRepos = computed(() => (people.access?.name === target.value ? people.access.repos.filter((r) => r.sasl) : []));
+const repoNote = (name: string) => people.notesOf(sv.nodeId).repos[name] ?? "";
+async function setDisabled(disabled: boolean) {
+  busy.value = true;
+  err.value = "";
+  try {
+    await people.setDisabled(target.value, disabled);
     close();
   } catch (e) {
     err.value = sv.noteErr(e);
@@ -223,7 +249,7 @@ async function connect() {
     </div>
     <div class="note"><Info class="ic" /><span>已备份 passwd 和 authz{{ created?.groups.length ? `，${created.cred.name} 加入了 ${created.groups.map((g) => `@${g}`).join("、")}` : "" }}。</span></div>
     <template #footer>
-      <Btn variant="out" @click="created && (sv.dlg = { kind: 'connect', user: created.cred.name, password: created.cred.password })"><Download class="ic sm" />以此账号连接客户端</Btn>
+      <Btn v-if="inRepo" variant="out" @click="created && (sv.dlg = { kind: 'connect', user: created.cred.name, password: created.cred.password })"><Download class="ic sm" />以此账号连接客户端</Btn>
       <Btn variant="out" @click="copyAll"><span style="display: contents">复制全部</span></Btn>
       <Btn variant="primary" @click="close">完成</Btn>
     </template>
@@ -257,6 +283,34 @@ async function connect() {
     <div class="note"><Info class="ic" /><span>删除前会备份 passwd 和 authz，删错了可以从「备份与回滚」里恢复。</span></div>
     <ErrLine v-if="err" :text="err" />
     <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="red" :loading="busy" @click="del">删除用户</Btn></template>
+  </Dialog>
+
+  <!-- 停用账号 -->
+  <Dialog :open="kind === 'userDisable'" :title="`停用账号 ${target}？`" :width="484" :icon="UserX" danger @close="close">
+    <p class="dlg-desc">停用后该账号无法再通过 conf/passwd 登录此节点的仓库。密码、所属组与 authz 权限规则全部保留，随时可以恢复。</p>
+    <div v-if="saslRepos.length" class="note warn">
+      <TriangleAlert class="ic" />
+      <div class="note-body">
+        <b>以下 {{ saslRepos.length }} 个仓库使用 SASL 登录，停用对它们无效</b>
+        <span>这些仓库不通过 conf/passwd 验证密码，如需禁止访问请在 SASL 凭据库中单独处理：</span>
+        <div class="sasl-list">
+          <div v-for="r in saslRepos" :key="r.repo" class="sasl-row">
+            <Database class="ic" /><span class="mono ell" :title="r.repo">{{ r.repo }}</span><span class="sasl-note" :title="repoNote(r.repo)">{{ repoNote(r.repo) }}</span><span class="tag sm neu">SASL 登录</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="note"><Info class="ic" /><span>操作前会自动备份服务器上的 <span class="mono">conf/passwd</span>。历史提交中的作者名不受影响。</span></div>
+    <ErrLine v-if="err" :text="err" />
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="red" :loading="busy" @click="setDisabled(true)">确认停用</Btn></template>
+  </Dialog>
+
+  <!-- 恢复账号 -->
+  <Dialog :open="kind === 'userEnable'" :title="`恢复账号 ${target}？`" :width="440" :icon="UserRoundCheck" @close="close">
+    <p class="dlg-desc">恢复后该账号将使用原有密码立即恢复登录，保留的所属组与权限规则随即重新生效。</p>
+    <div class="note"><Info class="ic" /><span>操作前会自动备份服务器上的 <span class="mono">conf/passwd</span>。</span></div>
+    <ErrLine v-if="err" :text="err" />
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="busy" @click="setDisabled(false)">确认恢复</Btn></template>
   </Dialog>
 
   <!-- 新建组 -->

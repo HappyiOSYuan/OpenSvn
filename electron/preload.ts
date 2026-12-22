@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld("opensvn", {
   },
   appVersion: (): Promise<string> => ipcRenderer.invoke("app:version"),
   revealInFolder: (target: string) => ipcRenderer.invoke("shell:reveal", target),
+  setSidebarRail: (rail: boolean) => ipcRenderer.send("window:sidebar-rail", rail),
   appPath: (name: string) => ipcRenderer.invoke("app:path", name),
   openPath: (target: string) => ipcRenderer.invoke("shell:open-path", target),
   saveTextFile: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:save-text", opts),

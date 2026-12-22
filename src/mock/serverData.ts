@@ -159,13 +159,13 @@ export const repoInfo = (name: string): AdminRepoInfo => ({
 
 export const users: UsersOverview = {
   users: [
-    { name: "zhou.mh", groups: ["admins"] },
-    { name: "gao.yuan", groups: ["admins"] },
-    { name: "lin.zy", groups: ["dev"] },
-    { name: "chen.sq", groups: ["dev"] },
-    { name: "xu.jn", groups: ["dev"] },
-    { name: "wang.lei", groups: ["dev"] },
-    { name: "ci-build", groups: ["ci"] },
+    { name: "zhou.mh", groups: ["admins"], disabled: false },
+    { name: "gao.yuan", groups: ["admins"], disabled: false },
+    { name: "lin.zy", groups: ["dev"], disabled: false },
+    { name: "chen.sq", groups: ["dev"], disabled: false },
+    { name: "xu.jn", groups: ["dev"], disabled: false },
+    { name: "wang.lei", groups: ["dev"], disabled: false },
+    { name: "ci-build", groups: ["ci"], disabled: false },
   ],
   groups: [
     { name: "admins", members: ["zhou.mh", "gao.yuan"] },
@@ -485,7 +485,7 @@ function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise
       return live.users;
     case "users_add": {
       if (live.users.users.some((u) => u.name === a.name)) throw err("duplicate_name", "已经有这个用户");
-      live.users.users.push({ name: a.name, groups: [] });
+      live.users.users.push({ name: a.name, groups: [], disabled: false });
       return { name: a.name, password: a.password ?? demoPassword } satisfies CreatedCredential;
     }
     case "users_reset_password":
