@@ -10,6 +10,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { DEFAULT_UPDATE_PREFS, type UpdateErrorKind, type UpdateRelease, type UpdateInstallResult, type UpdatePrefs, type UpdateSnapshot, type UpdateState } from "../src/api/updateTypes";
 import { installAtQuit } from "./closeIntent";
+import { t } from "../src/i18n/core.ts";
 import {
   appBundleFromExe,
   buildInstallScript,
@@ -53,10 +54,11 @@ interface Found {
 class UpdateError extends Error {
   constructor(
     readonly errorKind: UpdateErrorKind,
-    message: string,
+    /** The message in the current language. */
+    readonly say: () => string,
     readonly extra: { reason?: "dmg" | "dir" | "admin"; path?: string } = {},
   ) {
-    super(message);
+    super(say());
   }
 }
 
@@ -65,7 +67,7 @@ class UpdateError extends Error {
 function assertAllowed(url: string): void {
   const u = new URL(url);
   if (feedEnv) return;
-  if (u.protocol !== "https:" || !ALLOWED_HOSTS.some((re) => re.test(u.hostname))) throw new UpdateError("other", `不允许访问 ${u.hostname}`);
+  if (u.protocol !== "https:" || !ALLOWED_HOSTS.some((re) => re.test(u.hostname))) throw new UpdateError("other", () => t("不允许访问 {host}", { host: u.hostname }));
 }
 
 const fileUrlPath = (url: string): string => decodeURIComponent(new URL(url).pathname);
@@ -76,7 +78,7 @@ async function fetchText(url: string, signal?: AbortSignal): Promise<string> {
     try {
       return readFileSync(fileUrlPath(url), "utf8");
     } catch {
-      throw new UpdateError("network", "读取更新源失败");
+      throw new UpdateError("network", () => t("读取更新源失败"));
     }
   }
   let res: Response;
@@ -84,9 +86,9 @@ async function fetchText(url: string, signal?: AbortSignal): Promise<string> {
     res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/vnd.github+json, */*" }, signal });
   } catch (e) {
     if ((e as Error)?.name === "AbortError") throw e;
-    throw new UpdateError("network", "无法连接更新服务器，请检查网络");
+    throw new UpdateError("network", () => t("无法连接更新服务器，请检查网络"));
   }
-  if (!res.ok) throw new UpdateError("network", res.status === 403 || res.status === 429 ? "更新服务器暂时拒绝了请求，请稍后再试" : `更新服务器返回 ${res.status}`);
+  if (!res.ok) throw new UpdateError("network", () => (res.status === 403 || res.status === 429 ? t("更新服务器暂时拒绝了请求，请稍后再试") : t("更新服务器返回 {status}", { status: res.status })));
   return res.text();
 }
 
@@ -116,9 +118,9 @@ async function download(url: string, dest: string, signal: AbortSignal, onBytes:
         res = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal });
       } catch (e) {
         if ((e as Error)?.name === "AbortError") throw e;
-        throw new UpdateError("network", "无法连接下载服务器，请检查网络");
+        throw new UpdateError("network", () => t("无法连接下载服务器，请检查网络"));
       }
-      if (!res.ok || !res.body) throw new UpdateError("network", `下载服务器返回 ${res.status}`);
+      if (!res.ok || !res.body) throw new UpdateError("network", () => t("下载服务器返回 {status}", { status: res.status }));
       const total = Number(res.headers.get("content-length")) || 0;
       let bytes = 0;
       const reader = res.body.getReader();
@@ -128,7 +130,7 @@ async function download(url: string, dest: string, signal: AbortSignal, onBytes:
           r = await reader.read();
         } catch (e) {
           if ((e as Error)?.name === "AbortError") throw e;
-          throw new UpdateError("network", "下载中断，网络可能断开了");
+          throw new UpdateError("network", () => t("下载中断，网络可能断开了"));
         }
         if (r.done) break;
         abortIfNeeded();
@@ -150,6 +152,8 @@ type Deps = { isBusy: () => boolean; blocksRestart: () => boolean };
 
 class Updater {
   private state: UpdateState = { kind: "idle" };
+  /** The message of the error in `state`, to say it again after a language switch. */
+  private sayError: (() => string) | null = null;
   private prefs: UpdatePrefs = { ...DEFAULT_UPDATE_PREFS };
   private found: Found | null = null;
   private abort: AbortController | null = null;
@@ -183,11 +187,17 @@ class Updater {
   snapshot(): UpdateSnapshot {
     const f = this.found;
     const release: UpdateRelease | null = f ? { version: f.version, notes: f.notes, date: f.date, size: f.size, assets: f.assets } : null;
-    return { state: this.state, prefs: this.prefs, current: app.getVersion(), enabled: this.enabled, lastCheckError: this.lastCheckError, release, lastCheckedAt: this.lastCheckedAt, platform: this.mac ? "mac" : "win" };
+    const state: UpdateState = this.state.kind === "error" && this.sayError ? { ...this.state, message: this.sayError() } : this.state;
+    return { state, prefs: this.prefs, current: app.getVersion(), enabled: this.enabled, lastCheckError: this.lastCheckError, release, lastCheckedAt: this.lastCheckedAt, platform: this.mac ? "mac" : "win" };
   }
 
   private set(state: UpdateState): void {
     this.state = state;
+    this.push();
+  }
+
+  /** The language changed. */
+  relabel(): void {
     this.push();
   }
 
@@ -203,6 +213,7 @@ class Updater {
   private fail(e: unknown, version?: string, phase: "check" | "download" = "download"): void {
     const fallbackUrl = this.found?.htmlUrl || RELEASES_PAGE;
     const bytes = this.dlBytes || undefined;
+    this.sayError = e instanceof UpdateError ? e.say : null;
     if (e instanceof UpdateError) this.set({ kind: "error", errorKind: e.errorKind, message: e.message, fallbackUrl, version, phase, bytes, ...e.extra });
     else this.set({ kind: "error", errorKind: "other", message: e instanceof Error ? e.message : String(e), fallbackUrl, version, phase, bytes });
   }
@@ -317,12 +328,12 @@ class Updater {
     }
     const urlOf = (name: string): string => (feedEnv ? base + encodeURIComponent(name) : (assets.find((a) => a.name === name)?.url ?? ""));
     const ymlUrl = urlOf(ymlName);
-    if (!ymlUrl) throw new UpdateError("other", `这个版本没有提供 ${ymlName}`);
+    if (!ymlUrl) throw new UpdateError("other", () => t("这个版本没有提供 {file}", { file: ymlName }));
     const yml: UpdateYml = parseUpdateYml(await fetchText(ymlUrl));
     if (!date) date = yml.releaseDate;
     if (this.mac) {
       const zip = pickMacZip(yml, arch);
-      if (!zip) throw new UpdateError("other", `这个版本没有 ${arch} 的更新包`);
+      if (!zip) throw new UpdateError("other", () => t("这个版本没有 {arch} 的更新包", { arch }));
       return { version: yml.version, notes, date, size: zip.size, htmlUrl, zip, zipUrl: urlOf(zip.url), assets: this.installers(yml, assets) };
     }
     const exe = yml.files.find((f) => f.url.endsWith(".exe"));
@@ -400,20 +411,20 @@ class Updater {
     if (this.mac) {
       const loc = this.location();
       if (loc.ok) return null;
-      return new UpdateError("location", loc.reason, { reason: loc.code, path: appBundleFromExe(exe) ?? exe });
+      return new UpdateError("location", () => this.macLocationReason() ?? loc.reason, { reason: loc.code, path: appBundleFromExe(exe) ?? exe });
     }
     const dir = path.dirname(exe);
     try {
       accessSync(dir, constants.W_OK);
       return null;
     } catch {
-      return new UpdateError("location", "没有权限替换安装目录里的 OpenSvn", { reason: "admin", path: dir });
+      return new UpdateError("location", () => t("没有权限替换安装目录里的 OpenSvn"), { reason: "admin", path: dir });
     }
   }
 
   private async downloadMac(found: Found, signal: AbortSignal): Promise<void> {
     const zip = found.zip;
-    if (!zip) throw new UpdateError("other", "没有可用的更新包");
+    if (!zip) throw new UpdateError("other", () => t("没有可用的更新包"));
     const blocked = this.locationError();
     if (blocked) throw blocked;
     const dir = this.updateDir(found.version);
@@ -441,14 +452,14 @@ class Updater {
     const digest = await sha512File(zipPath);
     if (digest !== zip.sha512) {
       rmSync(dir, { recursive: true, force: true });
-      throw new UpdateError("verify", "校验失败：下载的文件与发布的不一致，已删除，请重试");
+      throw new UpdateError("verify", () => t("校验失败：下载的文件与发布的不一致，已删除，请重试"));
     }
     try {
       await execFileP("ditto", ["-x", "-k", zipPath, unpacked]);
       await this.checkBundle(newApp, found.version);
     } catch (e) {
       rmSync(dir, { recursive: true, force: true });
-      throw e instanceof UpdateError ? e : new UpdateError("verify", "校验失败：更新包无法解压");
+      throw e instanceof UpdateError ? e : new UpdateError("verify", () => t("校验失败：更新包无法解压"));
     }
     writeFileSync(marker, found.version);
     this.readyApp = newApp;
@@ -461,10 +472,10 @@ class Updater {
     try {
       xml = (await execFileP("plutil", ["-convert", "xml1", "-o", "-", path.join(appDir, "Contents", "Info.plist")])).stdout;
     } catch {
-      throw new UpdateError("verify", "校验失败：更新包里没有应用");
+      throw new UpdateError("verify", () => t("校验失败：更新包里没有应用"));
     }
-    if (plistString(xml, "CFBundleIdentifier") !== "com.opensvn.app") throw new UpdateError("verify", "校验失败：更新包不是 OpenSvn");
-    if (plistString(xml, "CFBundleShortVersionString") !== version) throw new UpdateError("verify", "校验失败：更新包的版本不对");
+    if (plistString(xml, "CFBundleIdentifier") !== "com.opensvn.app") throw new UpdateError("verify", () => t("校验失败：更新包不是 OpenSvn"));
+    if (plistString(xml, "CFBundleShortVersionString") !== version) throw new UpdateError("verify", () => t("校验失败：更新包的版本不对"));
   }
 
   private async downloadWin(found: Found): Promise<void> {
@@ -482,15 +493,15 @@ class Updater {
     this.nsisCancel = token;
     try {
       const r = await u.checkForUpdates();
-      if (!r || !r.isUpdateAvailable) throw new UpdateError("other", "没有可用的更新");
+      if (!r || !r.isUpdateAvailable) throw new UpdateError("other", () => t("没有可用的更新"));
       await u.downloadUpdate(token);
     } catch (e) {
       if (token.cancelled) throw new Error("cancelled");
       const msg = e instanceof Error ? e.message : String(e);
-      if (/EPERM|EACCES/.test(msg)) throw new UpdateError("location", "没有权限替换安装目录里的 OpenSvn", { reason: "admin", path: path.dirname(app.getPath("exe")) });
-      if (/sha512|checksum/i.test(msg)) throw new UpdateError("verify", "校验失败：下载的文件与发布的不一致，请重试");
-      if (/ENOTFOUND|ECONN|ETIMEDOUT|net::|socket|network/i.test(msg)) throw new UpdateError("network", "无法连接下载服务器，请检查网络");
-      throw new UpdateError("other", msg);
+      if (/EPERM|EACCES/.test(msg)) throw new UpdateError("location", () => t("没有权限替换安装目录里的 OpenSvn"), { reason: "admin", path: path.dirname(app.getPath("exe")) });
+      if (/sha512|checksum/i.test(msg)) throw new UpdateError("verify", () => t("校验失败：下载的文件与发布的不一致，请重试"));
+      if (/ENOTFOUND|ECONN|ETIMEDOUT|net::|socket|network/i.test(msg)) throw new UpdateError("network", () => t("无法连接下载服务器，请检查网络"));
+      throw new UpdateError("other", () => msg);
     } finally {
       this.nsisCancel = null;
     }
@@ -500,10 +511,10 @@ class Updater {
   // -- install --
 
   install(): UpdateInstallResult {
-    if (this.state.kind !== "ready") return { ok: false, message: "没有已下载的更新" };
-    if (this.deps.blocksRestart()) return { ok: false, busy: true, message: "正在进行 SVN 操作，完成后再重启更新" };
+    if (this.state.kind !== "ready") return { ok: false, message: t("没有已下载的更新") };
+    if (this.deps.blocksRestart()) return { ok: false, busy: true, message: t("正在进行 SVN 操作，完成后再重启更新") };
     if (this.installStarted) return { ok: true };
-    const err = this.mac ? this.macInstallBlocked() : this.nsis ? null : "更新程序未就绪";
+    const err = this.mac ? this.macInstallBlocked() : this.nsis ? null : t("更新程序未就绪");
     if (err) return { ok: false, message: err };
     // Nothing is started yet: a window may still refuse to close (unsaved work).
     this.installRequested = true;
@@ -530,9 +541,14 @@ class Updater {
     };
   }
 
+  private macLocationReason(): string | null {
+    const loc = this.location();
+    return loc.ok ? null : loc.reason;
+  }
+
   private macInstallBlocked(): string | null {
     const bundle = appBundleFromExe(app.getPath("exe"));
-    if (!bundle || !this.readyApp || !existsSync(this.readyApp)) return "更新包已不在，请重新下载";
+    if (!bundle || !this.readyApp || !existsSync(this.readyApp)) return t("更新包已不在，请重新下载");
     const loc = this.location();
     return loc.ok ? null : loc.reason;
   }
@@ -597,6 +613,10 @@ export function initUpdater(deps: Deps): void {
   on("update:open-release", () => u.openRelease());
   on("update:set-prefs", (patch) => u.setPrefs(patch && typeof patch === "object" ? (patch as Partial<UpdatePrefs>) : {}));
   u.start();
+}
+
+export function updaterRelabel(): void {
+  updater?.relabel();
 }
 
 export function updaterWillQuit(): () => void {

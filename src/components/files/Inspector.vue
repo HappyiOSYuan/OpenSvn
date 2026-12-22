@@ -170,6 +170,7 @@ const tags = computed(() => {
 
 const initial = (who: string | null | undefined) => {
   if (!who) return "?";
+  // i18n-ignore: Chinese characters in a person's name
   return /[一-鿿]/.test(who) ? who.slice(-2) : who.slice(0, 2).toUpperCase();
 };
 const lastRev = computed(() => detail.value?.last_changed_revision ?? item.value?.commit_revision ?? null);
@@ -283,7 +284,8 @@ const multiInfo = computed(() => {
   const size = fl.reduce((a, i) => a + (i.status === "missing" ? 0 : i.size ?? 0), 0);
   const cnt = new Map<string, number>();
   for (const i of list) {
-    const k = i.status === "normal" ? (i.prop_status === "modified" ? "属性改动" : "没有本地改动") : STATUS[i.status]?.long ?? i.status;
+    // Counted by status code; `prop` and `clean` split the unchanged ones.
+    const k = i.status === "normal" ? (i.prop_status === "modified" ? "prop" : "clean") : i.status;
     cnt.set(k, (cnt.get(k) ?? 0) + 1);
   }
   return { files: fl.length, dirs: list.length - fl.length, size, cnt: [...cnt.entries()] };
@@ -291,7 +293,8 @@ const multiInfo = computed(() => {
 const revertable = computed(() => props.items.filter((i) => ["modified", "added", "deleted", "replaced", "conflicted", "missing"].includes(i.status) || i.prop_status === "modified"));
 const untracked = computed(() => props.items.filter((i) => i.status === "unversioned"));
 const lockables = computed(() => props.items.filter(lockable));
-const tagCls = (k: string) => (k === "冲突" ? "conf" : k === "已修改" || k === "属性改动" || k === "替换" ? "mod" : k === "新增" ? "add" : "neu");
+const tagCls = (k: string) => (k === "conflicted" ? "conf" : k === "modified" || k === "prop" || k === "replaced" ? "mod" : k === "added" ? "add" : "neu");
+const tagText = (k: string) => (k === "prop" ? "属性改动" : k === "clean" ? "没有本地改动" : STATUS[k]?.long ?? k);
 
 const showInsp = computed(() => props.open && props.items.length > 0);
 const copyUrl = () => url.value && props.actions.copyText(url.value, " URL");
@@ -309,7 +312,7 @@ const copyUrl = () => url.value && props.actions.copyText(url.value, " URL");
             <span class="ti dir"><Files /></span><span class="tn">已选 {{ items.length }} 项</span>
             <Btn variant="ghost" size="sm" icon title="取消选择（Esc）" @click="files.select(wc, [])"><X /></Btn>
           </div>
-          <div class="insp-tags"><span v-for="[k, n] in multiInfo.cnt" :key="k" :class="['tag', tagCls(k)]">{{ k }} {{ n }}</span></div>
+          <div class="insp-tags"><span v-for="[k, n] in multiInfo.cnt" :key="k" :class="['tag', tagCls(k)]">{{ tagText(k) }} {{ n }}</span></div>
           <dl class="kvl">
             <dt>文件</dt><dd>{{ multiInfo.files }} 个{{ multiInfo.dirs ? `，另有 ${multiInfo.dirs} 个目录` : "" }}</dd>
             <dt>合计大小</dt><dd>{{ fmtSize(multiInfo.size) }}<span v-if="multiInfo.dirs" class="dim">（不含目录）</span></dd>

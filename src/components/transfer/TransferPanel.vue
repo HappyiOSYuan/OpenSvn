@@ -125,7 +125,7 @@ const byAct = computed(() => {
   r.delRows = r.del;
   return r;
 });
-const leftText = computed(() => fmtLeft(v.value?.left ?? null).replace("剩余", "").trim());
+const leftText = computed(() => fmtLeft(v.value?.left ?? null, true));
 const totalN = computed(() => v.value?.total || s.value?.rows.length || 0);
 
 // ---- toolbar ----

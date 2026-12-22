@@ -95,7 +95,7 @@ export const useExtrasStore = defineStore("extras", () => {
       }
       const list = await loadTerminals(true);
       const settings = useSettingsStore();
-      const chosen = list?.terminals.find((t) => t.id === settings.terminalApp)?.name ?? err.message.match(/没有找到\s*([^。]+)/)?.[1] ?? "终端";
+      const chosen = list?.terminals.find((t) => t.id === settings.terminalApp)?.name ?? err.tool ?? "终端";
       const fallback = err.candidates?.[0] ?? list?.default ?? null;
       const fbName = list?.terminals.find((t) => t.id === fallback)?.name ?? "";
       pod.result({

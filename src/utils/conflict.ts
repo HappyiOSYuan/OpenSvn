@@ -1,17 +1,18 @@
 import { platformName } from "../platform";
+import { t } from "../i18n";
 import type { ConflictBlock, ConflictDetail, TreeConflict } from "../api/types";
 
 /** "回收站" on Windows and Linux, "废纸篓" on macOS. The only place that decides it. */
 export function trashName(): string {
-  return platformName.value === "macos" ? "废纸篓" : "回收站";
+  return platformName.value === "macos" ? t("废纸篓") : t("回收站");
 }
 /** "访达" on macOS, "资源管理器" elsewhere. */
 export function fileManagerName(): string {
-  return platformName.value === "macos" ? "访达" : "资源管理器";
+  return platformName.value === "macos" ? t("访达") : t("资源管理器");
 }
 /** Replace the word 回收站 in a sentence with what this system calls it. */
 export function plat(text: string): string {
-  return text.split("回收站").join(trashName());
+  return text.split(t("回收站")).join(trashName());
 }
 
 export type BlockMode = "pending" | "mine" | "theirs" | "both" | "manual";

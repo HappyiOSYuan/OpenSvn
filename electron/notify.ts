@@ -4,6 +4,7 @@
 import { app, BrowserWindow, ipcMain, Notification, powerMonitor, shell } from "electron";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { t } from "../src/i18n/core.ts";
 import { DEFAULT_NOTIFY_PREFS, type IncomingItem, type NotifyOpen, type NotifyPrefs, type NotifySnapshot } from "../src/api/notifyTypes";
 import type { Core, CoreReply } from "./core";
 import { addOwn, addUp, editedUrl, inRepo, madeRevision, mergeNotifyPrefs, parseState, runRound, systemNotes, POLL_MS, type Backoff, type Commit, type NotifyIo, type NotifyState, type NotifyWc, type SystemNote } from "./notifyLogic";
@@ -240,7 +241,7 @@ export class Notifier {
     ipcMain.handle("notify:get-state", () => this.snapshot());
     ipcMain.handle("notify:set-prefs", (_e, patch: unknown) => this.setPrefs(patch));
     ipcMain.handle("notify:test", () => {
-      if (Notification.isSupported()) this.notify({ tag: "test", title: "OpenSvn", body: "这是一条测试通知", path: "", revision: 0 });
+      if (Notification.isSupported()) this.notify({ tag: "test", title: "OpenSvn", body: t("这是一条测试通知"), path: "", revision: 0 });
     });
     ipcMain.handle("notify:open-settings", () => shell.openExternal(process.platform === "darwin" ? "x-apple.systempreferences:com.apple.Notifications-Settings.extension" : "ms-settings:notifications"));
     ipcMain.handle("notify:take-open", () => {

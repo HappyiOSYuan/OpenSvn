@@ -1,5 +1,7 @@
 // The only place the frontend talks to the Electron preload bridge (`window.opensvn`).
 
+import { t } from "../i18n";
+
 export type UnlistenFn = () => void;
 
 export interface OpenDialogOptions {
@@ -11,7 +13,7 @@ export interface OpenDialogOptions {
 }
 
 function bridge() {
-  if (!window.opensvn) throw new Error("OpenSvn 桥接层不可用");
+  if (!window.opensvn) throw new Error(t("OpenSvn 桥接层不可用"));
   return window.opensvn;
 }
 

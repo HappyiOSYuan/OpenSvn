@@ -1,5 +1,6 @@
 // Pure helpers of the updater: version compare, electron-builder update ymls, checksum, install script.
 // No electron imports and only erasable TypeScript, so scripts/ and the tests can run this file with plain node.
+import { t } from "../src/i18n/core.ts";
 import type { UpdatePrefs } from "../src/api/updateTypes";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -151,11 +152,11 @@ export type LocationCheck = { ok: true } | { ok: false; reason: string; code: "d
 
 /** Whether the running .app can be replaced in place. `canWrite(dir)` answers for the parent folder. */
 export function checkReplaceLocation(bundle: string | null, canWrite: (dir: string) => boolean): LocationCheck {
-  if (!bundle) return { ok: false, reason: "不是从应用包里运行的", code: "dir" };
-  if (bundle.startsWith("/Volumes/")) return { ok: false, reason: "应用在磁盘映像或外接磁盘上，请先拖到「应用程序」文件夹", code: "dmg" };
-  if (bundle.includes("/AppTranslocation/")) return { ok: false, reason: "应用被系统隔离运行，请先把它拖到「应用程序」文件夹再打开", code: "dmg" };
+  if (!bundle) return { ok: false, reason: t("不是从应用包里运行的"), code: "dir" };
+  if (bundle.startsWith("/Volumes/")) return { ok: false, reason: t("应用在磁盘映像或外接磁盘上，请先拖到「应用程序」文件夹"), code: "dmg" };
+  if (bundle.includes("/AppTranslocation/")) return { ok: false, reason: t("应用被系统隔离运行，请先把它拖到「应用程序」文件夹再打开"), code: "dmg" };
   const parent = bundle.slice(0, bundle.lastIndexOf("/")) || "/";
-  if (!canWrite(parent)) return { ok: false, reason: "无法写入应用所在位置", code: "dir" };
+  if (!canWrite(parent)) return { ok: false, reason: t("无法写入应用所在位置"), code: "dir" };
   return { ok: true };
 }
 

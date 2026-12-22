@@ -1,7 +1,8 @@
 import { ArchiveRestore, CopyPlus, ArrowDownToLine, EyeOff, FileClock, FileDiff, Undo2 as UndoIc, FileX, GitBranch, GitMerge, Merge, MoveRight, Tag, Trash2, Undo2 } from "lucide-vue-next";
 import type { Component } from "vue";
 import type { SnapshotFile, SnapshotKind, SnapshotSummary } from "../../api/types";
-import { formatSize } from "../../utils/format";
+import { dayLabel as dayText, formatSize } from "../../i18n";
+import { daysAgo } from "../../i18n/format";
 
 /** 快照行的图标（tm handoff 2.2）。 */
 export const KIND_ICON: Record<SnapshotKind, Component> = {
@@ -81,19 +82,9 @@ export function setTmClock(f: () => number) {
 /** 「现在」的时间戳（demo 模式钉在设计稿那天）。 */
 export const nowTs = () => clock();
 
-function startOfDay(ts: number): number {
-  const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-}
 /** 今天 / 昨天 / 12月16日 */
-export function dayLabel(ts: number, now = clock()): string {
-  const diff = Math.round((startOfDay(now) - startOfDay(ts)) / 86_400_000);
-  if (diff <= 0) return "今天";
-  if (diff === 1) return "昨天";
-  const d = new Date(ts);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
-}
+export const dayLabel = (ts: number, now = clock()): string => dayText(ts, now);
+export const isToday = (ts: number): boolean => daysAgo(new Date(ts), new Date(clock())) <= 0;
 /** 今天 14:30 */
 export const whenLabel = (ts: number) => `${dayLabel(ts)} ${hm(ts)}`;
 

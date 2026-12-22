@@ -1,3 +1,5 @@
+// First: the language is set before any module looks at it.
+import { initLang } from "./i18n";
 import { createApp } from "vue";
 import { createPinia } from "pinia";
 import App from "./App.vue";
@@ -31,6 +33,8 @@ async function start() {
     // Demo mode (npm run dev:mock): stripped from production builds by the constant condition below.
     const mock = import.meta.env.MODE === "mock" ? await import("./mock") : null;
     mock?.installMock();
+    // The demo bridge only exists from here on.
+    if (mock) initLang();
     app.mount("#app");
     void useUpdaterStore(pinia).init();
     if (mock) {

@@ -301,7 +301,7 @@ export const useConflictStore = defineStore("conflict", () => {
       }
       st.save = "failed";
       st.saveError = err.message;
-      st.stale = err.message.includes("外部被修改");
+      st.stale = err.kind === "stale_diff";
       return false;
     }
   }

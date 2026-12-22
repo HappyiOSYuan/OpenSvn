@@ -41,6 +41,7 @@ import { useTransferStore, isActive } from "../../stores/transfer";
 import TransferPod from "../transfer/TransferPod.vue";
 import { podForm, podTall } from "../transfer/podForm";
 import "../../styles/transfer.css";
+import { clauses, getLang, t } from "../../i18n";
 import { categoryOf, checkoutPodName, incomingTitle, isCommitable } from "../../utils/wc";
 
 /**
@@ -74,16 +75,16 @@ const fmtPods = computed(() =>
     const i = access.issueOf(w.path);
     const up = access.upgradeOf(w.path);
     const quiet = !i || up?.phase === "running" || up?.phase === "done";
-    return [w.path, quiet ? "" : `格式 ${i.format ?? "?"}，${i.kind === "new" ? "本机 svn 打不开" : "升级后才能用"}`];
+    return [w.path, quiet ? "" : i.kind === "new" ? t("格式 {format}，本机 svn 打不开", { format: i.format ?? "?" }) : t("格式 {format}，升级后才能用", { format: i.format ?? "?" })];
   }),
 );
 watch(
   fmtPods,
   (list) => {
-    for (const [p, t] of list) {
+    for (const [p, title] of list) {
       const id = `fmt:${p}`;
-      if (!t) pod.clear(id);
-      else if (pod.entries.find((e) => e.id === id)?.title !== t) pod.add(LEVEL.attention, "info", { id, wcPath: p, title: t });
+      if (!title) pod.clear(id);
+      else if (pod.entries.find((e) => e.id === id)?.title !== title) pod.add(LEVEL.attention, "info", { id, wcPath: p, title });
     }
   },
   { immediate: true, deep: true },
@@ -112,17 +113,19 @@ watchEffect(() => {
 });
 
 // ---- 把已有的进行中任务接进来：更新、检出 ----
+// The language is watched too, so the text of a running task follows a switch.
 watch(
-  () => wc.updating,
-  (u, prev) => {
+  () => [wc.updating, getLang()] as const,
+  ([u], old) => {
+    const prev = old?.[0];
     if (u) {
       const head = u.target ?? wc.snap(u.path)?.incoming?.head;
       pod.task({
         id: `update:${u.path}`,
         wcPath: u.path,
-        title: head ? `正在更新到 r${head}` : "正在更新",
-        sub: u.filesDone ? `已更新 ${u.filesDone} 个文件` : undefined,
-        sideText: head ? `正在更新到 r${head}` : "正在更新…",
+        title: head ? t("正在更新到 r{rev}", { rev: head }) : t("正在更新"),
+        sub: u.filesDone ? t("已更新 {n} 个文件", { n: u.filesDone }) : undefined,
+        sideText: head ? t("正在更新到 r{rev}", { rev: head }) : t("正在更新…"),
       });
     } else if (prev) pod.clear(`update:${prev.path}`);
   },
@@ -135,41 +138,41 @@ watch(
     const n = r.result.conflicts.length;
     const snapId = r.result.snapshot_id;
     const xs = tf.latestOf(r.path);
-    const detail = xs && xs.rows.length ? { label: "详情", kind: "link" as const, run: () => tf.openPanel(xs.id) } : null;
+    const detail = xs && xs.rows.length ? { label: t("详情"), kind: "link" as const, run: () => tf.openPanel(xs.id) } : null;
     if (r.kind === "upto" && !n) {
       void upto.refreshPinned(r.path);
-      if (tm.offerUpdateUndo(r.path, r.result, "工作副本停在这个版本", detail?.run)) return;
-      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 10000, title: `已更新到 r${r.result.revision}`, sub: "工作副本停在这个版本", buttons: [...(detail ? [detail] : [])] });
+      if (tm.offerUpdateUndo(r.path, r.result, t("工作副本停在这个版本"), detail?.run)) return;
+      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 10000, title: t("已更新到 r{rev}", { rev: r.result.revision }), sub: t("工作副本停在这个版本"), buttons: [...(detail ? [detail] : [])] });
       return;
     }
     if (r.kind === "choices" && r.choices) {
       void upto.refreshPinned(r.path);
       const run = upf.finish(r.path, r.choices);
       const parts: string[] = [];
-      if (r.choices.kept_local.length) parts.push(`以本地为准 ${r.choices.kept_local.length} 个`);
-      if (r.choices.took_server.length) parts.push(`以服务器为准 ${r.choices.took_server.length} 个`);
-      const sum = parts.join("，");
-      const view = { label: "查看结果", kind: "link" as const, run: () => upf.openResult(r.path) };
+      if (r.choices.kept_local.length) parts.push(t("以本地为准 {n} 个", { n: r.choices.kept_local.length }));
+      if (r.choices.took_server.length) parts.push(t("以服务器为准 {n} 个", { n: r.choices.took_server.length }));
+      const sum = clauses(parts);
+      const view = { label: t("查看结果"), kind: "link" as const, run: () => upf.openResult(r.path) };
       if (n) {
-        pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "warn", persistent: true, title: `已更新到 r${r.result.revision}，还有 ${n} 个冲突`, sub: sum || undefined, buttons: [...(run ? [view] : []), ...(detail ? [detail] : []), { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") }] });
+        pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "warn", persistent: true, title: t("已更新到 r{rev}，还有 {n} 个冲突", { rev: r.result.revision, n }), sub: sum || undefined, buttons: [...(run ? [view] : []), ...(detail ? [detail] : []), { label: t("去解决"), kind: "primary" as const, run: () => void router.push("/conflict") }] });
       } else if (snapId) {
         pod.undo({
           id: `update-result:${r.path}`,
           wcPath: r.path,
-          title: `已更新到 r${r.result.revision}`,
-          sub: sum || "没有冲突",
-          label: "撤销更新",
-          viewLabel: run ? "查看结果" : undefined,
+          title: t("已更新到 r{rev}", { rev: r.result.revision }),
+          sub: sum || t("没有冲突"),
+          label: t("撤销更新"),
+          viewLabel: run ? t("查看结果") : undefined,
           onUndo: () => void tm.openDrawer({ snapId, step: "undo" }),
           onView: () => (run ? upf.openResult(r.path) : void tm.openDrawer({ snapId })),
           onDetail: detail ? detail.run : undefined,
         });
-      } else pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 6000, title: `已更新到 r${r.result.revision}`, sub: sum || "没有冲突", buttons: [...(run ? [view] : []), ...(detail ? [detail] : [])] });
+      } else pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 6000, title: t("已更新到 r{rev}", { rev: r.result.revision }), sub: sum || t("没有冲突"), buttons: [...(run ? [view] : []), ...(detail ? [detail] : [])] });
       return;
     }
     if (r.kind === "latest") {
       void upto.refreshPinned(r.path);
-      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: n ? "warn" : "ok", persistent: n > 0, ttl: 4000, title: n ? `已回到最新，r${r.result.revision}，${n} 个文件有冲突` : `已回到最新，r${r.result.revision}`, sub: n ? undefined : "没有冲突", buttons: n ? [...(detail ? [detail] : []), { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") }] : [...(detail ? [detail] : [])] });
+      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: n ? "warn" : "ok", persistent: n > 0, ttl: 4000, title: n ? t("已回到最新，r{rev}，{n} 个文件有冲突", { rev: r.result.revision, n }) : t("已回到最新，r{rev}", { rev: r.result.revision }), sub: n ? undefined : t("没有冲突"), buttons: n ? [...(detail ? [detail] : []), { label: t("去解决"), kind: "primary" as const, run: () => void router.push("/conflict") }] : [...(detail ? [detail] : [])] });
       return;
     }
     void upto.refreshPinned(r.path);
@@ -180,13 +183,13 @@ watch(
       wcPath: r.path,
       tone: n ? "warn" : "ok",
       persistent: n > 0,
-      title: n ? `已更新到 r${r.result.revision}，${n} 个文件有冲突` : `已更新到 r${r.result.revision}`,
-      sub: n ? (snapId ? "更新前的本地改动已存快照" : undefined) : `${r.result.changed} 个文件`,
+      title: n ? t("已更新到 r{rev}，{n} 个文件有冲突", { rev: r.result.revision, n }) : t("已更新到 r{rev}", { rev: r.result.revision }),
+      sub: n ? (snapId ? t("更新前的本地改动已存快照") : undefined) : t("{n} 个文件", { n: r.result.changed }),
       buttons: n
         ? [
-            ...(snapId ? [{ label: "在时光机里看", kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
+            ...(snapId ? [{ label: t("在时光机里看"), kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
             ...(detail ? [detail] : []),
-            { label: "去解决", kind: "primary" as const, run: () => void router.push("/conflict") },
+            { label: t("去解决"), kind: "primary" as const, run: () => void router.push("/conflict") },
           ]
         : [...(detail ? [detail] : [])],
     });
@@ -198,7 +201,7 @@ watch(
   () => pod.endUndo(),
 );
 watch(
-  () => [ui.checkout.phase, ui.checkout.filesDone, ui.checkout.currentFile] as const,
+  () => [ui.checkout.phase, ui.checkout.filesDone, ui.checkout.currentFile, getLang()] as const,
   ([phase, done, file]) => {
     const id = "checkout";
     if (phase === "running" || phase === "cancelling") {
@@ -211,10 +214,10 @@ watch(
       pod.task({
         id,
         wcPath: null,
-        title: cancelling ? "正在取消检出" : `正在检出 ${checkoutPodName(ui.checkout.url, ui.checkout.dest)}`,
-        sub: cancelling ? "等 svn 结束当前文件" : file || `已下载 ${done} 个文件`,
-        sideText: cancelling ? "正在取消…" : "正在检出…",
-        buttons: cancelling ? [] : [{ label: "取消", kind: "secondary", run: () => void cancelCheckout() }],
+        title: cancelling ? t("正在取消检出") : t("正在检出 {name}", { name: checkoutPodName(ui.checkout.url, ui.checkout.dest) }),
+        sub: cancelling ? t("等 svn 结束当前文件") : file || t("已下载 {n} 个文件", { n: done }),
+        sideText: cancelling ? t("正在取消…") : t("正在检出…"),
+        buttons: cancelling ? [] : [{ label: t("取消"), kind: "secondary", run: () => void cancelCheckout() }],
       });
     } else {
       pod.clear(id);
@@ -262,9 +265,9 @@ const commitSummary = computed(() => {
     else mod++;
   }
   const parts: string[] = [];
-  if (mod) parts.push(`修改 ${mod}`);
-  if (add) parts.push(`新增 ${add}`);
-  return n ? `${parts.join("，")}，提交到 ${branchShort.value || "当前分支"}` : "";
+  if (mod) parts.push(t("修改 {n}", { n: mod }));
+  if (add) parts.push(t("新增 {n}", { n: add }));
+  return n ? t("{summary}，提交到 {branch}", { summary: clauses(parts), branch: branchShort.value || t("当前分支") }) : "";
 });
 /** False until the first status of the current working copy is in: the commit page then says it is reading instead of "no files". */
 const commitReady = computed(() => !!(ws.currentPath && wc.snap(ws.currentPath)));
@@ -382,7 +385,9 @@ function pickUp(kind: "latest" | "rev" | "check") {
   else if (kind === "check") void upto.updateLatest({ manual: true });
   else void upto.openDialog();
 }
-const pinTip = computed(() => `工作副本停在 r${pinnedRev.value}，服务器上之后的${upto.behind ? ` ${upto.behind} 个` : ""}提交不会自动拿下来`);
+const pinTip = computed(() =>
+  upto.behind ? t("工作副本停在 r{rev}，服务器上之后的 {n} 个提交不会自动拿下来", { rev: pinnedRev.value ?? "", n: upto.behind }) : t("工作副本停在 r{rev}，服务器上之后的提交不会自动拿下来", { rev: pinnedRev.value ?? "" }),
+);
 const go = (p: string) => void router.push(p);
 
 // ---- 尺寸：舱体宽高跟着当前内容走（弹簧过渡），内容交接时新旧 crossfade ----
@@ -442,18 +447,18 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
               <span class="pt" style="max-width: 400px">{{ entry.title }}</span>
               <span v-if="entry.sub" class="ps">{{ entry.sub }}</span>
               <span class="sep" />
-              <button type="button" class="btn pp undo" :aria-label="`${entry.undo.label ?? '撤销'}，剩余 ${undoSeconds} 秒`" @click="doUndo">
+              <button type="button" class="btn pp undo" :aria-label="t('{action}，剩余 {n} 秒', { action: entry.undo.label ?? t('撤销'), n: undoSeconds })" @click="doUndo">
                 <span class="ringbox">
                   <Undo2 class="ic" />
                   <svg class="ring" viewBox="0 0 30 30" aria-hidden="true">
                     <circle cx="15" cy="15" r="13" class="rb" />
                     <circle class="rc" cx="15" cy="15" r="13" :stroke-dasharray="RING" :stroke-dashoffset="undoOffset" />
                   </svg>
-                </span>{{ entry.undo.label ?? "撤销" }}
+                </span>{{ entry.undo.label ?? t("撤销") }}
               </button>
-              <button v-if="entry.undo.onView" type="button" class="btn lk" @click="entry.undo.onView?.()">{{ entry.undo.viewLabel ?? "在时光机里看" }}</button>
-              <button v-if="entry.undo.onDetail" type="button" class="btn lk" @click="entry.undo.onDetail?.()">详情</button>
-              <button type="button" class="btn ic" aria-label="关闭" @click="pod.clear(entry.id)"><X /></button>
+              <button v-if="entry.undo.onView" type="button" class="btn lk" @click="entry.undo.onView?.()">{{ entry.undo.viewLabel ?? t("在时光机里看") }}</button>
+              <button v-if="entry.undo.onDetail" type="button" class="btn lk" @click="entry.undo.onDetail?.()">{{ t("详情") }}</button>
+              <button type="button" class="btn ic" :aria-label="t('关闭')" @click="pod.clear(entry.id)"><X /></button>
             </template>
             <template v-else>
               <span :class="['pi', entry.tone]">
@@ -475,7 +480,7 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
                 </button>
               </template>
               <span v-else style="width: 8px" />
-              <button v-if="entry.closable" type="button" class="btn ic" aria-label="关闭" @click="pod.clear(entry.id)"><X /></button>
+              <button v-if="entry.closable" type="button" class="btn ic" :aria-label="t('关闭')" @click="pod.clear(entry.id)"><X /></button>
               <div v-if="entry.progress !== undefined" :class="['prog', { ind: entry.progress === null }]">
                 <i :style="entry.progress !== null ? { width: Math.max(0, entry.progress) + '%' } : undefined" />
               </div>
@@ -485,22 +490,22 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
           <!-- 空闲：安静 -->
           <div v-else-if="quietForm" :key="key" class="pod-in q">
             <span class="wcdot" />
-            <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
+            <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" :title="t('切换分支或标签（⌘B）')" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
             <span v-if="pinnedRev" class="qn pin" :title="pinTip"><Pin class="ic" /></span>
             <span v-else-if="incoming" class="qn" :title="incomingText"><ArrowDownToLine class="ic" />{{ incomingBadge }}</span>
-            <button v-if="bothN && !pinnedRev" type="button" class="qn upf-qn" :title="`其中 ${bothN} 个文件你也改过`" @click="pickUp('check')"><GitCompare class="ic" />{{ bothN }}</button>
+            <button v-if="bothN && !pinnedRev" type="button" class="qn upf-qn" :title="t('其中 {n} 个文件你也改过', { n: bothN })" @click="pickUp('check')"><GitCompare class="ic" />{{ bothN }}</button>
           </div>
 
           <!-- 空闲：服务端 -->
           <div v-else-if="srvIdle === 'stopped'" :key="key" class="pod-in">
-            <i class="live off" /><span class="pt">svnserve 已停止</span><span class="ps">别人现在连不上</span>
+            <i class="live off" /><span class="pt">{{ t("svnserve 已停止") }}</span><span class="ps">{{ t("别人现在连不上") }}</span>
             <span class="sep" />
-            <button type="button" class="btn pp" :disabled="sv.starting" @click="sv.start()"><Play class="ic" />启动</button>
+            <button type="button" class="btn pp" :disabled="sv.starting" @click="sv.start()"><Play class="ic" />{{ t("启动") }}</button>
           </div>
           <div v-else-if="srvIdle === 'addr'" :key="key" class="pod-in">
             <i class="live" /><span class="addr-p">{{ srvAddrParts[0] }}<i>/</i>{{ srvAddrParts[1] }}</span>
             <span class="sep" />
-            <CopyBtn :text="srvAddr" label="复制地址" class="pg" />
+            <CopyBtn :text="srvAddr" :label="t('复制地址')" class="pg" />
           </div>
 
           <!-- 空闲：仓库页 = 书签名、当前层，和「检出」 -->
@@ -508,13 +513,13 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
             <span class="wcdot" />
             <span class="pt mono">{{ repoStore.dir ? repoStore.dir.split("/").slice(-2).join("/") : "/" }}</span><span v-if="repoStore.head" class="pt mono">r{{ repoStore.rev ?? repoStore.head }}</span>
             <span class="sep" />
-            <button type="button" class="btn lk" @click="repoStore.openCheckout()">检出 {{ repoStore.dir ? repoStore.dir.split("/").pop() : repoStore.nameOfBm(repoStore.current) }}…</button>
+            <button type="button" class="btn lk" @click="repoStore.openCheckout()">{{ t("检出 {name}…", { name: (repoStore.dir ? repoStore.dir.split("/").pop() : repoStore.nameOfBm(repoStore.current)) ?? "" }) }}</button>
           </div>
 
           <!-- 空闲：提交页 = 将提交 N 个文件 -->
           <div v-else-if="page === 'commit'" :key="key" class="pod-in">
             <span class="wcdot" />
-            <span class="pt">{{ !commitReady ? "正在读取改动" : commitCount ? `将提交 ${commitCount} 个文件` : "没有可提交的文件" }}</span>
+            <span class="pt">{{ !commitReady ? t("正在读取改动") : commitCount ? t("将提交 {n} 个文件", { n: commitCount }) : t("没有可提交的文件") }}</span>
             <span v-if="commitSummary" class="ps">{{ commitSummary }}</span>
             <span v-else style="width: 8px" />
           </div>
@@ -522,20 +527,20 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
           <!-- 空闲：展开（工作区、历史） -->
           <div v-else :key="key" class="pod-in">
             <span class="wcdot" />
-            <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" title="切换分支或标签（⌘B）" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
+            <button type="button" :class="['pt mono br-lk', { 'open-pop': br.menu.open }]" data-br-chip aria-haspopup="menu" :aria-expanded="br.menu.open" :title="t('切换分支或标签（⌘B）')" @click.stop="br.openMenu($event.currentTarget as Element)">{{ branchShort }}</button><span v-if="rev" class="pt mono">r{{ rev }}</span>
             <span class="sep" />
-            <span v-if="pinnedRev" class="pin-chip" :title="pinTip"><Pin class="ic" />停在 r{{ pinnedRev }}</span>
+            <span v-if="pinnedRev" class="pin-chip" :title="pinTip"><Pin class="ic" />{{ t("停在 r{rev}", { rev: pinnedRev }) }}</span>
             <template v-else-if="incoming">
               <button type="button" class="btn lk" @click="go('/history')">{{ incomingText }}</button>
-              <button v-if="bothN" type="button" class="btn lk upf-hint" :title="`其中 ${bothN} 个文件你也改过，点一下先看看`" @click="pickUp('check')"><GitCompare class="ic" /><span class="full">其中 {{ bothN }} 个文件你也改过</span><span class="short">{{ bothN }}</span></button>
+              <button v-if="bothN" type="button" class="btn lk upf-hint" :title="t('其中 {n} 个文件你也改过，点一下先看看', { n: bothN })" @click="pickUp('check')"><GitCompare class="ic" /><span class="full">{{ t("其中 {n} 个文件你也改过", { n: bothN }) }}</span><span class="short">{{ bothN }}</span></button>
             </template>
-            <span v-else class="ps" style="padding-right: 6px">已是最新</span>
-            <button v-if="pinnedRev" type="button" class="btn pg" :disabled="wc.isBusy" @click="upto.backToLatest()"><ArrowDownToLine class="ic" />回到最新</button>
+            <span v-else class="ps" style="padding-right: 6px">{{ t("已是最新") }}</span>
+            <button v-if="pinnedRev" type="button" class="btn pg" :disabled="wc.isBusy" @click="upto.backToLatest()"><ArrowDownToLine class="ic" />{{ t("回到最新") }}</button>
             <span v-else class="splitb">
-              <button type="button" class="btn pg" :disabled="wc.isBusy" @click="goUpdate"><ArrowDownToLine class="ic" />更新</button>
-              <button type="button" class="btn pg sb-c" :disabled="wc.isBusy" aria-label="更多更新方式" aria-haspopup="menu" :aria-expanded="!!upMenu" title="更多更新方式" @click.stop="toggleUpMenu"><ChevronUp class="ic" /></button>
+              <button type="button" class="btn pg" :disabled="wc.isBusy" @click="goUpdate"><ArrowDownToLine class="ic" />{{ t("更新") }}</button>
+              <button type="button" class="btn pg sb-c" :disabled="wc.isBusy" :aria-label="t('更多更新方式')" aria-haspopup="menu" :aria-expanded="!!upMenu" :title="t('更多更新方式')" @click.stop="toggleUpMenu"><ChevronUp class="ic" /></button>
             </span>
-            <button type="button" class="btn pp" :disabled="!commitN" @click="go('/commit')"><Upload class="ic" />提交{{ commitN ? ` ${commitN}` : "" }}</button>
+            <button type="button" class="btn pp" :disabled="!commitN" @click="go('/commit')"><Upload class="ic" />{{ t("提交") }}{{ commitN ? ` ${commitN}` : "" }}</button>
           </div>
         </Transition>
       </div>
@@ -543,15 +548,15 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
   </Transition>
   <Teleport to="body">
     <Transition name="pop">
-      <div v-if="upMenu" class="menu-pop pod-up-menu" role="menu" aria-label="更多更新方式" :style="{ left: upMenu.x + 'px', bottom: upMenu.y + 'px' }">
+      <div v-if="upMenu" class="menu-pop pod-up-menu" role="menu" :aria-label="t('更多更新方式')" :style="{ left: upMenu.x + 'px', bottom: upMenu.y + 'px' }">
         <button type="button" class="side-menu-item" role="menuitem" @click="pickUp('latest')">
-          <ArrowDownToLine class="ic" /><span class="m-t">更新到最新<span class="m-s">{{ headRev && incoming ? `r${rev} → r${headRev}` : `已是最新，r${rev ?? ""}` }}</span></span>
+          <ArrowDownToLine class="ic" /><span class="m-t">{{ t("更新到最新") }}<span class="m-s">{{ headRev && incoming ? `r${rev} → r${headRev}` : t("已是最新，r{rev}", { rev: rev ?? "" }) }}</span></span>
         </button>
         <button type="button" class="side-menu-item" role="menuitem" @click="pickUp('check')">
-          <GitCompare class="ic" /><span class="m-t">先看看会和哪些文件冲突…<span class="m-s">{{ bothN ? `${bothN} 个文件两边都改了` : "服务器的新版本和你的改动对照一下" }}</span></span>
+          <GitCompare class="ic" /><span class="m-t">{{ t("先看看会和哪些文件冲突…") }}<span class="m-s">{{ bothN ? t("{n} 个文件两边都改了", { n: bothN }) : t("服务器的新版本和你的改动对照一下") }}</span></span>
         </button>
         <button type="button" class="side-menu-item" role="menuitem" @click="pickUp('rev')">
-          <Pin class="ic" /><span class="m-t">更新到指定版本…<span class="m-s">回到以前的某个版本，本地改动会保留</span></span>
+          <Pin class="ic" /><span class="m-t">{{ t("更新到指定版本…") }}<span class="m-s">{{ t("回到以前的某个版本，本地改动会保留") }}</span></span>
         </button>
       </div>
     </Transition>

@@ -4,6 +4,7 @@ import { usePodStore } from "../../stores/pod";
 import Btn from "./Btn.vue";
 import { focusTopDialog, useDialogLayer } from "./dialogStack";
 import { originOffset } from "./pointer";
+import { t } from "../../i18n";
 
 /** 确认类对话框（440）：红色图标块 + 标题 + 说明 + 可选文件清单（默认插槽）+ 取消 / 危险确认。初始焦点在「取消」。 */
 const props = defineProps<{
@@ -104,7 +105,7 @@ onBeforeUnmount(() => {
             </div>
             <div :class="['dlg-f', { split: !!skipLabel }]">
               <Btn v-if="skipLabel" variant="ghost" class="red-t" :disabled="busy" @click="emit('skip')">{{ skipLabel }}</Btn>
-              <Btn ref="cancel" variant="out" :disabled="busy" @click="emit('close')">取消</Btn>
+              <Btn ref="cancel" variant="out" :disabled="busy" @click="emit('close')">{{ t("取消") }}</Btn>
               <Btn variant="red" :loading="busy" @click="emit('confirm')">{{ confirmLabel }}</Btn>
             </div>
           </div>

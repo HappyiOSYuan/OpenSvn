@@ -144,6 +144,8 @@ const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 export interface NameCheck {
   kind: "ok" | "error" | "info";
   text: string;
+  /** The name in this folder that is in the way. */
+  taken?: string;
 }
 
 /** The check a new name goes through (decision 7: the Windows rules everywhere). */
@@ -159,7 +161,10 @@ export function checkName(name: string, current: string, siblings: string[]): Na
   if (lower === current.toLowerCase()) {
     return { kind: "info", text: "只改了大小写。macOS 和 Windows 的磁盘不区分大小写，OpenSvn 会分两步改名（先改成临时名再改回），按回车继续" };
   }
-  if (siblings.some((s) => s !== current && s.toLowerCase() === lower)) return { kind: "error", text: `这个目录里已经有 ${siblings.find((s) => s.toLowerCase() === lower)}` };
+  if (siblings.some((s) => s !== current && s.toLowerCase() === lower)) {
+    const taken = siblings.find((s) => s.toLowerCase() === lower);
+    return { kind: "error", text: `这个目录里已经有 ${taken}`, taken };
+  }
   return { kind: "ok", text: "" };
 }
 

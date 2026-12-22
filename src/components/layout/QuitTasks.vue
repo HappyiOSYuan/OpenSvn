@@ -5,7 +5,7 @@ import { Power } from "lucide-vue-next";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useBulkUsersStore } from "../../stores/bulkUsers";
 import { useHooksStore } from "../../stores/hooks";
-import { QUIT_CANCEL, QUIT_TITLE, QUIT_WAIT, quitText, type QuitTask } from "../../utils/quitTasks";
+import { quitCancel, quitText, quitTitle, quitWait, type QuitTask } from "../../utils/quitTasks";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
 
@@ -40,11 +40,11 @@ function answer(proceed: boolean) {
 </script>
 
 <template>
-  <Dialog :open="!!tasks" :title="QUIT_TITLE" :width="480" :icon="Power" @close="answer(false)">
+  <Dialog :open="!!tasks" :title="quitTitle()" :width="480" :icon="Power" @close="answer(false)">
     <p v-if="tasks" style="margin: 0; overflow-wrap: anywhere">{{ quitText(tasks) }}</p>
     <template #footer>
-      <Btn variant="out" data-autofocus @click="answer(false)">{{ QUIT_WAIT }}</Btn>
-      <Btn variant="red" @click="answer(true)">{{ QUIT_CANCEL }}</Btn>
+      <Btn variant="out" data-autofocus @click="answer(false)">{{ quitWait() }}</Btn>
+      <Btn variant="red" @click="answer(true)">{{ quitCancel() }}</Btn>
     </template>
   </Dialog>
 </template>

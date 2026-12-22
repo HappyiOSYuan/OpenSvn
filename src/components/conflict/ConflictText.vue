@@ -249,16 +249,18 @@ function confirmOverwrite() {
   overwrite.value = null;
 }
 
-const staged = computed(() => {
+/** `inBlocks`: the wording for the dialog that replaces the file with mine. */
+const stagedText = (inBlocks: boolean) => {
   const idx = st.value.sel.map((s, i) => (s.mode !== "pending" ? i + 1 : 0)).filter(Boolean);
   if (!idx.length) return "";
-  return idx.length === 1 ? `你刚才暂存的第 ${idx[0]} 处选择结果` : `你刚才暂存的 ${idx.length} 处选择结果`;
-});
+  const what = inBlocks ? "在冲突块里手动调整或暂存的" : "暂存的";
+  return idx.length === 1 ? `你刚才${what}第 ${idx[0]} 处选择结果` : `你刚才${what} ${idx.length} 处选择结果`;
+};
 const wholeText = computed(() => {
   const r = right.value != null ? `r${right.value}` : "服务器版本";
   const b = left.value != null ? `r${left.value}` : "基础版本";
   const where = n.value ? `该文件 ${n.value} 处冲突块里` : "该文件冲突块里";
-  const extra = staged.value;
+  const extra = stagedText(whole.value === "mine-full");
   switch (whole.value) {
     case "theirs-full":
       return {
@@ -274,7 +276,7 @@ const wholeText = computed(() => {
         title: "用我的版本覆盖整个文件？",
         desc: "「整个文件用我的」会直接以你的本地文件覆盖工作副本并标记已解决：",
         lossTitle: `以下服务器改动将被本次丢弃（仍保留在服务器历史 ${r} 中，之后可再取回）`,
-        loss: [`${where}服务器 ${r} 的全部修改`, "冲突块外原本已被 svn 自动合并的服务器本次改动", ...(extra ? [extra.replace("暂存的", "在冲突块里手动调整或暂存的")] : [])],
+        loss: [`${where}服务器 ${r} 的全部修改`, "冲突块外原本已被 svn 自动合并的服务器本次改动", ...(extra ? [extra] : [])],
         tip: "如想保留冲突块之外服务器已自动合并的改动，请点「取消」，改用「冲突块全用我的」。",
         label: "确认用我的覆盖整个文件",
       };

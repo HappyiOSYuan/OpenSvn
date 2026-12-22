@@ -5,6 +5,7 @@ import { usePodStore } from "../../stores/pod";
 import Btn from "./Btn.vue";
 import { focusTopDialog, useDialogLayer } from "./dialogStack";
 import { originOffset } from "./pointer";
+import { t } from "../../i18n";
 
 /**
  * 对话框外壳（handoff 3.9）：圆角 22、玻璃 + 真模糊；40x40 图标块 -> 标题 -> 内容 -> 底部按钮右对齐。
@@ -125,7 +126,7 @@ const w = () => props.width ?? (props.size === "sm" ? 440 : props.size === "lg" 
         <div class="scrim" />
         <div class="dlg-wrap" @mousedown.self="onBackdrop">
           <div ref="modal" :class="['dlg', `w${w()}`]" :style="origin" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1">
-            <Btn v-if="closable" class="dlg-x" variant="ghost" size="sm" icon aria-label="关闭" @click="emit('close')"><X /></Btn>
+            <Btn v-if="closable" class="dlg-x" variant="ghost" size="sm" icon :aria-label="t('关闭')" @click="emit('close')"><X /></Btn>
             <div class="dlg-b" style="gap: 14px">
               <div v-if="icon || $slots.icon" :class="['dlg-ic', { red: danger }]" style="margin-bottom: 0">
                 <component :is="icon" v-if="icon" />

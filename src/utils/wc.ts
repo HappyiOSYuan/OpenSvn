@@ -1,14 +1,26 @@
 import type { SvnStatus } from "../api/types";
+import { t } from "../i18n";
 
 export type Cat = "conflict" | "modified" | "added" | "untracked" | "missing";
 
 export const CAT_ORDER: Cat[] = ["conflict", "modified", "added", "untracked", "missing"];
+// Getters: the language can change after this module has loaded.
 export const CAT_LABEL: Record<Cat, string> = {
-  conflict: "冲突",
-  modified: "修改",
-  added: "新增",
-  untracked: "未跟踪",
-  missing: "缺失",
+  get conflict() {
+    return t("冲突");
+  },
+  get modified() {
+    return t("修改", { ctx: "status" });
+  },
+  get added() {
+    return t("新增");
+  },
+  get untracked() {
+    return t("未跟踪");
+  },
+  get missing() {
+    return t("缺失");
+  },
 };
 
 const IGNORED = new Set(["ignored", "external"]);
@@ -64,7 +76,7 @@ export function checkoutPodName(url: string, dest: string): string {
   const last = segs[segs.length - 1] ?? "";
   const destName = dest.replace(/[/\\]+$/, "").split(/[/\\]/).pop() ?? "";
   const name = checkoutRepoName(url) || destName;
-  return last && last !== name && name ? `${name}/${last}` : name || "新的工作副本";
+  return last && last !== name && name ? `${name}/${last}` : name || t("新的工作副本");
 }
 
 /**
@@ -89,5 +101,7 @@ export function mergeDelta(items: SvnStatus[], d: { upsert: SvnStatus[]; remove:
 
 /** Text for the "new on the server" notice: versions and, when known and non-zero, the files an update changes. */
 export function incomingTitle(versions: number, files?: number): string {
-  return files ? `服务器有 ${versions} 个新版本，更新会改动 ${files} 个文件` : `服务器有 ${versions} 个新版本`;
+  return files
+    ? t("服务器有 {versions} 个新版本，更新会改动 {files} 个文件", { versions, files })
+    : t("服务器有 {versions} 个新版本", { versions });
 }

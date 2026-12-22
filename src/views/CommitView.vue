@@ -838,7 +838,8 @@ const allState = computed<"on" | "half" | "off">(() => {
 });
 const dirLabel = (d: string) => (d ? `\u200E${d}\u200E` : "工作副本根目录");
 const charCount = computed(() => Array.from(message.value).length);
-const msgHint = computed(() => (checking.value ? "检查期间已锁定" : cs.submitting ? "提交期间已锁定" : cs.error && message.value ? "已保留草稿" : ""));
+const draftKept = computed(() => !checking.value && !cs.submitting && !!cs.error && !!message.value);
+const msgHint = computed(() => (checking.value ? "检查期间已锁定" : cs.submitting ? "提交期间已锁定" : draftKept.value ? "已保留草稿" : ""));
 const onlyConflicts = computed(() => !!grp.value && commitable.value.length === 0 && blocked.value.length > 0);
 const emptyDesc = computed(() => (blocked.value.length ? "剩下的冲突、未跟踪和缺失文件要先处理。" : "当前工作副本没有待提交的改动。"));
 
@@ -1138,7 +1139,7 @@ onBeforeUnmount(() => {
         <div class="cm-msg-body">
           <div class="cm-mh">
             <b>提交说明</b><span class="grow" />
-            <span v-if="msgHint === '已保留草稿' || (rej && revRec)" class="tag neu">已保留草稿</span>
+            <span v-if="draftKept || (rej && revRec)" class="tag neu">已保留草稿</span>
             <span v-else-if="autoFilled" class="tag pri">已自动填写</span>
             <span v-else-if="msgHint" class="hint">{{ msgHint }}</span>
           </div>

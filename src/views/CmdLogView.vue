@@ -140,6 +140,7 @@ const day = (ms: number) => {
   if (diff === 1) return "昨天";
   return `${d.getFullYear() === t.getFullYear() ? "" : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日`;
 };
+const startedToday = computed(() => !!detail.value && new Date(detail.value.started_ms).toDateString() === new Date().toDateString());
 const p2 = (n: number) => String(n).padStart(2, "0");
 const clock = (ms: number) => {
   const d = new Date(ms);
@@ -446,7 +447,7 @@ const empty = computed(() => !loading.value && !err.value && items.value.length 
         <div class="cl-facts">
           <span>工作副本</span><span><template v-if="detail.wc"><span class="wcd" :style="{ '--wh': wcHue(detail.wc) }"></span>{{ wcName(detail.wc) }}</template><template v-else>不在工作副本里</template></span>
           <span>目录</span><span><span class="mono" :title="cwdText">{{ cwdText }}</span></span>
-          <span>开始</span><span class="mono">{{ day(detail.started_ms) === "今天" ? "" : day(detail.started_ms) + " " }}{{ clock(detail.started_ms) }}</span>
+          <span>开始</span><span class="mono">{{ startedToday ? "" : day(detail.started_ms) + " " }}{{ clock(detail.started_ms) }}</span>
         </div>
         <div class="cl-tabs">
           <Seg :model-value="curTab" :options="[{ value: 'out', label: `输出${outLines.length ? ' ' + outLines.length : ''}` }, { value: 'err', label: `错误${errLines.length ? ' ' + errLines.length : ''}` }]" @update:model-value="tab = $event as 'out' | 'err'" />

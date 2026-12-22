@@ -8,6 +8,7 @@ import { useHooksStore } from "./hooks";
 import { useUiStore } from "./ui";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
+import { t } from "../i18n";
 
 /** What the sidebar capsule shows; null draws nothing. */
 export type UpdateRow = "avail" | "dl" | "ready" | "fail" | null;
@@ -90,25 +91,25 @@ export const useUpdaterStore = defineStore("updater", () => {
   const ws = useWorkspaceStore();
   const hooks = useHooksStore();
 
-  const wcName = (path: string | null | undefined) => ws.list.find((w) => w.path === path)?.name ?? "工作副本";
+  const wcName = (path: string | null | undefined) => ws.list.find((w) => w.path === path)?.name ?? t("工作副本");
 
   /**
    * What a restart would cut off or lose, as one sentence; null when there is nothing.
    * `unsaved`: not an operation but unsaved text, so the words around it differ.
    */
   const busyOp = computed<{ text: string; wcPath: string | null; unsaved?: boolean } | null>(() => {
-    if (hooks.dirty) return { text: "钩子页有没保存的改动", wcPath: null, unsaved: true };
+    if (hooks.dirty) return { text: t("钩子页有没保存的改动"), wcPath: null, unsaved: true };
     if (commit.submitting) {
       const p = commit.progress;
-      const n = p?.phase === "transmit" && p.files_total ? `（${p.files_done ?? 0} / ${p.files_total} 个文件）` : "";
-      return { text: `${wcName(ws.currentPath)}正在提交${n}`, wcPath: ws.currentPath };
+      const n = p?.phase === "transmit" && p.files_total ? t("（{done} / {total} 个文件）", { done: p.files_done ?? 0, total: p.files_total }) : "";
+      return { text: t("{name}正在提交{progress}", { name: wcName(ws.currentPath), progress: n }), wcPath: ws.currentPath };
     }
-    if (ui.checkout.phase === "running" || ui.checkout.phase === "cancelling") return { text: "正在检出", wcPath: null };
-    if (verify.anyRunning) return { text: "仓库检查还在进行", wcPath: null };
+    if (ui.checkout.phase === "running" || ui.checkout.phase === "cancelling") return { text: t("正在检出"), wcPath: null };
+    if (verify.anyRunning) return { text: t("仓库检查还在进行"), wcPath: null };
     const u = wcStore.updating;
-    if (u) return { text: `${wcName(u.path)}正在更新${u.filesDone ? `（已更新 ${u.filesDone} 个文件）` : ""}`, wcPath: u.path };
-    const t = pod.entries.find((e) => e.level === LEVEL.task);
-    if (t) return { text: `${t.wcPath ? wcName(t.wcPath) : ""}${t.title}${t.sub ? `（${t.sub}）` : ""}`, wcPath: t.wcPath };
+    if (u) return { text: t("{name}正在更新{progress}", { name: wcName(u.path), progress: u.filesDone ? t("（已更新 {n} 个文件）", { n: u.filesDone }) : "" }), wcPath: u.path };
+    const task = pod.entries.find((e) => e.level === LEVEL.task);
+    if (task) return { text: `${task.wcPath ? wcName(task.wcPath) : ""}${task.title}${task.sub ? t("（{detail}）", { detail: task.sub }) : ""}`, wcPath: task.wcPath };
     return null;
   });
 

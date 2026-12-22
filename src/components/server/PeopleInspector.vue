@@ -5,7 +5,7 @@ import { useRouter } from "vue-router";
 import type { RepoAccess, RepoUser } from "../../api/types";
 import { usePeopleStore } from "../../stores/people";
 import { useServerStore } from "../../stores/server";
-import { ACCESS, cappedBy, confText, scopeText, sectionText, whoText } from "../../utils/peopleText";
+import { ACCESS, cappedBy, confText, sectionText, whoText } from "../../utils/peopleText";
 import { avHue, avTxt } from "../../utils/avatar";
 import Btn from "../ui/Btn.vue";
 import NoteEdit from "./NoteEdit.vue";
@@ -106,7 +106,7 @@ function go(tab: "acl" | "info") {
             <div class="insp-meta">
               来源主体：<span class="mono">{{ picked.source.rules.map((r) => whoText(r.principal)).join("、") }}</span><br />
               规则路径：<span class="mono">{{ picked.source.section_path }}</span><br />
-              生效范围：{{ scopeText(picked.source) === "所有仓库" ? "所有仓库共用（[/路径]）" : `仅 ${repo.repo} 仓库生效` }}
+              生效范围：{{ picked.source.scope !== "repo" ? "所有仓库共用（[/路径]）" : `仅 ${repo.repo} 仓库生效` }}
             </div>
           </template>
           <div v-else class="insp-meta">权限文件里没有匹配这个账号的规则，按无权限处理。</div>

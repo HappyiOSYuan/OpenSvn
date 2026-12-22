@@ -1,6 +1,8 @@
 // The rules of the new-commit notifications: what to ask, what counts as new, whose commits, how to
 // word it. No electron imports and only erasable TypeScript: tested with plain node, and the demo runs it.
 import type { IncomingItem, NotifyPrefs } from "../src/api/notifyTypes";
+import { listText } from "../src/i18n/format.ts";
+import { t } from "../src/i18n/core.ts";
 
 export const POLL_MS = 5 * 60_000;
 const MAX_BACKOFF_MS = 60 * 60_000;
@@ -280,17 +282,20 @@ export interface SystemNote {
 
 function noteOf(item: IncomingItem): SystemNote {
   const hit = item.overlapBy;
-  const title = `${cut(item.name, 20)} 有 ${item.count} 个新提交${hit ? "（涉及你改过的文件）" : ""}`;
+  const name = cut(item.name, 20);
+  const n = item.count;
+  const title = hit ? t("{name} 有 {n} 个新提交（涉及你改过的文件）", { name, n }) : t("{name} 有 {n} 个新提交", { name, n });
   let body: string;
   if (hit) {
     const file = item.overlap[0].split("/").pop() ?? item.overlap[0];
-    const msg = firstLine(hit.message);
-    body = msg ? `${hit.author} 改到了 ${file}：${msg}` : `${hit.author} 改到了 ${file}（r${hit.revision}，无提交说明）`;
+    const message = firstLine(hit.message);
+    body = message ? t("{author} 改到了 {file}：{message}", { author: hit.author, file, message }) : t("{author} 改到了 {file}（r{revision}，无提交说明）", { author: hit.author, file, revision: hit.revision });
   } else {
-    const msg = firstLine(item.message);
+    const message = firstLine(item.message);
     const many = item.count > 1;
-    if (msg) body = many ? `最新由 ${item.author} 提交：${msg}` : `${item.author}：${msg}`;
-    else body = many ? `最新由 ${item.author} 提交 r${item.revision}（无提交说明）` : `${item.author} 提交了 r${item.revision}（无提交说明）`;
+    const { author, revision } = item;
+    if (message) body = many ? t("最新由 {author} 提交：{message}", { author, message }) : t("{author}：{message}", { author, message });
+    else body = many ? t("最新由 {author} 提交 r{revision}（无提交说明）", { author, revision }) : t("{author} 提交了 r{revision}（无提交说明）", { author, revision });
   }
   return { tag: item.key, title, body, path: item.path, revision: item.revision };
 }
@@ -301,9 +306,15 @@ export function systemNotes(items: IncomingItem[]): SystemNote[] {
   if (sorted.length <= 3) return sorted.map(noteOf);
   const rest = sorted.slice(3);
   const total = rest.reduce((n, i) => n + i.count, 0);
-  const names = rest.slice(0, 2).map((i) => cut(i.name, 20)).join("、");
+  const names = listText(rest.slice(0, 2).map((i) => cut(i.name, 20)));
   return [
     ...sorted.slice(0, 3).map(noteOf),
-    { tag: "more", title: `另有 ${rest.length} 个工作副本也有新提交`, body: `${names}${rest.length > 2 ? " 等" : ""}共 ${total} 条，点击查看`, path: rest[0].path, revision: rest[0].revision },
+    {
+      tag: "more",
+      title: t("另有 {n} 个工作副本也有新提交", { n: rest.length }),
+      body: rest.length > 2 ? t("{names} 等共 {total} 条，点击查看", { names, total }) : t("{names}共 {total} 条，点击查看", { names, total }),
+      path: rest[0].path,
+      revision: rest[0].revision,
+    },
   ];
 }

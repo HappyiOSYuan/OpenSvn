@@ -18,21 +18,33 @@ use crate::extras::cmdlog::Run;
 pub const SVN_TIMEOUT: Duration = Duration::from_secs(120);
 static SVN_EXECUTABLE: OnceLock<RwLock<PathBuf>> = OnceLock::new();
 
+fn command_failed(detail: &str) -> String {
+    tr!("SVN 命令执行失败：{detail}", detail)
+}
+
+fn parse_failed(detail: &str) -> String {
+    tr!("解析输出失败：{detail}", detail)
+}
+
+fn bad_argument(detail: &str) -> String {
+    tr!("无效的 SVN 参数：{detail}", detail)
+}
+
 #[derive(Error, Debug)]
 pub enum SvnError {
-    #[error("SVN 命令执行失败：{0}")]
+    #[error("{}", command_failed(.0))]
     CommandFailed(String),
-    #[error("SVN 未安装或不在 PATH 中")]
+    #[error("{}", tr!("SVN 未安装或不在 PATH 中"))]
     SvnNotFound,
-    #[error("解析输出失败：{0}")]
+    #[error("{}", parse_failed(.0))]
     ParseError(String),
-    #[error("无效的 SVN 参数：{0}")]
+    #[error("{}", bad_argument(.0))]
     InvalidArguments(String),
-    #[error("SVN 操作超时")]
+    #[error("{}", tr!("SVN 操作超时"))]
     Timeout,
     #[error("{0}")]
     EmptyOutput(String),
-    #[error("操作已取消")]
+    #[error("{}", tr!("操作已取消"))]
     Cancelled,
     #[error("{0}")]
     Binary(String),
@@ -145,8 +157,8 @@ async fn execute_svn_head_run(
             let _ = pipe.shutdown().await;
         });
     }
-    let mut stdout = child.stdout.take().ok_or_else(|| SvnError::CommandFailed("无法读取 svn 输出".to_string()))?;
-    let mut stderr = child.stderr.take().ok_or_else(|| SvnError::CommandFailed("无法读取 svn 输出".to_string()))?;
+    let mut stdout = child.stdout.take().ok_or_else(|| SvnError::CommandFailed(tr!("无法读取 svn 输出")))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| SvnError::CommandFailed(tr!("无法读取 svn 输出")))?;
     let err_task = tokio::spawn(async move {
         let mut buf = Vec::new();
         let _ = stderr.read_to_end(&mut buf).await;
@@ -273,11 +285,11 @@ async fn execute_svn_stream_run(
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| SvnError::CommandFailed("无法读取 svn 输出".to_string()))?;
+        .ok_or_else(|| SvnError::CommandFailed(tr!("无法读取 svn 输出")))?;
     let mut stderr = child
         .stderr
         .take()
-        .ok_or_else(|| SvnError::CommandFailed("无法读取 svn 输出".to_string()))?;
+        .ok_or_else(|| SvnError::CommandFailed(tr!("无法读取 svn 输出")))?;
     let err_task = tokio::spawn(async move {
         let mut buf = Vec::new();
         let _ = stderr.read_to_end(&mut buf).await;
@@ -437,7 +449,7 @@ pub async fn configure_svn_executable(executable: Option<&str>) -> Result<String
 
     let mut configured = svn_executable_lock()
         .write()
-        .map_err(|_| SvnError::CommandFailed("SVN 可执行文件配置锁已损坏".to_string()))?;
+        .map_err(|_| SvnError::CommandFailed(tr!("SVN 可执行文件配置锁已损坏")))?;
     *configured = executable;
     let version = version.trim().to_string();
     if let Ok(mut known) = LOCAL_VERSION.lock() {
@@ -498,7 +510,7 @@ pub(super) fn current_svn_executable() -> Result<PathBuf, SvnError> {
     let executable = svn_executable_lock()
         .read()
         .map(|path| path.clone())
-        .map_err(|_| SvnError::CommandFailed("SVN 可执行文件配置锁已损坏".to_string()))?;
+        .map_err(|_| SvnError::CommandFailed(tr!("SVN 可执行文件配置锁已损坏")))?;
     // M2: windows bundled runtime -- when the configured path is the bare "svn"
     // on Windows, resolve to the bundled, UTF-8-manifested svn.exe here.
     Ok(executable)
@@ -622,10 +634,10 @@ async fn execute_svn_full_run(
         None => collect_command_output(&mut cmd, SVN_TIMEOUT).await?,
     };
     if output.trim().is_empty() && always_prints_output(&args_vec) {
-        return Err(SvnError::EmptyOutput(format!(
-            "SVN 命令成功退出但没有任何输出：svn {}\n{} 的输出未能送达 OpenSvn，可能是透明加密或数据防泄漏软件的进程策略所致。请联系管理员，将 OpenSvn 及其启动的 SVN 程序加入策略。",
-            args_vec.join(" "),
-            executable.display()
+        return Err(SvnError::EmptyOutput(tr!(
+            "SVN 命令成功退出但没有任何输出：svn {args}\n{program} 的输出未能送达 OpenSvn，可能是透明加密或数据防泄漏软件的进程策略所致。请联系管理员，将 OpenSvn 及其启动的 SVN 程序加入策略。",
+            args = args_vec.join(" "),
+            program = executable.display()
         )));
     }
     Ok(output)

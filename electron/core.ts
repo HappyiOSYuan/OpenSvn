@@ -1,6 +1,7 @@
 // Runs `opensvn-core` and speaks its line-delimited JSON protocol (see core/src/rpc.rs).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import { getLang, t } from "../src/i18n/core.ts";
 
 export interface CommandError {
   kind: string;
@@ -13,7 +14,7 @@ export type CoreReply = { ok: unknown } | { err: CommandError };
 
 type Pending = { resolve: (r: CoreReply) => void };
 
-const EXIT_ERROR: CommandError = { kind: "other", code: null, message: "后端进程已退出" };
+const exitError = (): CommandError => ({ kind: "other", code: null, message: t("后端进程已退出") });
 
 export class Core {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -29,7 +30,7 @@ export class Core {
   ) {}
 
   start(): void {
-    const child = spawn(this.binary, ["--config-dir", this.configDir], { windowsHide: true });
+    const child = spawn(this.binary, ["--config-dir", this.configDir, "--lang", getLang()], { windowsHide: true });
     this.child = child;
     createInterface({ input: child.stdout }).on("line", (line) => this.handleLine(line));
     // Logs only; the protocol never uses standard error.
@@ -60,7 +61,7 @@ export class Core {
   private handleExit(child: ChildProcessWithoutNullStreams): void {
     if (this.child !== child) return;
     this.child = null;
-    for (const pending of this.pending.values()) pending.resolve({ err: EXIT_ERROR });
+    for (const pending of this.pending.values()) pending.resolve({ err: exitError() });
     this.pending.clear();
     if (this.stopping) return;
     if (this.restarts < 1) {
@@ -71,12 +72,12 @@ export class Core {
 
   invoke(method: string, params: unknown): Promise<CoreReply> {
     const child = this.child;
-    if (!child || !child.stdin.writable) return Promise.resolve({ err: EXIT_ERROR });
+    if (!child || !child.stdin.writable) return Promise.resolve({ err: exitError() });
     const id = this.nextId++;
     return new Promise((resolve) => {
       this.pending.set(id, { resolve });
       child.stdin.write(JSON.stringify({ id, method, params }) + "\n", (error) => {
-        if (error && this.pending.delete(id)) resolve({ err: EXIT_ERROR });
+        if (error && this.pending.delete(id)) resolve({ err: exitError() });
       });
     });
   }

@@ -163,7 +163,7 @@ const info = computed(() => {
     };
   if (f.key === "tools")
     return f.fix_command || f.output
-      ? { title: msg.replace("服务器上找不到", "这台服务器上没有"), lead: "SSH 登录成功，但找不到 Subversion 的服务端工具。在服务器上装好 Subversion 后再连接。", raw: f.output ?? "" }
+      ? { title: f.missing?.length ? `这台服务器上没有 ${f.missing.join("、")}` : msg, lead: "SSH 登录成功，但找不到 Subversion 的服务端工具。在服务器上装好 Subversion 后再连接。", raw: f.output ?? "" }
       : { title: "不能管理这台服务器", lead: msg, raw: "" };
   return { title: "找不到仓库根目录", lead: msg || "没有找到仓库根目录，请手动填写服务器上存放仓库的目录。", raw: "" };
 });

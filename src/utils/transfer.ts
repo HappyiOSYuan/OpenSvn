@@ -29,12 +29,14 @@ export function fmtSpeed(b: number): string {
 }
 
 /** Time left: "即将完成", "剩余约 4 秒", "剩余约 3 分钟", "剩余约 1 小时 20 分"; null while it cannot be told. */
-export function fmtLeft(sec: number | null): string {
+export function fmtLeft(sec: number | null, bare = false): string {
   if (sec === null || !isFinite(sec) || sec < 0) return "正在估算";
   if (sec < 1.5) return "即将完成";
-  if (sec < 60) return `剩余约 ${Math.ceil(sec)} 秒`;
-  if (sec < 3600) return `剩余约 ${Math.round(sec / 60)} 分钟`;
-  return `剩余约 ${Math.floor(sec / 3600)} 小时 ${Math.round((sec % 3600) / 60)} 分`;
+  // `bare`: for a place that already has a 剩余 label.
+  const head = bare ? "约" : "剩余约";
+  if (sec < 60) return `${head} ${Math.ceil(sec)} 秒`;
+  if (sec < 3600) return `${head} ${Math.round(sec / 60)} 分钟`;
+  return `${head} ${Math.floor(sec / 3600)} 小时 ${Math.round((sec % 3600) / 60)} 分`;
 }
 
 /** "7 秒", "1 分 12 秒". */
