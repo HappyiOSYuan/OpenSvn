@@ -1,12 +1,15 @@
 // Helpers of the access and history screens (working copy format, certificates, ssh, history cache, issue links).
 import type { BugtraqMatch, BugtraqRule, CommandError } from "../api/types";
+import { t } from "../i18n";
+
+export { agoText } from "../i18n";
 
 /** The svn versions a working copy format number belongs to. */
 export function svnOfFormat(format: number | null | undefined): string {
   if (format == null) return "";
-  if (format <= 12) return "1.6 及更早";
+  if (format <= 12) return t("1.6 及更早");
   if (format === 29) return "1.7";
-  if (format >= 31) return "1.8 到 1.14";
+  if (format >= 31) return t("1.8 到 1.14");
   return "";
 }
 
@@ -55,18 +58,6 @@ export function mb(bytes: number): string {
   return `${bytes} B`;
 }
 
-/** "3 分钟前" for a cache update time. */
-export function agoText(iso: string | null | undefined, now = Date.now()): string {
-  if (!iso) return "";
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return "";
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 60) return "刚刚";
-  if (s < 3600) return `${Math.round(s / 60)} 分钟前`;
-  if (s < 86400) return `${Math.round(s / 3600)} 小时前`;
-  return `${Math.round(s / 86400)} 天前`;
-}
-
 /** The text of a segment of a message: plain, an issue link, and (independent of that) a search hit. */
 export interface Seg {
   text: string;
@@ -109,17 +100,17 @@ export const ruleKey = (r: BugtraqRule | null | undefined) => (r ? `${r.url}\n${
 export function sshShort(err: CommandError): string {
   switch (err.kind) {
     case "ssh_host_unknown":
-      return "还没有信任这台主机";
+      return t("还没有信任这台主机");
     case "ssh_host_changed":
-      return "主机指纹和上次不一样";
+      return t("主机指纹和上次不一样");
     case "ssh_no_key":
-      return "这台电脑上还没有 ssh 密钥";
+      return t("这台电脑上还没有 ssh 密钥");
     case "ssh_key_locked":
-      return "密钥有口令，ssh 在后台用不了";
+      return t("密钥有口令，ssh 在后台用不了");
     case "ssh_auth_failed":
-      return "服务器没有接受你的密钥";
+      return t("服务器没有接受你的密钥");
     default:
-      return "连不上服务器";
+      return t("连不上服务器");
   }
 }
 

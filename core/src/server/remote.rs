@@ -173,6 +173,9 @@ pub struct ProbeStep {
     /// `connect`, `auth`, `tools` or `root`
     pub key: &'static str,
     pub ok: bool,
+    /// `tools`: the required tools that are not there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -295,6 +298,7 @@ fn probe_remote(node: &SshNode, root: Option<&str>, search: &RootSearch, result:
         let error = missing_tool_error(node, missing[0]);
         let mut step = ProbeStep::failed("tools", &error);
         step.message = Some(format!("服务器上找不到 {}", missing.join("、")));
+        step.missing = missing.iter().map(|n| n.to_string()).collect();
         step.output = Some(lines.join("\n"));
         result.steps.push(step);
         return;

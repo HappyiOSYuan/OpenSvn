@@ -843,7 +843,7 @@ export const useRepoStore = defineStore("repo", () => {
     if (E.kind === "rename" && E.val === current) return cancelEdit();
     const chk = checkName(E.val.trim(), current, siblingsOf(E.parent));
     if (chk.kind === "error") {
-      E.err = chk.text.startsWith("这个目录里已经有") ? `这一层已经有叫 ${E.val.trim()} 的${(dirs[E.parent]?.items.find((x) => x.name.toLowerCase() === E.val.trim().toLowerCase())?.kind ?? "dir") === "dir" ? "目录" : "文件"}` : chk.text;
+      E.err = chk.taken ? `这一层已经有叫 ${E.val.trim()} 的${(dirs[E.parent]?.items.find((x) => x.name.toLowerCase() === E.val.trim().toLowerCase())?.kind ?? "dir") === "dir" ? "目录" : "文件"}` : chk.text;
       return;
     }
     E.val = E.val.trim();

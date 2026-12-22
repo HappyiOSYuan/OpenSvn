@@ -10,8 +10,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
 let dir = "";
 
+/** Chinese whatever the language of the machine: the assertions are in Chinese. */
+function inChinese(userData: string) {
+  mkdirSync(path.join(dir, userData), { recursive: true });
+  writeFileSync(path.join(dir, userData, "lang.json"), JSON.stringify({ language: "zh" }));
+}
+
 test.beforeAll(async () => {
   dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "opensvn-quit-")));
+  inChinese("data");
   for (const name of ["main", "preload"])
     await build({ bundle: true, platform: "node", format: "cjs", external: ["electron"], logLevel: "error", entryPoints: [path.join(root, `electron/${name}.ts`)], outfile: path.join(dir, `app/${name}.cjs`) });
 });
@@ -75,6 +82,7 @@ async function withTask(scenario: string) {
   writeFileSync(core, "#!/bin/sh\nexec cat >/dev/null\n");
   chmodSync(core, 0o755);
   const url = `${pathToFileURL(path.join(demo, "index.html"))}?scenario=${scenario}&rm=1`;
+  inChinese(`data-${scenario}`);
   const app = await _electron.launch({
     args: [path.join(appDir, "main.cjs"), `--user-data-dir=${path.join(dir, `data-${scenario}`)}`],
     env: { ...process.env, OPENSVN_URL: url, OPENSVN_CORE: core },

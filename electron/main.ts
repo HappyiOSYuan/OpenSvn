@@ -4,12 +4,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CloseIntent } from "./closeIntent";
-import { QUIT_CANCEL, QUIT_TITLE, QUIT_WAIT, quitText, type QuitTask } from "../src/utils/quitTasks";
+import { quitCancel, quitText, quitTitle, quitWait, type QuitTask } from "../src/utils/quitTasks";
+import { getLang, t } from "../src/i18n/core.ts";
+import { initLang } from "./lang";
 import { Core, type CoreReply } from "./core";
 import { decideOpen } from "./openPath";
 import { lockCopy, sweepCopies } from "./openTemp";
 import { Notifier } from "./notify";
-import { initUpdater, updaterCancelInstall, updaterWillQuit } from "./updater";
+import { initUpdater, updaterCancelInstall, updaterRelabel, updaterWillQuit } from "./updater";
 
 const DEV_URL = "http://localhost:1420";
 const isDev = !app.isPackaged;
@@ -469,9 +471,9 @@ function registerIpc(): void {
     if (decision.action === "confirm") {
       const options: MessageBoxOptions = {
         type: "warning",
-        message: `要打开“${path.basename(decision.path)}”吗？`,
-        detail: `这是可执行或脚本类文件，打开它就等于运行它。请确认你信任它的来源。\n\n${decision.path}`,
-        buttons: ["取消", "仍然打开"],
+        message: t("要打开“{name}”吗？", { name: path.basename(decision.path) }),
+        detail: `${t("这是可执行或脚本类文件，打开它就等于运行它。请确认你信任它的来源。")}\n\n${decision.path}`,
+        buttons: [t("取消"), t("仍然打开")],
         defaultId: 0,
         cancelId: 0,
       };
@@ -547,7 +549,7 @@ app.on("before-quit", (event) => {
   // macOS with the window closed: there is no page to ask, so the system dialog does.
   if (process.platform !== "darwin" || !longTasks.size || BrowserWindow.getAllWindows().length) return;
   app.focus({ steal: true });
-  const chosen = dialog.showMessageBoxSync({ type: "warning", message: QUIT_TITLE, detail: quitText([...longTasks]), buttons: [QUIT_WAIT, QUIT_CANCEL], defaultId: 0, cancelId: 0 });
+  const chosen = dialog.showMessageBoxSync({ type: "warning", message: quitTitle(), detail: quitText([...longTasks]), buttons: [quitWait(), quitCancel()], defaultId: 0, cancelId: 0 });
   if (chosen === 1) return;
   event.preventDefault();
   closeIntent.answer(false);
@@ -581,6 +583,11 @@ app.on("activate", () => {
 });
 
 void app.whenReady().then(() => {
+  // Before the backend and the window: both start in the chosen language.
+  initLang(() => {
+    void core.invoke("set_lang", { lang: getLang() });
+    updaterRelabel();
+  });
   core = new Core(coreBinary(), app.getPath("userData"), (event, payload) => {
     if (!EVENTS.has(event)) return;
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(`core:event:${event}`, payload);

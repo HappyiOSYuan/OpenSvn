@@ -7,6 +7,7 @@ import { useHistoryStore } from "./history";
 import { usePodStore } from "./pod";
 import { useUptoStore } from "./upto";
 import { useWorkspaceStore } from "./workspace";
+import { t } from "../i18n";
 
 /**
  * 新提交通知在页面这一侧：设置、右上角轻提示里的条目、点通知或「查看」跳到历史页。
@@ -92,7 +93,7 @@ export const useIncomingStore = defineStore("incoming", () => {
   }
 
   const watches = (path: string) => prefs.value.enabled && !prefs.value.off.includes(path);
-  const menuHint = (path: string) => (!prefs.value.enabled ? "通知总开关未开启，点击将同时开启" : watches(path) ? "已开启，点击关闭该工作副本提醒" : "已关闭，点击开启该工作副本提醒");
+  const menuHint = (path: string) => (!prefs.value.enabled ? t("通知总开关未开启，点击将同时开启") : watches(path) ? t("已开启，点击关闭该工作副本提醒") : t("已关闭，点击开启该工作副本提醒"));
   const setWatched = (path: string, on: boolean) => setPrefs({ off: on ? prefs.value.off.filter((p) => p !== path) : [...prefs.value.off.filter((p) => p !== path), path] });
   const enabledCount = computed(() => ws.list.filter((w) => !prefs.value.off.includes(w.path)).length);
 
@@ -107,8 +108,8 @@ export const useIncomingStore = defineStore("incoming", () => {
       wcPath: null,
       tone: "ok",
       ttl: 4000,
-      title: `${on ? "已开启" : "已关闭"}「${name}」的新提交通知`,
-      buttons: [{ label: "通知设置", kind: "link", run: () => (pod.clear("notify-toggle"), void router?.push({ name: "settings", query: { section: "notify" } })) }],
+      title: on ? t("已开启「{name}」的新提交通知", { name }) : t("已关闭「{name}」的新提交通知", { name }),
+      buttons: [{ label: t("通知设置"), kind: "link", run: () => (pod.clear("notify-toggle"), void router?.push({ name: "settings", query: { section: "notify" } })) }],
     });
   }
 

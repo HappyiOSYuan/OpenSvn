@@ -28,7 +28,7 @@ import type {
   SnapshotUsage,
   UpdateResult,
 } from "../api/types";
-import { dayLabel, hm, restoredTag, verbOf } from "../components/timemachine/tmUtil";
+import { dayLabel, hm, isToday, restoredTag, verbOf } from "../components/timemachine/tmUtil";
 import { usePodStore } from "./pod";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
@@ -123,7 +123,7 @@ export const useTmStore = defineStore("timemachine", () => {
     (s) => {
       if (s) {
         const day = dayLabel(s.created_at);
-        pod.past({ id: POD_PAST, wcPath: null, title: `正在看${day === "今天" ? "" : ` ${day}`} ${hm(s.created_at)} ${verbOf(s)}前的样子`, sub: "工作副本没有变化" });
+        pod.past({ id: POD_PAST, wcPath: null, title: `正在看${isToday(s.created_at) ? "" : ` ${day}`} ${hm(s.created_at)} ${verbOf(s)}前的样子`, sub: "工作副本没有变化" });
       } else pod.clear(POD_PAST);
     },
     { immediate: true },

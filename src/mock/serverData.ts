@@ -96,7 +96,7 @@ const sshProbe = (fail: string | null): SshProbeResult => {
       return { steps: [ok[0], { key: "auth", ok: false, kind: "ssh_auth_failed", message: "ops@10.20.8.14: Permission denied (publickey,password)." }], fingerprint: sshFingerprint };
     case "nosvn":
       return {
-        steps: [ok[0], ok[1], { key: "tools", ok: false, kind: "tool_missing", message: "服务器上找不到 svnadmin、svnlook", output: "svnadmin  没有找到\nsvnlook  没有找到\nsvnserve  1.14.1  /usr/bin/svnserve", fix_command: "sudo apt install subversion", fix_note: "检测到 Ubuntu 22.04。安装要用 sudo，OpenSvn 不会替你执行" }],
+        steps: [ok[0], ok[1], { key: "tools", ok: false, kind: "tool_missing", message: "服务器上找不到 svnadmin、svnlook", missing: ["svnadmin", "svnlook"], output: "svnadmin  没有找到\nsvnlook  没有找到\nsvnserve  1.14.1  /usr/bin/svnserve", fix_command: "sudo apt install subversion", fix_note: "检测到 Ubuntu 22.04。安装要用 sudo，OpenSvn 不会替你执行" }],
         fingerprint: sshFingerprint,
       };
     case "perm":

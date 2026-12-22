@@ -35,6 +35,7 @@ export function decodeList(bytes: Uint8Array): DecodedList {
   if (text === null || text.includes("\u0000")) throw new Error("读不出这个文件的文字（不是 UTF-8 或 GBK 编码的文本文件）。请另存为 CSV UTF-8 再选。");
   text = text.replace(/^\ufeff/, "");
   // Replacement and private-use characters, or the usual traces of an earlier wrong conversion.
+  // i18n-ignore: traces of a wrong text conversion
   const garbled = /[\ufffd\ue000-\uf8ff]|锟斤拷|Ã[\u0080-\u00bf]|ï»¿/.test(text);
   return { text, encoding, garbled };
 }

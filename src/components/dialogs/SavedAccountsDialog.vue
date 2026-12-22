@@ -5,6 +5,7 @@ import { svnAuthRemove, toCommandError } from "../../api/svn";
 import type { SavedAccount } from "../../api/types";
 import Btn from "../ui/Btn.vue";
 import Dialog from "../ui/Dialog.vue";
+import { t } from "../../i18n";
 import "../../styles/settings.css";
 
 const props = defineProps<{ open: boolean; accounts: SavedAccount[] }>();
@@ -32,11 +33,11 @@ watch(
 function cacheNote(a: SavedAccount): string {
   switch (a.password_cache) {
     case "keychain":
-      return "密码保存在系统钥匙串";
+      return t("密码保存在系统钥匙串");
     case "wincrypt":
-      return "密码保存在 Windows 凭据加密";
+      return t("密码保存在 Windows 凭据加密");
     case "simple":
-      return "密码以明文保存在 svn 配置目录";
+      return t("密码以明文保存在 svn 配置目录");
     default:
       return "";
   }
@@ -67,15 +68,15 @@ async function remove(a: SavedAccount) {
 </script>
 
 <template>
-  <Dialog :open="open" title="已保存的登录信息" :width="480" :icon="KeyRound" @close="emit('close')">
-    <div v-if="rows.length === 0" class="sa-list"><div class="sa-empty">没有保存的登录信息</div></div>
+  <Dialog :open="open" :title="t('已保存的登录信息')" :width="480" :icon="KeyRound" @close="emit('close')">
+    <div v-if="rows.length === 0" class="sa-list"><div class="sa-empty">{{ t("没有保存的登录信息") }}</div></div>
     <div v-else class="sa-list">
       <div v-for="a in rows" :key="keyOf(a)" :class="['sa-item', { gone: gone[keyOf(a)] }]">
         <div class="sa-in">
           <div class="sa-row">
             <div class="sa-main">
               <div class="sa-srv mono trunc selectable" :title="a.realm">{{ a.server }}</div>
-              <div v-if="confirming === keyOf(a)" class="sa-confirm">清除后下次连接要重新输入密码</div>
+              <div v-if="confirming === keyOf(a)" class="sa-confirm">{{ t("清除后下次连接要重新输入密码") }}</div>
               <div v-else class="sa-user">
                 <span class="st-acc-name selectable">{{ a.username }}</span>
                 <span v-if="cacheNote(a)" class="st-sub st-acc-note">{{ cacheNote(a) }}</span>
@@ -83,16 +84,16 @@ async function remove(a: SavedAccount) {
               <pre v-if="errors[keyOf(a)]" class="st-err selectable">{{ errors[keyOf(a)] }}</pre>
             </div>
             <div v-if="confirming === keyOf(a)" class="sa-act">
-              <Btn variant="out" size="sm" :disabled="busy" @click="confirming = ''">取消</Btn>
-              <Btn variant="red" size="sm" :disabled="busy" @click="remove(a)">清除</Btn>
+              <Btn variant="out" size="sm" :disabled="busy" @click="confirming = ''">{{ t("取消") }}</Btn>
+              <Btn variant="red" size="sm" :disabled="busy" @click="remove(a)">{{ t("清除") }}</Btn>
             </div>
-            <Btn v-else class="acc-clear" variant="out" size="sm" @click="confirming = keyOf(a)">清除</Btn>
+            <Btn v-else class="acc-clear" variant="out" size="sm" @click="confirming = keyOf(a)">{{ t("清除") }}</Btn>
           </div>
         </div>
       </div>
     </div>
     <template #footer>
-      <Btn variant="primary" @click="emit('close')">完成</Btn>
+      <Btn variant="primary" @click="emit('close')">{{ t("完成") }}</Btn>
     </template>
   </Dialog>
 </template>

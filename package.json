@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:mock": "vite --mode mock",
-    "check": "node scripts/check-css-classes.mjs && node scripts/check-rpc.mjs",
+    "check": "node scripts/check-css-classes.mjs && node scripts/check-rpc.mjs && node scripts/check-i18n.mjs && node --test scripts/check-i18n.test.mjs scripts/i18n.test.mjs",
     "build": "npm run check && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "core:build": "cargo build --manifest-path core/Cargo.toml",

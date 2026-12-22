@@ -27,7 +27,7 @@ import {
   svnIgnorePreview,
 } from "../api/svn";
 import type { CommandError, DirItem, ForceItem, IgnoreChange, IgnoreMode, ItemDetail, LockInfo, MoveResult, RenameCandidate, SvnStatus } from "../api/types";
-import { fileManagerName } from "../utils/conflict";
+import { trashName } from "../utils/conflict";
 import {
   ancestorsOf,
   COLS,
@@ -773,7 +773,7 @@ export const useFilesStore = defineStore("files", () => {
           viewSnapshot: true,
         });
       } else {
-        const title = `已将 ${name} 移到${fileManagerName() === "访达" ? "废纸篓" : "回收站"}`;
+        const title = `已将 ${name} 移到${trashName()}`;
         if (!tm.offerUndo(wc, trashSnap, title, undefined)) pod.result({ wcPath: wc, title });
       }
       void unsaved;

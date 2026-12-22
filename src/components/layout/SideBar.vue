@@ -51,6 +51,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useSvnStore } from "../../stores/svn";
 import { useUiStore } from "../../stores/ui";
 import { useWorkspaceStore } from "../../stores/workspace";
+import { t } from "../../i18n";
 
 /**
  * 侧栏（handoff 3.1）：224 宽，960 下或手动收起时是 60 宽的图标条（由 .app.side-rail 的 CSS 完成，模板不变）。
@@ -78,11 +79,11 @@ const incoming = useIncomingStore();
 function wcMenu(e: MouseEvent, w: { path: string; name: string }) {
   openContextMenu(e, [
     { label: w.name, head: true, run: () => undefined },
-    { label: "在终端中打开", icon: Terminal, run: () => void extras.openInTerminal(w.path, w.path) },
-    { label: `在${fileManagerName()}中显示`, icon: FolderOpen, run: () => void revealInFolder(w.path) },
-    { label: "复制路径", icon: Copy, run: () => void navigator.clipboard.writeText(w.path) },
-    { label: "新提交通知", icon: Bell, sepBefore: true, sub: incoming.menuHint(w.path), checked: incoming.watches(w.path), run: () => void incoming.toggle(w.path, w.name) },
-    { label: "命令记录", sub: "只看这个工作副本", icon: ScrollText, sepBefore: true, run: () => (cmdlog.openFor({ wc: w.path }), void router.push("/log")) },
+    { label: t("在终端中打开"), icon: Terminal, run: () => void extras.openInTerminal(w.path, w.path) },
+    { label: t("在{app}中显示", { app: fileManagerName() }), icon: FolderOpen, run: () => void revealInFolder(w.path) },
+    { label: t("复制路径"), icon: Copy, run: () => void navigator.clipboard.writeText(w.path) },
+    { label: t("新提交通知"), icon: Bell, sepBefore: true, sub: incoming.menuHint(w.path), checked: incoming.watches(w.path), run: () => void incoming.toggle(w.path, w.name) },
+    { label: t("命令记录"), sub: t("只看这个工作副本"), icon: ScrollText, sepBefore: true, run: () => (cmdlog.openFor({ wc: w.path }), void router.push("/log")) },
   ]);
 }
 
@@ -92,7 +93,7 @@ const hasWc = computed(() => ws.list.length > 0);
 const sideKey = computed(() => (platformName.value === "windows" ? "Ctrl+\\" : "⌘\\"));
 const collapsed = computed(() => !!props.narrow || ui.sidebarCollapsed);
 const toggleTitle = computed(() =>
-  props.narrow ? "窗口窄于 1100px 时侧栏保持收起，拉宽窗口后可展开" : `${ui.sidebarCollapsed ? "展开" : "收起"}侧栏（${sideKey.value}）`,
+  props.narrow ? t("窗口窄于 1100px 时侧栏保持收起，拉宽窗口后可展开") : ui.sidebarCollapsed ? t("展开侧栏（{key}）", { key: sideKey.value }) : t("收起侧栏（{key}）", { key: sideKey.value }),
 );
 
 // 顶部「工作副本 / 服务端」切换：切换整条侧栏和画布（⌘1 / ⌘2）
@@ -114,10 +115,10 @@ const hueStyle = (path: string) => {
 };
 
 const VIEWS = [
-  { name: "workspace", label: "工作区", icon: Files },
-  { name: "commit", label: "提交", icon: Upload },
-  { name: "history", label: "历史", icon: History },
-  { name: "conflict", label: "冲突", icon: GitMerge },
+  { name: "workspace", label: () => t("工作区"), icon: Files },
+  { name: "commit", label: () => t("提交"), icon: Upload },
+  { name: "history", label: () => t("历史"), icon: History },
+  { name: "conflict", label: () => t("冲突"), icon: GitMerge },
 ] as const;
 const viewIndex = computed(() => VIEWS.findIndex((v) => v.name === route.name));
 function countOf(name: string, path: string): number | undefined {
@@ -182,7 +183,7 @@ function pickCheckout() {
 }
 
 const checkingOut = computed(() => ui.checkout.phase === "running" || ui.checkout.phase === "cancelling");
-const coName = computed(() => ui.checkout.dest.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "新的工作副本");
+const coName = computed(() => ui.checkout.dest.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || t("新的工作副本"));
 
 const det = computed(() => svn.detection);
 const envOk = computed(() => det.value?.kind === "found");
@@ -195,48 +196,48 @@ onMounted(async () => {
   }
 });
 const verPrefix = computed(() => (appVer.value ? `v${appVer.value} · ` : ""));
-const envText = computed(() => (det.value?.kind === "found" ? `${verPrefix.value}svn ${det.value.version}` : `${verPrefix.value}没有找到 svn`));
+const envText = computed(() => (det.value?.kind === "found" ? `${verPrefix.value}svn ${det.value.version}` : `${verPrefix.value}${t("没有找到 svn")}`));
 const envTitle = computed(() => {
   const head = appVer.value ? `OpenSvn ${appVer.value}\n` : "";
-  return head + (det.value?.kind === "found" ? det.value.path : "没有找到 svn");
+  return head + (det.value?.kind === "found" ? det.value.path : t("没有找到 svn"));
 });
 </script>
 
 <template>
-  <aside class="side" aria-label="侧栏">
+  <aside class="side" :aria-label="t('侧栏')">
     <div class="drag side-top">
       <!-- A disabled button gets no tooltip: the wrapper carries it. -->
       <span class="side-toggle-w" :title="toggleTitle">
         <button type="button" class="side-toggle" :disabled="narrow" :aria-label="toggleTitle" :aria-expanded="!collapsed" @click="ui.toggleSidebar()"><PanelLeft class="ic" /></button>
       </span>
     </div>
-    <div :class="['mode-sw', { srv: inServer }]" role="tablist" aria-label="工作副本或服务端">
+    <div :class="['mode-sw', { srv: inServer }]" role="tablist" :aria-label="t('工作副本或服务端')">
       <span class="knob" />
-      <button type="button" role="tab" :class="{ on: !inServer }" :aria-selected="!inServer" title="工作副本（⌘1）" @click="setMode(false)"><FolderGit2 class="ic" /><span>工作副本</span></button>
-      <button type="button" role="tab" :class="{ on: inServer }" :aria-selected="inServer" title="服务端（⌘2）" @click="setMode(true)"><Server class="ic" /><span>服务端</span></button>
+      <button type="button" role="tab" :class="{ on: !inServer }" :aria-selected="!inServer" :title="t('工作副本（⌘1）')" @click="setMode(false)"><FolderGit2 class="ic" /><span>{{ t("工作副本", { ctx: "tab" }) }}</span></button>
+      <button type="button" role="tab" :class="{ on: inServer }" :aria-selected="inServer" :title="t('服务端（⌘2）')" @click="setMode(true)"><Server class="ic" /><span>{{ t("服务端") }}</span></button>
     </div>
     <ServerSide v-if="inServer" />
     <div v-else class="side-body side-sw-in back">
     <div class="side-h">
-      <span>工作副本</span>
-      <Btn variant="ghost" size="sm" icon title="添加或检出工作副本" aria-label="添加或检出工作副本" :aria-expanded="menuOpen" @click.stop="menuOpen = !menuOpen"><Plus /></Btn>
+      <span>{{ t("工作副本", { ctx: "heading" }) }}</span>
+      <Btn variant="ghost" size="sm" icon :title="t('添加或检出工作副本')" :aria-label="t('添加或检出工作副本')" :aria-expanded="menuOpen" @click.stop="menuOpen = !menuOpen"><Plus /></Btn>
       <Transition name="pop">
         <div v-if="menuOpen" class="menu-pop left" style="top: 32px; left: 8px" role="menu" @click.stop>
-          <button type="button" class="side-menu-item" role="menuitem" @click="pickOpen"><FolderOpen class="ic" />打开工作副本</button>
-          <button type="button" class="side-menu-item" role="menuitem" @click="pickCheckout"><Download class="ic" />检出仓库</button>
+          <button type="button" class="side-menu-item" role="menuitem" @click="pickOpen"><FolderOpen class="ic" />{{ t("打开工作副本") }}</button>
+          <button type="button" class="side-menu-item" role="menuitem" @click="pickCheckout"><Download class="ic" />{{ t("检出仓库") }}</button>
         </div>
       </Transition>
     </div>
 
     <div class="wcs">
-      <div v-if="!hasWc && !checkingOut" class="side-empty">暂无工作副本</div>
+      <div v-if="!hasWc && !checkingOut" class="side-empty">{{ t("暂无工作副本") }}</div>
       <div v-for="w in ws.list" :key="w.path" @contextmenu.prevent="wcMenu($event, w)" :class="['wc', { cur: w.path === ws.currentPath && route.name !== 'repo' && route.name !== 'log', lit: br.lit === w.path, 'ah-old': !!access.issueOf(w.path) }]" :style="hueStyle(w.path)">
         <button type="button" class="wc-row" :title="`${w.name}  ${w.branch ?? ''}`" :aria-current="w.path === ws.currentPath" @click="selectWc(w.path)">
           <span :class="['wc-tile', { busy: taskText(w.path) !== undefined }]"><component :is="tileIcon(w.branch)" class="ic" /><svg class="busy-ring" viewBox="0 0 32 32" aria-hidden="true"><rect class="trk" x="1" y="1" width="30" height="30" rx="10" /><rect class="arc" x="1" y="1" width="30" height="30" rx="10" pathLength="100" /></svg></span>
           <span class="wc-t">
             <div class="wc-n">{{ w.name }}</div>
             <div v-if="taskText(w.path)" class="wc-b task">{{ taskText(w.path) }}</div>
-            <div v-else-if="access.issueOf(w.path)" class="wc-b ah-wst">{{ access.issueOf(w.path)?.kind === "new" ? "需要更新的 svn" : "需要升级" }}</div>
+            <div v-else-if="access.issueOf(w.path)" class="wc-b ah-wst">{{ access.issueOf(w.path)?.kind === "new" ? t("需要更新的 svn") : t("需要升级") }}</div>
             <div v-else-if="w.path === ws.currentPath && w.branch" class="wc-b chip-line">
               <span
                 :class="['wc-br', { 'open-pop': br.menu.open }]"
@@ -245,8 +246,8 @@ const envTitle = computed(() => {
                 data-br-chip
                 aria-haspopup="menu"
                 :aria-expanded="br.menu.open"
-                :aria-label="`当前分支 ${w.branch}，切换分支或标签`"
-                title="切换分支或标签（⌘B）"
+                :aria-label="t('当前分支 {branch}，切换分支或标签', { branch: w.branch })"
+                :title="t('切换分支或标签（⌘B）')"
                 @click.stop="br.openMenu($event.currentTarget as Element)"
                 @keydown.enter.stop.prevent="br.openMenu($event.currentTarget as Element)"
                 @keydown.space.stop.prevent="br.openMenu($event.currentTarget as Element)"
@@ -254,13 +255,13 @@ const envTitle = computed(() => {
                 <span class="bn"><Transition name="brroll"><span :key="w.branch">{{ w.branch }}</span></Transition></span>
                 <ChevronDown />
               </span>
-              <span v-if="upto.pinned[w.path]" class="wc-pin" :title="`工作副本停在 r${upto.pinned[w.path]}`"><Pin class="ic" />r{{ upto.pinned[w.path] }}</span>
+              <span v-if="upto.pinned[w.path]" class="wc-pin" :title="t('工作副本停在 r{rev}', { rev: upto.pinned[w.path] ?? '' })"><Pin class="ic" />r{{ upto.pinned[w.path] }}</span>
             </div>
             <div v-else class="wc-b">{{ w.branch ?? "" }}</div>
           </span>
           <span v-if="!access.issueOf(w.path)" class="wc-badges">
-            <span v-if="mg.recordOf(w.path)" class="bdg mg" aria-label="有一次合并还没提交" title="有一次合并还没提交"><Merge class="ic" /></span>
-            <span v-if="ws.meta[w.path]?.conflicts || pod.failedPaths.has(w.path)" class="bdg conf" :title="`${ws.meta[w.path]?.conflicts ?? 0} 个冲突`">
+            <span v-if="mg.recordOf(w.path)" class="bdg mg" :aria-label="t('有一次合并还没提交')" :title="t('有一次合并还没提交')"><Merge class="ic" /></span>
+            <span v-if="ws.meta[w.path]?.conflicts || pod.failedPaths.has(w.path)" class="bdg conf" :title="t('{n} 个冲突', { n: ws.meta[w.path]?.conflicts ?? 0 })">
               <GitMerge v-if="ws.meta[w.path]?.conflicts" class="ic" /><TriangleAlert v-else class="ic" />{{ ws.meta[w.path]?.conflicts || "" }}
             </span>
             <span v-if="ws.meta[w.path]?.incoming && taskText(w.path) === undefined" class="bdg inc" :title="incomingTitle(ws.meta[w.path].incoming, ws.meta[w.path].incomingFiles)">
@@ -277,11 +278,11 @@ const envTitle = computed(() => {
               :key="v.name"
               type="button"
               :class="['nv', { on: w.path === ws.currentPath && route.name === v.name }]"
-              :title="v.label"
+              :title="v.label()"
               :tabindex="w.path === ws.currentPath ? 0 : -1"
               @click="router.push('/' + v.name)"
             >
-              <component :is="v.icon" class="ic" /><span>{{ v.label }}</span>
+              <component :is="v.icon" class="ic" /><span>{{ v.label() }}</span>
               <span v-if="countOf(v.name, w.path)" :class="['ct', { red: v.name === 'conflict' }]">{{ countOf(v.name, w.path) }}</span>
             </button>
           </div>
@@ -289,11 +290,11 @@ const envTitle = computed(() => {
       </div>
       <!-- 检出进行中：侧栏先出现一张临时卡 -->
       <div v-if="checkingOut" class="wc" style="--wh: 258; --wsc: 1">
-        <div class="wc-row" :title="`正在检出 ${coName}`">
+        <div class="wc-row" :title="t('正在检出 {name}', { name: coName })">
           <span class="wc-tile busy"><Download class="ic" /><svg class="busy-ring" viewBox="0 0 32 32" aria-hidden="true"><rect class="trk" x="1" y="1" width="30" height="30" rx="10" /><rect class="arc" x="1" y="1" width="30" height="30" rx="10" pathLength="100" /></svg></span>
           <span class="wc-t">
             <div class="wc-n">{{ coName }}</div>
-            <div class="wc-b task">{{ ui.checkout.phase === "cancelling" ? "正在取消…" : "正在检出…" }}</div>
+            <div class="wc-b task">{{ ui.checkout.phase === "cancelling" ? t("正在取消…") : t("正在检出…") }}</div>
           </span>
         </div>
       </div>
@@ -302,21 +303,21 @@ const envTitle = computed(() => {
     </div>
 
     <div class="side-f">
-      <button type="button" :class="['nv', { on: route.name === 'settings' }]" title="设置" @click="router.push('/settings')">
-        <Settings class="ic" /><span>设置</span>
+      <button type="button" :class="['nv', { on: route.name === 'settings' }]" :title="t('设置')" @click="router.push('/settings')">
+        <Settings class="ic" /><span>{{ t("设置") }}</span>
       </button>
       <UpdateRow />
-      <button type="button" :class="['env', 'env-b', { on: route.name === 'log' }]" :title="`命令记录：OpenSvn 运行过的 svn 命令（${envTitle}）`" @click="cmdlog.openFor()">
-        <i :class="['dot', { bad: !envOk }]" /><span>{{ envText }}</span><span class="env-r"><ScrollText class="ic" /><span>命令记录</span></span>
+      <button type="button" :class="['env', 'env-b', { on: route.name === 'log' }]" :title="t('命令记录：OpenSvn 运行过的 svn 命令（{env}）', { env: envTitle })" @click="cmdlog.openFor()">
+        <i :class="['dot', { bad: !envOk }]" /><span>{{ envText }}</span><span class="env-r"><ScrollText class="ic" /><span>{{ t("命令记录") }}</span></span>
       </button>
     </div>
   </aside>
   <ConfirmDialog
     :open="leaving !== null"
-    title="放弃未保存的选择？"
-    :desc="leaving && leaving.files > 1 ? `切换工作副本会放弃 ${leaving.files} 个文件里未保存的冲突选择。` : '切换工作副本会放弃这个文件里未保存的冲突选择。'"
+    :title="t('放弃未保存的选择？')"
+    :desc="leaving && leaving.files > 1 ? t('切换工作副本会放弃 {n} 个文件里未保存的冲突选择。', { n: leaving.files }) : t('切换工作副本会放弃这个文件里未保存的冲突选择。')"
     :icon="TriangleAlert"
-    confirm-label="放弃选择"
+    :confirm-label="t('放弃选择')"
     @confirm="confirmLeave"
     @close="leaving = null"
   />

@@ -40,12 +40,12 @@ const HUE_REMOTE = 330;
 const cards = computed(() => [...sv.nodes].sort((a, b) => Number(b.kind === "local") - Number(a.kind === "local")));
 const isCur = (n: ServerNode) => n.id === sv.nodeId;
 
-/** [dot kind, label] of a node card. */
-function stateOf(n: ServerNode): [string, string] {
+/** [dot kind, label, connecting] of a node card. */
+function stateOf(n: ServerNode): [string, string, boolean?] {
   if (n.kind === "ssh") {
     const c = sv.connOf(n.id);
-    if (isCur(n) && !sv.loaded) return ["off", "正在连接"];
-    return c === "ok" ? ["", "已连接"] : c === "down" ? ["bad", "连不上"] : ["off", "正在连接"];
+    if (isCur(n) && !sv.loaded) return ["off", "正在连接", true];
+    return c === "ok" ? ["", "已连接"] : c === "down" ? ["bad", "连不上"] : ["off", "正在连接", true];
   }
   if (!isCur(n)) return ["off", ""];
   switch (sv.localState) {
@@ -87,7 +87,7 @@ const go = (name: string) => void router.push(`/server/${encodeURIComponent(sv.n
     <div class="wcs">
       <div v-for="n in cards" :key="n.id" :class="['wc', { cur: isCur(n) }]" :style="{ '--wh': n.kind === 'ssh' ? HUE_REMOTE : HUE_LOCAL, '--wsc': 1 }">
         <button type="button" class="wc-row" :title="`${n.name}  ${stateOf(n)[1]}`" :aria-current="isCur(n)" @click="goNode(n.id)">
-          <span :class="['wc-tile', { off: stateOf(n)[0] === 'off', busy: stateOf(n)[1] === '正在连接' }]"><component :is="n.kind === 'ssh' ? Server : Monitor" class="ic" /><svg class="busy-ring" viewBox="0 0 32 32" aria-hidden="true"><rect class="trk" x="1" y="1" width="30" height="30" rx="10" /><rect class="arc" x="1" y="1" width="30" height="30" rx="10" pathLength="100" /></svg></span>
+          <span :class="['wc-tile', { off: stateOf(n)[0] === 'off', busy: stateOf(n)[2] }]"><component :is="n.kind === 'ssh' ? Server : Monitor" class="ic" /><svg class="busy-ring" viewBox="0 0 32 32" aria-hidden="true"><rect class="trk" x="1" y="1" width="30" height="30" rx="10" /><rect class="arc" x="1" y="1" width="30" height="30" rx="10" pathLength="100" /></svg></span>
           <span class="nd-dot" :style="{ background: dotColor(stateOf(n)[0]) }" />
           <span class="wc-t">
             <div class="wc-n">{{ n.name }}</div>

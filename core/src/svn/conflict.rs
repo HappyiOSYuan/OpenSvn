@@ -630,11 +630,11 @@ fn default_prej(path: &str, file: &str) -> String {
 // ---- svn_resolve_blocks ------------------------------------------------------
 
 fn changed_outside() -> SvnError {
-    SvnError::Refused("文件在外部被修改过，请重新打开".into())
+    SvnError::Structured(Box::new(crate::svn::error::CommandError::stale_diff(tr!("文件在外部被修改过，请重新打开"))))
 }
 
 fn choices_incomplete() -> SvnError {
-    SvnError::Refused("需要为每个冲突块都做出选择".into())
+    SvnError::Refused(tr!("需要为每个冲突块都做出选择"))
 }
 
 /// The text a block turns into, with the file's own line endings.

@@ -62,13 +62,13 @@ impl ExtToolsSettings {
 
 /// A settings patch value for `ext_tools` merged into `current`; every key is optional.
 pub fn apply_patch(current: &ExtToolsSettings, patch: &serde_json::Value) -> Result<ExtToolsSettings, String> {
-    let Some(map) = patch.as_object() else { return Err("ext_tools 必须是对象".into()) };
+    let Some(map) = patch.as_object() else { return Err(tr!("ext_tools 必须是对象")) };
     let mut next = current.clone();
     let text = |key: &str| -> Result<Option<String>, String> {
         match map.get(key) {
             None => Ok(None),
             Some(serde_json::Value::String(s)) => Ok(Some(s.trim().to_string())),
-            Some(_) => Err(format!("ext_tools.{key} 必须是字符串")),
+            Some(_) => Err(tr!("ext_tools.{key} 必须是字符串", key)),
         }
     };
     let known = |id: &str, allow_same: bool| {
@@ -76,13 +76,13 @@ pub fn apply_patch(current: &ExtToolsSettings, patch: &serde_json::Value) -> Res
     };
     if let Some(v) = text("diff_tool")? {
         if !known(&v, false) {
-            return Err(format!("不认识的比较工具：{v}"));
+            return Err(tr!("不认识的比较工具：{name}", name = v));
         }
         next.diff_tool = v;
     }
     if let Some(v) = text("merge_tool")? {
         if !known(&v, true) {
-            return Err(format!("不认识的解决冲突工具：{v}"));
+            return Err(tr!("不认识的解决冲突工具：{name}", name = v));
         }
         next.merge_tool = v;
     }
@@ -371,7 +371,7 @@ pub fn detect_with(platform: Platform, probe: &dyn Probe) -> ExtToolsReport {
                 id: def.id.to_string(),
                 name: def.name.to_string(),
                 found: found.is_some(),
-                note: (def.id == "filemerge").then(|| "随 Xcode 安装".to_string()),
+                note: (def.id == "filemerge").then(|| tr!("随 Xcode 安装")),
                 can_diff: true,
                 can_merge: def.merge.is_some(),
                 diff_command: show_template(&name, def.diff),
@@ -500,7 +500,7 @@ pub fn split_command(line: &str) -> Result<Vec<String>, String> {
         }
     }
     if quote.is_some() {
-        return Err("命令里的引号没有配对".into());
+        return Err(tr!("命令里的引号没有配对"));
     }
     if started {
         out.push(cur);
@@ -517,20 +517,20 @@ fn invalid(message: impl Into<String>) -> CommandError {
 pub fn validate_custom(command: &str, kind: Kind) -> Result<(), CommandError> {
     let tokens = split_command(command).map_err(invalid)?;
     if tokens.is_empty() {
-        return Err(invalid(if kind == Kind::Diff { "比较命令是空的" } else { "解决冲突命令是空的" }));
+        return Err(invalid(if kind == Kind::Diff { tr!("比较命令是空的") } else { tr!("解决冲突命令是空的") }));
     }
     if !variables_in(&tokens[0]).is_empty() {
-        return Err(invalid("命令的第一项是要运行的程序，不能用变量"));
+        return Err(invalid(tr!("命令的第一项是要运行的程序，不能用变量")));
     }
     let allowed: &[&str] = if kind == Kind::Diff { &DIFF_VARS } else { &MERGE_VARS };
     let used: Vec<String> = tokens.iter().flat_map(|t| variables_in(t)).collect();
     if let Some(unknown) = used.iter().find(|v| !allowed.contains(&v.as_str())) {
-        return Err(invalid(format!("不认识的变量 ${unknown}，可以用：{}", allowed.iter().map(|v| format!("${v}")).collect::<Vec<_>>().join(" "))));
+        return Err(invalid(tr!("不认识的变量 ${name}，可以用：{allowed}", name = unknown, allowed = allowed.iter().map(|v| format!("${v}")).collect::<Vec<_>>().join(" "))));
     }
     let need: &[&str] = if kind == Kind::Diff { &["LEFT", "RIGHT"] } else { &["MINE", "THEIRS", "MERGED"] };
     if need.iter().any(|n| !used.iter().any(|u| u == n)) {
-        let names = need.iter().map(|n| format!("${n}")).collect::<Vec<_>>().join(" 和 ");
-        return Err(invalid(format!("{}里要有 {names}", if kind == Kind::Diff { "比较命令" } else { "解决冲突命令" })));
+        let names = need.iter().map(|n| format!("${n}")).collect::<Vec<_>>().join(&tr!(" 和 "));
+        return Err(invalid(if kind == Kind::Diff { tr!("比较命令里要有 {names}", names) } else { tr!("解决冲突命令里要有 {names}", names) }));
     }
     Ok(())
 }
@@ -546,10 +546,10 @@ pub struct Launch {
 
 /// The command line of a built-in tool.
 pub fn build_tool_command(id: &str, program: &str, kind: Kind, vars: &Vars) -> Result<Launch, CommandError> {
-    let def = tool_def(id).ok_or_else(|| invalid(format!("不认识的工具：{id}")))?;
+    let def = tool_def(id).ok_or_else(|| invalid(tr!("不认识的工具：{name}", name = id)))?;
     let template = match kind {
         Kind::Diff => def.diff,
-        Kind::Merge => def.merge.ok_or_else(|| invalid(format!("{} 不支持三方合并", def.name)))?,
+        Kind::Merge => def.merge.ok_or_else(|| invalid(tr!("{name} 不支持三方合并", name = def.name)))?,
     };
     Ok(Launch {
         program: program.to_string(),
@@ -566,7 +566,7 @@ pub fn build_custom_command(command: &str, kind: Kind, vars: &Vars) -> Result<La
     Ok(Launch {
         program: tokens[0].clone(),
         args: tokens[1..].iter().map(|t| expand(t, vars)).collect(),
-        tool_name: "自定义命令".to_string(),
+        tool_name: tr!("自定义命令"),
         wait_by_pipe: false,
     })
 }
@@ -586,21 +586,21 @@ pub fn resolve_launch(
     };
     match chosen {
         "none" | "" => Err(CommandError::tool_not_found(match kind {
-            Kind::Diff => "还没有选外部比较工具",
-            Kind::Merge => "还没有选解决冲突用的工具",
+            Kind::Diff => tr!("还没有选外部比较工具"),
+            Kind::Merge => tr!("还没有选解决冲突用的工具"),
         })),
         "custom" => {
             let command = if kind == Kind::Diff { &settings.custom_diff } else { &settings.custom_merge };
             if command.trim().is_empty() {
-                return Err(CommandError::tool_not_found("自定义命令是空的"));
+                return Err(CommandError::tool_not_found(tr!("自定义命令是空的")));
             }
             build_custom_command(command, kind, vars)
         }
         id => {
-            let def = tool_def(id).ok_or_else(|| invalid(format!("不认识的工具：{id}")))?;
+            let def = tool_def(id).ok_or_else(|| invalid(tr!("不认识的工具：{name}", name = id)))?;
             let tool = report.tools.iter().find(|t| t.id == id);
             let Some(path) = tool.and_then(|t| t.path.as_deref()) else {
-                return Err(CommandError::tool_not_found(format!("没有找到 {}，可能已经卸载", def.name)));
+                return Err(CommandError::tool_not_found(tr!("没有找到 {name}，可能已经卸载", name = def.name)));
             };
             build_tool_command(id, path, kind, vars)
         }
@@ -618,14 +618,14 @@ fn temp_root() -> PathBuf {
 /// A fresh empty directory for the files of one launch.
 pub fn new_temp_dir() -> Result<PathBuf, CommandError> {
     let dir = temp_root().join(TEMP_SEQ.fetch_add(1, Ordering::SeqCst).to_string());
-    std::fs::create_dir_all(&dir).map_err(|e| CommandError::other(format!("无法创建临时目录：{e}")))?;
+    std::fs::create_dir_all(&dir).map_err(|e| CommandError::other(tr!("无法创建临时目录：{error}", error = e)))?;
     Ok(dir)
 }
 
 /// Write `content` as a read-only file `name` in `dir`.
 pub fn write_readonly(dir: &Path, name: &str, content: &[u8]) -> Result<PathBuf, CommandError> {
     let file = dir.join(name);
-    std::fs::write(&file, content).map_err(|e| CommandError::other(format!("无法写入临时文件：{e}")))?;
+    std::fs::write(&file, content).map_err(|e| CommandError::other(tr!("无法写入临时文件：{error}", error = e)))?;
     if let Ok(meta) = std::fs::metadata(&file) {
         let mut perm = meta.permissions();
         perm.set_readonly(true);
@@ -681,9 +681,9 @@ pub struct Opened {
 
 fn start_failed(launch: &Launch, error: &std::io::Error) -> CommandError {
     if error.kind() == std::io::ErrorKind::NotFound || error.kind() == std::io::ErrorKind::PermissionDenied {
-        CommandError::tool_not_found(format!("没能打开 {}：{} 不在了，可能已经卸载", launch.tool_name, launch.program))
+        CommandError::tool_not_found(tr!("没能打开 {name}：{program} 不在了，可能已经卸载", name = launch.tool_name, program = launch.program))
     } else {
-        CommandError::other(format!("没能打开 {}：{error}", launch.tool_name))
+        CommandError::other(tr!("没能打开 {name}：{error}", name = launch.tool_name, error))
     }
 }
 
@@ -702,10 +702,10 @@ pub fn spawn_detached(launch: &Launch) -> Result<(), CommandError> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) if !status.success() => {
-                return Err(CommandError::other(format!(
-                    "没能打开 {}：程序马上退出了（退出码 {}）",
-                    launch.tool_name,
-                    status.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into())
+                return Err(CommandError::other(tr!(
+                    "没能打开 {name}：程序马上退出了（退出码 {code}）",
+                    name = launch.tool_name,
+                    code = status.code().map(|c| c.to_string()).unwrap_or_else(|| tr!("未知"))
                 )));
             }
             Ok(Some(_)) => return Ok(()),
@@ -731,7 +731,7 @@ pub fn run_and_wait(launch: &Launch) -> Result<Option<i32>, CommandError> {
         let mut sink = Vec::new();
         let _ = pipe.read_to_end(&mut sink);
     }
-    let status = child.wait().map_err(|e| CommandError::other(format!("等不到 {} 结束：{e}", launch.tool_name)))?;
+    let status = child.wait().map_err(|e| CommandError::other(tr!("等不到 {name} 结束：{error}", name = launch.tool_name, error = e)))?;
     Ok(status.code())
 }
 

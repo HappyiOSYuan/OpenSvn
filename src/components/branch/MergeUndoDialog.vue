@@ -19,7 +19,8 @@ const items = computed(() =>
     .map((s) => {
       const root = s.path === "." || s.path === "";
       const added = (s.status_code || s.status) === "added";
-      return { path: s.path, name: root ? "根目录" : splitPath(s.path).name, tag: root && s.prop_status !== "none" ? "合并信息" : added ? "删除" : "", added };
+      const tag = root && s.prop_status !== "none" ? ("mergeinfo" as const) : added ? ("delete" as const) : null;
+      return { path: s.path, name: root ? "根目录" : splitPath(s.path).name, tag, added };
     }),
 );
 const added = computed(() => items.value.filter((i) => i.added).length);
@@ -34,9 +35,9 @@ const desc = computed(() => {
 <template>
   <ConfirmDialog :open="mg.undo.open" :title="mg.undo.revert ? '退回到撤销之前？' : '撤销这次合并？'" :desc="desc" :icon="Undo2" :confirm-label="mg.undo.revert ? '退回操作前' : '撤销合并'" :busy="mg.undo.busy" @confirm="mg.doUndo()" @close="mg.closeUndo()">
     <div v-for="i in items" :key="i.path" :class="['mfile', i.added && 'del']">
-      <Merge v-if="i.tag === '合并信息'" class="ic sm" />
+      <Merge v-if="i.tag === 'mergeinfo'" class="ic sm" />
       <span class="mfile-name trunc">{{ i.name }}</span>
-      <span v-if="i.tag" :class="['tag', 'sm', i.tag === '删除' ? 'conf' : 'pri']" style="margin-left: auto">{{ i.tag }}</span>
+      <span v-if="i.tag" :class="['tag', 'sm', i.tag === 'delete' ? 'conf' : 'pri']" style="margin-left: auto">{{ i.tag === "delete" ? "删除" : "合并信息" }}</span>
     </div>
     <template #note>
       <SnapNote kind="info" icon="archive">{{ mg.undo.revert ? "退回前时光机会再存一份当前内容，你在撤销之后改过的地方（比如解决冲突时的修改）也能找回。" : "撤销前会把当前内容先存进时光机。你在合并之后改过的地方（比如解决冲突时的修改）也能从时光机找回。" }}</SnapNote>
