@@ -472,6 +472,17 @@ function registerIpc(): void {
     return result.filePath;
   });
 
+  // Only returns the picked path (the backend writes the file); the dialog asks before replacing.
+  ipcMain.handle("dialog:save-path", async (event, opts: unknown): Promise<string | null> => {
+    const o = (opts && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
+    const dialogOptions: SaveDialogOptions = {};
+    if (typeof o.title === "string") dialogOptions.title = o.title;
+    if (typeof o.defaultPath === "string") dialogOptions.defaultPath = o.defaultPath;
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const result = parent ? await dialog.showSaveDialog(parent, dialogOptions) : await dialog.showSaveDialog(dialogOptions);
+    return result.canceled || !result.filePath ? null : result.filePath;
+  });
+
   ipcMain.handle("dialog:open", async (event, opts: unknown): Promise<string | string[] | null> => {
     const o = (opts && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
     const properties: NonNullable<OpenDialogOptions["properties"]> = [o.directory === true ? "openDirectory" : "openFile"];

@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld("opensvn", {
   appPath: (name: string) => ipcRenderer.invoke("app:path", name),
   openPath: (target: string) => ipcRenderer.invoke("shell:open-path", target),
   saveTextFile: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:save-text", opts),
+  savePath: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:save-path", opts),
   openDialog: (opts: Record<string, unknown>) => ipcRenderer.invoke("dialog:open", opts),
   /** The path of a file dropped into the window (the File object has no path any more). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),

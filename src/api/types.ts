@@ -37,6 +37,7 @@ export type ErrorKind =
   | "external_svnserve"
   /** Server management: stop svnserve (or wait for the running backup / restore) first. */
   | "server_busy"
+  | "load_prop_invalid"
   /** Server management: the confirmation name does not match. */
   | "confirm_mismatch"
   /** Server management: the authz text has errors (the message lists them). */
@@ -2826,4 +2827,117 @@ export interface VerifyStatus {
   running: RunningCheck[];
   repos: Record<string, VerifyResult>;
   backups: Record<string, Record<string, VerifyResult>>;
+}
+
+// ---- scheduled backup on the server, repository export / import (core/src/server/{cron,dump}.rs) ----
+export interface SchedulePlan {
+  /** Server time, `HH:MM`. */
+  time: string;
+  /** 0 = Sunday .. 6 = Saturday; empty means every day. */
+  weekdays: number[];
+  keep: number;
+}
+export interface ScheduleRepoResult {
+  repo: string;
+  ok: boolean;
+  id: string | null;
+  error: string | null;
+}
+export interface ScheduleLastRun {
+  started: number;
+  finished: number | null;
+  trigger: string;
+  error: string | null;
+  repos: ScheduleRepoResult[];
+}
+export interface ScheduleStatus {
+  installed: boolean;
+  stale: boolean;
+  stale_reasons: string[];
+  time: string | null;
+  weekdays: number[];
+  keep: number | null;
+  script_dir: string | null;
+  next_run: number | null;
+  next_run_text: string | null;
+  missed: boolean;
+  missed_at: number | null;
+  running: boolean;
+  running_repo: string | null;
+  last_run: ScheduleLastRun | null;
+  cron: { available: boolean; allowed: boolean; daemon: "running" | "stopped" | "unknown"; reason: string | null };
+  timezone: { name: string; offset: string; now: number; now_text: string };
+}
+export interface SchedulePreview {
+  script_path: string;
+  script: string;
+  conf_path: string;
+  conf: string;
+  crontab_before: string;
+  crontab_after: string;
+}
+export interface ScheduleProgress {
+  node: string;
+  phase: "start" | "ok" | "fail" | "done";
+  repo: string | null;
+  line: string;
+}
+export type FilePlace = "local" | "server";
+export interface DumpParams {
+  repo: string;
+  target: FilePlace;
+  path: string;
+  from: number | null;
+  to: number | null;
+  deltas: boolean;
+  overwrite: boolean;
+}
+export interface LoadParams {
+  repo: string;
+  source: FilePlace;
+  path: string;
+  newUuid: boolean;
+  bypassPropValidation: boolean;
+}
+export interface DumpProgress {
+  node: string;
+  repo: string;
+  op: "dump" | "load";
+  phase: "start" | "run" | "done";
+  revision: number;
+  total: number;
+  bytes: number;
+  total_bytes: number;
+}
+export interface DumpResult {
+  path: string;
+  target: FilePlace;
+  bytes: number;
+  revision_from: number;
+  revision_to: number;
+  warnings: string[];
+}
+export interface LoadCheck {
+  bytes: number;
+  first_revision: number | null;
+  uuid: string | null;
+  format: number | null;
+  problem: "not_dump" | "compressed" | "incremental" | null;
+  message: string | null;
+}
+export interface DumpJob {
+  node: string;
+  repo: string;
+  op: "dump" | "load";
+  path: string;
+  place: FilePlace;
+  running: boolean;
+  cancelling: boolean;
+  started: number;
+  revision: number;
+  total: number;
+  bytes: number;
+  total_bytes: number;
+  result: unknown;
+  error: CommandError | null;
 }
