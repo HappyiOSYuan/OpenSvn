@@ -7,11 +7,11 @@
 .mode-sw button.on { color: var(--ink); font-weight: 600; }
 .mode-sw .knob { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 2px); border-radius: 14px; background: var(--glass-2); box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 var(--spec), var(--shadow-knob); transition: transform 260ms var(--spring); }
 .mode-sw.srv .knob { transform: translateX(100%); }
-.app.small .mode-sw { flex-direction: column; margin: 0 6px 10px; gap: 2px; }
-.app.small .mode-sw button { flex: none; height: 32px; }
-.app.small .mode-sw button span { display: none; }
-.app.small .mode-sw .knob { width: auto; right: 2px; height: 32px; bottom: auto; }
-.app.small .mode-sw.srv .knob { transform: translateY(34px); }
+.app.side-rail .mode-sw { flex-direction: column; margin: 0 6px 10px; gap: 2px; }
+.app.side-rail .mode-sw button { flex: none; height: 32px; }
+.app.side-rail .mode-sw button span { display: none; }
+.app.side-rail .mode-sw .knob { width: auto; right: 2px; height: 32px; bottom: auto; }
+.app.side-rail .mode-sw.srv .knob { transform: translateY(34px); }
 /* 侧栏内容换区：旧的向自己的方向退，新的从另一边进 */
 .side-sw-in { animation: swIn 240ms var(--e-out) both; }
 .side-sw-in.back { animation-name: swInB; }
@@ -39,15 +39,15 @@ html.rm .live::after, .still .live::after { display: none; }
 .nv.add { color: var(--ink-3); }
 .nv.repo-new { animation: rowBack 260ms var(--e-out) both; }
 @keyframes rowBack { from { opacity: 0; transform: translateX(-10px); max-height: 0; } to { max-height: 40px; } }
-.app.small .nv-sec { justify-content: center; padding: 6px 0 0; height: 14px; }
-.app.small .nv-sec > * { display: none; }
-.app.small .nv-sec::before { content: ""; width: 18px; height: 1px; background: var(--line-2); }
-.app.small .nv .mono-ic { display: block; }
-.app.small .nv.repo > .ic { display: none; }
-.app.small .nv.add { display: none; }
+.app.side-rail .nv-sec { justify-content: center; padding: 6px 0 0; height: 14px; }
+.app.side-rail .nv-sec > * { display: none; }
+.app.side-rail .nv-sec::before { content: ""; width: 18px; height: 1px; background: var(--line-2); }
+.app.side-rail .nv .mono-ic { display: block; }
+.app.side-rail .nv.repo > .ic { display: none; }
+.app.side-rail .nv.add { display: none; }
 .wc-tile.off { filter: saturate(.25); }
 .wc-row .nd-dot { position: absolute; left: 27px; top: 29px; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px var(--paper); }
-.app.small .wc-row .nd-dot { left: 30px; top: 27px; }
+.app.side-rail .wc-row .nd-dot { left: 30px; top: 27px; }
 
 /* ---------- 画布：可滚动的页 ---------- */
 .sv-scroll { flex: 1; min-width: 0; overflow: auto; padding: 0 2px 90px; }

@@ -23,12 +23,12 @@
 .rb-none { padding: 4px 8px 0; font-size: 12px; line-height: 1.5; color: var(--ink-3); }
 @keyframes rbRowIn { from { opacity: 0; transform: translateX(-10px); max-height: 0; } to { max-height: 60px; } }
 @keyframes rbRowOut { to { opacity: 0; transform: translateX(-12px); height: 0; margin: 0; } }
-.app.small .rb-sec { margin: 8px 4px 0; padding-top: 2px; border-top: 1px solid var(--line-2); }
-.app.small .rb-sec .side-h { display: none; }
-.app.small .rb-sv { justify-content: center; height: 12px; margin: 6px 0; padding: 0; cursor: default; }
-.app.small .rb-sv > * { display: none; }
-.app.small .rb-sv::before { content: ""; width: 18px; height: 1px; background: var(--line-2); }
-.app.small .wc.bm .bm-auto, .app.small .rb-none { display: none; }
+.app.side-rail .rb-sec { margin: 8px 4px 0; padding-top: 2px; border-top: 1px solid var(--line-2); }
+.app.side-rail .rb-sec .side-h { display: none; }
+.app.side-rail .rb-sv { justify-content: center; height: 12px; margin: 6px 0; padding: 0; cursor: default; }
+.app.side-rail .rb-sv > * { display: none; }
+.app.side-rail .rb-sv::before { content: ""; width: 18px; height: 1px; background: var(--line-2); }
+.app.side-rail .wc.bm .bm-auto, .app.side-rail .rb-none { display: none; }
 
 /* ---------- 顶栏：路径、版本 ---------- */
 .rb-crumb { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; overflow: hidden; font: 12.5px var(--mono); color: var(--ink-3); -webkit-app-region: no-drag; }

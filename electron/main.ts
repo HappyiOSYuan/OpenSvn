@@ -335,13 +335,19 @@ function createWindow(): BrowserWindow {
   if (process.platform === "darwin") {
     // Below 1100px the sidebar is a 60px rail: pull the three buttons in so they stay inside it.
     let railButtons = false;
+    // The user collapsed the sidebar: same rail, whatever the width.
+    let collapsed = false;
     const placeButtons = () => {
-      const rail = win.getContentSize()[0] < 1100;
+      const rail = collapsed || win.getContentSize()[0] < 1100;
       if (rail === railButtons) return;
       railButtons = rail;
       win.setWindowButtonPosition({ x: rail ? 12 : 22, y: 22 });
     };
     win.on("resize", placeButtons);
+    win.webContents.ipc.on("window:sidebar-rail", (_event, rail: unknown) => {
+      collapsed = rail === true;
+      placeButtons();
+    });
     win.once("ready-to-show", placeButtons);
   }
 

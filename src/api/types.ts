@@ -1339,6 +1339,8 @@ export interface AdminRepoUrls {
 export interface RepoUser {
   name: string;
   groups: string[];
+  /** The passwd line is commented out: it cannot log in. */
+  disabled: boolean;
 }
 
 export interface RepoGroup {
@@ -2741,4 +2743,86 @@ export interface HookChanged<S> {
   needs_confirm: boolean;
   modified: string[];
   status: S;
+
+// ---- 账号停用、个人权限、备注、仓库检查（2.8） ----
+export interface AccountState {
+  name: string;
+  disabled: boolean;
+  /** `use-sasl` repositories: they do not read passwd. */
+  sasl_repos: string[];
+}
+
+export interface AccessSource {
+  section_path: string;
+  /** `repo` = `[name:/path]`, `global` = `[/path]`. */
+  scope: "repo" | "global";
+  rules: AuthzRule[];
+}
+export interface PathAccess {
+  path: string;
+  access: "rw" | "r" | "";
+  source: AccessSource | null;
+}
+export interface RepoAccess {
+  repo: string;
+  /** `server_conf`: the repository does not use the shared authz file. */
+  judged_by: "authz" | "server_conf";
+  access: "rw" | "r" | "";
+  summary: "mixed" | "rw" | "r" | "none";
+  source: AccessSource | null;
+  paths: PathAccess[];
+  auth_access: string;
+  anon_access: string;
+  authz_db: string | null;
+  uses_passwd: boolean;
+  sasl: boolean;
+}
+export interface UserAccess {
+  name: string;
+  disabled: boolean;
+  repos: RepoAccess[];
+}
+
+export type NoteKind = "user" | "repo";
+export interface Notes {
+  users: Record<string, string>;
+  repos: Record<string, string>;
+  warning: string | null;
+}
+
+export interface VerifyResult {
+  /** Seconds since 1970. */
+  time: number;
+  ok: boolean;
+  revisions: number;
+  failed_revisions: number[];
+  message: string;
+  duration_secs: number;
+}
+export interface VerifyReport extends VerifyResult {
+  repo: string;
+  id: string | null;
+  save_error: string | null;
+}
+export interface VerifyProgress {
+  node: string;
+  repo: string;
+  /** The backup being checked; null for the repository itself. */
+  id: string | null;
+  phase: "start" | "verify" | "done";
+  revision: number;
+  total: number;
+}
+export interface RunningCheck {
+  repo: string;
+  id: string | null;
+  revision: number;
+  total: number;
+  started: number;
+  cancelling: boolean;
+}
+export interface VerifyStatus {
+  running: RunningCheck[];
+  repos: Record<string, VerifyResult>;
+  backups: Record<string, Record<string, VerifyResult>>;
 }

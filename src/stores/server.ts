@@ -56,6 +56,8 @@ export type SrvDialog =
   | { kind: "userCreated"; cred: CreatedCredential; groups: string[] }
   | { kind: "userReset"; user: string }
   | { kind: "userDel"; user: string }
+  | { kind: "userDisable"; user: string }
+  | { kind: "userEnable"; user: string }
   | { kind: "groupAdd" }
   | { kind: "connect"; user: string; password?: string }
   | { kind: "review"; rollback?: { id: string; time: number | null } }
