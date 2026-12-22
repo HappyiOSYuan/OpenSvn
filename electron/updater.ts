@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { DEFAULT_UPDATE_PREFS, type UpdateErrorKind, type UpdateRelease, type UpdateInstallResult, type UpdatePrefs, type UpdateSnapshot, type UpdateState } from "../src/api/updateTypes";
+import { installAtQuit } from "./closeIntent";
 import {
   appBundleFromExe,
   buildInstallScript,
@@ -153,6 +154,8 @@ class Updater {
   private abort: AbortController | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private installStarted = false;
+  /** "Restart to update" was pressed; the install starts once the app really quits. */
+  private installRequested = false;
   /** The last automatic check failed (kept out of the state so the sidebar stays quiet). */
   private lastCheckError = "";
   private lastCheckedAt = 0;
@@ -255,7 +258,7 @@ class Updater {
 
   async check(auto = false): Promise<void> {
     if (!this.enabled) return;
-    if (this.state.kind === "checking" || this.state.kind === "downloading" || this.installStarted) return;
+    if (this.state.kind === "checking" || this.state.kind === "downloading" || this.installStarted || this.installRequested) return;
     if (this.state.kind === "ready" && auto) return;
     const before = this.state;
     this.set({ kind: "checking" });
@@ -345,7 +348,7 @@ class Updater {
   // -- download --
 
   async startDownload(): Promise<void> {
-    if (!this.found || this.state.kind === "downloading" || this.installStarted) return;
+    if (!this.found || this.state.kind === "downloading" || this.installStarted || this.installRequested) return;
     if (!(this.state.kind === "available" || this.state.kind === "error")) return;
     const found = this.found;
     this.abort = new AbortController();
@@ -509,32 +512,45 @@ class Updater {
     if (this.state.kind !== "ready") return { ok: false, message: "没有已下载的更新" };
     if (this.deps.isBusy()) return { ok: false, busy: true, message: "正在进行 SVN 操作，完成后再重启更新" };
     if (this.installStarted) return { ok: true };
-    if (this.mac) {
-      const err = this.spawnMacInstall(true);
-      if (err) return { ok: false, message: err };
-      app.quit();
-      return { ok: true };
-    }
-    if (!this.nsis) return { ok: false, message: "更新程序未就绪" };
-    this.installStarted = true;
-    this.nsis.quitAndInstall(false, true);
+    const err = this.mac ? this.macInstallBlocked() : this.nsis ? null : "更新程序未就绪";
+    if (err) return { ok: false, message: err };
+    // Nothing is started yet: a window may still refuse to close (unsaved work).
+    this.installRequested = true;
+    app.quit();
     return { ok: true };
   }
 
-  /** Called when the app is about to quit: install a downloaded update if the user wants that. */
-  onQuit(): void {
-    if (this.installStarted || this.state.kind !== "ready" || !this.prefs.update_install_on_quit || this.deps.isBusy()) return;
-    if (this.mac) this.spawnMacInstall(false);
-    // Windows: electron-updater installs on quit (autoInstallOnAppQuit).
+  /** The user chose to stay: a later ordinary quit must not relaunch. */
+  cancelInstall(): void {
+    this.installRequested = false;
+  }
+
+  /** Called at `will-quit`. Returns what starts the install, to run when the backend has stopped. */
+  onQuit(): () => void {
+    const how = installAtQuit({ requested: this.installRequested, started: this.installStarted, ready: this.state.kind === "ready", onQuit: this.prefs.update_install_on_quit, busy: this.deps.isBusy() });
+    return () => {
+      if (!how) return;
+      if (this.mac) this.spawnMacInstall(how === "relaunch");
+      // Windows, "quiet": electron-updater installs on quit by itself (autoInstallOnAppQuit).
+      else if (how === "relaunch" && this.nsis) {
+        this.installStarted = true;
+        this.nsis.quitAndInstall(false, true);
+      }
+    };
+  }
+
+  private macInstallBlocked(): string | null {
+    const bundle = appBundleFromExe(app.getPath("exe"));
+    if (!bundle || !this.readyApp || !existsSync(this.readyApp)) return "更新包已不在，请重新下载";
+    const loc = this.location();
+    return loc.ok ? null : loc.reason;
   }
 
   /** Starts the swap script. Returns an error text, or null when it is running. */
-  private spawnMacInstall(relaunch: boolean): string | null {
-    const bundle = appBundleFromExe(app.getPath("exe"));
-    const newApp = this.readyApp;
-    if (!bundle || !newApp || !existsSync(newApp)) return "更新包已不在，请重新下载";
-    const loc = this.location();
-    if (!loc.ok) return loc.reason;
+  private spawnMacInstall(relaunch: boolean): void {
+    if (this.macInstallBlocked()) return;
+    const bundle = appBundleFromExe(app.getPath("exe")) as string;
+    const newApp = this.readyApp as string;
     const trashDir = process.env.OPENSVN_UPDATE_TRASH || path.join(os.homedir(), ".Trash");
     const trashApp = path.join(trashDir, trashName(app.getVersion(), (n) => existsSync(path.join(trashDir, n))));
     const dir = path.dirname(newApp);
@@ -545,7 +561,6 @@ class Updater {
     const child = spawn("/bin/sh", [scriptPath], { detached: true, stdio: "ignore" });
     child.unref();
     this.installStarted = true;
-    return null;
   }
 
   // -- misc --
@@ -593,6 +608,10 @@ export function initUpdater(deps: Deps): void {
   u.start();
 }
 
-export function updaterBeforeQuit(): void {
-  updater?.onQuit();
+export function updaterWillQuit(): () => void {
+  return updater?.onQuit() ?? (() => {});
+}
+
+export function updaterCancelInstall(): void {
+  updater?.cancelInstall();
 }

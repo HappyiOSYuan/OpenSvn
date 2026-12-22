@@ -4,6 +4,7 @@ import { DEFAULT_UPDATE_PREFS, type UpdateInstallResult, type UpdatePrefs, type 
 import { LEVEL, usePodStore } from "./pod";
 import { useVerifyStore } from "./verify";
 import { useCommitStore } from "./commit";
+import { useHooksStore } from "./hooks";
 import { useUiStore } from "./ui";
 import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
@@ -85,11 +86,16 @@ export const useUpdaterStore = defineStore("updater", () => {
   const wcStore = useWcStore();
   const ui = useUiStore();
   const ws = useWorkspaceStore();
+  const hooks = useHooksStore();
 
   const wcName = (path: string | null | undefined) => ws.list.find((w) => w.path === path)?.name ?? "工作副本";
 
-  /** The operation that would be cut off, as one sentence; null when nothing runs. */
-  const busyOp = computed<{ text: string; wcPath: string | null } | null>(() => {
+  /**
+   * What a restart would cut off or lose, as one sentence; null when there is nothing.
+   * `unsaved`: not an operation but unsaved text, so the words around it differ.
+   */
+  const busyOp = computed<{ text: string; wcPath: string | null; unsaved?: boolean } | null>(() => {
+    if (hooks.dirty) return { text: "钩子页有没保存的改动", wcPath: null, unsaved: true };
     if (commit.submitting) {
       const p = commit.progress;
       const n = p?.phase === "transmit" && p.files_total ? `（${p.files_done ?? 0} / ${p.files_total} 个文件）` : "";

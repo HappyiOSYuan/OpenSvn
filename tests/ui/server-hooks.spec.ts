@@ -71,7 +71,7 @@ test("UI-54 有未保存改动时切换文件、页签、仓库、关闭窗口�
   await page.locator(".side-body").getByText("settle-sandbox").click();
   await stay();
   await page.evaluate(() => window.close());
-  await stay();
+  await dlg.getByRole("button", { name: "继续编辑" }).click();
   await expect(editor(page, "pre-lock")).toHaveValue("#!/bin/sh\n# 改到一半\n");
 
   await row(page, "sync-mirror.sh").click();
@@ -196,4 +196,18 @@ test("UI-64 从备份回滚", async ({ openScenario }) => {
   await dlg.getByRole("button", { name: "回滚到此版本" }).click();
   await expect(dlg).toHaveCount(0);
   await expect(editor(page, "pre-lock")).toHaveValue(/\*\.psd\)/);
+});
+
+test("UI-65 有未保存的钩子改动时不能重启更新", async ({ openScenario }) => {
+  const page = await openScenario("srv-hook", { update: "pan-ready" });
+  await row(page, "pre-lock").click();
+  await editor(page, "pre-lock").fill("#!/bin/sh\n# 改到一半\n");
+  await page.locator("[data-au-row]").click();
+  const panel = page.getByRole("dialog", { name: /更新说明/ });
+  await expect(panel).toContainText("钩子页有没保存的改动，现在重启会丢掉它们");
+  await expect(panel.getByRole("button", { name: "重启并更新" })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "放弃改动" }).click();
+  await page.locator("[data-au-row]").click();
+  await expect(panel).not.toContainText("钩子页有没保存的改动");
 });

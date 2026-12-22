@@ -74,7 +74,8 @@ export const useHooksStore = defineStore("hooks", () => {
   const ed = ref<HookEditor | null>(null);
   const dlg = ref<HookDialog | null>(null);
   /** Unsaved work and somewhere the user wants to go. */
-  const ask = ref<{ go: () => void } | null>(null);
+  /** `closing`: the question came from the window refusing to close. */
+  const ask = ref<{ go: () => void; closing?: boolean } | null>(null);
   const busy = ref<"" | "save" | "rules" | "msg" | "toggle">("");
   /** The file list on the left is shown (remembered). */
   const rail = ref(localStorage.getItem("opensvn.hooks.rail") !== "0");
@@ -530,26 +531,28 @@ export const useHooksStore = defineStore("hooks", () => {
     if (rulesDirty.value) rulesForm.value = JSON.parse(rulesBase.value) as HookRulesConfig;
     if (msgDirty.value) msgForm.value = JSON.parse(msgBase.value) as { enabled: boolean; message: string };
   }
+  /** The main process waits to hear whether the close (or quit) it asked for goes on. */
+  const stayOpen = (a: { closing?: boolean } | null) => a?.closing && window.opensvn?.closeAnswer?.(false);
   function answer(how: "stay" | "discard" | "save") {
     const a = ask.value;
     if (!a) return;
     ask.value = null;
-    if (how === "stay") return;
+    if (how === "stay") return void stayOpen(a);
     if (how === "discard") {
       discard();
       a.go();
       return;
     }
     void (async () => {
-      if (editorDirty.value && !(await write())) return;
-      if (rulesDirty.value && !(await saveRules())) return;
-      if (msgDirty.value && !(await saveMsg())) return;
-      a.go();
+      const saved = (!editorDirty.value || (await write())) && (!rulesDirty.value || (await saveRules())) && (!msgDirty.value || (await saveMsg()));
+      if (saved) a.go();
+      else stayOpen(a);
     })();
   }
   /** True: go ahead. Otherwise the user is asked and `go` runs if they let it. */
   function mayLeave(go: () => void): boolean {
     if (!dirty.value) return true;
+    stayOpen(ask.value);
     ask.value = { go };
     return false;
   }
@@ -561,9 +564,12 @@ export const useHooksStore = defineStore("hooks", () => {
     ev.preventDefault();
     ev.returnValue = false;
     ask.value = {
+      closing: true,
       go: () => {
         closing = true;
-        window.close();
+        // In the app the main process carries on with what was asked for: close, quit or reload.
+        if (window.opensvn?.closeAnswer) window.opensvn.closeAnswer(true);
+        else window.close();
       },
     };
   });
