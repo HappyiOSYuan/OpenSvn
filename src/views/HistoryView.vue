@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { T } from "../i18n/T";
+import { t, clauses } from "../i18n";
 import { ExternalLink, ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompare, GitCompareArrows, Hash, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X, Database } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -134,10 +136,10 @@ const search = useHistorySearch({ path, enabled: computed(() => !target.value &&
 /** 列表里没在搜的时候才把搜索词交给 svn log --search（文件历史、其他分支的历史）。 */
 const listSearch = computed(() => (search.active ? "" : hs.search.trim()));
 const FIELDS = [
-  { value: "all" as const, label: "全部" },
-  { value: "message" as const, label: "说明" },
-  { value: "author" as const, label: "作者" },
-  { value: "path" as const, label: "路径" },
+  { value: "all" as const, get label() { return t("全部"); } },
+  { value: "message" as const, get label() { return t("说明"); } },
+  { value: "author" as const, get label() { return t("作者"); } },
+  { value: "path" as const, get label() { return t("路径"); } },
 ];
 const cacheOpen = ref(false);
 const cacheSt = computed(() => access.cache[path.value]);
@@ -179,15 +181,15 @@ watch(
 );
 const searchHeadline = computed(() => {
   const n = search.shown.length;
-  if (search.phase === "loading" && !n) return "正在搜索…";
-  return `找到 ${n}${search.hasMore || (search.phase === "loading" && search.source === "server") ? "+" : ""} 个`;
+  if (search.phase === "loading" && !n) return t("正在搜索…");
+  return t("找到 {n} 个", { n: `${n}${search.hasMore || (search.phase === "loading" && search.source === "server") ? "+" : ""}` });
 });
 const searchScope = computed(() => {
   const r = search.result;
-  if (search.source === "cache") return `在本机缓存里搜，${hs.days === DAYS_RANGE ? rangeText.value : hs.days ? `最近 ${hs.days} 天` : `全部 ${r?.cache.revision_count ?? cacheSt.value?.revision_count ?? ""} 个版本`}`;
-  if (search.phase === "loading" || search.phase === "more") return search.scannedRev != null ? `正在服务器上搜，已查到 r${search.scannedRev}` : "正在服务器上搜…";
-  if (r?.complete) return `服务器上搜完 ${r.scanned} 个版本，用了 ${Math.max(1, Math.round(r.elapsed_ms / 1000))} 秒`;
-  return `在服务器上搜，先显示最新的 ${search.shown.length} 个`;
+  if (search.source === "cache") return t("在本机缓存里搜，{range}", { range: hs.days === DAYS_RANGE ? rangeText.value : hs.days ? t("最近 {days} 天", { days: hs.days }) : t("全部 {n} 个版本", { n: r?.cache.revision_count ?? cacheSt.value?.revision_count ?? "" }) });
+  if (search.phase === "loading" || search.phase === "more") return search.scannedRev != null ? t("正在服务器上搜，已查到 r{rev}", { rev: search.scannedRev }) : t("正在服务器上搜…");
+  if (r?.complete) return t("服务器上搜完 {n} 个版本，用了 {s} 秒", { n: r.scanned, s: Math.max(1, Math.round(r.elapsed_ms / 1000)) });
+  return t("在服务器上搜，先显示最新的 {n} 个", { n: search.shown.length });
 });
 const showOffer = computed(() => search.active && search.source !== "cache" && !cacheOn.value && !access.offerDismissed[path.value] && search.phase !== "error");
 const outsideShown = computed(() => search.source === "cache" && search.outside > 0 && hs.days !== 0);
@@ -209,7 +211,7 @@ async function jumpRoot(rev: number) {
       hs.selected = rev;
       hs.file = null;
       hs.mode = "diff";
-    } else showNote(`仓库里没有 r${rev}`);
+    } else showNote(t("仓库里没有 r{rev}", { rev }));
   } catch (e) {
     showNote(toCommandError(e).message.split("\n")[0]);
   }
@@ -490,17 +492,17 @@ onBeforeUnmount(() => {
 });
 
 const dayOptions = [
-  { value: 7, label: "最近 7 天" },
-  { value: 30, label: "最近 30 天" },
-  { value: 90, label: "最近 90 天" },
-  { value: 0, label: "全部时间" },
+  { value: 7, get label() { return t("最近 7 天"); } },
+  { value: 30, get label() { return t("最近 30 天"); } },
+  { value: 90, get label() { return t("最近 90 天"); } },
+  { value: 0, get label() { return t("全部时间"); } },
 ];
-const rangeText = computed(() => (hs.from && hs.to ? `${hs.from} 至 ${hs.to}` : hs.from ? `${hs.from} 起` : `${hs.to} 以前`));
-const dayLabel = computed(() => (hs.days === DAYS_RANGE ? rangeText.value : dayOptions.find((o) => o.value === hs.days)?.label ?? `最近 ${hs.days} 天`));
+const rangeText = computed(() => (hs.from && hs.to ? t("{from} 至 {to}", { from: hs.from, to: hs.to }) : hs.from ? t("{from} 起", { from: hs.from }) : t("{to} 以前", { to: hs.to ?? "" })));
+const dayLabel = computed(() => (hs.days === DAYS_RANGE ? rangeText.value : dayOptions.find((o) => o.value === hs.days)?.label ?? t("最近 {days} 天", { days: hs.days })));
 const timeItems = computed<FilterItem[]>(() => [
   ...dayOptions.map((o) => ({ value: o.value, label: o.label })),
   { type: "sep" },
-  { value: DAYS_RANGE, label: "指定日期范围…", icon: Calendar },
+  { value: DAYS_RANGE, label: t("指定日期范围…"), icon: Calendar },
 ]);
 // 指定日期范围：菜单里换成两个日期输入，点「应用」才生效。
 const draftFrom = ref("");
@@ -524,12 +526,12 @@ function applyRange(close: () => void) {
   close();
 }
 const authorItems = computed<FilterItem[]>(() => [
-  { value: "", label: "全部作者" },
+  { value: "", label: t("全部作者") },
   ...(authors.value.length ? [{ type: "sep" } as FilterItem] : []),
-  ...authors.value.map((a) => ({ value: a, label: a, sub: `${authorCounts.value[a]} 次提交` })),
-  ...(authors.value.length ? [{ type: "sep" } as FilterItem, { type: "h", label: `按已加载的 ${loadedCount.value} 条提交统计` } as FilterItem] : []),
+  ...authors.value.map((a) => ({ value: a, label: a, sub: t("{n} 次提交", { n: authorCounts.value[a] }) })),
+  ...(authors.value.length ? [{ type: "sep" } as FilterItem, { type: "h", label: t("按已加载的 {n} 条提交统计", { n: loadedCount.value }) } as FilterItem] : []),
 ]);
-const authorLabel = computed(() => hs.author || (narrow.value ? "作者" : "全部作者"));
+const authorLabel = computed(() => hs.author || (narrow.value ? t("作者") : t("全部作者")));
 const filtersActive = computed(() => !!hs.search.trim() || !!hs.author || hs.days !== DEFAULT_DAYS);
 function resetFilters() {
   window.clearTimeout(debounce);
@@ -539,13 +541,13 @@ function resetFilters() {
 
 const selectedFilePath = computed(() => (hs.file && !hs.file.startsWith("/") && hs.file !== "." ? hs.file : ""));
 const pathItems = computed<FilterItem[]>(() => [
-  { type: "h", label: "查看哪个路径的历史" },
-  { value: "wc", icon: Folder, label: wcPathLabel.value, mono: true, sub: "当前工作副本" },
-  ...(selectedFilePath.value ? [{ value: "file", icon: FileIcon, label: splitPath(selectedFilePath.value).name, mono: true, sub: "当前选中的文件" } as FilterItem] : []),
+  { type: "h", label: t("查看哪个路径的历史") },
+  { value: "wc", icon: Folder, label: wcPathLabel.value, mono: true, sub: t("当前工作副本") },
+  ...(selectedFilePath.value ? [{ value: "file", icon: FileIcon, label: splitPath(selectedFilePath.value).name, mono: true, sub: t("当前选中的文件") } as FilterItem] : []),
   { type: "sep" },
-  { value: "branch", icon: GitBranchPlus, label: "看其他分支或标签的历史…" },
-  { value: "pick-file", icon: FolderOpen, label: "选择其他文件…" },
-  { value: "pick-dir", icon: FolderOpen, label: "选择其他文件夹…" },
+  { value: "branch", icon: GitBranchPlus, label: t("看其他分支或标签的历史…") },
+  { value: "pick-file", icon: FolderOpen, label: t("选择其他文件…") },
+  { value: "pick-dir", icon: FolderOpen, label: t("选择其他文件夹…") },
 ]);
 const pathSelected = computed(() => (!target.value ? "wc" : target.value === selectedFilePath.value ? "file" : null));
 const pathLabel = computed(() => (target.value ? middleEllipsis(target.value, narrow.value ? 24 : 40) : wcPathLabel.value));
@@ -554,14 +556,14 @@ function setTarget(p: string) {
   void router.replace(p ? { name: "history", query: { path: p } } : { name: "history" });
 }
 async function pickPath(directory: boolean) {
-  const picked = await openDialog({ directory, defaultPath: path.value, title: directory ? "选择要查看历史的文件夹" : "选择要查看历史的文件" });
+  const picked = await openDialog({ directory, defaultPath: path.value, title: directory ? t("选择要查看历史的文件夹") : t("选择要查看历史的文件") });
   const abs = Array.isArray(picked) ? picked[0] : picked;
   if (!abs) return;
   const norm = (s: string) => s.replace(/\\/g, "/").replace(/\/+$/, "");
   const root = norm(path.value);
   const p = norm(abs);
   if (p === root) return setTarget("");
-  if (!p.startsWith(`${root}/`)) return showNote("所选路径不在当前工作副本里");
+  if (!p.startsWith(`${root}/`)) return showNote(t("所选路径不在当前工作副本里"));
   setTarget(p.slice(root.length + 1));
 }
 function onPathPick(v: string | number) {
@@ -701,7 +703,7 @@ function onFileMenu(e: MouseEvent, file: string, action?: string) {
   openContextMenu(e, fileMenuItems({ path: file, action: action ?? "M" }));
 }
 const badgeOf = (action: string) => (["A", "M", "D", "C"].includes(action) ? action : "M");
-const ACTION_NAME: Record<string, string> = { A: "新增", M: "修改", D: "删除", C: "冲突" };
+const ACTION_NAME: Record<string, string> = { get A() { return t("新增"); }, get M() { return t("修改"); }, get D() { return t("删除"); }, get C() { return t("冲突"); } };
 
 // ---- blame ----
 const blame = ref<BlameLine[]>([]);
@@ -762,9 +764,9 @@ const notLocal = (rev: number) => incEntries.value.some((e) => e.revision === re
 /** 创建分支 / 标签的提交：只有一条带来源的目录新增。 */
 const isBranchMake = (e: SvnLogEntry) => e.changed_paths.length === 1 && e.changed_paths[0].kind === "dir" && e.changed_paths[0].action === "A" && !!e.changed_paths[0].copyfrom_path;
 function revertWhy(rev: number): string {
-  if (notLocal(rev)) return `还没更新到本地，先更新到 r${incHead.value || rev}`;
+  if (notLocal(rev)) return t("还没更新到本地，先更新到 r{rev}", { rev: incHead.value || rev });
   const e = entryOf(rev);
-  if (e && isBranchMake(e)) return "这是创建分支的提交，不能撤销";
+  if (e && isBranchMake(e)) return t("这是创建分支的提交，不能撤销");
   return "";
 }
 const canMulti = computed(() => !viewing.value);
@@ -809,7 +811,7 @@ function onRowClick(e: MouseEvent, rev: number) {
   chosenAnchor = rev;
   selectRevision(rev);
 }
-const chosenWhy = computed(() => (chosen.value.some(notLocal) ? "选中的提交里有还没更新到本地的，先更新" : chosen.value.some((r) => { const e = entryOf(r); return !!e && isBranchMake(e); }) ? "选中的提交里有创建分支的，不能撤销" : ""));
+const chosenWhy = computed(() => (chosen.value.some(notLocal) ? t("选中的提交里有还没更新到本地的，先更新") : chosen.value.some((r) => { const e = entryOf(r); return !!e && isBranchMake(e); }) ? t("选中的提交里有创建分支的，不能撤销") : ""));
 function openCompare(a: number, b: number | "WORKING", o: { file?: string } = {}) {
   const side = (r: number | "WORKING") => {
     const e = typeof r === "number" ? entryOf(r) : null;
@@ -829,31 +831,31 @@ function revertChosen() {
 }
 const whoOf = (rev: number) => {
   const e = entryOf(rev);
-  return e ? `${e.author}，${relativeDateTime(e.date)}` : "";
+  return e ? clauses([e.author, relativeDateTime(e.date)]) : "";
 };
 function revertMenuItem(rev: number): ContextMenuItem {
   const why = revertWhy(rev);
-  return { label: "撤销这次提交…", icon: Undo2, sub: why || "反着改一遍，结果先留在本地", disabled: !!why, run: () => void rv.open([rev]) };
+  return { label: t("撤销这次提交…"), icon: Undo2, sub: why || t("反着改一遍，结果先留在本地"), disabled: !!why, run: () => void rv.open([rev]) };
 }
 function rowMenu(e: MouseEvent, rev: number) {
   if (!canMulti.value) return;
   if (chosen.value.length > 1 && chosen.value.includes(rev)) {
     const items: ContextMenuItem[] = [];
-    if (!fileMode.value) items.push({ label: `撤销这 ${chosen.value.length} 个提交…`, icon: Undo2, sub: chosenWhy.value || "反着改一遍，结果先留在本地", disabled: !!chosenWhy.value, run: revertChosen });
-    if (chosen.value.length === 2) items.push({ label: `比较 r${chosen.value[1]} 和 r${chosen.value[0]}`, icon: GitCompareArrows, run: compareChosen });
+    if (!fileMode.value) items.push({ label: t("撤销这 {n} 个提交…", { n: chosen.value.length }), icon: Undo2, sub: chosenWhy.value || t("反着改一遍，结果先留在本地"), disabled: !!chosenWhy.value, run: revertChosen });
+    if (chosen.value.length === 2) items.push({ label: t("比较 r{a} 和 r{b}", { a: chosen.value[1], b: chosen.value[0] }), icon: GitCompareArrows, run: compareChosen });
     openContextMenu(e, items);
     return;
   }
   const items: ContextMenuItem[] = [];
   if (!fileMode.value) items.push(revertMenuItem(rev));
-  items.push({ label: "和工作副本比较", icon: GitCompareArrows, disabled: notLocal(rev), sepBefore: items.length > 0, run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) });
+  items.push({ label: t("和工作副本比较"), icon: GitCompareArrows, disabled: notLocal(rev), sepBefore: items.length > 0, run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) });
   items.push(updateMenuItem(rev));
   items.push(exportRevItem(rev));
   openContextMenu(e, items);
 }
 function updateMenuItem(rev: number): ContextMenuItem {
   const here = wcRev.value === rev;
-  return { label: "把工作副本更新到这个版本…", icon: Pin, sub: here ? `工作副本就在 r${rev}` : undefined, disabled: here, run: () => void upto.openDialog(rev) };
+  return { label: t("把工作副本更新到这个版本…"), icon: Pin, sub: here ? t("工作副本就在 r{rev}", { rev }) : undefined, disabled: here, run: () => void upto.openDialog(rev) };
 }
 const fileOfRepo = (p: string) => (p.startsWith("/") || p === "." ? "" : p);
 function fileMenuItems(f: { path: string; action: string }): ContextMenuItem[] {
@@ -861,17 +863,17 @@ function fileMenuItems(f: { path: string; action: string }): ContextMenuItem[] {
   const rel = fileOfRepo(f.path);
   if (f.path === ".") return [];
   const del = f.action === "D";
-  const openItem: ContextMenuItem = { label: "用默认程序打开", icon: ExternalLink, sub: del ? `删除前 r${rev - 1} 的内容` : `r${rev} 时的临时副本`, run: () => void openAt(f.path, del ? rev - 1 : rev) };
+  const openItem: ContextMenuItem = { label: t("用默认程序打开"), icon: ExternalLink, sub: del ? t("删除前 r{rev} 的内容", { rev: rev - 1 }) : t("r{rev} 时的临时副本", { rev }), run: () => void openAt(f.path, del ? rev - 1 : rev) };
   // Paths outside the working copy, or of another branch's history, have nothing to restore or compare here.
   if (!rel || viewing.value) return [openItem];
   const items: ContextMenuItem[] = [
     openItem,
     del
-      ? { label: "恢复这个文件…", icon: FileClock, sub: `用删除前 r${rev - 1} 的内容，作为新增文件加回来`, disabled: notLocal(rev), run: () => void rs.open(rel, rev - 1, whoOf(rev - 1)) }
-      : { label: `把这个文件恢复成 r${rev} 的样子…`, icon: FileClock, sub: "用这个版本的内容覆盖工作副本里的文件", disabled: notLocal(rev), run: () => void rs.open(rel, rev, whoOf(rev)) },
-    { label: "和工作副本比较这个文件", icon: GitCompareArrows, disabled: del || notLocal(rev), run: () => openCompare(rev, "WORKING", { file: rel }) },
-    { label: "查看这个文件的历史", icon: History, disabled: del, run: () => setTarget(rel) },
-    { label: "复制路径", icon: Copy, run: () => void copyText(rel) },
+      ? { label: t("恢复这个文件…"), icon: FileClock, sub: t("用删除前 r{rev} 的内容，作为新增文件加回来", { rev: rev - 1 }), disabled: notLocal(rev), run: () => void rs.open(rel, rev - 1, whoOf(rev - 1)) }
+      : { label: t("把这个文件恢复成 r{rev} 的样子…", { rev }), icon: FileClock, sub: t("用这个版本的内容覆盖工作副本里的文件"), disabled: notLocal(rev), run: () => void rs.open(rel, rev, whoOf(rev)) },
+    { label: t("和工作副本比较这个文件"), icon: GitCompareArrows, disabled: del || notLocal(rev), run: () => openCompare(rev, "WORKING", { file: rel }) },
+    { label: t("查看这个文件的历史"), icon: History, disabled: del, run: () => setTarget(rel) },
+    { label: t("复制路径"), icon: Copy, run: () => void copyText(rel) },
   ];
   return items;
 }
@@ -885,7 +887,7 @@ async function openAt(file: string, rev: number) {
     const url = file.startsWith("/") ? urlOf(info!.repository_root, file.slice(1)) : urlOf(baseUrl.value ?? info!.url, file);
     await openStore.open([{ name, url, rev }]);
   } catch (e) {
-    pod.result({ wcPath: null, tone: "err", title: `没能打开 ${name}`, sub: toCommandError(e).message.split("\n")[0], persistent: true });
+    pod.result({ wcPath: null, tone: "err", title: t("没能打开 {name}", { name }), sub: toCommandError(e).message.split("\n")[0], persistent: true });
   }
 }
 function onFileAct(e: MouseEvent, f: { path: string; action: string }) {
@@ -895,16 +897,16 @@ function onFileAct(e: MouseEvent, f: { path: string; action: string }) {
 function savePatchItem(rev: number): ContextMenuItem {
   const e = current.value;
   return {
-    label: "保存为补丁…",
+    label: t("保存为补丁…"),
     icon: FileDown,
-    sub: "这次提交的改动写成 .patch 文件",
+    sub: t("这次提交的改动写成 .patch 文件"),
     disabled: !!baseUrl.value,
     run: () =>
       void pt.openSave({
         kind: "rev",
         source: { revision: rev, ...(fileMode.value ? { targets: [target.value] } : {}) },
         label: `r${rev}`,
-        desc: `「${(e?.message ?? "").split("\n")[0]}」的改动写成补丁文件。可以打到别的分支上，或者发给别人。`,
+        desc: t("「{message}」的改动写成补丁文件。可以打到别的分支上，或者发给别人。", { message: (e?.message ?? "").split("\n")[0] }),
         defaultName: `${ws.current?.name ?? "repo"}-r${rev}.patch`,
       }),
   };
@@ -914,9 +916,9 @@ function exportRevItem(rev: number): ContextMenuItem {
   const base = (viewing.value?.url ?? ws.current?.url ?? "").replace(/\/+$/, "");
   const file = fileMode.value && !!target.value;
   return {
-    label: "导出这个版本…",
+    label: t("导出这个版本…"),
     icon: FileDown,
-    sub: file ? `r${rev} 时的这个文件，不是工作副本` : `r${rev} 时的全部文件，不是工作副本`,
+    sub: file ? t("r{rev} 时的这个文件，不是工作副本", { rev }) : t("r{rev} 时的全部文件，不是工作副本", { rev }),
     disabled: !base,
     run: () =>
       repo.openDialog({
@@ -932,9 +934,9 @@ function exportRevItem(rev: number): ContextMenuItem {
 function detailMore(e: MouseEvent) {
   const rev = current.value?.revision;
   if (rev == null) return;
-  const items: ContextMenuItem[] = [updateMenuItem(rev), savePatchItem(rev), exportRevItem(rev), { label: "和工作副本比较", icon: GitCompareArrows, disabled: notLocal(rev), run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) }];
+  const items: ContextMenuItem[] = [updateMenuItem(rev), savePatchItem(rev), exportRevItem(rev), { label: t("和工作副本比较"), icon: GitCompareArrows, disabled: notLocal(rev), run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) }];
   if (targetKind.value === "dir" && target.value) {
-    items.splice(1, 0, { label: `把 ${splitPath(target.value).name} 恢复成 r${rev} 的样子…`, icon: FileClock, disabled: notLocal(rev), sepBefore: true, run: () => void rs.open(target.value, rev, whoOf(rev)) });
+    items.splice(1, 0, { label: t("把 {name} 恢复成 r{rev} 的样子…", { name: splitPath(target.value).name, rev }), icon: FileClock, disabled: notLocal(rev), sepBefore: true, run: () => void rs.open(target.value, rev, whoOf(rev)) });
   }
   openContextMenuAt(e.currentTarget as HTMLElement, items);
 }
@@ -968,8 +970,8 @@ async function update() {
 watch(() => [path.value, incCount.value] as const, ([p, n]) => { if (p && n) void upf.loadOverlap(p); }, { immediate: true });
 const bothTotal = computed(() => upf.overlapTotal(path.value) || upf.bothOf(path.value));
 const modeOptions = [
-  { value: "diff" as const, label: "修订详情" },
-  { value: "blame" as const, label: "逐行追溯" },
+  { value: "diff" as const, get label() { return t("修订详情"); } },
+  { value: "blame" as const, get label() { return t("逐行追溯"); } },
 ];
 const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]];
 </script>
@@ -977,35 +979,35 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
 <template>
   <CompareView v-if="cmp.st.open" />
   <div v-if="!cmp.st.open" class="h2-bar">
-    <h1>历史</h1>
-    <Seg v-if="!fmtIssue && !viewing && !target" class="h2-vsw" :model-value="tls.on ? 'timeline' : 'list'" :options="[{ value: 'list', label: '列表' }, { value: 'timeline', label: '时间线' }]" aria-label="历史的显示方式" @update:model-value="setView($event as 'list' | 'timeline')" />
+    <h1>{{ t("历史") }}</h1>
+    <Seg v-if="!fmtIssue && !viewing && !target" class="h2-vsw" :model-value="tls.on ? 'timeline' : 'list'" :options="[{ value: 'list', label: t('列表') }, { value: 'timeline', label: t('时间线') }]" :aria-label="t('历史的显示方式')" @update:model-value="setView($event as 'list' | 'timeline')" />
     <span v-if="subText" class="h2-sub" :title="ws.current?.url ?? undefined">{{ subText }}</span>
     <span class="h2-sp" />
     <label v-if="!fmtIssue" :class="['h2-field', 'ah-field', { filled: searchText }]">
       <Search class="ic" aria-hidden="true" />
-      <input id="h2-search" v-model="searchText" type="text" placeholder="搜索说明、作者、路径或版本号" />
-      <button v-if="searchText" type="button" class="h2-clr" aria-label="清除" title="清除" @click="searchText = ''"><X class="ic" /></button>
+      <input id="h2-search" v-model="searchText" type="text" :placeholder="t('搜索说明、作者、路径或版本号')" />
+      <button v-if="searchText" type="button" class="h2-clr" :aria-label="t('清除')" :title="t('清除')" @click="searchText = ''"><X class="ic" /></button>
     </label>
     <span v-if="!fmtIssue" class="ah-cwrap">
-      <button type="button" :class="['btn', 'gbtn', 'ic', 'ah-cchip', cacheBusy ? 'run' : cacheOn ? 'on' : 'off', { on2: cacheOpen }]" :title="cacheBusy ? '正在缓存历史' : cacheOn ? '历史已缓存，搜索在本机完成' : '历史缓存'" aria-label="历史缓存" aria-haspopup="dialog" :aria-expanded="cacheOpen" @click="cacheOpen = !cacheOpen">
+      <button type="button" :class="['btn', 'gbtn', 'ic', 'ah-cchip', cacheBusy ? 'run' : cacheOn ? 'on' : 'off', { on2: cacheOpen }]" :title="cacheBusy ? t('正在缓存历史') : cacheOn ? t('历史已缓存，搜索在本机完成') : t('历史缓存')" :aria-label="t('历史缓存')" aria-haspopup="dialog" :aria-expanded="cacheOpen" @click="cacheOpen = !cacheOpen">
         <Database class="ic" />
         <svg v-if="cacheBusy" class="ah-ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.5" /><circle class="v" cx="10" cy="10" r="8.5" :stroke-dasharray="RING" :stroke-dashoffset="RING * (1 - cachePct)" /></svg>
         <i class="ah-cd" />
       </button>
       <Transition name="pop"><HistoryCachePop v-if="cacheOpen" :path="path" /></Transition>
     </span>
-    <FilterMenu v-if="!fmtIssue && !inTimeline" :icon="target ? FileIcon : Folder" :label="pathLabel" mono :active="!!target" :items="pathItems" :selected="pathSelected" align="left" :width="300" title="查看哪个路径的历史" @pick="onPathPick" />
+    <FilterMenu v-if="!fmtIssue && !inTimeline" :icon="target ? FileIcon : Folder" :label="pathLabel" mono :active="!!target" :items="pathItems" :selected="pathSelected" align="left" :width="300" :title="t('查看哪个路径的历史')" @pick="onPathPick" />
     <FilterMenu v-if="!fmtIssue" :icon="User" :label="authorLabel" :active="!!hs.author" :items="authorItems" :selected="hs.author" :width="200" @pick="hs.author = String($event)" />
     <FilterMenu v-if="!fmtIssue" :icon="Calendar" :label="dayLabel" :active="hs.days !== DEFAULT_DAYS" :items="timeItems" :selected="hs.days" :width="220" :panel-value="DAYS_RANGE" @pick="onTimePick">
       <template #panel="{ close, back }">
-        <div class="m-h">指定日期范围</div>
+        <div class="m-h">{{ t("指定日期范围") }}</div>
         <div class="h2-range">
-          <label><span>从</span><input v-model="draftFrom" class="input" type="date" :max="draftTo || today()" aria-label="开始日期" /></label>
-          <label><span>到</span><input v-model="draftTo" class="input" type="date" :min="draftFrom || undefined" :max="today()" aria-label="结束日期" /></label>
-          <div class="h2-range-n">含这两天；只填一头就是从那天起或到那天为止</div>
+          <label><span>{{ t("从") }}</span><input v-model="draftFrom" class="input" type="date" :max="draftTo || today()" :aria-label="t('开始日期')" /></label>
+          <label><span>{{ t("到") }}</span><input v-model="draftTo" class="input" type="date" :min="draftFrom || undefined" :max="today()" :aria-label="t('结束日期')" /></label>
+          <div class="h2-range-n">{{ t("含这两天；只填一头就是从那天起或到那天为止") }}</div>
           <div class="h2-range-f">
-            <Btn variant="ghost" size="xs" @click="back">返回</Btn>
-            <Btn variant="primary" size="xs" :disabled="!draftOk" @click="applyRange(close)">应用</Btn>
+            <Btn variant="ghost" size="xs" @click="back">{{ t("返回") }}</Btn>
+            <Btn variant="primary" size="xs" :disabled="!draftOk" @click="applyRange(close)">{{ t("应用") }}</Btn>
           </div>
         </div>
       </template>
@@ -1016,50 +1018,50 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
     <WcFormatCard v-if="fmtIssue" :path="path" :narrow="narrow" />
     <TimelineView v-else-if="inTimeline" :path="path" @compare="(a, b, o) => openCompare(a, b, o)" @to-list="timelineToList" />
     <div v-else-if="!search.active && error && entries.length === 0" class="paper h2-paper-fill">
-      <ErrorState title="读取历史失败" :detail="error.message">
-        <Btn variant="primary" @click="loadFirst"><RefreshCw class="ic sm inv" />重试</Btn>
-        <Btn v-if="UNREACH_RE.test(error.message)" @click="rl.open()">服务器地址变了…</Btn>
-        <Btn v-if="isSshKind(error.kind)" @click="access.showSsh(error, loadFirst)">看原因和办法</Btn>
+      <ErrorState :title="t('读取历史失败')" :detail="error.message">
+        <Btn variant="primary" @click="loadFirst"><RefreshCw class="ic sm inv" />{{ t("重试") }}</Btn>
+        <Btn v-if="UNREACH_RE.test(error.message)" @click="rl.open()">{{ t("服务器地址变了…") }}</Btn>
+        <Btn v-if="isSshKind(error.kind)" @click="access.showSsh(error, loadFirst)">{{ t("看原因和办法") }}</Btn>
       </ErrorState>
     </div>
 
     <div v-else-if="!search.active && !loading && entries.length === 0 && !(incShown.length && !filtersActive)" class="paper h2-paper-fill">
-      <EmptyState v-if="filtersActive" title="没有匹配的提交记录" desc="当前筛选条件下未找到相关版本，可以修改关键词、切换作者或放宽时间范围。">
+      <EmptyState v-if="filtersActive" :title="t('没有匹配的提交记录')" :desc="t('当前筛选条件下未找到相关版本，可以修改关键词、切换作者或放宽时间范围。')">
         <template #icon><Search /></template>
-        <Btn @click="resetFilters"><RotateCcw class="ic sm" />重置筛选</Btn>
+        <Btn @click="resetFilters"><RotateCcw class="ic sm" />{{ t("重置筛选") }}</Btn>
       </EmptyState>
-      <EmptyState v-else-if="target" title="这个路径没有提交记录" desc="工作副本里的这个文件或文件夹还没有版本。">
+      <EmptyState v-else-if="target" :title="t('这个路径没有提交记录')" :desc="t('工作副本里的这个文件或文件夹还没有版本。')">
         <template #icon><Search /></template>
-        <Btn @click="setTarget('')">看整个工作副本的历史</Btn>
+        <Btn @click="setTarget('')">{{ t("看整个工作副本的历史") }}</Btn>
       </EmptyState>
-      <EmptyState v-else title="没有提交记录" desc="这个工作副本所在的路径下还没有版本。">
+      <EmptyState v-else :title="t('没有提交记录')" :desc="t('这个工作副本所在的路径下还没有版本。')">
         <template #icon><History /></template>
       </EmptyState>
     </div>
 
     <template v-else>
-      <section :class="['paper', 'h2-log', { picking: chosen.length > 0 }]" aria-label="提交记录">
+      <section :class="['paper', 'h2-log', { picking: chosen.length > 0 }]" :aria-label="t('提交记录')">
         <div ref="listEl" class="h2-scroll" tabindex="-1" @scroll.passive="onScroll" @keydown="onListKey">
           <div v-if="viewing && viewRef" class="h2-pathb">
             <GitBranch class="ic" />
-            <span class="t">在看 <b class="mono">{{ viewRef.full }}</b> 的历史{{ canPick ? `，勾选版本可以合并到 ${br.cur.name}` : viewing.kind === "tag" ? "" : "，先处理本地改动才能合并" }}</span>
-            <Btn variant="ghost" size="xs" icon title="回到当前工作副本" aria-label="回到当前工作副本" @click="closeViewing"><X class="ic" /></Btn>
+            <span class="t"><T k="在看 {name} 的历史"><template #name><b class="mono">{{ viewRef.full }}</b></template></T>{{ canPick ? t('，勾选版本可以合并到 {branch}', { branch: br.cur.name }) : viewing.kind === "tag" ? "" : t('，先处理本地改动才能合并') }}</span>
+            <Btn variant="ghost" size="xs" icon :title="t('回到当前工作副本')" :aria-label="t('回到当前工作副本')" @click="closeViewing"><X class="ic" /></Btn>
           </div>
           <div v-if="picked.length" class="h2-ctxbar">
-            <span>已选 {{ picked.length }} 个版本</span><span class="grow" />
-            <Btn variant="ghost" size="xs" @click="picked = []">取消选择</Btn>
-            <Btn variant="primary" size="xs" @click="mergePicked"><Merge class="ic sm inv" />合并到 {{ br.cur.name }}…</Btn>
+            <span>{{ t("已选 {n} 个版本", { n: picked.length }) }}</span><span class="grow" />
+            <Btn variant="ghost" size="xs" @click="picked = []">{{ t("取消选择") }}</Btn>
+            <Btn variant="primary" size="xs" @click="mergePicked"><Merge class="ic sm inv" />{{ t("合并到 {branch}…", { branch: br.cur.name }) }}</Btn>
           </div>
-          <div v-if="chosen.length && canMulti" class="h2-ctxbar" role="toolbar" aria-label="选中的提交">
-            <span>已选 {{ chosen.length }} 个版本</span><span class="grow" />
-            <Btn variant="ghost" size="xs" icon title="退出多选（Esc）" aria-label="退出多选" @click="chosen = []"><X class="ic" /></Btn>
-            <Btn v-if="chosen.length === 2" variant="out" size="xs" @click="compareChosen"><GitCompareArrows class="ic sm" />比较</Btn>
-            <Btn v-if="!fileMode" variant="primary" size="xs" :disabled="!!chosenWhy" :title="chosenWhy || undefined" @click="revertChosen"><Undo2 class="ic sm inv" /><span class="wide">撤销这些提交…</span></Btn>
+          <div v-if="chosen.length && canMulti" class="h2-ctxbar" role="toolbar" :aria-label="t('选中的提交')">
+            <span>{{ t("已选 {n} 个版本", { n: chosen.length }) }}</span><span class="grow" />
+            <Btn variant="ghost" size="xs" icon :title="t('退出多选（Esc）')" :aria-label="t('退出多选')" @click="chosen = []"><X class="ic" /></Btn>
+            <Btn v-if="chosen.length === 2" variant="out" size="xs" @click="compareChosen"><GitCompareArrows class="ic sm" />{{ t("比较") }}</Btn>
+            <Btn v-if="!fileMode" variant="primary" size="xs" :disabled="!!chosenWhy" :title="chosenWhy || undefined" @click="revertChosen"><Undo2 class="ic sm inv" /><span class="wide">{{ t("撤销这些提交…") }}</span></Btn>
           </div>
           <div v-if="target && !viewing" class="h2-pathb">
             <FileIcon class="ic" />
-            <span class="t" :title="target">只看 <b class="mono">{{ splitPath(target).name }}</b> 的历史</span>
-            <Btn variant="ghost" size="xs" icon title="看整个工作副本" aria-label="看整个工作副本" @click="setTarget('')"><X class="ic" /></Btn>
+            <span class="t" :title="target"><T k="只看 {name} 的历史"><template #name><b class="mono">{{ splitPath(target).name }}</b></template></T></span>
+            <Btn variant="ghost" size="xs" icon :title="t('看整个工作副本')" :aria-label="t('看整个工作副本')" @click="setTarget('')"><X class="ic" /></Btn>
           </div>
           <div v-if="note" class="h2-note" role="status">{{ note }}</div>
 
@@ -1071,17 +1073,17 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             </div>
             <div class="ah-res">
               <HistoryCacheOffer v-if="showOffer" :path="path" :head-rev="headRev" />
-              <div v-if="search.jump" class="ah-jump" role="button" tabindex="0" @click="jumpRoot(search.jump)" @keydown.enter.prevent="jumpRoot(search.jump)"><Hash />跳到 r{{ search.jump }}<span class="muted">这个版本不在当前目录的历史里</span></div>
+              <div v-if="search.jump" class="ah-jump" role="button" tabindex="0" @click="jumpRoot(search.jump)" @keydown.enter.prevent="jumpRoot(search.jump)"><Hash />{{ t("跳到 r{rev}", { rev: search.jump }) }}<span class="muted">{{ t("这个版本不在当前目录的历史里") }}</span></div>
               <div v-for="e in search.shown" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision) }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
                 <span class="rv">
-                  <span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>
+                  <span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" :aria-label="t('选中这个版本')" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>
                   <mark v-if="e.matched.includes('revision')">r{{ e.revision }}</mark><template v-else>r{{ e.revision }}</template>
                 </span>
                 <div style="min-width: 0">
                   <div class="m"><IssueText :text="e.message" :path="path" :query="e.matched.includes('message') ? search.query : ''" /></div>
                   <div class="w">
                     <span><template v-for="(sg, i) in mark(e.author, e.matched.includes('author'))" :key="i"><mark v-if="sg.hit">{{ sg.text }}</mark><template v-else>{{ sg.text }}</template></template></span>
-                    <span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span>
+                    <span>{{ shortDateTime(e.date) }}</span><span>{{ t("{n} 个文件", { n: fileCount(e) }) }}</span>
                   </div>
                   <div v-if="pathHit(e)" class="ah-mp"><FileIcon /><span class="mono">&lrm;<template v-for="(sg, i) in mark(pathHit(e), true)" :key="i"><mark v-if="sg.hit">{{ sg.text }}</mark><template v-else>{{ sg.text }}</template></template>&lrm;</span></div>
                 </div>
@@ -1092,15 +1094,15 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                   <div><div class="sk-m"><Skeleton :w="i === 1 ? '80%' : '66%'" :h="12" /></div><div class="sk-w"><Skeleton :w="44" :h="9" class="soft" /><Skeleton :w="68" :h="9" class="soft" /><Skeleton :w="46" :h="9" class="soft" /></div></div>
                 </div>
               </template>
-              <div v-else-if="search.phase === 'error' && search.error" class="ah-out err"><span>{{ search.error.message.split("\n")[0] }}</span><Btn variant="out" size="xs" @click="search.run()">重试</Btn></div>
+              <div v-else-if="search.phase === 'error' && search.error" class="ah-out err"><span>{{ search.error.message.split("\n")[0] }}</span><Btn variant="out" size="xs" @click="search.run()">{{ t("重试") }}</Btn></div>
               <div v-else-if="!search.shown.length && !search.jump" class="ah-empty">
                 <Search class="ic" />
-                <h4>没有匹配“{{ search.query }}”的提交</h4>
-                <p>搜的是{{ search.field === "all" ? "说明、作者、路径和版本号" : FIELDS.find((f) => f.value === search.field)?.label }}。{{ search.field !== "all" ? "可以换成「全部」再找。" : "换个关键词，或者放宽时间范围。" }}</p>
-                <Btn v-if="search.field !== 'all'" variant="out" size="sm" @click="search.field = 'all'">在全部里找</Btn>
+                <h4>{{ t("没有匹配“{q}”的提交", { q: search.query }) }}</h4>
+                <p>{{ t("搜的是{fields}。", { fields: search.field === "all" ? t('说明、作者、路径和版本号') : FIELDS.find((f) => f.value === search.field)?.label ?? "" }) }}{{ search.field !== "all" ? t('可以换成「全部」再找。') : t('换个关键词，或者放宽时间范围。') }}</p>
+                <Btn v-if="search.field !== 'all'" variant="out" size="sm" @click="search.field = 'all'">{{ t("在全部里找") }}</Btn>
               </div>
-              <div v-if="outsideShown && search.phase === 'done'" class="ah-out"><span>最近 {{ hs.days }} 天之外还有 {{ search.outside }} 个</span><Btn variant="out" size="xs" @click="widenTime">在全部时间里看</Btn></div>
-              <div v-else-if="search.phase === 'done' && search.hasMore" class="h2-more">滚动加载更多结果</div>
+              <div v-if="outsideShown && search.phase === 'done'" class="ah-out"><span>{{ t("最近 {days} 天之外还有 {n} 个", { days: hs.days, n: search.outside }) }}</span><Btn variant="out" size="xs" @click="widenTime">{{ t("在全部时间里看") }}</Btn></div>
+              <div v-else-if="search.phase === 'done' && search.hasMore" class="h2-more">{{ t("滚动加载更多结果") }}</div>
             </div>
           </template>
           <template v-else-if="loading">
@@ -1112,43 +1114,43 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
           <template v-else>
             <template v-if="incOn">
               <div :class="['h2-inc-h', { 'pin-h': upto.pinnedCur }]">
-                <span v-if="upto.pinnedCur"><Pin class="ic" />停在 r{{ upto.pinnedCur }} 之后的提交</span><span v-else><ArrowDownToLine class="ic" />服务器上的新提交</span><span class="ct">{{ incShown.length }}</span>
-                <button v-if="bothTotal && !upto.pinnedCur" type="button" class="btn xs upf-ih" title="服务器上的新版本改了你也改过的文件，点一下先看看" @click="upto.updateLatest({ manual: true })"><GitCompare class="ic" />你也改过 {{ bothTotal }} 个</button>
-                <Btn v-if="upto.pinnedCur" variant="primary" size="xs" :loading="updating" @click="upto.backToLatest()">回到最新</Btn>
-                <Btn v-else variant="primary" size="xs" :loading="updating" @click="update">更新到 r{{ incHead }}</Btn>
+                <span v-if="upto.pinnedCur"><Pin class="ic" />{{ t("停在 r{rev} 之后的提交", { rev: upto.pinnedCur }) }}</span><span v-else><ArrowDownToLine class="ic" />{{ t("服务器上的新提交") }}</span><span class="ct">{{ incShown.length }}</span>
+                <button v-if="bothTotal && !upto.pinnedCur" type="button" class="btn xs upf-ih" :title="t('服务器上的新版本改了你也改过的文件，点一下先看看')" @click="upto.updateLatest({ manual: true })"><GitCompare class="ic" />{{ t("你也改过 {n} 个", { n: bothTotal }) }}</button>
+                <Btn v-if="upto.pinnedCur" variant="primary" size="xs" :loading="updating" @click="upto.backToLatest()">{{ t("回到最新") }}</Btn>
+                <Btn v-else variant="primary" size="xs" :loading="updating" @click="update">{{ t("更新到 r{rev}", { rev: incHead }) }}</Btn>
               </div>
               <div v-for="e in incShown" :key="`i${e.revision}`" :data-rev="e.revision" :class="['h2-lg inc', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision) }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
-                <span class="rv"><span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>r{{ e.revision }}</span>
+                <span class="rv"><span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" :aria-label="t('选中这个版本')" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>r{{ e.revision }}</span>
                 <div style="min-width: 0">
                   <div class="m"><IssueText :text="e.message" :path="path" /></div>
-                  <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span><span v-if="upf.overlapRev(path, e.revision) && !upto.pinnedCur" class="tag warn sm upf-tg">你也改过 {{ upf.overlapRev(path, e.revision) }} 个</span><span v-else class="tag pri sm">{{ upto.pinnedCur ? "不在工作副本里" : "还没更新到本地" }}</span></div>
+                  <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ t("{n} 个文件", { n: fileCount(e) }) }}</span><span v-if="upf.overlapRev(path, e.revision) && !upto.pinnedCur" class="tag warn sm upf-tg">{{ t("你也改过 {n} 个", { n: upf.overlapRev(path, e.revision) }) }}</span><span v-else class="tag pri sm">{{ upto.pinnedCur ? t('不在工作副本里') : t('还没更新到本地') }}</span></div>
                 </div>
               </div>
               <div class="h2-sepl" />
-              <div v-if="localEntries.length || hasMore" class="h2-inc-h2">已在本地{{ localBase ? `（r${localBase} 及更早）` : "" }}</div>
+              <div v-if="localEntries.length || hasMore" class="h2-inc-h2">{{ localBase ? t("已在本地（r{rev} 及更早）", { rev: localBase }) : t("已在本地") }}</div>
             </template>
 
             <div v-for="e in localEntries" :key="e.revision" :data-rev="e.revision" :class="['h2-lg', { sel: e.revision === hs.selected, picked: chosen.includes(e.revision), 'mg-picked': picked.includes(e.revision), pickable: canPick }]" tabindex="0" @click="onRowClick($event, e.revision)" @contextmenu="rowMenu($event, e.revision)" @keydown.enter.prevent="selectRevision(e.revision)" @keydown.space.prevent="selectRevision(e.revision)">
               <span class="rv">
-                <span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" aria-label="选中这个版本" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>
-                <span v-if="canPick" :class="['cb', { on: picked.includes(e.revision), dis: !eligible.has(e.revision) }]" role="checkbox" :aria-checked="picked.includes(e.revision)" :aria-disabled="!eligible.has(e.revision)" :title="eligible.has(e.revision) ? '' : '已经合并过'" @click.stop="togglePick(e.revision)"><Check v-if="picked.includes(e.revision)" class="ic" /></span>
+                <span v-if="canMulti" :class="['cbx', { on: chosen.includes(e.revision) }]" role="checkbox" :aria-checked="chosen.includes(e.revision)" :aria-label="t('选中这个版本')" @click.stop="toggleChosen(e.revision, $event.shiftKey)"><Check v-if="chosen.includes(e.revision)" class="ic" /></span>
+                <span v-if="canPick" :class="['cb', { on: picked.includes(e.revision), dis: !eligible.has(e.revision) }]" role="checkbox" :aria-checked="picked.includes(e.revision)" :aria-disabled="!eligible.has(e.revision)" :title="eligible.has(e.revision) ? '' : t('已经合并过')" @click.stop="togglePick(e.revision)"><Check v-if="picked.includes(e.revision)" class="ic" /></span>
                 r{{ e.revision }}
               </span>
               <div style="min-width: 0">
                 <div class="m"><IssueText :text="e.message" :path="path" /></div>
-                <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ fileCount(e) }} 个文件</span></div>
+                <div class="w"><span>{{ e.author }}</span><span>{{ shortDateTime(e.date) }}</span><span>{{ t("{n} 个文件", { n: fileCount(e) }) }}</span></div>
               </div>
             </div>
 
             <template v-if="loadingMore">
-              <div class="h2-more"><RefreshCw class="ic spin" />正在加载更早的版本…</div>
+              <div class="h2-more"><RefreshCw class="ic spin" />{{ t("正在加载更早的版本…") }}</div>
               <div v-for="i in 2" :key="i" class="h2-lg sk-row" aria-hidden="true">
                 <span class="rv"><Skeleton :w="40" /></span>
                 <div><div class="sk-m"><Skeleton :w="i === 1 ? '80%' : '66%'" :h="12" /></div><div class="sk-w"><Skeleton :w="44" :h="9" class="soft" /><Skeleton :w="68" :h="9" class="soft" /><Skeleton :w="46" :h="9" class="soft" /></div></div>
               </div>
             </template>
-            <div v-else-if="hasMore" class="h2-more">滚动加载更早的版本</div>
-            <div v-else class="h2-more">已显示全部提交记录</div>
+            <div v-else-if="hasMore" class="h2-more">{{ t("滚动加载更早的版本") }}</div>
+            <div v-else class="h2-more">{{ t("已显示全部提交记录") }}</div>
           </template>
         </div>
       </section>
@@ -1160,16 +1162,16 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             <div class="h2-dh">
               <div class="h2-dh-top">
                 <span class="r">r{{ current.revision }}</span>
-                <span v-if="currentIsIncoming" class="tag pri">还没更新到本地</span>
+                <span v-if="currentIsIncoming" class="tag pri">{{ t("还没更新到本地") }}</span>
                 <span style="flex: 1" />
                 <span v-if="!viewing" class="h2-det-acts">
                   <template v-if="fileMode">
-                    <Btn variant="out" size="sm" :disabled="currentIsIncoming" :title="narrow ? '恢复到这个版本' : undefined" @click="restoreFileVersion"><FileClock class="ic sm" /><template v-if="!narrow">恢复到这个版本</template></Btn>
-                    <Btn variant="out" size="sm" icon title="和工作副本比较" aria-label="和工作副本比较" :disabled="currentIsIncoming" @click="openCompare(current.revision, 'WORKING', { file: target })"><GitCompareArrows class="ic" /></Btn>
+                    <Btn variant="out" size="sm" :disabled="currentIsIncoming" :title="narrow ? t('恢复到这个版本') : undefined" @click="restoreFileVersion"><FileClock class="ic sm" /><template v-if="!narrow">{{ t("恢复到这个版本") }}</template></Btn>
+                    <Btn variant="out" size="sm" icon :title="t('和工作副本比较')" :aria-label="t('和工作副本比较')" :disabled="currentIsIncoming" @click="openCompare(current.revision, 'WORKING', { file: target })"><GitCompareArrows class="ic" /></Btn>
                   </template>
                   <template v-else>
-                    <Btn variant="out" size="sm" :disabled="!!revertWhy(current.revision)" :title="revertWhy(current.revision) || (narrow ? '撤销这次提交' : undefined)" :aria-label="narrow ? '撤销这次提交' : undefined" @click="rv.open([current.revision])"><Undo2 class="ic sm" /><template v-if="!narrow">撤销这次提交</template></Btn>
-                    <Btn variant="out" size="sm" icon title="更多" aria-label="更多" aria-haspopup="menu" @click="detailMore"><Ellipsis class="ic" /></Btn>
+                    <Btn variant="out" size="sm" :disabled="!!revertWhy(current.revision)" :title="revertWhy(current.revision) || (narrow ? t('撤销这次提交') : undefined)" :aria-label="narrow ? t('撤销这次提交') : undefined" @click="rv.open([current.revision])"><Undo2 class="ic sm" /><template v-if="!narrow">{{ t("撤销这次提交") }}</template></Btn>
+                    <Btn variant="out" size="sm" icon :title="t('更多')" :aria-label="t('更多')" aria-haspopup="menu" @click="detailMore"><Ellipsis class="ic" /></Btn>
                   </template>
                 </span>
                 <Seg :options="modeOptions" :model-value="hs.mode" @update:model-value="hs.mode = $event" />
@@ -1178,7 +1180,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
               <div class="h2-msg selectable"><IssueText :text="current.message" :path="path" /></div>
               <div class="h2-who">
                 <span class="h2-av" :style="{ background: `oklch(var(--avatar-l) var(--avatar-c) ${hueOf(current.author)})` }">{{ current.author.slice(0, 1) }}</span>
-                <span class="n">{{ current.author }}</span><span class="mono">{{ fullDateTime(current.date) }}</span><span>{{ fileCount(current) }} 个文件</span>
+                <span class="n">{{ current.author }}</span><span class="mono">{{ fullDateTime(current.date) }}</span><span>{{ t("{n} 个文件", { n: fileCount(current) }) }}</span>
               </div>
             </div>
             <div v-if="filesLoading" class="h2-files"><div v-for="w in [60, 48, 72]" :key="w" class="h2-tr"><Skeleton shape="sq" /><Skeleton :w="`${w}%`" /></div></div>
@@ -1188,27 +1190,27 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
                 <button v-for="f in files" :key="f.path" type="button" :class="['h2-tr', { sel: f.path === hs.file }]" :title="f.path" @click="hs.file = f.path" @contextmenu="onFileMenu($event, f.path, f.action)">
                   <span :class="['badge', badgeOf(f.action)]" :aria-label="ACTION_NAME[badgeOf(f.action)]">{{ badgeOf(f.action) }}</span>
                   <span class="p">&lrm;{{ f.path }}&lrm;</span>
-                  <span v-if="currentIsIncoming && upf.overlapFile(path, f.path)" class="tag warn sm upf-tg">你本地也改了</span>
+                  <span v-if="currentIsIncoming && upf.overlapFile(path, f.path)" class="tag warn sm upf-tg">{{ t("你本地也改了") }}</span>
                   <FileStat v-if="f.path === hs.file && diffStat" :stat="{ added: diffStat.added, removed: diffStat.removed }" />
-                  <span v-if="!viewing && fileOfRepo(f.path)" class="btn ghost hf-act" role="button" tabindex="0" title="更多" aria-label="这个文件的更多操作" aria-haspopup="menu" @click.stop="onFileAct($event, f)" @keydown.enter.stop.prevent="onFileAct($event as unknown as MouseEvent, f)"><Ellipsis class="ic" /></span>
+                  <span v-if="!viewing && fileOfRepo(f.path)" class="btn ghost hf-act" role="button" tabindex="0" :title="t('更多')" :aria-label="t('这个文件的更多操作')" aria-haspopup="menu" @click.stop="onFileAct($event, f)" @keydown.enter.stop.prevent="onFileAct($event as unknown as MouseEvent, f)"><Ellipsis class="ic" /></span>
                 </button>
               </div>
-              <div class="h2-grip"><div class="h2-grip-bar" title="拖动调整高度，双击恢复" @pointerdown="startFilesGrip" @dblclick="hs.setFilesRatio(null)" /></div>
+              <div class="h2-grip"><div class="h2-grip-bar" :title="t('拖动调整高度，双击恢复')" @pointerdown="startFilesGrip" @dblclick="hs.setFilesRatio(null)" /></div>
               <div v-if="hs.file" class="h2-body" @contextmenu="onFileMenu($event, hs.file, curFile?.action)">
                 <div v-if="curFile?.action === 'D'" class="h2-ph">
                   <FileX class="ic" />
-                  <h4>这次提交删除了这个文件</h4>
-                  <p>{{ diffStat && diffStat.removed ? `删除前有 ${diffStat.removed} 行。` : "" }}可以在 r{{ current.revision - 1 }} 的历史里看到它最后的内容。</p>
+                  <h4>{{ t("这次提交删除了这个文件") }}</h4>
+                  <p>{{ diffStat && diffStat.removed ? t("删除前有 {n} 行。", { n: diffStat.removed }) : "" }}{{ t("可以在 r{rev} 的历史里看到它最后的内容。", { rev: current.revision - 1 }) }}</p>
                 </div>
                 <DiffPanel :class="{ 'h2-hide': curFile?.action === 'D' }" :path="path" :file="hs.file" :revision="current.revision" :base-url="baseUrl" mode="inline" @loaded="curDiff = $event" />
               </div>
             </template>
             <div v-else-if="dirOnly" class="h2-ph">
               <GitBranch class="ic" />
-              <h4>{{ copiedFrom ? `从 ${copiedFrom} 复制` : "创建了分支或标签" }}</h4>
-              <p>这次提交创建了分支或标签，没有改动文件内容。</p>
+              <h4>{{ copiedFrom ? t('从 {name} 复制', { name: copiedFrom }) : t('创建了分支或标签') }}</h4>
+              <p>{{ t("这次提交创建了分支或标签，没有改动文件内容。") }}</p>
             </div>
-            <div v-else class="h2-empty">这个版本没有可显示的文件改动</div>
+            <div v-else class="h2-empty">{{ t("这个版本没有可显示的文件改动") }}</div>
           </template>
 
           <!-- 逐行追溯 -->
@@ -1216,19 +1218,19 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             <div class="h2-bh">
               <div class="h2-dh-top">
                 <div style="min-width: 0; flex: 1">
-                  <div class="fn">{{ hs.file ? splitPath(hs.file).name : "逐行追溯" }}</div>
-                  <div v-if="hs.file" class="fp" :title="blameDir">{{ blameDir }}，r{{ current.revision }}</div>
+                  <div class="fn">{{ hs.file ? splitPath(hs.file).name : t('逐行追溯') }}</div>
+                  <div v-if="hs.file" class="fp" :title="blameDir">{{ clauses([blameDir, `r${current.revision}`]) }}</div>
                 </div>
                 <Seg :options="modeOptions" :model-value="hs.mode" @update:model-value="hs.mode = $event" />
               </div>
-              <div class="hint">左侧色条越深越新；点修订号回到那次提交</div>
+              <div class="hint">{{ t("左侧色条越深越新；点修订号回到那次提交") }}</div>
             </div>
-            <div v-if="!hs.file && !filesLoading" class="h2-empty">这个版本没有可追溯的文件</div>
+            <div v-if="!hs.file && !filesLoading" class="h2-empty">{{ t("这个版本没有可追溯的文件") }}</div>
             <div v-else-if="!hs.file" class="h2-blame-sk" aria-hidden="true"><div v-for="i in 20" :key="i" class="h2-bl"><span class="h2-heat sk-heat" /><span class="h2-bwho"><Skeleton :w="36" :h="9" /><Skeleton :w="40" :h="9" class="soft" /></span><span class="h2-bln"><Skeleton :w="16" :h="8" class="soft" /></span><span class="h2-bcode"><Skeleton :w="`${[60, 78, 44, 70, 52, 84, 40, 66, 58, 74, 48, 62][i % 12]}%`" :h="10" /></span></div></div>
             <div v-else-if="blameLoading" class="h2-blame-sk" aria-hidden="true"><div v-for="i in 20" :key="i" class="h2-bl"><span class="h2-heat sk-heat" /><span class="h2-bwho"><Skeleton :w="36" :h="9" /><Skeleton :w="40" :h="9" class="soft" /></span><span class="h2-bln"><Skeleton :w="16" :h="8" class="soft" /></span><span class="h2-bcode"><Skeleton :w="`${[60, 78, 44, 70, 52, 84, 40, 66, 58, 74, 48, 62][i % 12]}%`" :h="10" /></span></div></div>
             <div v-else-if="blameError" class="state-box compact">
               <div class="state-ic err"><CircleAlert class="ic lg" /></div>
-              <div class="state-title">{{ blameError.kind === "binary" ? "二进制文件，无法逐行追溯" : "读取逐行追溯失败" }}</div>
+              <div class="state-title">{{ blameError.kind === "binary" ? t('二进制文件，无法逐行追溯') : t('读取逐行追溯失败') }}</div>
               <pre v-if="blameError.kind !== 'binary'" class="state-code selectable">{{ blameError.message }}</pre>
             </div>
             <BlameView v-else :lines="blame" :highlight="current.revision" @jump="jumpTo" />
@@ -1243,8 +1245,14 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
           <div class="h2-files" aria-hidden="true"><div v-for="w in [60, 48, 72]" :key="w" class="h2-tr"><Skeleton shape="sq" /><Skeleton :w="`${w}%`" /></div></div>
           <div class="h2-body"><DiffSkeleton mode="inline" :rows="20" /></div>
         </template>
-        <div v-else class="h2-empty">选择一个版本查看详情</div>
+        <div v-else class="h2-empty">{{ t("选择一个版本查看详情") }}</div>
       </section>
     </template>
   </div>
 </template>
+
+<style>
+/* English is longer than Chinese: these rules only apply to it. */
+html[lang="en"] .h2-inc-h { flex-wrap: wrap; }
+html[lang="en"] .h2-inc-h .btn { flex: none; white-space: nowrap; }
+</style>
