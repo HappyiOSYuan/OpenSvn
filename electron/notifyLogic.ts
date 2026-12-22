@@ -7,6 +7,7 @@ const MAX_BACKOFF_MS = 60 * 60_000;
 /** A timer may fire a little early. */
 const SLACK_MS = 5_000;
 const MAX_OWN = 200;
+const MAX_OWN_KEYS = 500;
 
 export interface Commit {
   revision: number;
@@ -25,7 +26,7 @@ export interface NotifyWc {
 export interface NotifyState {
   /** Per working copy: the newest revision already told about (or there when watching began). */
   marks: Record<string, { url: string; rev: number }>;
-  /** Per repository root: revisions committed by this app. */
+  /** Revisions committed by this app, per repository root (commits) or per URL that was changed (repository operations). */
   own: Record<string, number[]>;
 }
 
@@ -44,6 +45,8 @@ export interface NotifyIo {
   accounts(): Promise<{ server: string; username: string }[]>;
   /** Being updated or committed right now. */
   busy(path: string): boolean;
+  /** This app is changing this repository on the server right now. */
+  editing(root: string): boolean;
   now(): number;
 }
 
@@ -71,9 +74,66 @@ export function parseState(raw: unknown): NotifyState {
   return { marks: r.marks && typeof r.marks === "object" ? r.marks : {}, own: r.own && typeof r.own === "object" ? r.own : {} };
 }
 
-export function addOwn(state: NotifyState, root: string, revision: number): void {
-  const list = state.own[root] ?? [];
-  if (!list.includes(revision)) state.own[root] = [...list, revision].slice(-MAX_OWN);
+export function addOwn(state: NotifyState, key: string, revision: number): void {
+  const list = state.own[key] ?? [];
+  delete state.own[key]; // the key used last goes to the end
+  state.own[key] = list.includes(revision) ? list : [...list, revision].slice(-MAX_OWN);
+  for (const old of Object.keys(state.own).slice(0, -MAX_OWN_KEYS)) delete state.own[old];
+}
+
+/** One spelling per address: host in lower case, default port written out, path decoded, no trailing slash. */
+function addressKey(address: string): string {
+  try {
+    const u = new URL(address);
+    const server = u.protocol === "file:" ? `file://${u.host}` : serverOf(address);
+    if (!server) return "";
+    let path = u.pathname;
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      /* kept as it is */
+    }
+    return server + path.replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+/** `url` is the repository root or somewhere below it. */
+export function inRepo(url: string, root: string): boolean {
+  const u = addressKey(url);
+  const r = addressKey(root);
+  return !!u && !!r && (u === r || u.startsWith(`${r}/`));
+}
+
+export function ownRevisions(state: NotifyState, root: string): Set<number> {
+  return new Set(Object.entries(state.own).filter(([key]) => key === root || inRepo(key, root)).flatMap(([, list]) => list));
+}
+
+/** The methods that commit straight to the server, and where each says what it changes. */
+const EDITS: Record<string, (p: Record<string, unknown>) => unknown> = {
+  repo_mkdir: (p) => p.url,
+  repo_restore_deleted: (p) => p.url,
+  svn_import: (p) => p.url,
+  repo_delete: (p) => (Array.isArray(p.urls) ? p.urls[0] : null),
+  repo_move: (p) => p.dest,
+  repo_copy: (p) => p.dest,
+  branch_create: (p) => p.toUrl,
+};
+
+const has = (o: object, key: string) => Object.prototype.hasOwnProperty.call(o, key);
+
+/** The URL a repository operation changes; null for every other method. */
+export function editedUrl(method: string, params: object): string | null {
+  const url = has(EDITS, method) ? EDITS[method](params as Record<string, unknown>) : null;
+  return typeof url === "string" ? url : null;
+}
+
+/** The revision this app made with a call; updates also answer with a revision, which is not ours. */
+export function madeRevision(method: string, result: unknown): number | null {
+  if (method !== "svn_commit" && !has(EDITS, method)) return null;
+  const revision = (result as { revision?: unknown } | null)?.revision;
+  return typeof revision === "number" ? revision : null;
 }
 
 /** Scheme, host and port of an address or of the address in an svn realm; "" when it has none. */
@@ -145,6 +205,10 @@ export async function runRound(wcs: NotifyWc[], prefs: NotifyPrefs, state: Notif
       continue;
     }
     backoff.delete(url);
+    if (commits.length) accounts ??= await io.accounts().catch(() => []);
+    // A write of this app that is still running may already be on the server without its number being
+    // noted yet: leave the marks, the next round sees it. Nothing is awaited from here to reading `own`.
+    if (io.editing(lead.root) || members.some((m) => io.busy(m.wc.path))) continue;
     const head = commits.reduce((n, c) => Math.max(n, c.revision), 0);
     const fresh = new Map<number, Commit>();
     for (const m of members) {
@@ -154,9 +218,8 @@ export async function runRound(wcs: NotifyWc[], prefs: NotifyPrefs, state: Notif
       state.marks[m.wc.path] = { url, rev: Math.max(known ? mark.rev : m.revision, head) };
     }
     if (!fresh.size) continue;
-    accounts ??= await io.accounts().catch(() => []);
-    const me = onlyAccount(url, accounts);
-    const own = new Set(state.own[lead.root] ?? []);
+    const me = onlyAccount(url, accounts ?? []);
+    const own = ownRevisions(state, lead.root);
     const others = [...fresh.values()].filter((c) => !own.has(c.revision) && !(me && c.author === me)).sort((a, b) => b.revision - a.revision);
     if (!others.length) continue;
     // The copy to name: the first one with changes these commits touch, else the one asked through.

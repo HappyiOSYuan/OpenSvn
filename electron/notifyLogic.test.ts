@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addOwn, addUp, backoffMs, mergeNotifyPrefs, onlyAccount, overlapOf, parseState, runRound, systemNotes, POLL_MS, type Backoff, type Commit, type NotifyIo, type NotifyState } from "./notifyLogic.ts";
+import { addOwn, addUp, backoffMs, editedUrl, inRepo, madeRevision, ownRevisions, mergeNotifyPrefs, onlyAccount, overlapOf, parseState, runRound, systemNotes, POLL_MS, type Backoff, type Commit, type NotifyIo, type NotifyState } from "./notifyLogic.ts";
 
 const ROOT = "svn://repo.internal/commerce";
 const URL_A = `${ROOT}/a/trunk`;
@@ -15,6 +15,7 @@ function world() {
     asked: [] as string[],
     fail: false,
     busy: new Set<string>(),
+    editing: false,
     changed: [] as string[],
     changedIn: {} as Record<string, string[]>,
     accounts: [] as { server: string; username: string }[],
@@ -30,6 +31,7 @@ function world() {
     changed: async (p) => w.changedIn[p] ?? w.changed,
     accounts: async () => w.accounts,
     busy: (p) => w.busy.has(p),
+    editing: () => w.editing,
     now: () => w.now,
   };
   const state: NotifyState = parseState(null);
@@ -145,6 +147,44 @@ test("failures back off 5, 10, 20, 40, 60 minutes, recover, and a wake-up asks a
   w.now += POLL_MS;
   await round();
   assert.equal(w.asked.length, 1);
+});
+
+test("repository operations: what they change and which revision is ours", () => {
+  assert.equal(editedUrl("repo_mkdir", { url: "u" }), "u");
+  assert.equal(editedUrl("repo_delete", { urls: ["a", "b"] }), "a");
+  assert.equal(editedUrl("repo_move", { sources: ["s"], dest: "d" }), "d");
+  assert.equal(editedUrl("repo_copy", { sources: ["s"], dest: "d" }), "d");
+  assert.equal(editedUrl("branch_create", { path: "/wc", toUrl: "t" }), "t");
+  assert.equal(editedUrl("svn_update", { url: "u" }), null);
+  assert.equal(editedUrl("toString", {}), null);
+  for (const m of ["svn_commit", "repo_mkdir", "repo_delete", "repo_copy", "repo_move", "repo_restore_deleted", "svn_import", "branch_create"]) assert.equal(madeRevision(m, { revision: 7 }), 7);
+  assert.equal(madeRevision("svn_update", { revision: 7 }), null);
+});
+
+test("a URL belongs to a repository at a directory boundary, however it is escaped", () => {
+  assert.ok(inRepo("svn://Repo.internal:3690/commerce/a", ROOT));
+  assert.ok(inRepo("https://u@h.example/svn/%E4%B8%AD%20x/trunk/", "https://h.example:443/svn/中 x"));
+  assert.ok(inRepo("file:///srv/repo/branches/b", "file:///srv/repo"));
+  assert.ok(!inRepo("svn://repo.internal/commerce-2/a", ROOT));
+  assert.ok(!inRepo("svn://other/commerce/a", ROOT));
+  const state = parseState(null);
+  addOwn(state, `${ROOT}/a/branches/x`, 11);
+  addOwn(state, ROOT, 12);
+  addOwn(state, "svn://repo.internal/commerce-2/a", 13);
+  assert.deepEqual([...ownRevisions(state, ROOT)].sort(), [11, 12]);
+});
+
+test("a branch made by this app is not news, and is not taken for someone else's while it runs", async () => {
+  const { w, state, round } = world();
+  await round();
+  w.log[URL_A] = [commit(11)];
+  w.editing = true;
+  assert.deepEqual(await round(), []);
+  assert.equal(state.marks["/a"].rev, 10);
+  w.editing = false;
+  addOwn(state, `${ROOT}/a/tags/v1`, 11);
+  assert.deepEqual(await round(), []);
+  assert.equal(state.marks["/a"].rev, 11);
 });
 
 test("a copy being updated or committed is left alone", async () => {

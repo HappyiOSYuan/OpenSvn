@@ -5,8 +5,8 @@ import { app, BrowserWindow, ipcMain, Notification, powerMonitor, shell } from "
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DEFAULT_NOTIFY_PREFS, type IncomingItem, type NotifyOpen, type NotifyPrefs, type NotifySnapshot } from "../src/api/notifyTypes";
-import type { Core } from "./core";
-import { addOwn, addUp, mergeNotifyPrefs, parseState, runRound, systemNotes, POLL_MS, type Backoff, type Commit, type NotifyIo, type NotifyState, type NotifyWc, type SystemNote } from "./notifyLogic";
+import type { Core, CoreReply } from "./core";
+import { addOwn, addUp, editedUrl, inRepo, madeRevision, mergeNotifyPrefs, parseState, runRound, systemNotes, POLL_MS, type Backoff, type Commit, type NotifyIo, type NotifyState, type NotifyWc, type SystemNote } from "./notifyLogic";
 
 const FIRST_MS = 30_000;
 const WAKE_MS = 10_000;
@@ -26,6 +26,16 @@ async function call<T>(core: Core, method: string, params: Record<string, unknow
   return reply.ok as T;
 }
 
+/** Count one more user of `key`; call the returned function when done. */
+function hold(map: Map<string, number>, key: string): () => void {
+  map.set(key, (map.get(key) ?? 0) + 1);
+  return () => {
+    const n = (map.get(key) ?? 1) - 1;
+    if (n > 0) map.set(key, n);
+    else map.delete(key);
+  };
+}
+
 export class Notifier {
   private prefs: NotifyPrefs = { ...DEFAULT_NOTIFY_PREFS };
   private state: NotifyState = parseState(null);
@@ -38,6 +48,7 @@ export class Notifier {
   private lastError = "";
   private pendingOpen: NotifyOpen | null = null;
   private readonly busyPaths = new Map<string, number>();
+  private readonly editedUrls = new Map<string, number>();
   private readonly shown = new Map<string, Notification>();
   /** Told by system notification and not looked at yet. */
   private readonly unseen = new Map<string, IncomingItem>();
@@ -117,26 +128,39 @@ export class Notifier {
       },
       accounts: () => call<{ server: string; username: string }[]>(core, "svn_auth_list", {}),
       busy: (p) => this.busyPaths.has(p),
+      editing: (root) => [...this.editedUrls.keys()].some((url) => inRepo(url, root)),
       now: () => Date.now(),
     };
     return runRound(list, this.prefs, this.state, this.backoff, io, { force });
   }
 
-  /** A write on a working copy starts; call the returned function when it ends. */
-  busy(wc: string): () => void {
-    this.busyPaths.set(wc, (this.busyPaths.get(wc) ?? 0) + 1);
-    return () => {
-      const n = (this.busyPaths.get(wc) ?? 1) - 1;
-      if (n > 0) this.busyPaths.set(wc, n);
-      else this.busyPaths.delete(wc);
-    };
+  /**
+   * Runs a backend call, keeping polls away from what it writes and noting the revision it makes,
+   * so that this app's own commits are not told as news.
+   */
+  async track(method: string, params: object, writes: boolean, run: () => Promise<CoreReply>): Promise<CoreReply> {
+    const url = editedUrl(method, params);
+    const wc = (params as { path?: unknown }).path;
+    const releaseWc = typeof wc === "string" && (writes || url) ? hold(this.busyPaths, wc) : null;
+    const releaseUrl = url ? hold(this.editedUrls, url) : null;
+    try {
+      const reply = await run();
+      const revision = "ok" in reply ? madeRevision(method, reply.ok) : null;
+      // Noted before the copy or repository counts as free again.
+      if (revision !== null) await this.note(url, typeof wc === "string" ? wc : null, revision);
+      return reply;
+    } finally {
+      releaseWc?.();
+      releaseUrl?.();
+    }
   }
 
-  /** This app committed `revision`: it is not news. */
-  async committed(wc: string, revision: number): Promise<void> {
+  private async note(url: string | null, wc: string | null, revision: number): Promise<void> {
     try {
-      const info = await call<{ repository_root: string }>(this.host.core, "svn_info", { path: wc });
-      addOwn(this.state, info.repository_root, revision);
+      // A repository operation names its URL; a commit names the working copy.
+      const key = url ?? (wc ? (await call<{ repository_root: string }>(this.host.core, "svn_info", { path: wc })).repository_root : null);
+      if (!key) return;
+      addOwn(this.state, key, revision);
       this.write(this.stateFile, this.state);
     } catch {
       /* the account name may still tell */
