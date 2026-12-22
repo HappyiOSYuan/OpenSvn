@@ -384,6 +384,8 @@ export interface CommitResult {
   revision: number;
   /** Committing a change group: files with changes still in it afterwards. */
   changelist_remaining?: number;
+  server_message?: string;
+  post_commit_warning?: string;
 }
 
 export interface WorkspaceEntry {
@@ -925,6 +927,8 @@ export interface SwitchResult {
 export interface BranchCreateResult {
   revision: number;
   url: string;
+  server_message?: string;
+  post_commit_warning?: string;
   switched?: SwitchResult;
   /** The copy worked, the switch after it did not. */
   switch_error?: CommandError;
@@ -1499,6 +1503,14 @@ export interface HookStatus {
   backups: string[];
   /** Files svnserve's account may not be able to use (config not readable by others, script not executable). */
   permission_issues: string[];
+  /** The pre-commit that runs the merge check is switched off. */
+  disabled: boolean;
+  /** An earlier release's script, untouched: `hook_install` with `config` updates it. */
+  outdated: boolean;
+  /** The script was edited by hand. */
+  modified: boolean;
+  /** Outdated, and a protected path has characters beyond ASCII: merges into it are not stopped. */
+  non_ascii_unprotected: boolean;
 }
 
 export interface HookPreview {
@@ -2046,6 +2058,8 @@ export interface RepoProp {
 export interface RepoEditResult {
   revision: number;
   urls: string[];
+  server_message?: string;
+  post_commit_warning?: string;
 }
 export interface RepoLockResult {
   url: string;
@@ -2088,6 +2102,8 @@ export interface ImportPreview {
 export interface ImportResult {
   revision: number;
   files: number;
+  server_message?: string;
+  post_commit_warning?: string;
 }
 export interface ExportResult {
   /** null when a working copy path was exported. */
@@ -2618,4 +2634,111 @@ export interface AuthzMoved {
 export interface CommandError {
   /** authz_denied of a read: the account the refused request was sent with (set by runWithAuth). */
   account?: string;
+}
+
+// ---- hooks directory, commit rules, post-commit message (2.8.0) ----
+export interface HookEntry {
+  name: string;
+  /** The hook this file belongs to (`pre-commit`, `pre-commit.local`). */
+  hook: string | null;
+  kind: "standard" | "opensvn" | "original" | "template" | "backup" | "other";
+  exists: boolean;
+  size: number | null;
+  modified: number | null;
+  enabled: boolean;
+  disabled: boolean;
+  executable: boolean | null;
+  text: boolean;
+  editable: boolean;
+  deletable: boolean;
+  symlink: boolean;
+  opensvn: boolean;
+}
+export interface HookFiles {
+  platform: "unix" | "windows";
+  hooks_dir: string;
+  files: HookEntry[];
+}
+export interface HookContent {
+  name: string;
+  exists: boolean;
+  content: string | null;
+  sha256: string | null;
+  size: number;
+  editable: boolean;
+  reason: string | null;
+  newline: "lf" | "crlf";
+  bom: boolean;
+}
+export interface HookSyntaxError {
+  line: number | null;
+  message: string;
+  source: string | null;
+}
+export interface HookCheck {
+  checkable: boolean;
+  ok: boolean;
+  reason: string | null;
+  errors: HookSyntaxError[];
+  warnings: string[];
+}
+export interface HookFilePreview {
+  name: string;
+  exists: boolean;
+  base_sha256: string | null;
+  changed: boolean;
+  diff: string;
+  check: HookCheck;
+}
+export interface HookSaveResult {
+  saved: boolean;
+  check: HookCheck;
+  sha256: string | null;
+  backup: string | null;
+}
+export interface HookBackup {
+  id: string;
+  size: number | null;
+  /** YYYYMMDD-HHMMSS, server time. */
+  created: string;
+}
+export interface HookRulesConfig {
+  require_message: { enabled: boolean; min_chars: number; message: string };
+  ticket: { enabled: boolean; format: string; regex: boolean; message: string };
+  max_file_size: { enabled: boolean; max_bytes: number; message: string };
+  forbidden_extensions: { enabled: boolean; extensions: string[]; message: string };
+}
+export interface HookRulesStatus {
+  platform: "unix" | "windows";
+  installed: boolean;
+  disabled: boolean;
+  config: HookRulesConfig | null;
+  defaults: HookRulesConfig;
+  svnlook: string | null;
+  files: string[];
+  chained_original: string | null;
+  existing_pre_commit: string | null;
+  modified: string[];
+  permission_issues: string[];
+}
+export interface HookMessageConfig {
+  message: string;
+}
+export interface HookMessageStatus {
+  platform: "unix" | "windows";
+  installed: boolean;
+  disabled: boolean;
+  config: HookMessageConfig | null;
+  defaults: HookMessageConfig;
+  files: string[];
+  chained_original: string | null;
+  existing_post_commit: string | null;
+  modified: string[];
+  permission_issues: string[];
+}
+export interface HookChanged<S> {
+  saved: boolean;
+  needs_confirm: boolean;
+  modified: string[];
+  status: S;
 }

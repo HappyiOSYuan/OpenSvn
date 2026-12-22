@@ -1,0 +1,157 @@
+<script setup lang="ts">
+import { CircleAlert, FileCode, FilePlus, FileWarning, History, ListChecks, TriangleAlert, Trash2 } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
+import * as api from "../../../api/server";
+import type { HookBackup } from "../../../api/types";
+import { STANDARD_HOOKS, useHooksStore } from "../../../stores/hooks";
+import { useServerStore } from "../../../stores/server";
+import Btn from "../../ui/Btn.vue";
+import Dialog from "../../ui/Dialog.vue";
+import Seg from "../../ui/Seg.vue";
+import DiffLines from "./DiffLines.vue";
+
+const h = useHooksStore();
+const sv = useServerStore();
+const kind = computed(() => h.dlg?.kind ?? "");
+const close = () => (h.dlg = null);
+const name = computed(() => h.ed?.name ?? "");
+
+// ---- new hook or file ----
+const fresh = ref("");
+const from = ref<"tmpl" | "blank">("tmpl");
+const FROM: { value: "tmpl" | "blank"; label: string }[] = [
+  { value: "tmpl", label: "从 .tmpl 示例创建" },
+  { value: "blank", label: "空白脚本" },
+];
+const missing = computed(() => STANDARD_HOOKS.map(([n]) => n).filter((n) => !h.slot(n).exists));
+const hookOf = computed(() => {
+  const n = fresh.value.trim().replace(/\.(bat|ps1|cmd)$/i, "");
+  return STANDARD_HOOKS.some(([s]) => s === n) ? n : "";
+});
+const fileName = computed(() => (hookOf.value && h.isWindows && !/\.\w+$/.test(fresh.value.trim()) ? h.fileNameOf(hookOf.value) : fresh.value.trim()));
+const nameError = computed(() => {
+  const n = fileName.value;
+  if (!n) return "";
+  if (/[/\\]|\.\./.test(n)) return "只能是 hooks 目录里的一个文件名";
+  if (h.entry(n)?.exists) return "已经有这个文件";
+  return "";
+});
+const hasTmpl = computed(() => !!hookOf.value && !!h.entry(`${hookOf.value}.tmpl`));
+function create() {
+  if (!fileName.value || nameError.value) return;
+  const hook = hookOf.value;
+  close();
+  if (hook) void h.createFrom(hook, hasTmpl.value && from.value === "tmpl", fileName.value);
+  else h.newFile(fileName.value, h.isWindows ? "@echo off\n" : "#!/bin/sh\n");
+}
+
+// ---- backups ----
+const backups = ref<HookBackup[] | null>(null);
+const pick = ref("");
+const diff = ref<string | null>(null);
+const bakError = ref("");
+let seq = 0;
+watch(kind, async (k) => {
+  if (k === "new") (fresh.value = ""), (from.value = "tmpl");
+  if (k !== "backups") return;
+  backups.value = null;
+  pick.value = "";
+  diff.value = null;
+  bakError.value = "";
+  try {
+    backups.value = await api.hookFileBackups(sv.nodeId, sv.curRepo ?? "", name.value);
+    if (backups.value[0]) await choose(backups.value[0].id);
+  } catch (e) {
+    bakError.value = sv.noteErr(e);
+  }
+});
+async function choose(id: string) {
+  pick.value = id;
+  diff.value = null;
+  const n = ++seq;
+  try {
+    const old = await api.hookFileRead(sv.nodeId, sv.curRepo ?? "", id);
+    const p = await api.hookFilePreview(sv.nodeId, sv.curRepo ?? "", name.value, old.content ?? "");
+    if (n === seq) diff.value = p.diff;
+  } catch (e) {
+    if (n === seq) bakError.value = sv.noteErr(e);
+  }
+}
+const when = (c: string) => c.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*$/, "$1-$2-$3 $4:$5");
+
+const save = computed(() => (h.dlg?.kind === "savediff" ? h.dlg.preview : null));
+const over = computed(() => (h.dlg?.kind === "overwrite" ? h.dlg : null));
+const askName = computed(() => (h.editorDirty ? name.value : h.rulesDirty ? "提交拦截规则" : "提交成功信息"));
+</script>
+
+<template>
+  <Dialog :open="kind === 'new'" title="新建钩子或脚本" :width="480" :icon="FilePlus" @close="close">
+    <div v-if="missing.length" class="field">
+      <span class="label">还没创建的标准钩子</span>
+      <span class="pu-g"><button v-for="m in missing" :key="m" type="button" class="hk-var" @click="fresh = m">{{ m }}</button></span>
+    </div>
+    <div class="field">
+      <label class="label" for="hk-new">文件名</label>
+      <input id="hk-new" v-model="fresh" class="input mono" spellcheck="false" data-autofocus @keydown.enter.prevent="create" />
+      <span v-if="nameError" class="field-err">{{ nameError }}</span>
+      <span v-else-if="h.isWindows" class="muted hk-fine">Windows 节点上的钩子要带扩展名（.bat、.cmd），标准钩子会自动补 .bat。</span>
+    </div>
+    <Seg v-if="hasTmpl" v-model="from" :options="FROM" />
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :disabled="!fileName || !!nameError" @click="create">创建</Btn></template>
+  </Dialog>
+
+  <Dialog :open="kind === 'savediff'" :title="`保存 ${name}？`" :width="600" :icon="ListChecks" @close="close">
+    <p class="dlg-desc">下面是保存后的变化。{{ save?.exists ? "保存前会先备份服务器上的原文件。" : "这是一个新文件。" }}</p>
+    <DiffLines v-if="save" :diff="save.diff" />
+    <div v-if="save && !save.check.checkable" class="note info"><span>没有做语法检查：{{ save.check.reason }}</span></div>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :loading="h.busy === 'save'" data-autofocus @click="h.write()">确认保存</Btn></template>
+  </Dialog>
+
+  <Dialog :open="kind === 'conflict'" :title="`服务器上的 ${name} 已被别人改过`" :width="520" :icon="FileWarning" danger @close="close">
+    <p class="dlg-desc">在你打开之后，服务器上的文件变了。为避免静默覆盖别人的修改，请选择处理方式。覆盖之前会先备份服务器上的版本。</p>
+    <template #footer>
+      <Btn variant="out" @click="close">取消</Btn>
+      <Btn variant="out" @click="h.reloadFile()">重新载入</Btn>
+      <Btn variant="red" :loading="h.busy === 'save'" @click="h.overwrite()">覆盖</Btn>
+    </template>
+  </Dialog>
+
+  <Dialog :open="kind === 'backups'" :title="`回滚 ${name}`" :width="600" :icon="History" @close="close">
+    <p class="dlg-desc">备份和原文件在同一个 hooks 目录。回滚前会先备份现在的内容。</p>
+    <div v-if="bakError" class="note red"><CircleAlert class="ic" /><span>{{ bakError }}</span></div>
+    <p v-else-if="!backups" class="dlg-desc">正在读取备份</p>
+    <p v-else-if="!backups.length" class="dlg-desc">还没有备份。保存过一次之后这里才有。</p>
+    <template v-else>
+      <div class="hk-baks" role="listbox" aria-label="备份">
+        <button v-for="b in backups" :key="b.id" type="button" role="option" :aria-selected="pick === b.id" :class="['hk-bak', { on: pick === b.id }]" @click="choose(b.id)"><span class="hk-num">{{ when(b.created) }}</span><span class="mono ell">{{ b.id }}</span></button>
+      </div>
+      <DiffLines v-if="diff !== null" :diff="diff" />
+    </template>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" :disabled="!pick || diff === null" @click="h.restore(pick)">回滚到此版本</Btn></template>
+  </Dialog>
+
+  <Dialog :open="kind === 'overwrite'" title="覆盖手动改过的脚本？" :width="480" :icon="TriangleAlert" danger @close="close">
+    <p class="dlg-desc">这些文件被手动改过：<span class="mono">{{ over?.modified.join("、") }}</span>。继续会用 OpenSvn 生成的内容覆盖（或删除）它们，覆盖前先备份。</p>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="red" @click="over?.run()">备份并覆盖</Btn></template>
+  </Dialog>
+
+  <Dialog :open="kind === 'convert'" title="转为直接编辑脚本？" :width="520" :icon="FileCode" @close="close">
+    <p class="dlg-desc">前 4 条提交拦截模板的参数会写入 <span class="mono">{{ h.rulesScript }}</span> 和它的配置文件，随后打开代码编辑器由你修改脚本。</p>
+    <div class="note warn"><TriangleAlert class="ic" /><span>保存你改过的脚本后，前 4 条模板的表单会停用，不会覆盖你的脚本。想改回来时点「恢复为模板管理」，会先备份你的脚本。管理员合并检查不受影响。</span></div>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="primary" data-autofocus @click="h.convert()">转换并打开</Btn></template>
+  </Dialog>
+
+  <Dialog :open="kind === 'rulesRemove'" title="卸载提交拦截规则？" :width="440" :icon="Trash2" danger @close="close">
+    <p class="dlg-desc">四条规则都关掉了，这等于卸载：删除规则脚本和配置。管理员合并检查和原有脚本不受影响。</p>
+    <template #footer><Btn variant="out" @click="close">取消</Btn><Btn variant="red" :loading="h.busy === 'rules'" @click="h.removeRules()">卸载</Btn></template>
+  </Dialog>
+
+  <Dialog :open="!!h.ask" :title="`${askName} 有未保存的改动`" :width="480" :icon="TriangleAlert" @close="h.answer('stay')">
+    <p class="dlg-desc">现在离开，这些改动会丢失。</p>
+    <template #footer>
+      <Btn variant="out" data-autofocus @click="h.answer('stay')">留在当前</Btn>
+      <Btn variant="out" @click="h.answer('discard')">不保存并切换</Btn>
+      <Btn variant="primary" @click="h.answer('save')">保存并切换</Btn>
+    </template>
+  </Dialog>
+</template>

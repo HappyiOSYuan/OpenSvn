@@ -1,3 +1,4 @@
+import { postCommitPod } from "../utils/postCommit";
 import { defineStore } from "pinia";
 import { computed, reactive, ref, watch } from "vue";
 import { runWithAuth } from "../api/runWithAuth";
@@ -658,6 +659,7 @@ export const useBranchStore = defineStore("branch", () => {
       if (r.switched) {
         await refreshAfter(p);
         afterSwitch(p, r.switched, made, localCount.value, true);
+        if (r.server_message || r.post_commit_warning) pod.result({ id: `create-post:${p}`, wcPath: p, title: "", ...postCommitPod(r, `已创建${word} ${made.full}，r${r.revision}`) });
         return;
       }
       if (r.switch_error) {
@@ -682,6 +684,7 @@ export const useBranchStore = defineStore("branch", () => {
           ...(nb.kind === "branch" && conflictCount.value === 0 ? [{ label: "切换过去", kind: "primary" as const, run: () => void runSwitch({ url: r.url, created: true }) }] : []),
           { label: "复制地址", kind: "link" as const, run: () => void copyAddress(r.url) },
         ],
+        ...postCommitPod(r, `已创建${word} ${made.full}，r${r.revision}`),
       });
     } catch (e) {
       pod.clear(id);

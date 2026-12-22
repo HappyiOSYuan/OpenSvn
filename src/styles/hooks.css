@@ -1,0 +1,139 @@
+/* 仓库钩子（2.8.0）：左侧文件总目 + 右侧工作区。类名统一 hk- 前缀。 */
+.hk-reg { width: 266px; flex: none; }
+.app.small .hk-reg { width: 226px; }
+.hk-pane { flex: 1; min-width: 0; min-height: 0; }
+.hk-reg > .ph.hk-reg-h { padding: 0 8px 0 12px; gap: 6px; }
+.hk-search { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border-bottom: 1px solid var(--line); flex: none; }
+.hk-search > .ic { width: 14px; height: 14px; color: var(--ink-3); flex: none; }
+.hk-search > input.input { height: 28px; font-size: 12px; }
+.hk-reg-e { margin: 8px; }
+.hk-list { flex: 1; min-height: 0; overflow: auto; padding: 6px 6px 70px; }
+.hk-group { display: flex; justify-content: space-between; padding: 8px 8px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink-3); white-space: nowrap; }
+.hk-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; margin-bottom: 2px; border-radius: 9px; cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 46px; }
+.hk-item:hover { background: var(--state); }
+.hk-item.cur { background: var(--sel); }
+.hk-item:focus-visible, .hk-card-h:focus-visible, .hk-var:focus-visible, .hk-x:focus-visible, .hk-bak:focus-visible { outline: 2px solid var(--border-focused); outline-offset: -2px; }
+.hk-dot, .hk-dirty { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--background-neutral-pressed); }
+.hk-dot.on { background: var(--c-add); }
+.hk-dot.ext, .hk-dirty { background: var(--c-mod); }
+.hk-item-t { flex: 1; min-width: 0; }
+.hk-item-t > b { display: block; font: 600 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hk-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; margin-top: 1px; font-size: 11px; line-height: 1.38; color: var(--ink-3); }
+.hk-chip { height: 16px; padding: 0 5px; border-radius: 4px; background: var(--background-neutral); font-size: 10.5px; line-height: 16px; white-space: nowrap; }
+.app.small .hk-item { padding: 6px; gap: 6px; }
+
+.hk-ph { display: flex; align-items: center; gap: 6px; height: 48px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
+.hk-ph-t { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.hk-ph-t h3 { margin: 0; font: 650 13.5px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hk-ph-a { display: flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; }
+.app.small .hk-ph .hide-min { display: none; }
+
+.hk-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 70px; }
+.hk-body > * { flex: none; }
+.hk-warn { background: var(--c-mod-bg); color: var(--note-warn); }
+.hk-warn b { font-family: var(--ui); color: inherit; }
+.me-strip > .ic { width: 15px; height: 15px; flex: none; }
+.hk-pane .note b, .hk-card-b .note b { display: block; }
+.hk-pane .note > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hk-note-a { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.hk-card { border-radius: 12px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); margin-bottom: 8px; }
+.hk-card.active { box-shadow: inset 0 0 0 1px var(--border-selected); }
+.hk-card.locked { opacity: .6; }
+.hk-card-h { display: flex; align-items: center; gap: 10px; padding: 11px 13px; cursor: pointer; border-radius: 12px; }
+.hk-card-h:hover { background: var(--state); }
+.hk-card-t { flex: 1; min-width: 0; }
+.hk-card-t b { display: block; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.hk-card-t > span { display: block; margin-top: 1px; font-size: 12px; color: var(--ink-3); }
+.hk-tw { width: 15px; height: 15px; flex: none; color: var(--ink-3); transition: transform 180ms var(--e-out); }
+.hk-tw.open { transform: rotate(90deg); }
+.hk-card-b { display: flex; flex-direction: column; gap: 10px; padding: 12px 13px 13px; border-top: 1px solid var(--line); background: var(--paper-2); border-radius: 0 0 12px 12px; animation: fadeIn 160ms var(--e-out) both; }
+.hk-card-b .note { margin: 0; background: var(--paper); }
+.hk-card-b .note.warn { background: var(--c-mod-bg); }
+.hk-card-b .note.red { background: var(--c-conf-bg); }
+.hk-card-b .hk-sec { padding: 6px 0 0; }
+.hk-card-b .chk3 { background: var(--paper); }
+html.rm .hk-card-b { animation-duration: 120ms; }
+html.rm .hk-tw { transition-duration: 120ms; }
+.hk-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.hk-wrap { flex-wrap: wrap; }
+.hk-between { justify-content: space-between; flex-wrap: wrap; }
+.hk-grow { flex: 1; min-width: 0; }
+.hk-num { font-variant-numeric: tabular-nums; flex: none; }
+.hk-thin { font-weight: 400; font-size: 12px; }
+.hk-gap { margin-top: 8px; }
+.hk-fine { margin: 6px 0 0; font-size: 11.5px; color: var(--ink-3); }
+.hk-f { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.hk-f .input, .hk-f .ta2, .hk-f .hk-row, .hk-f .pu-g, .hk-dual { font-weight: 400; }
+.hk-row input.input.hk-n { width: 84px; height: 28px; flex: none; }
+.hk-pane input.input.hk-add { width: 140px; height: 22px; border-radius: 6px; }
+.hk-x { border: 0; padding: 0; background: transparent; }
+.hk-var { height: 22px; padding: 0 7px; border: 0; border-radius: 6px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line-2); font: 500 11.5px var(--mono); color: var(--pri-ink); cursor: pointer; white-space: nowrap; }
+.hk-var:hover { background: var(--sel); }
+.hk-var:disabled { opacity: .5; cursor: default; }
+.hk-sw-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 12px; border-radius: 11px; background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--line); }
+.hk-sw-row > span { flex: 1; min-width: 0; }
+.hk-sw-row b { display: block; font-size: 13.5px; }
+.hk-sw-row > span > span { font-size: 12px; color: var(--ink-3); }
+.hk-body > .hk-f { margin-bottom: 12px; }
+.hk-f .ta2.hk-msg { min-height: 76px; flex: none; }
+.ta2.hk-msg:disabled { opacity: .65; }
+.hk-dual { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.hk-client { min-width: 0; padding: 10px 12px; border-radius: 10px; background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--line); }
+.hk-client-h { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 11.5px; font-weight: 650; }
+.hk-client-h svg { width: 13px; height: 13px; flex: none; }
+.hk-client-h.ok { color: var(--c-add); }
+.hk-client-h.warn { color: var(--c-mod); }
+.hk-client pre { margin: 0; font: 11.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); user-select: text; }
+
+/* 编辑器：行号槽、高亮层、textarea 三层同一套度量 */
+.hk-strip .hk-grow { white-space: nowrap; }
+.hk-code { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.hk-gutter, .hk-hl-in, .hk-ta { font-family: var(--mono); font-size: 12px; line-height: 21px; letter-spacing: 0; font-kerning: none; font-variant-ligatures: none; tab-size: 2; }
+.hk-gutter { width: 52px; flex: none; overflow: hidden; padding: 0; background: var(--paper-2); border-right: 1px solid var(--line); color: var(--ink-3); text-align: right; user-select: none; font-variant-numeric: tabular-nums; }
+.hk-gutter > div { padding: 10px 0 36px; }
+.hk-ln-n { height: 21px; padding-right: 10px; }
+.hk-ln-n.err { background: var(--d-delw); color: var(--c-conf); font-weight: 700; }
+.hk-edit { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.hk-hl { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.hk-hl-in { width: max-content; min-width: 100%; padding: 10px 0 36px; color: var(--ink); }
+.hk-ln { height: 21px; padding: 0 16px 0 14px; white-space: pre; }
+.hk-ln.err { background: var(--d-delw); }
+.hk-ta { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 10px 16px 36px 14px; border: 0; outline: none; resize: none; background: transparent; color: transparent; caret-color: var(--ink); white-space: pre; overflow: auto; user-select: text; }
+.hk-ta:focus-visible { box-shadow: inset 0 0 0 2px var(--border-focused); }
+.hk-ta::selection { background: var(--sel); color: transparent; }
+.hk-syn-c { color: var(--syn-c); font-style: italic; }
+.hk-syn-k { color: var(--syn-k); font-weight: 600; }
+.hk-syn-s { color: var(--syn-s); }
+.hk-syn-t { color: var(--syn-t); }
+.hk-syn-n { color: var(--syn-n); }
+.hk-syn-a { color: var(--syn-a); }
+
+.hk-diff { flex: 1; min-height: 0; overflow: auto; padding: 8px 0; font: 12px/21px var(--mono); user-select: text; }
+.dlg .hk-diff { flex: none; max-height: 240px; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); background: var(--paper); }
+.app.small .dlg .hk-diff { max-height: 150px; }
+.hk-dl { display: flex; width: max-content; min-width: 100%; padding-right: 16px; content-visibility: auto; contain-intrinsic-size: auto 21px; }
+.hk-dl .g { width: 46px; flex: none; padding-right: 10px; text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; user-select: none; }
+.hk-dl .s { width: 16px; flex: none; color: var(--ink-3); user-select: none; }
+.hk-dl .c { white-space: pre; }
+.hk-dl.add { background: var(--d-add); }
+.hk-dl.add .s { color: var(--c-add); }
+.hk-dl.del { background: var(--d-del); }
+.hk-dl.del .s { color: var(--c-conf); }
+.hk-dl.hk { background: var(--diff-hunk); color: var(--diff-hunk-text); }
+
+.hk-console { flex: none; padding: 10px 14px 58px; border-top: 1px solid var(--line); background: var(--paper-2); font-size: 12px; }
+.hk-console .ic { width: 15px; height: 15px; flex: none; }
+.hk-console .hk-red { color: var(--c-conf); }
+.hk-console pre { margin: 7px 0 0; padding: 8px 10px; max-height: 92px; overflow: auto; border-radius: 8px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--border-danger); font: 11.5px/1.5 var(--mono); color: var(--c-conf); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hk-console .hk-w { margin-top: 6px; color: var(--note-warn); }
+.hk-wait { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
+
+.hk-baks { display: flex; flex-direction: column; gap: 2px; max-height: 120px; overflow: auto; }
+.hk-bak { display: flex; gap: 10px; min-height: 28px; align-items: center; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; font-size: 12px; color: var(--ink); text-align: left; cursor: pointer; }
+.hk-bak:hover { background: var(--state); }
+.hk-bak.on { background: var(--sel); }
+
+/* 深色下大面积的警告、错误块：低饱和的橙 / 红，用 oklab 混色 */
+html.dark .hk-pane .note.warn, html.dark .hk-warn { background: color-mix(in oklab, var(--background-warning) 55%, var(--paper-2)); }
+html.dark .hk-pane .note.red { background: color-mix(in oklab, var(--background-danger) 45%, var(--paper-2)); }
+html.dark .hk-console pre { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border-danger) 35%, var(--line)); color: var(--ink-2); }

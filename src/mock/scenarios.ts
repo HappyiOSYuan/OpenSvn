@@ -61,6 +61,8 @@ export const scenarios: ScenarioInfo[] = [
   { name: "ws-props-small", board: "工作区：只有属性改动的目录（最小窗口）", size: [960, 600] },
   { name: "ws-props-mixed", board: "工作区：文本和属性同时改动的文件" },
   { name: "commit", board: "提交（浅色，定稿）" },
+  { name: "commit-server-message", board: "提交成功，服务器带回自定义信息" },
+  { name: "commit-post-warning", board: "提交成功，提交后钩子报错" },
   { name: "commit-submitting", board: "提交：提交中" },
   { name: "commit-submitting-small", board: "提交：提交中（最小窗口）", size: [960, 600] },
   { name: "commit-success", board: "提交：提交成功" },

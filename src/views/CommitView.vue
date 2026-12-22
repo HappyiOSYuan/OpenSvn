@@ -40,6 +40,7 @@ import { useToastStore } from "../stores/toast";
 import { useSettingsStore } from "../stores/settings";
 import { useWcStore } from "../stores/wc";
 import { useTransferStore } from "../stores/transfer";
+import { postCommitPod } from "../utils/postCommit";
 import TransferList from "../components/transfer/TransferList.vue";
 import TransferCard from "../components/transfer/TransferCard.vue";
 import { useWorkspaceStore } from "../stores/workspace";
@@ -440,6 +441,7 @@ async function submit() {
   try {
     const g = grp.value;
     const res = await runWithAuth((c) => svnCommit(path.value, [...files], message.value.replace(/\s+$/, ""), c, g));
+    cs.postCommit[xid] = { server_message: res.server_message, post_commit_warning: res.post_commit_warning };
     tf.finish(xid, { revision: res.revision });
     const left = res.changelist_remaining ?? 0;
     const merged = mg.commitDone(path.value);
@@ -451,6 +453,7 @@ async function submit() {
       title: `已提交 r${res.revision}`,
       sub: merged ? (merged.kind === "revert" ? `撤销了 ${merged.revs.map((r) => `r${r}`).join("、")}` : `合并了 ${merged.sourceName} 的 ${merged.count} 个版本`) : g ? (left ? `${files.length} 个文件，分组「${g}」还剩 ${left} 个文件` : `${files.length} 个文件，分组「${g}」已清空`) : `${files.length} 个文件`,
       buttons: [{ label: "查看历史", kind: "link", run: () => void router.push("/history") }, { label: "详情", kind: "link", run: () => tf.openPanel(xid) }],
+      ...postCommitPod(res, `已提交 r${res.revision}`, [{ label: "查看历史", kind: "link", run: () => void router.push("/history") }]),
     });
     cs.resetCheck();
     cs.setDraft(path.value, "");
