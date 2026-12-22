@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { reactive, ref } from "vue";
+import { nextTick, reactive, ref } from "vue";
 import type { CertInfo, Credentials } from "../api/types";
 
 export type CertDecision = "reject" | "once" | "permanent";
@@ -51,9 +51,31 @@ export const useUiStore = defineStore("ui", () => {
     /** Set when svn had a saved password for this realm and the server still asked for a login. */
     savedUser: "",
   });
-  let authResolve: ((c: Credentials | null) => void) | null = null;
+  /** Dialog requests wait their turn: only the first one is on screen, each gets its own answer. */
+  function dialogQueue<O, A>(state: { open: boolean }, fill: (opts: O) => void) {
+    const waiting: { opts: O; resolve: (a: A) => void }[] = [];
+    function show() {
+      fill(waiting[0].opts);
+      state.open = true;
+    }
+    return {
+      ask(opts: O): Promise<A> {
+        return new Promise((resolve) => {
+          waiting.push({ opts, resolve });
+          if (waiting.length === 1) show();
+        });
+      },
+      answer(a: A) {
+        if (!state.open) return;
+        state.open = false;
+        waiting.shift()?.resolve(a);
+        // A tick later, so the dialog sees "closed" first and resets itself.
+        if (waiting.length) void nextTick(show);
+      },
+    };
+  }
 
-  function requestAuth(opts: { server: string; realm: string; username?: string; error?: string; savedUser?: string }): Promise<Credentials | null> {
+  const authQueue = dialogQueue<{ server: string; realm: string; username?: string; error?: string; savedUser?: string }, Credentials | null>(auth, (opts) => {
     auth.server = opts.server;
     auth.realm = opts.realm;
     auth.username = opts.username ?? auth.username;
@@ -61,39 +83,22 @@ export const useUiStore = defineStore("ui", () => {
     auth.error = opts.error ?? "";
     auth.savedUser = opts.savedUser ?? "";
     if (auth.savedUser && !opts.username) auth.username = auth.savedUser;
-    auth.open = true;
-    return new Promise((resolve) => {
-      authResolve = resolve;
-    });
-  }
+  });
+  const requestAuth = authQueue.ask;
   function submitAuth() {
-    const c: Credentials = { username: auth.username, password: auth.password, remember: auth.remember };
-    auth.open = false;
-    authResolve?.(c);
-    authResolve = null;
+    authQueue.answer({ username: auth.username, password: auth.password, remember: auth.remember });
   }
   function cancelAuth() {
-    auth.open = false;
-    authResolve?.(null);
-    authResolve = null;
+    authQueue.answer(null);
   }
 
   // ---- certificate dialog ----
   const cert = reactive({ open: false, info: null as CertInfo | null });
-  let certResolve: ((d: CertDecision) => void) | null = null;
-
-  function requestCert(info: CertInfo): Promise<CertDecision> {
+  const certQueue = dialogQueue<CertInfo, CertDecision>(cert, (info) => {
     cert.info = info;
-    cert.open = true;
-    return new Promise((resolve) => {
-      certResolve = resolve;
-    });
-  }
-  function answerCert(d: CertDecision) {
-    cert.open = false;
-    certResolve?.(d);
-    certResolve = null;
-  }
+  });
+  const requestCert = certQueue.ask;
+  const answerCert = certQueue.answer;
 
   const sidebarCompact = ref(false);
 

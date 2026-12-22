@@ -2,6 +2,7 @@
 import { Check, History, Info, X } from "lucide-vue-next";
 import { nextTick, onBeforeUnmount, ref } from "vue";
 import { runWithAuth } from "../../api/runWithAuth";
+import { dialogOpen } from "../ui/dialogStack";
 import { repoLog } from "../../api/svn";
 import type { SvnLogEntry } from "../../api/types";
 import { useRepoStore } from "../../stores/repo";
@@ -50,6 +51,7 @@ function away(e: PointerEvent) {
   if (!t.closest(".rev-pop") && !t.closest("[data-rev-btn]")) close();
 }
 function key(e: KeyboardEvent) {
+  if (dialogOpen()) return;
   if (e.key === "Escape") (e.stopPropagation(), close());
 }
 onBeforeUnmount(close);

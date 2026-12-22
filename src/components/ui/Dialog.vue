@@ -3,6 +3,7 @@ import { X } from "lucide-vue-next";
 import { nextTick, onBeforeUnmount, ref, watch, type Component } from "vue";
 import { usePodStore } from "../../stores/pod";
 import Btn from "./Btn.vue";
+import { focusTopDialog, useDialogLayer } from "./dialogStack";
 import { originOffset } from "./pointer";
 
 /**
@@ -36,6 +37,8 @@ const pod = usePodStore();
 let lastFocus: HTMLElement | null = null;
 let counted = false;
 const origin = ref<Record<string, string>>({});
+const layer = useDialogLayer(() => modal.value);
+const z = layer.z;
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -45,6 +48,7 @@ function focusables(): HTMLElement[] {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (!layer.isTop()) return;
   if (e.key === "Escape" && props.closable) {
     e.stopPropagation();
     emit("close");
@@ -74,12 +78,14 @@ watch(
     if (open) {
       origin.value = originOffset();
       lastFocus = document.activeElement as HTMLElement | null;
+      layer.open();
       document.addEventListener("keydown", onKey, true);
       if (!counted) {
         counted = true;
         pod.pushOverlay();
       }
       await nextTick();
+      if (!layer.isTop()) return;
       // 有输入框先聚焦输入框；没有的（确认类）聚焦对话框本身，避免某个按钮看起来被按下。
       const target = modal.value?.querySelector<HTMLElement>("[data-autofocus]") ?? modal.value?.querySelector<HTMLElement>("input:not([disabled])") ?? modal.value;
       target?.focus();
@@ -89,13 +95,17 @@ watch(
         counted = false;
         pod.popOverlay();
       }
-      lastFocus?.focus?.();
+      if (layer.close()) {
+        lastFocus?.focus?.();
+        focusTopDialog();
+      }
     }
   },
   { immediate: true },
 );
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey, true);
+  if (layer.close()) focusTopDialog();
   if (counted) {
     counted = false;
     pod.popOverlay();
@@ -111,7 +121,7 @@ const w = () => props.width ?? (props.size === "sm" ? 440 : props.size === "lg" 
 <template>
   <Teleport to="body">
     <Transition name="dlg" appear>
-      <div v-if="open" class="dlg-root">
+      <div v-if="open" class="dlg-root" :style="{ zIndex: z }">
         <div class="scrim" />
         <div class="dlg-wrap" @mousedown.self="onBackdrop">
           <div ref="modal" :class="['dlg', `w${w()}`]" :style="origin" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1">

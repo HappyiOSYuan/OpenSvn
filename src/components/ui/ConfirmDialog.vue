@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, watch, type Component } from "vue";
 import { usePodStore } from "../../stores/pod";
 import Btn from "./Btn.vue";
+import { focusTopDialog, useDialogLayer } from "./dialogStack";
 import { originOffset } from "./pointer";
 
 /** 确认类对话框（440）：红色图标块 + 标题 + 说明 + 可选文件清单（默认插槽）+ 取消 / 危险确认。初始焦点在「取消」。 */
@@ -23,9 +24,12 @@ const pod = usePodStore();
 const origin = ref<Record<string, string>>({});
 let counted = false;
 let lastFocus: HTMLElement | null = null;
+const layer = useDialogLayer(() => modal.value);
+const z = layer.z;
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 function onKey(e: KeyboardEvent) {
+  if (!layer.isTop()) return;
   if (e.key === "Escape" && !props.busy) {
     e.stopPropagation();
     emit("close");
@@ -51,12 +55,14 @@ watch(
     if (o) {
       origin.value = originOffset();
       lastFocus = document.activeElement as HTMLElement | null;
+      layer.open();
       document.addEventListener("keydown", onKey, true);
       if (!counted) {
         counted = true;
         pod.pushOverlay();
       }
       await nextTick();
+      if (!layer.isTop()) return;
       (cancel.value?.$el as HTMLElement | undefined)?.focus();
     } else {
       document.removeEventListener("keydown", onKey, true);
@@ -64,13 +70,17 @@ watch(
         counted = false;
         pod.popOverlay();
       }
-      lastFocus?.focus?.();
+      if (layer.close()) {
+        lastFocus?.focus?.();
+        focusTopDialog();
+      }
     }
   },
   { immediate: true },
 );
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey, true);
+  if (layer.close()) focusTopDialog();
   if (counted) {
     counted = false;
     pod.popOverlay();
@@ -81,7 +91,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="dlg" appear>
-      <div v-if="open" class="dlg-root">
+      <div v-if="open" class="dlg-root" :style="{ zIndex: z }">
         <div class="scrim" />
         <div class="dlg-wrap" @mousedown.self="!busy && emit('close')">
           <div ref="modal" class="dlg w440" :style="origin" role="alertdialog" aria-modal="true" :aria-label="title" tabindex="-1">

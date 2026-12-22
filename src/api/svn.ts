@@ -1,3 +1,4 @@
+import { forgetLogin } from "./authSession";
 import { invoke, listen, type UnlistenFn } from "./bridge";
 import type {
   AppInfo,
@@ -249,7 +250,10 @@ export const svnTrustCert = (host: string, fingerprint: string, permanent: boole
   call<void>("svn_trust_cert", { host, fingerprint, permanent });
 
 export const svnAuthList = () => call<SavedAccount[]>("svn_auth_list");
-export const svnAuthRemove = (realm: string, username: string) => call<void>("svn_auth_remove", { realm, username });
+export const svnAuthRemove = async (realm: string, username: string) => {
+  await call<void>("svn_auth_remove", { realm, username });
+  forgetLogin(realm);
+};
 
 // ---- snapshots (time machine) ----
 /** The working copy's snapshots, newest first. */

@@ -26,9 +26,11 @@ const name = computed(() => (p.value ? nameOf(p.value) : repo.current ? repo.nam
 const last = computed(() => d.value.log?.[0] ?? null);
 const lock = computed(() => e.value?.lock ?? null);
 const multi = computed(() => repo.multi.length > 1);
+const dirFailed = computed(() => repo.dirs[p.value]?.phase === "error");
 const dirCounts = computed(() => {
-  const list = repo.dirs[p.value]?.items;
-  if (!list) return null;
+  const dir = repo.dirs[p.value];
+  if (!dir || (dir.phase !== "ready" && !dir.items.length)) return null;
+  const list = dir.items;
   const nd = list.filter((x) => x.kind === "dir").length;
   return { dirs: nd, files: list.length - nd };
 });
@@ -156,7 +158,7 @@ void Download;
           <template v-if="isDir">
             <span>内容</span>
             <span v-if="dirCounts">{{ dirCounts.dirs }} 个目录，{{ dirCounts.files }} 个文件</span>
-            <span v-else>正在读取…</span>
+            <span v-else>{{ dirFailed ? "没能读取" : "正在读取…" }}</span>
           </template>
         </div>
         <div v-if="lock" class="ins-lock">
