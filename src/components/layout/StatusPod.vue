@@ -35,6 +35,7 @@ import { useWcStore } from "../../stores/wc";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useUpdatePod } from "../../composables/useUpdatePod";
 import { useVerifyPod } from "../../composables/useVerifyPod";
+import { useDumpPod } from "../../composables/useDumpPod";
 import { svnCancel } from "../../api/svn";
 import { useTransferStore, isActive } from "../../stores/transfer";
 import TransferPod from "../transfer/TransferPod.vue";
@@ -51,6 +52,7 @@ import { categoryOf, checkoutPodName, incomingTitle, isCommitable } from "../../
 const pod = usePodStore();
 useUpdatePod();
 useVerifyPod();
+useDumpPod();
 const br = useBranchStore();
 const ws = useWorkspaceStore();
 const wc = useWcStore();

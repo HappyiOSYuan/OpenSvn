@@ -20,7 +20,7 @@ use russh::keys::{Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertific
 use serde::{Deserialize, Serialize};
 
 use super::config::{expand_home, NodeConfig};
-use super::node::{DirEntry, Node, NodeResult, RunOutput};
+use super::node::{keep_tail, take_lines, DirEntry, Node, NodeResult, RunOutput, Streams};
 use crate::svn::error::{CommandError, ErrorKind, Fingerprint};
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -717,6 +717,138 @@ async fn exec_cancellable(
     Ok(RawOutput { status: status.unwrap_or(-1), stdout, stderr })
 }
 
+/// Like `exec_cancellable`, but stdin and stdout are streamed and there is no time limit.
+/// `command` must print `PID_MARK<pid>` to stderr first and `exec` the program.
+async fn exec_stream(
+    params: &SshParams,
+    command: &str,
+    io: Streams<'_>,
+    cancel: &AtomicBool,
+    on_line: &mut dyn FnMut(&str),
+    on_bytes: &mut dyn FnMut(u64),
+) -> Result<RunOutput, CommandError> {
+    let lease = session(params, false).await?;
+    let channel = lease.handle.channel_open_session().await.map_err(unreachable_error)?;
+    let wrapped = format!("sh -c {}", sh_quote(command));
+    channel.exec(true, wrapped.into_bytes()).await.map_err(unreachable_error)?;
+    let (mut reader, writer) = channel.split();
+    let Streams { input, mut output } = io;
+    let sent = AtomicU64::new(0);
+    let failed: Mutex<Option<String>> = Mutex::new(None);
+    // Sending waits for the server's window, so reading goes on beside it.
+    let send = async {
+        if let Some(input) = input {
+            let mut buf = vec![0u8; 32 * 1024];
+            loop {
+                match input.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        // The program ended early: its own message says why.
+                        if writer.data_bytes(buf[..n].to_vec()).await.is_err() {
+                            break;
+                        }
+                        sent.fetch_add(n as u64, Ordering::SeqCst);
+                    }
+                    Err(e) => {
+                        *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("读取来源文件失败：{e}"));
+                        // No end of file: the program is killed instead of seeing a short input.
+                        return;
+                    }
+                }
+            }
+        }
+        let _ = writer.eof().await;
+    };
+    let kill = |signal: &'static str, pid: u32| {
+        let handle = lease.handle.clone();
+        async move {
+            let line = format!("sh -c {}", sh_quote(&format!("kill -{signal} {pid}")));
+            let _ = exec_once(&handle, &line, None, Duration::from_secs(10), &mut |_| {}).await;
+        }
+    };
+    tokio::pin!(send);
+    let mut killing: Option<std::pin::Pin<Box<dyn Future<Output = ()> + '_>>> = None;
+    let mut send_done = false;
+    let (mut said, mut pending_out, mut pending_err) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut status, mut pid, mut eof) = (None::<i32>, None::<u32>, false);
+    let mut received = 0u64;
+    let mut stopping: Option<(Instant, bool)> = None;
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    loop {
+        tokio::select! {
+            _ = &mut send, if !send_done => send_done = true,
+            _ = async { if let Some(k) = killing.as_mut() { k.await } }, if killing.is_some() => killing = None,
+            msg = reader.wait() => match msg {
+                Some(russh::ChannelMsg::Data { data }) => match output.as_mut() {
+                    Some(to) => {
+                        let mut slot = failed.lock().unwrap_or_else(|p| p.into_inner());
+                        if slot.is_none() {
+                            match to.write_all(&data) {
+                                Ok(()) => received += data.len() as u64,
+                                Err(e) => *slot = Some(format!("写入文件失败：{e}")),
+                            }
+                        }
+                    }
+                    None => {
+                        pending_out.extend_from_slice(&data);
+                        take_lines(&mut pending_out, &mut *on_line);
+                    }
+                },
+                Some(russh::ChannelMsg::ExtendedData { data, .. }) => {
+                    pending_err.extend_from_slice(&data);
+                    take_lines(&mut pending_err, |line| match line.strip_prefix(PID_MARK).filter(|_| pid.is_none()) {
+                        Some(n) => pid = n.trim().parse().ok(),
+                        None => {
+                            said.extend_from_slice(line.as_bytes());
+                            said.push(b'\n');
+                            on_line(line);
+                        }
+                    });
+                    keep_tail(&mut said);
+                }
+                Some(russh::ChannelMsg::ExitStatus { exit_status }) => status = Some(exit_status as i32),
+                Some(russh::ChannelMsg::ExitSignal { .. }) => status = status.or(Some(-1)),
+                Some(russh::ChannelMsg::Eof) => eof = true,
+                Some(russh::ChannelMsg::Close) | None => break,
+                _ => {}
+            },
+            _ = tick.tick() => {
+                on_bytes(received + sent.load(Ordering::SeqCst));
+                if !cancel.load(Ordering::SeqCst) && failed.lock().map(|f| f.is_none()).unwrap_or(false) {
+                    continue;
+                }
+                let signal = match stopping {
+                    None => "TERM",
+                    Some((at, false)) if at.elapsed() > KILL_GRACE => "KILL",
+                    Some((at, true)) if at.elapsed() > KILL_GRACE => break,
+                    Some(_) => continue,
+                };
+                if let Some(pid) = pid {
+                    // Reading must not stop while the signal is sent.
+                    killing = Some(Box::pin(kill(signal, pid)));
+                    stopping = Some((Instant::now(), signal == "KILL"));
+                }
+            }
+        }
+        if eof && status.is_some() {
+            break;
+        }
+    }
+    on_bytes(received + sent.load(Ordering::SeqCst));
+    if cancel.load(Ordering::SeqCst) {
+        return Err(super::node::cancelled_error());
+    }
+    if let Some(e) = failed.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        return Err(CommandError::other(e));
+    }
+    if let Some(to) = output {
+        to.flush().map_err(|e| CommandError::other(format!("写入文件失败：{e}")))?;
+    }
+    said.extend_from_slice(&pending_err);
+    let Some(status) = status else { return Err(unreachable_error("传输过程中连接断开")) };
+    Ok(RunOutput { status, stdout: String::new(), stderr: String::from_utf8_lossy(&said).into_owned() })
+}
+
 // ------------------------------------------------------------------ SshNode
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -1112,6 +1244,22 @@ impl Node for SshNode {
             stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
         })
+    }
+
+    fn run_stream(
+        &self,
+        program: &Path,
+        args: &[String],
+        io: Streams,
+        cancel: &AtomicBool,
+        on_line: &mut dyn FnMut(&str),
+        on_bytes: &mut dyn FnMut(u64),
+    ) -> NodeResult<RunOutput> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(super::node::cancelled_error());
+        }
+        let command = format!("echo \"{PID_MARK}$$\" >&2; LC_ALL={} exec {}", self.locale(), command_line(program, args));
+        block(exec_stream(&self.params, &command, io, cancel, on_line, on_bytes))
     }
 }
 

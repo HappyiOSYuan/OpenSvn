@@ -194,7 +194,7 @@ fn set_enabled(text: &str, name: &str, enabled: bool) -> String {
     out
 }
 
-fn read_passwd(env: &Env) -> NodeResult<String> {
+pub(crate) fn read_passwd(env: &Env) -> NodeResult<String> {
     let path = env.passwd_path();
     if env.node.exists(&path) {
         env.read_text(&path)
@@ -203,12 +203,12 @@ fn read_passwd(env: &Env) -> NodeResult<String> {
     }
 }
 
-/// Back up, then replace the passwd file.
-fn write_passwd(env: &Env, text: &str) -> NodeResult<()> {
+/// Back up, then replace the passwd file. Returns the name of the backup.
+pub(crate) fn write_passwd(env: &Env, text: &str) -> NodeResult<Option<String>> {
     env.node.mkdir_all(&env.conf_dir())?;
     let path = env.passwd_path();
     let existed = env.node.exists(&path);
-    authz::backup_file(env, &path, PASSWD_BACKUP_PREFIX, authz::BACKUPS_KEPT)?;
+    let backup = authz::backup_file(env, &path, PASSWD_BACKUP_PREFIX, authz::BACKUPS_KEPT)?;
     env.node.write_atomic(&path, text.as_bytes())?;
     if !existed {
         env.node.set_private(&path)?;
@@ -216,7 +216,7 @@ fn write_passwd(env: &Env, text: &str) -> NodeResult<()> {
     if env.read_text(&path)? != text {
         return Err(CommandError::other("保存后重新读取的内容和预期不一致，请检查 conf/passwd"));
     }
-    Ok(())
+    Ok(backup)
 }
 
 /// The accounts that can log in, and the disabled ones (one read of the file).

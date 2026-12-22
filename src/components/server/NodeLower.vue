@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, CircleAlert, Database, HardDriveUpload, Plus } from "lucide-vue-next";
+import { Check, CircleAlert, Database, Download, HardDriveUpload, Plus, Upload } from "lucide-vue-next";
 import { onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { backupList } from "../../api/server";
@@ -7,9 +7,11 @@ import type { BackupEntry } from "../../api/types";
 import { useServerStore } from "../../stores/server";
 import { formatBytes, relativeDateTime } from "../../utils/format";
 import Btn from "../ui/Btn.vue";
+import { useDumpStore } from "../../stores/dump";
 
 /** 节点概览下半部分：仓库表和最近备份（本机和远程相同）。 */
 const sv = useServerStore();
+const dumps = useDumpStore();
 const router = useRouter();
 const recent = ref<BackupEntry[]>([]);
 
@@ -32,15 +34,16 @@ const openRepo = (n: string) => void router.push(`/server/${encodeURIComponent(s
 <template>
 <div class="sv-row">
   <div class="paper" style="flex: 1.75">
-    <div class="ph"><h3>仓库</h3><span class="ct">{{ sv.repos.length }}</span><span class="sp" /><Btn variant="out" size="sm" @click="sv.dlg = { kind: 'newRepo' }"><Plus class="ic sm" />新建仓库</Btn></div>
+    <div class="ph"><h3>仓库</h3><span class="ct">{{ sv.repos.length }}</span><span class="sp" /><Btn variant="out" size="sm" @click="dumps.dlg = { kind: 'import', node: sv.nodeId }"><Upload class="ic sm" />从文件导入…</Btn><Btn variant="out" size="sm" @click="sv.dlg = { kind: 'newRepo' }"><Plus class="ic sm" />新建仓库</Btn></div>
     <table v-if="sv.repos.length" class="tbl">
-      <thead><tr><th>名称</th><th class="r">大小</th><th class="r">最新版本</th><th class="hide-min">最后提交</th></tr></thead>
+      <thead><tr><th>名称</th><th class="r">大小</th><th class="r">最新版本</th><th class="hide-min">最后提交</th><th class="r" aria-label="操作" /></tr></thead>
       <tbody>
         <tr v-for="r in sv.repos" :key="r.name" :class="{ new: sv.newRepoName === r.name }" @click="openRepo(r.name)">
           <td><div class="rp-n"><span class="rp-ic"><Database /></span><span style="min-width: 0"><b>{{ r.name }}</b><span class="ell">{{ r.path }}</span></span></div></td>
           <td class="r num">{{ formatBytes(r.size_bytes) }}</td>
           <td class="r num">{{ r.youngest != null ? `r${r.youngest}` : "" }}</td>
           <td class="hide-min"><span>{{ lastOf(r) }}</span> <span class="sv-who mono">{{ r.last_author ?? "" }}</span></td>
+          <td class="r"><Btn variant="ghost" size="xs" :aria-label="`导出仓库 ${r.name}`" @click.stop="dumps.dlg = { kind: 'export', node: sv.nodeId, repo: r.name }"><Download class="ic" />导出…</Btn></td>
         </tr>
       </tbody>
     </table>

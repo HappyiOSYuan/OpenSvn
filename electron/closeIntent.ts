@@ -17,6 +17,11 @@ export class CloseIntent {
     this.window = true;
   }
 
+  /** Whether what is closing right now ends the app (on macOS closing the window alone does not). */
+  exits(platform: string): boolean {
+    return this.quit || (this.window && platform !== "darwin");
+  }
+
   windowClosed(): void {
     this.window = false;
   }

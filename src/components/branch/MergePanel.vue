@@ -32,11 +32,11 @@ const srcMeta = computed(() => {
 });
 const wcPath = computed(() => br.path);
 const modeOptions = [
-  { value: "all" as const, label: "全部未合并的" },
   { value: "pick" as const, label: "只挑几个" },
+  { value: "all" as const, label: "全部未合并的" },
 ];
-const countText = computed(() => (p.mode === "pick" ? `已选 ${p.picked.length} / ${p.eligible.length}` : `${p.eligible.length} 个版本`));
-const mergeLabel = computed(() => (p.elPhase === "ready" ? `合并 ${mg.count} 个版本` : "合并"));
+const countText = computed(() => (!p.eligible.length ? "" : p.mode === "pick" ? `已选 ${p.picked.length} / ${p.eligible.length}` : `${p.eligible.length} 个版本`));
+const mergeLabel = computed(() => (p.elPhase === "ready" && p.eligible.length ? `合并 ${mg.count} 个版本` : "合并"));
 const blocked = computed(() => !!mg.block);
 
 // ---- 来源菜单（fixed 定位，面板内容区会裁剪 absolute 的弹出层） ----

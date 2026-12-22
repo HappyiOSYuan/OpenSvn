@@ -42,6 +42,11 @@ export function saveTextFile(opts: { text: string; defaultName?: string; title?:
   return bridge().saveTextFile(opts);
 }
 
+/** Save dialog that writes nothing: the picked path, or null when cancelled. Replacing is confirmed in the dialog. */
+export function savePath(opts: { defaultPath?: string; title?: string }): Promise<string | null> {
+  return bridge().savePath?.(opts) ?? Promise.resolve(null);
+}
+
 /** A well-known folder (`open` is the temp folder files are exported to before they are opened). "" when unknown. */
 export async function appPath(name: "home" | "desktop" | "documents" | "downloads" | "open"): Promise<string> {
   try {

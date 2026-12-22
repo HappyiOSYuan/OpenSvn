@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, Info, RefreshCw, Search, TriangleAlert, UserPlus, Users } from "lucide-vue-next";
+import { ChevronRight, Info, RefreshCw, Search, TriangleAlert, Upload, UserPlus, Users } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import NodeDown from "../components/server/NodeDown.vue";
 import PeopleInspector from "../components/server/PeopleInspector.vue";
@@ -11,6 +11,7 @@ import { toCommandError } from "../api/svn";
 import type { CommandError, RepoAccess } from "../api/types";
 import { useNarrow } from "../composables/useNarrow";
 import { useNodePage } from "../composables/useNodePage";
+import { useBulkUsersStore } from "../stores/bulkUsers";
 import { usePeopleStore } from "../stores/people";
 import { useServerStore } from "../stores/server";
 import { ACCESS, confText, GROUPS, groupOf, scopeText, whoText } from "../utils/peopleText";
@@ -19,6 +20,7 @@ import { avHue, avTxt } from "../utils/avatar";
 const sv = useServerStore();
 const people = usePeopleStore();
 const narrow = useNarrow();
+const bulk = useBulkUsersStore();
 
 const loadError = ref<CommandError | null>(null);
 let loadedNode = "";
@@ -135,6 +137,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
     <h1 style="font-size: 16px">账号与权限</h1>
     <span v-if="sv.users" class="sub ell hide-min">{{ users.length }} 个账号（停用 {{ offCount }}），{{ sv.repos.length }} 个仓库</span>
     <span class="sp" />
+    <Btn variant="glass" size="sm" :disabled="!sv.users" @click="bulk.start()"><Upload class="ic sm" />批量导入…</Btn>
     <Btn variant="glass" size="sm" :disabled="!sv.users" @click="sv.dlg = { kind: 'userAdd' }"><UserPlus class="ic sm" />新建账号</Btn>
   </div>
 
@@ -156,7 +159,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
         <div class="empty-ic"><Users /></div>
         <h4>这个节点还没有账号</h4>
         <p>账号保存在节点的 conf/passwd 中，创建后即可在这里查看每个人在全部仓库的权限并管理备注或停用状态。</p>
-        <Btn variant="primary" size="sm" @click="sv.dlg = { kind: 'userAdd' }"><UserPlus class="ic sm inv" />新建第一个账号</Btn>
+        <div style="display: flex; gap: 8px">
+          <Btn variant="out" size="sm" @click="bulk.start()"><Upload class="ic sm" />批量导入账号…</Btn>
+          <Btn variant="primary" size="sm" @click="sv.dlg = { kind: 'userAdd' }"><UserPlus class="ic sm inv" />新建第一个账号</Btn>
+        </div>
       </div>
     </div>
   </div>

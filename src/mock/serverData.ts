@@ -281,7 +281,7 @@ const has = (k: string) => scenario === k || scenario.startsWith(`${k}-`);
 
 // ---- authz: a small parser / writer so the demo table really edits ----
 const RANK: Record<string, number> = { "": 0, r: 1, rw: 2 };
-function parseAuthz(text: string): AuthzParsed {
+export function parseAuthz(text: string): AuthzParsed {
   const out: AuthzParsed = { groups: [], aliases: [], sections: [], errors: [] };
   let cur: AuthzSection | "groups" | null = null;
   text.split("\n").forEach((raw, i) => {
@@ -314,7 +314,7 @@ function parseAuthz(text: string): AuthzParsed {
   );
   return out;
 }
-function writeAuthz(p: AuthzParsed): string {
+export function writeAuthz(p: AuthzParsed): string {
   const L = ["[groups]", ...p.groups.map((g) => `${g.name} = ${g.members.join(", ")}`), ""];
   for (const sc of p.sections) {
     if (!sc.rules.length) continue;
@@ -324,7 +324,7 @@ function writeAuthz(p: AuthzParsed): string {
   return `${L.join("\n")}\n`;
 }
 const parent = (p: string) => (p === "/" ? null : p.lastIndexOf("/") === 0 ? "/" : p.slice(0, p.lastIndexOf("/")));
-function lineDiff(a: string, b: string): string {
+export function lineDiff(a: string, b: string): string {
   const x = a.split("\n");
   const y = b.split("\n");
   const dp = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
@@ -347,7 +347,7 @@ function lineDiff(a: string, b: string): string {
 }
 
 /** Mutable demo state: svnserve runs until the demo stops it. */
-const live = {
+export const live = {
   status: has("srv-local-stopped") || has("srv-local-setup") ? { ...status, state: "stopped" as const, pid: null, started_at: null, uptime_secs: null } : has("srv-local-busy") ? { ...status, state: "port_in_use" as const, pid: null, started_at: null, uptime_secs: null } : { ...status },
   hook: (has("srv-hook-outdated")
     ? { ...hookStatus, installed: true, outdated: true, non_ascii_unprotected: true, config: { ...hookConfig, protected: ["/trunk", "/发布版本"] }, svnlook: "/opt/homebrew/bin/svnlook" }
@@ -373,6 +373,11 @@ const mkHookFiles = (cfg: HookConfig): HookPreview["files"] => [
   { name: "opensvn-merge-guard.sh", role: "guard", content: ["#!/bin/sh", "# 由 OpenSvn 生成：只允许管理员合并", 'REPOS="$1"', 'TXN="$2"', "exit 0"].join("\n") },
   { name: "opensvn-merge-guard.conf", role: "config", content: ["# 只允许管理员合并：由 OpenSvn 管理", `ADMINS="${cfg.admins.join(" ")}"`, `TARGETS="${cfg.protected.join(" ")}"`, `MESSAGE="${cfg.message}"`].join("\n") },
 ];
+
+/** A repository an import made (demo). */
+export function addDemoRepo(node: string, repo: AdminRepo) {
+  (node === "local" ? live.repos : opsRepos).push(repo);
+}
 
 /** The demo answer of a server-management method, or `undefined` when it is not one. */
 export function serverMock(cmd: string, a: Record<string, any>): unknown | Promise<unknown> {

@@ -11,8 +11,8 @@ use super::authz::{self, ProtectParams, RuleEdit, SaveOptions};
 use super::config::{self, NodePatch};
 use super::env::Env;
 use super::{
-    access, autorun, backup, hook_files, hook_message, hook_rules, hooks, notes, remote, repos, ssh, svnserve, timeutil, tools, users,
-    verify,
+    access, autorun, backup, bulk_users, copy_perms, cron, dump, hook_files, hook_message, hook_rules, hooks, notes, remote, repos, ssh,
+    svnserve, timeutil, tools, users, verify,
 };
 use crate::rpc::Ctx;
 use crate::svn::error::CommandError;
@@ -89,7 +89,7 @@ struct Urls {
 /// `None` when `method` is not a server-management method.
 pub async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Option<Result<Value, CommandError>> {
     let known =
-        ["server_", "repo_admin_", "users_", "user_", "authz_", "hook_", "backup_", "note_", "notes_", "repo_verify", "verify_"];
+        ["server_", "repo_admin_", "users_", "user_", "authz_", "hook_", "backup_", "note_", "notes_", "repo_verify", "verify_", "repo_dump", "repo_load", "dump_"];
     if !known.iter().any(|prefix| method.starts_with(prefix)) {
         return None;
     }
@@ -300,6 +300,27 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             let a = args!(p, { node: String, name: String, members: Vec<String> });
             let env = env_for(ctx, &a.node).await?;
             out(blocking(move || users::set_members(&env, &a.name, &a.members)).await?)
+        }
+
+        "users_import_preview" => {
+            let a = args!(p, { node: String, text: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || bulk_users::preview(&env, &a.text)).await?)
+        }
+        "users_import_apply" => {
+            let a = decode::<bulk_users::ApplyParams>(p)?;
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || bulk_users::apply(&env, &a)).await?)
+        }
+        "authz_copy_preview" => {
+            let a = decode::<copy_perms::CopyParams>(p)?;
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || copy_perms::preview(&env, &a)).await?)
+        }
+        "authz_copy_apply" => {
+            let a = decode::<copy_perms::CopyParams>(p)?;
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || copy_perms::apply(&env, &a)).await?)
         }
 
         "user_disable" => {
@@ -627,8 +648,106 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             })
             .await?)
         }
+        "server_schedule_get" => {
+            let a = args!(p, { node: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || cron::get(remote_only(&env)?, cron::CRONTAB)).await?)
+        }
+        "server_schedule_preview" => {
+            let a = args!(p, { node: String, time: String, weekdays: Option<Vec<u8>>, keep: Option<u32> });
+            let env = env_for(ctx, &a.node).await?;
+            let plan = cron::Plan { time: a.time, weekdays: a.weekdays.unwrap_or_default(), keep: a.keep.unwrap_or(7) };
+            out(blocking(move || cron::preview(remote_only(&env)?, cron::CRONTAB, &plan)).await?)
+        }
+        "server_schedule_save" => {
+            let a = args!(p, { node: String, time: String, weekdays: Option<Vec<u8>>, keep: Option<u32> });
+            let env = env_for(ctx, &a.node).await?;
+            let plan = cron::Plan { time: a.time, weekdays: a.weekdays.unwrap_or_default(), keep: a.keep.unwrap_or(7) };
+            out(blocking(move || cron::save(remote_only(&env)?, cron::CRONTAB, &plan)).await?)
+        }
+        "server_schedule_remove" => {
+            let a = args!(p, { node: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || cron::remove(remote_only(&env)?, cron::CRONTAB)).await?)
+        }
+        "server_schedule_run" => {
+            let a = args!(p, { node: String });
+            let env = env_for(ctx, &a.node).await?;
+            let ctx = ctx.clone();
+            out(blocking(move || {
+                cron::run_now(remote_only(&env)?, cron::CRONTAB, &mut |progress| {
+                    let _ = ctx.emit("schedule-progress", progress);
+                })
+            })
+            .await?)
+        }
+        "server_schedule_cancel" => {
+            let a = args!(p, { node: String });
+            out(json!({ "cancelled": cron::cancel(&a.node) }))
+        }
+        "server_schedule_log" => {
+            let a = args!(p, { node: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || cron::log(remote_only(&env)?, cron::CRONTAB)).await?)
+        }
+
+        "repo_dump" => {
+            #[derive(Deserialize)]
+            struct Args {
+                node: String,
+                #[serde(flatten)]
+                params: dump::DumpParams,
+            }
+            let a = decode::<Args>(p)?;
+            let env = env_for(ctx, &a.node).await?;
+            let ctx = ctx.clone();
+            out(blocking(move || {
+                dump::dump(&env, &a.params, &mut |progress| {
+                    let _ = ctx.emit("dump-progress", progress);
+                })
+            })
+            .await?)
+        }
+        "repo_load_check" => {
+            let a = args!(p, { node: String, source: String, path: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || dump::load_check(&env, &a.source, &a.path)).await?)
+        }
+        "repo_load" => {
+            #[derive(Deserialize)]
+            struct Args {
+                node: String,
+                #[serde(flatten)]
+                params: dump::LoadParams,
+            }
+            let a = decode::<Args>(p)?;
+            let env = env_for(ctx, &a.node).await?;
+            let ctx = ctx.clone();
+            out(blocking(move || {
+                dump::load(&env, &a.params, &mut |progress| {
+                    let _ = ctx.emit("dump-progress", progress);
+                })
+            })
+            .await?)
+        }
+        "dump_status" => {
+            let a = args!(p, { node: String });
+            out(json!({ "jobs": dump::status(&a.node) }))
+        }
+        "dump_cancel" => {
+            let a = args!(p, { node: String, repo: String });
+            out(json!({ "cancelled": dump::cancel(&a.node, &a.repo) }))
+        }
         _ => Err(unknown()),
     }
+}
+
+/// The schedule that lives on the server exists for SSH nodes only.
+fn remote_only(env: &Env) -> Result<&Env, CommandError> {
+    if env.node.is_local() {
+        return Err(CommandError::other("装到服务器上的定时备份只用于 SSH 远程节点；这台电脑的定时备份由打开着的 OpenSvn 执行。"));
+    }
+    Ok(env)
 }
 
 #[derive(Serialize)]
@@ -674,6 +793,10 @@ pub fn scheduled_tick(ctx: &Ctx) {
         } else {
             Env::local(cfg)
         };
+        // A schedule installed on the server replaces this one, whichever computer installed it.
+        if !env.node.is_local() && !cron::app_may_run(&env, cron::CRONTAB) {
+            continue;
+        }
         if tools::find(env.node.as_ref(), "svnadmin", false).is_none() {
             continue;
         }
