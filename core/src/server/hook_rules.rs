@@ -597,7 +597,7 @@ pub struct RulesPreview {
 }
 
 /// Validate the config (including the regular expression) and build the files.
-fn prepare(env: &Env, repo: &str, cfg: &RulesConfig) -> NodeResult<(RulesConfig, Vec<HookFile>)> {
+pub(super) fn prepare(env: &Env, repo: &str, cfg: &RulesConfig) -> NodeResult<(RulesConfig, Vec<HookFile>)> {
     let cfg = validate(cfg)?;
     let hooks_dir = require_repo(env, repo)?.join("hooks");
     if cfg.ticket.enabled {
@@ -606,12 +606,12 @@ fn prepare(env: &Env, repo: &str, cfg: &RulesConfig) -> NodeResult<(RulesConfig,
     let svnlook = super::tools::require(env.node.as_ref(), "svnlook")?.path;
     let platform = env.node.platform();
     let conf = if platform == "windows" { windows_conf(&cfg, &svnlook) } else { unix_conf(&cfg, &svnlook) };
-    let guard = hooks::all_chained(env, &hooks_dir).guard;
+    let chained = hooks::all_chained(env, &hooks_dir);
     let file = |name: &str, role: &str, content: String| HookFile { name: name.into(), content, role: role.into() };
     let files = vec![
         file(script_name(platform), "rules", script_text(platform)),
         file(RULES_CONF, "config", conf),
-        file(hooks::chain_name(platform), "chain", hooks::chain_text(platform, guard, true)),
+        file(hooks::chain_name(platform), "chain", hooks::chain_text(platform, chained.guard, true, chained.dirs)),
     ];
     Ok((cfg, files))
 }
@@ -658,8 +658,8 @@ pub fn save(env: &Env, repo: &str, cfg: &RulesConfig, confirm_overwrite: bool) -
         env.node.write_atomic(&path, f.content.as_bytes())?;
         env.node.set_mode(&path, if f.role == "config" { 0o644 } else { 0o755 })?;
     }
-    let guard = hooks::all_chained(env, &hooks_dir).guard;
-    hooks::install_chain(env, &hooks_dir, Chained { guard, rules: true })?;
+    let chained = hooks::all_chained(env, &hooks_dir);
+    hooks::install_chain(env, &hooks_dir, Chained { rules: true, ..chained })?;
     Ok(Changed { saved: true, needs_confirm: false, modified: edited, status: status(env, repo)? })
 }
 
@@ -673,8 +673,8 @@ pub fn remove(env: &Env, repo: &str, confirm_overwrite: bool) -> NodeResult<Chan
     if edited.iter().any(|n| n == script) {
         hooks::backup_file(env, &hooks_dir, script)?;
     }
-    let guard = hooks::all_chained(env, &hooks_dir).guard;
-    hooks::shrink_chain(env, &hooks_dir, Chained { guard, rules: false })?;
+    let chained = hooks::all_chained(env, &hooks_dir);
+    hooks::shrink_chain(env, &hooks_dir, Chained { rules: false, ..chained })?;
     for name in [RULES_SH, RULES_PS1, RULES_CONF] {
         let p = hooks_dir.join(name);
         if env.node.exists(&p) {

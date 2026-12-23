@@ -380,6 +380,11 @@ pub fn restore(
             env.node.rename(&aside, &current)?;
             return Err(CommandError::other(tr!("恢复没有完成，仓库保持原样：{reason}", reason)));
         }
+        // The records of the hooks are not part of a backup: they stay with the repository.
+        let logs = aside.join(super::hook_scripts::LOG_DIR);
+        if env.node.is_dir(&logs) && !env.node.exists(&current.join(super::hook_scripts::LOG_DIR)) {
+            let _ = env.node.rename(&logs, &current.join(super::hook_scripts::LOG_DIR));
+        }
         Ok(())
     })();
     let restart = |env: &Env, manager: &Manager| ours && manager.start(env).is_ok();

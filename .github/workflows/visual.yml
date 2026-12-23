@@ -63,3 +63,29 @@ jobs:
         with:
           name: visual-baseline
           path: ${{ steps.baseline.outputs.found == 'true' && 'tests/visual/current' || 'tests/visual/baseline' }}
+
+  # The Windows hook scripts, run by the real Windows PowerShell (other systems only check the text).
+  hooks-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hook scripts on Windows
+        working-directory: core
+        run: cargo test --test hook_windows
+
+  # The same scripts with the awk and sh of Linux servers (mawk, dash; gawk in the second run).
+  hooks-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq subversion mawk gawk
+      - name: Hook tests with mawk
+        working-directory: core
+        run: |
+          sudo update-alternatives --set awk /usr/bin/mawk
+          cargo test --lib hook
+      - name: Hook tests with gawk
+        working-directory: core
+        run: |
+          sudo update-alternatives --set awk /usr/bin/gawk
+          cargo test --lib hook

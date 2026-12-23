@@ -11,7 +11,7 @@ use super::authz::{self, ProtectParams, RuleEdit, SaveOptions};
 use super::config::{self, NodePatch};
 use super::env::Env;
 use super::{
-    access, autorun, backup, bulk_users, copy_perms, cron, dump, hook_files, hook_message, hook_rules, hooks, notes, remote, repos, ssh,
+    access, autorun, backup, bulk_users, copy_perms, cron, dump, hook_files, hook_forms, hook_message, hook_rules, hook_run, hooks, notes, remote, repos, ssh,
     svnserve, timeutil, tools, users, verify,
 };
 use crate::rpc::Ctx;
@@ -494,6 +494,37 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             .await?)
         }
 
+        "hook_forms_get" => {
+            let a = args!(p, { node: String, repo: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_forms::get(&env, &a.repo)).await?)
+        }
+        "hook_form_save" => {
+            let a = args!(p, { node: String, repo: String, hook: String, config: Value, confirm_overwrite: Option<bool> });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_forms::save(&env, &a.repo, &a.hook, &a.config, a.confirm_overwrite.unwrap_or(false))).await?)
+        }
+        "hook_form_remove" => {
+            let a = args!(p, { node: String, repo: String, hook: String, confirm_overwrite: Option<bool> });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_forms::remove(&env, &a.repo, &a.hook, a.confirm_overwrite.unwrap_or(false))).await?)
+        }
+        "hook_try" => {
+            let a = args!(p.clone(), { node: String, repo: String });
+            let input = decode::<hook_run::TryInput>(p)?;
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_run::try_op(&env, &a.repo, input)).await?)
+        }
+        "hook_notify_test" => {
+            let a = args!(p, { node: String, repo: String, url: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_run::notify_test(&env, &a.repo, &a.url)).await?)
+        }
+        "hook_log_read" => {
+            let a = args!(p, { node: String, repo: String, hook: String, limit: usize });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_run::log_read(&env, &a.repo, &a.hook, a.limit)).await?)
+        }
         "hook_status" => {
             let a = args!(p, { node: String, repo: String });
             let env = env_for(ctx, &a.node).await?;
