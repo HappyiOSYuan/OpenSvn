@@ -51,6 +51,22 @@ const files = new Map<string, File>([
   ...STANDARD.map((h): [string, File] => [`${h}.tmpl`, { content: `#!/bin/sh\n# ${h} 示例（SVN 自带）\nREPOS="$1"\nexit 0\n` }]),
 ]);
 
+/** The samples that fail when switched on as they are. */
+const BROKEN = ["start-commit", "pre-commit", "post-commit", "post-revprop-change", "post-lock", "post-unlock"];
+/** Scenarios where every one of them was created from the sample, and the merge of two checks left the pre-commit one behind OpenSvn's. */
+const sampleScenario = (s: string) => s === "srv-hook-sample" || s.startsWith("ci-rej-fault");
+let seeded = false;
+function seed(scenario: string) {
+  if (seeded || !sampleScenario(scenario)) return;
+  seeded = true;
+  for (const h of BROKEN) files.set(h, { content: files.get(`${h}.tmpl`)!.content });
+}
+const sampleOf = (name: string) => {
+  const hook = name.replace(/\.disabled$/, "").replace(/\.local$/, "");
+  const content = files.get(name)?.content;
+  return BROKEN.includes(hook) && !name.endsWith(".tmpl") && content !== undefined && content === files.get(`${hook}.tmpl`)?.content;
+};
+
 let rules: HookRulesConfig | null = null;
 let message: HookMessageConfig | null = null;
 let conflicted = false;
@@ -138,6 +154,7 @@ function entry(name: string, env: HookEnv): HookEntry {
     deletable: !standard && kind !== "opensvn",
     symlink: false,
     opensvn: !!f?.ours || name.startsWith("opensvn-"),
+    sample: sampleOf(name),
   };
 }
 
@@ -185,6 +202,7 @@ function rulesStatus(): HookRulesStatus {
     files: present ? [RULES_SH, RULES_CONF] : [],
     chained_original: files.has("pre-commit.local") ? "pre-commit.local" : null,
     existing_pre_commit: files.get("pre-commit") && !files.get("pre-commit")!.ours ? "pre-commit" : null,
+    existing_sample: sampleOf("pre-commit"),
     modified: modifiedRules(),
     permission_issues: [],
   };
@@ -199,7 +217,8 @@ function messageStatus(): HookMessageStatus {
     defaults: { message: "提交成功，版本 {rev}。" },
     files: present ? [MSG_SH, MSG_CONF] : [],
     chained_original: files.has("post-commit.local") ? "post-commit.local" : null,
-    existing_post_commit: null,
+    existing_post_commit: files.get("post-commit") && !files.get("post-commit")!.ours ? "post-commit" : null,
+    existing_sample: sampleOf("post-commit"),
     modified: [],
     permission_issues: [],
   };
@@ -207,8 +226,21 @@ function messageStatus(): HookMessageStatus {
 
 export function hookMock(cmd: string, a: Record<string, any>, env: HookEnv): unknown {
   const name: string = a.name;
+  seed(env.scenario);
   const f = files.get(name);
   switch (cmd) {
+    case "hook_default_script":
+      return `#!/bin/sh\n# ${a.hook} 钩子：OpenSvn 写的默认脚本，直接放行。\nexit 0\n`;
+    case "server_hook_locate":
+      return env.scenario === "ci-rej-fault" ? "team-docs" : null;
+    case "hook_use_defaults": {
+      const replaced = [...files.keys()].filter((n) => sampleOf(n) && !n.endsWith(".disabled"));
+      for (const n of replaced) {
+        backup(n);
+        files.set(n, { content: "#!/bin/sh\n# OpenSvn 写的默认脚本，直接放行。\nexit 0\n" });
+      }
+      return { replaced, failed: [], files: list(env) };
+    }
     case "hook_files":
       return list(env);
     case "hook_file_read": {

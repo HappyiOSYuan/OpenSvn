@@ -10,6 +10,7 @@ use serde::Serialize;
 use similar::TextDiff;
 
 use super::env::Env;
+use super::hook_defaults;
 use super::hooks::{self, bad};
 use super::node::{NodeResult, RUN_TIMEOUT};
 use super::repos::require_repo;
@@ -27,6 +28,9 @@ pub const STANDARD: [&str; 9] = [
     "pre-unlock",
     "post-unlock",
 ];
+
+/// The hooks whose SVN sample calls programs that are not there.
+const BROKEN_SAMPLES: [&str; 6] = ["start-commit", "pre-commit", "post-commit", "post-revprop-change", "post-lock", "post-unlock"];
 
 const EDIT_LIMIT: u64 = 1024 * 1024;
 const BOM: &[u8] = b"\xef\xbb\xbf";
@@ -236,6 +240,8 @@ pub struct HookEntry {
     pub symlink: bool,
     /// Written by OpenSvn (edits are noticed before OpenSvn writes it again).
     pub opensvn: bool,
+    /// Still the SVN sample, unchanged (line endings aside), of a hook whose sample fails.
+    pub sample: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -282,13 +288,44 @@ fn entry(env: &Env, dir: &Path, raw: &Raw) -> HookEntry {
         editable: text && small && kind != "backup",
         deletable: !raw.dir && !raw.outside && kind != "standard" && kind != "opensvn",
         symlink: raw.symlink,
+        sample: false,
         name: raw.name.clone(),
     }
 }
 
+/// The hook whose sample `name` could be: `pre-commit` for `pre-commit`, `pre-commit.local` and
+/// their `.disabled` forms (the same for post-commit); None for everything whose sample does no harm.
+fn sample_hook<'a>(env: &Env, name: &'a str) -> Option<&'a str> {
+    let s = stem(env, name.strip_suffix(".disabled").unwrap_or(name));
+    let hook = match s.strip_suffix(".local") {
+        Some(hook @ ("pre-commit" | "post-commit")) => hook,
+        Some(_) => return None,
+        None => s,
+    };
+    BROKEN_SAMPLES.contains(&hook).then_some(hook)
+}
+
+fn is_sample(env: &Env, dir: &Path, raws: &[Raw], raw: &Raw) -> bool {
+    let Some(hook) = sample_hook(env, &raw.name) else { return false };
+    let template = format!("{hook}.tmpl");
+    let Some(tmpl) = raws.iter().find(|r| r.name == template) else { return false };
+    let plain = |r: &Raw| !r.dir && !r.outside && !r.symlink && r.size.is_some_and(|s| s < 64 * 1024);
+    // Line endings differ by at most a few hundred bytes: other sizes need no reading.
+    if !plain(raw) || !plain(tmpl) || raw.size.unwrap_or(0).abs_diff(tmpl.size.unwrap_or(0)) > 500 {
+        return false;
+    }
+    let text = |name: &str| env.node.read(&dir.join(name)).ok().map(|b| String::from_utf8_lossy(&b).replace("\r\n", "\n"));
+    text(&raw.name).is_some_and(|a| text(&template) == Some(a))
+}
+
 pub fn list(env: &Env, repo: &str) -> NodeResult<HookFiles> {
     let dir = hooks_dir(env, repo)?;
-    let mut files: Vec<HookEntry> = inspect(env, &dir)?.iter().filter(|r| !r.dir).map(|r| entry(env, &dir, r)).collect();
+    let raws = inspect(env, &dir)?;
+    let mut files: Vec<HookEntry> = raws
+        .iter()
+        .filter(|r| !r.dir)
+        .map(|r| HookEntry { sample: is_sample(env, &dir, &raws, r), ..entry(env, &dir, r) })
+        .collect();
     let windows = env.node.platform() == "windows";
     for hook in STANDARD {
         if files.iter().any(|f| f.kind == "standard" && f.hook.as_deref() == Some(hook)) {
@@ -309,6 +346,7 @@ pub fn list(env: &Env, repo: &str) -> NodeResult<HookFiles> {
             deletable: false,
             symlink: false,
             opensvn: false,
+            sample: false,
         });
     }
     let order = |f: &HookEntry| {
@@ -751,6 +789,55 @@ pub fn enable(env: &Env, repo: &str, name: &str) -> NodeResult<HookFiles> {
         }
     }
     list(env, repo)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Failed {
+    pub name: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Replaced {
+    pub replaced: Vec<String>,
+    /// Hooks that are still the sample, with the reason.
+    pub failed: Vec<Failed>,
+    pub files: HookFiles,
+}
+
+/// Whether svn (or OpenSvn's hook) runs this entry: a `.local` script only runs behind OpenSvn's.
+fn runs(files: &[HookEntry], f: &HookEntry) -> bool {
+    if !f.enabled {
+        return false;
+    }
+    let Some(front) = f.hook.as_deref().and_then(|h| h.strip_suffix(".local")) else { return true };
+    files.iter().any(|x| x.kind == "standard" && x.hook.as_deref() == Some(front) && x.exists && x.opensvn)
+}
+
+/// Replace every running hook that is still a failing SVN sample with a script that works, all at
+/// once (fixing one would only let the next one refuse). Each sample is backed up first and its
+/// hook stays on. Anything the user has changed is left alone.
+pub fn use_defaults(env: &Env, repo: &str) -> NodeResult<Replaced> {
+    let dir = hooks_dir(env, repo)?;
+    let files = list(env, repo)?.files;
+    let platform = env.node.platform();
+    let (mut replaced, mut failed) = (Vec::new(), Vec::new());
+    for f in files.iter().filter(|f| f.sample && runs(&files, f)) {
+        let Some(hook) = sample_hook(env, &f.name) else { continue };
+        let mut script = hook_defaults::script(platform, hook);
+        if platform == "windows" {
+            script = script.replace('\n', "\r\n");
+        }
+        let path = dir.join(&f.name);
+        let done = hooks::backup_file(env, &dir, &f.name)
+            .and_then(|_| env.node.write_atomic(&path, script.as_bytes()))
+            .and_then(|_| env.node.set_executable(&path));
+        match done {
+            Ok(()) => replaced.push(f.name.clone()),
+            Err(e) => failed.push(Failed { name: f.name.clone(), error: e.message }),
+        }
+    }
+    Ok(Replaced { replaced, failed, files: list(env, repo)? })
 }
 
 #[cfg(test)]

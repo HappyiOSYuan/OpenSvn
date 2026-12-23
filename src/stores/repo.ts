@@ -12,6 +12,7 @@ import {
   repoBookmarkHide,
   repoBookmarkRemove,
   repoBookmarkRename,
+  repoBookmarkSetUrl,
   repoBookmarksList,
   repoBookmarkUnhide,
   repoCat,
@@ -32,7 +33,7 @@ import {
   svnImportPreview,
   toCommandError,
 } from "../api/svn";
-import type { BlameLine, CommandError, Credentials, ImportPreview, RepoBookmark, RepoCat, RepoEditResult, RepoEntry, RepoInfo, RepoProp, SvnLogEntry } from "../api/types";
+import type { HookFault, BlameLine, CommandError, Credentials, ImportPreview, RepoBookmark, RepoCat, RepoEditResult, RepoEntry, RepoInfo, RepoProp, SvnLogEntry } from "../api/types";
 import { copyText } from "../utils/clipboard";
 import { checkName, nameOf, parentOf, joinPath } from "../utils/files";
 import { copyMessage, firstLine, groupKeyOf, groupLabelOf, isRejection, isStale, sortEntries, urlOf } from "../utils/repo";
@@ -105,6 +106,10 @@ export interface Rejection {
   kind: "authz" | "hook";
   message: string;
   hook: string;
+  /** The hook svn named; null when it did not. */
+  hookName: string | null;
+  /** The hook script itself is broken. */
+  fault: HookFault | null;
   what: string;
   msg: string;
   target: string;
@@ -114,6 +119,7 @@ export interface Rejection {
 
 export type Dlg =
   | { kind: "bm-add"; url?: string }
+  | { kind: "bm-url"; id: string }
   | { kind: "bm-del"; id: string }
   | { kind: "delete"; paths: string[] }
   | { kind: "move"; paths: string[]; dest: string | null; copy: boolean }
@@ -199,6 +205,17 @@ export const useRepoStore = defineStore("repo", () => {
     } catch (e) {
       pod.result({ wcPath: null, tone: "err", title: t("没能改名"), sub: firstLine(toCommandError(e).message) });
     }
+  }
+  /** Change only the bookmark's address (verified first). Its colour and, if open, the view follow it. */
+  async function setBookmarkUrl(id: string, url: string) {
+    const before = bookmarks.value.find((b) => b.id === id);
+    const hue = before ? bmHue(before) : null;
+    const after = await runWithAuth((c) => repoBookmarkSetUrl(id, url, c));
+    await loadBookmarks();
+    const now = bookmarks.value.find((b) => b.id === after.id) ?? after;
+    if (hue && !now.workspaces.length) settings.setHue(bmKey(now), hue);
+    if (currentId.value === id || currentId.value === null) await openBookmark(now.id);
+    pod.result({ wcPath: null, title: t("已修改书签 {name} 的地址", { name: nameOfBm(now) }), sub: now.url, ttl: 4000 });
   }
   async function removeBookmark(id: string) {
     try {
@@ -771,7 +788,7 @@ export const useRepoStore = defineStore("repo", () => {
         rejection.value = {
           kind: err.kind === "authz_denied" ? "authz" : "hook",
           message: err.message,
-          hook: err.hook_output ?? "",
+          hook: err.hook_output ?? "", hookName: err.hook_name ?? null, fault: err.hook_fault ?? null,
           what: spec.what,
           msg: spec.msg,
           target: `/${spec.target}`.replace(/\/+$/, "") || "/",
@@ -1121,7 +1138,7 @@ export const useRepoStore = defineStore("repo", () => {
         return;
       }
       if (isRejection(err)) {
-        rejection.value = { kind: err.kind === "authz_denied" ? "authz" : "hook", message: err.message, hook: err.hook_output ?? "", what: t("导入 {name} 到 {dest}", { name: o.name, dest: o.dest || t("根目录") }), msg: o.msg, target: `/${o.dest}`, user: await userFor(), retry: null };
+        rejection.value = { kind: err.kind === "authz_denied" ? "authz" : "hook", message: err.message, hook: err.hook_output ?? "", hookName: err.hook_name ?? null, fault: err.hook_fault ?? null, what: t("导入 {name} 到 {dest}", { name: o.name, dest: o.dest || t("根目录") }), msg: o.msg, target: `/${o.dest}`, user: await userFor(), retry: null };
         pod.result({ id: "repo-rej", wcPath: null, tone: "err", persistent: true, title: t("没能导入：服务器拒绝了"), sub: t("服务器上什么都没有改"), buttons: [{ label: t("查看原因"), kind: "secondary", run: () => (dlg.value = { kind: "reject" }) }] });
         return;
       }
@@ -1252,6 +1269,7 @@ export const useRepoStore = defineStore("repo", () => {
     addBookmark,
     checkAddress,
     openBookmark,
+    setBookmarkUrl,
     openForWorkspace,
     bookmarkOfWorkspace,
     // view

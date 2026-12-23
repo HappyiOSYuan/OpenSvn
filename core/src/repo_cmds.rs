@@ -51,6 +51,16 @@ pub async fn repo_bookmark_rename(ctx: &Ctx, id: String, name: String) -> Result
     Ok(bookmarks::rename(&config_dir(ctx), &id, &name).await?)
 }
 
+pub async fn repo_bookmark_set_url(
+    ctx: &Ctx,
+    id: String,
+    url: String,
+    credentials: Option<Credentials>,
+) -> Result<bookmarks::Bookmark, CommandError> {
+    let call = call_for(ctx, &url, &credentials).await;
+    call.finish(bookmarks::set_url(&config_dir(ctx), &call.session, &id, &url).await).await
+}
+
 pub async fn repo_bookmark_remove(ctx: &Ctx, id: String) -> Result<(), CommandError> {
     Ok(bookmarks::remove(&config_dir(ctx), &id).await?)
 }
@@ -300,6 +310,8 @@ pub async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Option<Result<Value,
         "repo_bookmark_add" => run!(a = args!(p, { url: String, name: Option<String>, credentials: Creds }) =>
             repo_bookmark_add(ctx, a.url, a.name, a.credentials)),
         "repo_bookmark_rename" => run!(a = args!(p, { id: String, name: String }) => repo_bookmark_rename(ctx, a.id, a.name)),
+        "repo_bookmark_set_url" => run!(a = args!(p, { id: String, url: String, credentials: Creds }) =>
+            repo_bookmark_set_url(ctx, a.id, a.url, a.credentials)),
         "repo_bookmark_remove" => run!(a = args!(p, { id: String }) => repo_bookmark_remove(ctx, a.id)),
         "repo_bookmark_hide" => run!(a = args!(p, { id: String }) => repo_bookmark_hide(ctx, a.id, true)),
         "repo_bookmark_unhide" => run!(a = args!(p, { id: String }) => repo_bookmark_hide(ctx, a.id, false)),

@@ -49,7 +49,7 @@ import type {
   HookConfig,
   HookContent,
   HookFilePreview,
-  HookFiles,
+  HookFiles, HooksReplaced,
   HookMessageConfig,
   HookMessageStatus,
   HookRulesConfig,
@@ -219,6 +219,9 @@ export const hookFileSave = (node: string, repo: string, name: string, content: 
 export const hookFileBackups = (node: string, repo: string, name: string) => call<HookBackup[]>("hook_file_backups", { node, repo, name });
 export const hookFileRestore = (node: string, repo: string, name: string, id: string) => call<HookContent>("hook_file_restore", { node, repo, name, id });
 export const hookEnable = (node: string, repo: string, name: string) => call<HookFiles>("hook_enable", { node, repo, name });
+export const hookDefaultScript = (node: string, hook: string) => call<string>("hook_default_script", { node, hook });
+export const hookUseDefaults = (node: string, repo: string) => call<HooksReplaced>("hook_use_defaults", { node, repo });
+export const serverHookLocate = (url: string, script: string) => call<string | null>("server_hook_locate", { url, script });
 export const hookDisable = (node: string, repo: string, name: string) => call<HookFiles>("hook_disable", { node, repo, name });
 // ---- commit rules (pre-commit) and success message (post-commit) ----
 export const hookRulesGet = (node: string, repo: string) => call<HookRulesStatus>("hook_rules_get", { node, repo });

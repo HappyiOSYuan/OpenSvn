@@ -39,6 +39,15 @@ pub const FULL_THRESHOLD: usize = 500;
 /// count as its own. (`.svn/wc.db` is judged by its content instead, see `WcDbSig`.)
 const OWN_GRACE: Duration = Duration::from_millis(1500);
 
+/// The working copies with a write operation running, watched or not.
+static WRITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Whether one of our write operations is running on `wc`.
+pub fn is_writing(wc: &str) -> bool {
+    let key = key_of(wc);
+    WRITING.lock().unwrap().contains(&key)
+}
+
 /// Modification time and size of `.svn/wc.db` and its `-wal` file.
 type WcDbSig = [Option<(SystemTime, u64)>; 2];
 
@@ -253,16 +262,24 @@ impl WatchHub {
             let span = shared.begin_span(true);
             (shared, tx, span)
         });
-        WriteGuard { inner }
+        let key = key_of(wc);
+        WRITING.lock().unwrap().push(key.clone());
+        WriteGuard { inner, key }
     }
 }
 
 pub struct WriteGuard {
+    key: String,
     inner: Option<(Arc<Shared>, UnboundedSender<Msg>, u64)>,
 }
 
 impl Drop for WriteGuard {
     fn drop(&mut self) {
+        let mut writing = WRITING.lock().unwrap();
+        if let Some(i) = writing.iter().position(|k| *k == self.key) {
+            writing.swap_remove(i);
+        }
+        drop(writing);
         if let Some((shared, tx, span)) = self.inner.take() {
             shared.end_span(span);
             if shared.writes.fetch_sub(1, Ordering::SeqCst) == 1 {

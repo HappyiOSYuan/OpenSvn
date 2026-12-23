@@ -570,6 +570,21 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             let env = env_for(ctx, &a.node).await?;
             out(blocking(move || hook_files::delete(&env, &a.repo, &a.name)).await?)
         }
+        "hook_default_script" => {
+            let a = args!(p, { node: String, hook: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(super::hook_defaults::script(env.node.platform(), &a.hook))
+        }
+        "hook_use_defaults" => {
+            let a = args!(p, { node: String, repo: String });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || hook_files::use_defaults(&env, &a.repo)).await?)
+        }
+        "server_hook_locate" => {
+            let a = args!(p, { url: String, script: String });
+            let env = env_for(ctx, "local").await?;
+            out(blocking(move || Ok(super::locate::hook_repo(&env, &a.url, &a.script))).await?)
+        }
         "hook_enable" => {
             let a = args!(p, { node: String, repo: String, name: String });
             let env = env_for(ctx, &a.node).await?;

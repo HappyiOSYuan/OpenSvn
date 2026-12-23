@@ -236,6 +236,8 @@ pub struct MessageStatus {
     pub files: Vec<String>,
     pub chained_original: Option<String>,
     pub existing_post_commit: Option<String>,
+    /// It is the unchanged SVN sample: only backed up, not kept running.
+    pub existing_sample: bool,
     pub modified: Vec<String>,
     pub permission_issues: Vec<String>,
 }
@@ -293,6 +295,7 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<MessageStatus> {
         defaults: default_config(),
         files: [script, MESSAGE_CONF].iter().filter(|n| names.iter().any(|x| x == **n)).map(|n| n.to_string()).collect(),
         chained_original: hooks::chained_local(env, &names, "post-commit"),
+        existing_sample: existing.as_deref().is_some_and(|n| hooks::is_pristine_sample(env, &hooks_dir, "post-commit", n)),
         existing_post_commit: existing,
         modified: modified(env, &hooks_dir),
         permission_issues,
@@ -307,6 +310,8 @@ pub struct MessagePreview {
     pub sample: String,
     pub files: Vec<HookFile>,
     pub existing_post_commit: Option<String>,
+    /// It is the unchanged SVN sample: only backed up, not kept running.
+    pub existing_sample: bool,
     pub modified: Vec<String>,
 }
 
@@ -326,6 +331,7 @@ pub fn preview(env: &Env, repo: &str, cfg: &MessageConfig) -> NodeResult<Message
         config: cfg,
         files,
         existing_post_commit: st.existing_post_commit,
+        existing_sample: st.existing_sample,
         modified: st.modified,
     })
 }

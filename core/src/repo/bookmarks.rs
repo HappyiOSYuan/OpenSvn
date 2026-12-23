@@ -253,6 +253,43 @@ pub async fn rename(dir: &Path, id: &str, name: &str) -> Result<(), SvnError> {
     save(dir, &stored)
 }
 
+/// Point a bookmark at another address of the same repository (checked with `svn info`). Name and
+/// visibility stay. Working copies are not touched.
+pub async fn set_url(dir: &Path, net: &NetSession, id: &str, url: &str) -> Result<Bookmark, SvnError> {
+    let info = browse::info(net, url, None).await?;
+    if info.root.is_empty() {
+        return Err(SvnError::ParseError(tr!("svn 没有报告仓库根")));
+    }
+    let all = list(dir).await;
+    let found = find(&all, id).ok_or_else(|| not_found(id))?.clone();
+    if !found.uuid.is_empty() && found.uuid != info.uuid {
+        return Err(SvnError::Refused(tr!("这个地址上是另一个仓库，没有修改。要看它请新添加一个书签。")));
+    }
+    if let Some(other) = find(&all, &info.root) {
+        return Err(SvnError::Refused(tr!("这个地址已经有书签「{name}」，没有修改。", name = other.name)));
+    }
+    let mut start = start_of(&info.url, &info.root);
+    if info.kind == "file" {
+        start = start.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
+    }
+    if start.is_empty() {
+        start = found.start.clone();
+    }
+    let entry = Manual { url: info.root.clone(), start, name: found.name.clone(), uuid: info.uuid.clone(), hidden: found.hidden };
+    let _guard = FILE_LOCK.lock();
+    let mut stored = load(dir);
+    match stored.manual.iter_mut().find(|m| same_root(&m.url, id)) {
+        Some(m) => *m = entry.clone(),
+        None => stored.manual.push(entry.clone()),
+    }
+    // A working copy still on the old address would bring a second bookmark back: keep that one hidden.
+    if !found.workspaces.is_empty() {
+        stored.overrides.entry(found.id.trim_end_matches('/').to_string()).or_default().hidden = true;
+    }
+    save(dir, &stored)?;
+    Ok(make(&entry.url, &entry.start, entry.name, "manual", entry.hidden, &entry.uuid, Vec::new()))
+}
+
 /// Delete a manual bookmark (the server and working copies are untouched). A bookmark taken from a
 /// working copy cannot be deleted: it is hidden instead.
 pub async fn remove(dir: &Path, id: &str) -> Result<(), SvnError> {

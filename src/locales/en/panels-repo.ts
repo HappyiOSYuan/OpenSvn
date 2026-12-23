@@ -80,7 +80,6 @@ const table: Record<string, string> = {
   "操作：{what}": "Operation: {what}",
   "位置：{target}": "Path: {target}",
   "被拒原因：没有 {target} 的写权限（authz）": "Reason: no write access to {target} (authz)",
-  "被拒原因：服务器的 pre-commit 钩子拒绝了提交": "Reason: the server's pre-commit hook rejected the commit",
   "提交人：{user}": "Committer: {user}",
   "已复制给管理员的说明": "Copied the note for your administrator",
   "可以直接粘贴到聊天或邮件里": "Paste it into a chat or email",
@@ -229,6 +228,10 @@ const table: Record<string, string> = {
   "来自工作副本「{name}」": "From working copy “{name}”",
   "已隐藏 {n} 个": "{n} hidden",
   "恢复": "Restore",
+  "修改地址": "Change address",
+  "修改地址…": "Change address…",
+  "填 {name} 的新地址。连上并确认是同一个仓库后才会保存。": "Enter the new address of {name}. It is saved only after a connection confirms it is the same repository.",
+  "工作副本「{name}」在用这个仓库。这里只改书签，工作副本的地址要另外改（在工作副本上右键「修改服务器地址…」）。": "The working copy \"{name}\" uses this repository. Only the bookmark changes here; change the working copy's address separately (right-click it, \"Change server address…\").",
 };
 
 export default table;

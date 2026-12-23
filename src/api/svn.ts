@@ -144,6 +144,8 @@ export const settingsSet = (patch: Partial<AppSettings>) => call<AppSettings>("s
 export const workspaceList = () => call<WorkspaceEntry[]>("workspace_list");
 export const workspaceAdd = (path: string) => call<WorkspaceEntry>("workspace_add", { path });
 export const workspaceRemove = (path: string) => call<void>("workspace_remove", { path });
+/** Moves a listed working copy to the system trash and takes it off the list. Never deletes. */
+export const workspaceTrash = (path: string) => call<void>("workspace_trash", { path });
 
 // ---- working copy ----
 export const svnStatus = (path: string) => call<SvnStatus[]>("svn_status", { path });
@@ -539,6 +541,9 @@ export const repoBookmarksList = () => call<RepoBookmark[]>("repo_bookmarks_list
 export const repoBookmarkAdd = (url: string, name?: string | null, credentials?: Credentials) =>
   call<RepoBookmarkAdded>("repo_bookmark_add", { url, name: name ?? null, credentials: credentials ?? null });
 export const repoBookmarkRename = (id: string, name: string) => call<void>("repo_bookmark_rename", { id, name });
+/** Checks the new address with `svn info`, then saves it: only the bookmark changes. */
+export const repoBookmarkSetUrl = (id: string, url: string, credentials?: Credentials) =>
+  call<RepoBookmark>("repo_bookmark_set_url", { id, url, credentials: credentials ?? null });
 /** Manual bookmarks only (one taken from a working copy is hidden instead). */
 export const repoBookmarkRemove = (id: string) => call<void>("repo_bookmark_remove", { id });
 export const repoBookmarkHide = (id: string) => call<void>("repo_bookmark_hide", { id });

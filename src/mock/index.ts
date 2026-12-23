@@ -151,7 +151,7 @@ function manyBlocks(): ConflictDetail {
   };
 }
 
-const BR_CLEAN = ["sw-confirm-clean", "mg-loading", "mg-preview-loading", "mg-panel", "mg-pick", "mg-sync", "mg-preview", "mg-running", "mg-done", "mg-conflict", "mg-undo-confirm", "mg-blocked-mixed", "ci-merge", "ci-rej-authz", "ci-rej-hook", "hp-branch", "hp-pick"];
+const BR_CLEAN = ["sw-confirm-clean", "mg-loading", "mg-preview-loading", "mg-panel", "mg-pick", "mg-sync", "mg-preview", "mg-running", "mg-done", "mg-conflict", "mg-undo-confirm", "mg-blocked-mixed", "ci-merge", "ci-rej-authz", "ci-rej-hook", "ci-rej-start", "ci-rej-fault", "hp-branch", "hp-pick"];
 function initialStatus(name: string): SvnStatus[] {
   if (upf.isUpf(name)) return upf.upfStatus();
   if (isEx(name)) return [...exStatus(), ...fx.statusFirst.filter((x) => x.status !== "modified")];
@@ -179,6 +179,8 @@ function initialStatus(name: string): SvnStatus[] {
     case "ci-merge":
     case "ci-rej-authz":
     case "ci-rej-hook":
+    case "ci-rej-start":
+    case "ci-rej-fault":
     case "hp-branch":
     case "hp-pick":
       return [];
@@ -709,15 +711,21 @@ function handler(cmd: string, payload: unknown): unknown {
     case "snapshot_usage":
       return snapData.usageOf(state.snapshots, state.stashes);
     case "workspace_list":
+      if (scenarioName === "wc-trash-missing") return state.workspaces.map((w, i) => (i === 1 ? { ...w, missing: true } : w));
       return state.workspaces;
     case "workspace_add": {
       if (scenarioName === "set2-welcome-bad") throw err("not_working_copy", "不是工作副本");
       const name = String(a.path).split("/").filter(Boolean).pop() ?? "工作副本";
       const e: WorkspaceEntry = { path: a.path, name, added_at: Date.now(), url: `svn://repo.internal/commerce/${name}/trunk`, revision: 1, branch: "trunk", error: null };
-      state.workspaces.push(e);
-      return e;
+      const known = fx.workspaces.find((w) => w.path === a.path);
+      state.workspaces.push(known ?? e);
+      return known ?? e;
     }
     case "workspace_remove":
+      state.workspaces = state.workspaces.filter((w) => w.path !== a.path);
+      return null;
+    case "workspace_trash":
+      if (scenarioName === "wc-trash-fail") throw err("other", "没有移走：废纸篓拒绝了这个文件夹（权限不够）");
       state.workspaces = state.workspaces.filter((w) => w.path !== a.path);
       return null;
     case "svn_status": {
@@ -898,9 +906,15 @@ function handler(cmd: string, payload: unknown): unknown {
             return never();
           }
           if (baseName === "rv-rej") throw err("hook_rejected", "svn: E165001: Commit blocked by pre-commit hook (exit code 1) with output:\n撤销提交需要变更单号：请在提交说明里写上 CHG-xxxx", { hook_output: "撤销提交需要变更单号：请在提交说明里写上 CHG-xxxx" });
+          if (baseName === "ci-rej-start") throw err("hook_rejected", "svn: E165001: Commit blocked by start-commit hook (exit code 1) with output:\n[start-commit] 拒绝：发版冻结中", { hook_name: "start-commit", hook_output: "[start-commit] 拒绝：发版冻结中" });
+          if (baseName === "ci-rej-fault") {
+            const script = "/Users/linzhiyuan/SvnRepos/team-docs/hooks/start-commit";
+            const output = `${script}: line 77: commit-allower.pl: command not found`;
+            throw err("hook_rejected", `svn: E165001: Commit blocked by start-commit hook (exit code 1) with output:\n${output}`, { hook_name: "start-commit", hook_output: output, hook_fault: { path: script, script: "start-commit", program: "commit-allower.pl", missing: true } });
+          }
           if (baseName === "ci-rej-authz" || baseName === "ci-rej-hook") {
             if (baseName === "ci-rej-authz") throw err("authz_denied", `svn: E220004: Access denied: 'linzhiyuan' has no write access to '/commerce/settlement/trunk'\nsvn: E170013: Commit failed (details follow):\nsvn: E175013: Access to '/commerce/settlement/!svn/txr/4827-1/trunk' forbidden`);
-            throw err("hook_rejected", `svn: E165001: Commit blocked by pre-commit hook (exit code 1) with output:\n[pre-commit] 拒绝：trunk 上禁止修改 svn:mergeinfo。\n如需合并，请联系仓库管理员 zhaoming@yunhe-tech.cn`, { hook_output: "[pre-commit] 拒绝：trunk 上禁止修改 svn:mergeinfo。\n如需合并，请联系仓库管理员 zhaoming@yunhe-tech.cn" });
+            throw err("hook_rejected", `svn: E165001: Commit blocked by pre-commit hook (exit code 1) with output:\n[pre-commit] 拒绝：trunk 上禁止修改 svn:mergeinfo。\n如需合并，请联系仓库管理员 zhaoming@yunhe-tech.cn`, { hook_name: "pre-commit", hook_output: "[pre-commit] 拒绝：trunk 上禁止修改 svn:mergeinfo。\n如需合并，请联系仓库管理员 zhaoming@yunhe-tech.cn" });
           }
           if (baseName === "commit-out-of-date") {
             throw err("out_of_date", `svn: E155011: File out of date: '/trunk/${fx.F_RATE}'`, { code: "E155011" });
@@ -1445,6 +1459,8 @@ async function runBranchScenario(router: Router): Promise<boolean> {
       break;
     case "ci-rej-authz":
     case "ci-rej-hook":
+    case "ci-rej-start":
+    case "ci-rej-fault":
       await merged();
       await router.replace("/commit");
       await waitFor(() => document.querySelector(".cm-submit:not(.dis)"));

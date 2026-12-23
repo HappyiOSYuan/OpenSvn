@@ -1038,9 +1038,121 @@ pub fn workspace_remove(ctx: &Ctx, path: String) -> Result<(), CommandError> {
     Ok(store::remove_workspace(&config_dir(ctx)?, &path)?)
 }
 
+/// Move a listed working copy to the system trash, then take it off the list. Refuses anything
+/// that is not listed, and a working copy with another listed one inside it. Never deletes.
+pub async fn workspace_trash(ctx: &Ctx, path: String) -> Result<(), CommandError> {
+    trash_workspace_with(ctx, path, |p| trash::delete(p).map_err(|e| e.to_string())).await
+}
+
+/// The real path in the form paths are compared in (the usual file systems of macOS and Windows
+/// ignore case; treating two spellings as one only ever refuses more).
+fn comparable(path: &str) -> PathBuf {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+    if cfg!(any(target_os = "macos", windows)) {
+        PathBuf::from(real.to_string_lossy().to_lowercase())
+    } else {
+        real
+    }
+}
+
+pub(crate) async fn trash_workspace_with(
+    ctx: &Ctx,
+    path: String,
+    trash: impl FnOnce(&std::path::Path) -> Result<(), String> + Send + 'static,
+) -> Result<(), CommandError> {
+    let dir = config_dir(ctx)?;
+    let list = store::workspaces(&dir);
+    if !list.iter().any(|w| w.path == path) {
+        return Err(tr!("这个文件夹不在工作副本列表里，没有移动任何东西：{path}", path).into());
+    }
+    validate_wc_path(&path)?;
+    let folder = PathBuf::from(&path);
+    if std::fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(tr!("这个路径是一个链接，没有移动任何东西：{path}", path).into());
+    }
+    let target = comparable(&path);
+    let home = comparable(&crate::server::config::home_dir().to_string_lossy());
+    if home.starts_with(&target) || comparable(&ctx.config_dir.to_string_lossy()).starts_with(&target) {
+        return Err(tr!("这个文件夹里有你的个人目录或 OpenSvn 的数据，不能整个移走：{path}", path).into());
+    }
+    // A listed folder that has become something else since is left alone.
+    if !folder.ancestors().any(|a| a.join(".svn").is_dir()) {
+        return Err(tr!("这个文件夹已经不是工作副本，没有移动它：{path}", path).into());
+    }
+    if let Some(inner) = list.iter().find(|w| w.path != path && comparable(&w.path).starts_with(&target)) {
+        return Err(tr!("里面还有列表中的另一个工作副本：{inner}。请先处理它。", inner = inner.path).into());
+    }
+    if crate::watch::is_writing(&path) {
+        return Err(tr!("这个工作副本上有操作正在进行，等它结束再试。").into());
+    }
+    let watching = ctx.watch.is_watching(&path);
+    ctx.watch.stop(&path);
+    let moved = tokio::task::spawn_blocking(move || trash(&folder)).await.unwrap_or_else(|e| Err(e.to_string()));
+    if let Err(e) = moved {
+        if watching {
+            let _ = ctx.watch.start(ctx, &path);
+        }
+        return Err(tr!("没有移走：{e}", e).into());
+    }
+    status_cache::remove(&ctx.config_dir, &path);
+    Ok(store::remove_workspace(&dir, &path)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A config directory listing `names` (folders with `.svn`, under one temp directory).
+    fn listed(names: &[&str]) -> (tempfile::TempDir, Ctx, Vec<String>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let paths: Vec<String> = names
+            .iter()
+            .map(|n| {
+                let p = tmp.path().join(n);
+                std::fs::create_dir_all(p.join(".svn")).unwrap();
+                p.to_string_lossy().into_owned()
+            })
+            .collect();
+        let entries: Vec<_> = paths.iter().map(|p| serde_json::json!({ "path": p, "name": "w", "added_at": 1 })).collect();
+        std::fs::write(config.join(store::WORKSPACES_FILE), serde_json::to_string(&entries).unwrap()).unwrap();
+        let (ctx, _rx) = Ctx::for_test(config);
+        (tmp, ctx, paths)
+    }
+
+    fn never(_: &std::path::Path) -> Result<(), String> {
+        panic!("must not be moved")
+    }
+
+    #[tokio::test]
+    async fn trash_takes_only_a_listed_working_copy_and_a_failure_keeps_the_list() {
+        let (tmp, ctx, paths) = listed(&["one", "two"]);
+        let other = tmp.path().join("unlisted");
+        std::fs::create_dir_all(other.join(".svn")).unwrap();
+        assert!(trash_workspace_with(&ctx, other.to_string_lossy().into_owned(), never).await.is_err());
+        assert!(other.is_dir());
+
+        let err = trash_workspace_with(&ctx, paths[0].clone(), |_| Err("no permission".into())).await.unwrap_err();
+        assert!(err.message.contains("no permission"), "{err}");
+        assert_eq!(store::workspaces(&ctx.config_dir).len(), 2);
+        assert!(std::path::Path::new(&paths[0]).is_dir());
+
+        let away = tmp.path().join("bin");
+        let to = away.clone();
+        trash_workspace_with(&ctx, paths[0].clone(), move |p| std::fs::rename(p, to).map_err(|e| e.to_string())).await.unwrap();
+        assert!(away.is_dir());
+        let left: Vec<String> = store::workspaces(&ctx.config_dir).into_iter().map(|w| w.path).collect();
+        assert_eq!(left, vec![paths[1].clone()]);
+    }
+
+    #[tokio::test]
+    async fn trash_refuses_a_working_copy_that_holds_another_listed_one() {
+        let (_tmp, ctx, paths) = listed(&["outer", "outer/vendor/inner", "outer-2"]);
+        let err = trash_workspace_with(&ctx, paths[0].clone(), never).await.unwrap_err();
+        assert!(err.message.contains(&paths[1]), "{err}");
+        assert_eq!(store::workspaces(&ctx.config_dir).len(), 3);
+    }
 
     #[test]
     fn windows_build_is_read_from_ver_output() {

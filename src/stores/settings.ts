@@ -59,6 +59,11 @@ export const useSettingsStore = defineStore("settings", () => {
     return HUE_RING.reduce((best, c) => (nearest(c) > nearest(best) ? c : best), HUE_RING[0]);
   }
 
+  function setHue(key: string, hue: WcHue) {
+    hues.value = { ...hues.value, [key]: hue };
+    localStorage.setItem(HUE_KEY, JSON.stringify(hues.value));
+  }
+
   /** Give every working copy in the list a hue (list order = assignment order). New ones get the next free hue. */
   function ensureHues(list: { path: string; url: string | null; branch: string | null }[]) {
     let changed = false;
@@ -170,5 +175,5 @@ export const useSettingsStore = defineStore("settings", () => {
     await setTheme(dark ? "light" : "dark");
   }
 
-  return { theme, autoRefresh, setAutoRefresh, updatePreflight, setUpdatePreflight, diffOptions, showInvisible, extTools, terminalApp, cmdlogDays, setCmdlogDays, setDiffOptions, setShowInvisible, setExtTools, diffAltered, load, setTheme, toggleTheme, hues, ensureHues, ensureHueFor, hueOf };
+  return { theme, autoRefresh, setAutoRefresh, updatePreflight, setUpdatePreflight, diffOptions, showInvisible, extTools, terminalApp, cmdlogDays, setCmdlogDays, setDiffOptions, setShowInvisible, setExtTools, diffAltered, load, setTheme, toggleTheme, hues, ensureHues, setHue, ensureHueFor, hueOf };
 });

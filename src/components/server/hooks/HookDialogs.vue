@@ -8,7 +8,6 @@ import { STANDARD_HOOKS, useHooksStore } from "../../../stores/hooks";
 import { useServerStore } from "../../../stores/server";
 import Btn from "../../ui/Btn.vue";
 import Dialog from "../../ui/Dialog.vue";
-import Seg from "../../ui/Seg.vue";
 import DiffLines from "./DiffLines.vue";
 import { listText, t } from "../../../i18n";
 
@@ -22,11 +21,6 @@ const name = computed(() => h.ed?.name ?? "");
 
 // ---- new hook or file ----
 const fresh = ref("");
-const from = ref<"tmpl" | "blank">("tmpl");
-const FROM: { value: "tmpl" | "blank"; label: string }[] = [
-  { value: "tmpl", get label() { return t("从 .tmpl 示例创建"); } },
-  { value: "blank", get label() { return t("空白脚本"); } },
-];
 const missing = computed(() => STANDARD_HOOKS.map(([n]) => n).filter((n) => !h.slot(n).exists));
 const hookOf = computed(() => {
   const n = fresh.value.trim().replace(/\.(bat|ps1|cmd)$/i, "");
@@ -45,8 +39,22 @@ function create() {
   if (!fileName.value || nameError.value) return;
   const hook = hookOf.value;
   close();
-  if (hook) void h.createFrom(hook, hasTmpl.value && from.value === "tmpl", fileName.value);
+  if (hook) void h.createHook(hook, fileName.value);
   else h.newFile(fileName.value, h.isWindows ? "@echo off\n" : "#!/bin/sh\n");
+}
+
+function reference() {
+  const hook = hookOf.value;
+  close();
+  h.select(`${hook}.tmpl`, true);
+}
+
+// ---- a hook about to be switched on as the sample ----
+const sample = computed(() => (h.dlg?.kind === "sample" ? h.dlg : null));
+function useSample() {
+  const run = sample.value?.run;
+  close();
+  run?.();
 }
 
 // ---- backups ----
@@ -56,7 +64,7 @@ const diff = ref<string | null>(null);
 const bakError = ref("");
 let seq = 0;
 watch(kind, async (k) => {
-  if (k === "new") (fresh.value = ""), (from.value = "tmpl");
+  if (k === "new") fresh.value = "";
   if (k !== "backups") return;
   backups.value = null;
   pick.value = "";
@@ -100,8 +108,12 @@ const askName = computed(() => (h.editorDirty ? name.value : h.rulesDirty ? t("�
       <span v-if="nameError" class="field-err">{{ nameError }}</span>
       <span v-else-if="h.isWindows" class="muted hk-fine">{{ t("Windows 节点上的钩子要带扩展名（.bat、.cmd），标准钩子会自动补 .bat。") }}</span>
     </div>
-    <Seg v-if="hasTmpl" v-model="from" :options="FROM" />
-    <template #footer><Btn variant="out" @click="close">{{ t("取消") }}</Btn><Btn variant="primary" :disabled="!fileName || !!nameError" @click="create">{{ t("创建") }}</Btn></template>
+    <template #footer><Btn v-if="hasTmpl" variant="ghost" @click="reference">{{ t("参考 SVN 示例") }}</Btn><Btn variant="out" @click="close">{{ t("取消") }}</Btn><Btn variant="primary" :disabled="!fileName || !!nameError" @click="create">{{ t("创建") }}</Btn></template>
+  </Dialog>
+
+  <Dialog :open="!!sample" :title="t('{name} 还是原样的 SVN 示例', { name: sample?.hook ?? '' })" :width="480" :icon="TriangleAlert" danger @close="close">
+    <p class="dlg-desc">{{ sample?.hook.startsWith("post-") ? t("操作能成功，但会有警告。") : t("启用后会拒绝所有提交。") }}{{ t("它要用的程序并不存在。") }}</p>
+    <template #footer><Btn variant="out" data-autofocus @click="close">{{ t("取消") }}</Btn><Btn variant="red" @click="useSample">{{ t("仍然启用") }}</Btn></template>
   </Dialog>
 
   <Dialog :open="kind === 'savediff'" :title="t('保存 {name}？', { name })" :width="600" :icon="ListChecks" @close="close">

@@ -129,6 +129,10 @@ export interface CommandError {
   cert?: CertInfo | null;
   /** hook_rejected only: what the hook printed, as it is (svn's own prefix lines removed). */
   hook_output?: string | null;
+  /** hook_rejected only: the hook svn named (start-commit, pre-commit, pre-lock …). */
+  hook_name?: string | null;
+  /** hook_rejected only: the hook script itself is broken (a program it calls is missing). */
+  hook_fault?: HookFault | null;
   /** An interrupted switch / merge: the snapshot to undo it with. */
   snapshot_id?: string | null;
   /** ssh_host_unknown / ssh_host_changed: the key the server presented now. */
@@ -393,6 +397,8 @@ export interface WorkspaceEntry {
   path: string;
   name: string;
   added_at: number;
+  /** The folder is not there any more. */
+  missing?: boolean;
   url: string | null;
   revision: number | null;
   branch: string | null;
@@ -1510,6 +1516,8 @@ export interface HookStatus {
   chained_original: string | null;
   /** A pre-commit that OpenSvn has not chained yet. */
   existing_pre_commit: string | null;
+  /** It is the unchanged SVN sample: only backed up, not kept running. */
+  existing_sample?: boolean;
   files: string[];
   backups: string[];
   /** Files svnserve's account may not be able to use (config not readable by others, script not executable). */
@@ -1528,6 +1536,8 @@ export interface HookPreview {
   platform: "unix" | "windows";
   files: HookFile[];
   existing_pre_commit: string | null;
+  /** It is the unchanged SVN sample: only backed up, not kept running. */
+  existing_sample?: boolean;
   config: HookConfig;
 }
 
@@ -2650,6 +2660,18 @@ export interface CommandError {
 }
 
 // ---- hooks directory, commit rules, post-commit message (2.8.0) ----
+export interface HookFault {
+  /** The script's path on the server. */
+  path: string;
+  script: string;
+  program: string | null;
+  missing: boolean;
+}
+export interface HooksReplaced {
+  replaced: string[];
+  failed: { name: string; error: string }[];
+  files: HookFiles;
+}
 export interface HookEntry {
   name: string;
   /** The hook this file belongs to (`pre-commit`, `pre-commit.local`). */
@@ -2666,6 +2688,8 @@ export interface HookEntry {
   deletable: boolean;
   symlink: boolean;
   opensvn: boolean;
+  /** Still the SVN sample, byte for byte apart from line endings: it would fail. */
+  sample: boolean;
 }
 export interface HookFiles {
   platform: "unix" | "windows";
@@ -2731,6 +2755,8 @@ export interface HookRulesStatus {
   files: string[];
   chained_original: string | null;
   existing_pre_commit: string | null;
+  /** It is the unchanged SVN sample: only backed up, not kept running. */
+  existing_sample?: boolean;
   modified: string[];
   permission_issues: string[];
 }
@@ -2746,6 +2772,8 @@ export interface HookMessageStatus {
   files: string[];
   chained_original: string | null;
   existing_post_commit: string | null;
+  /** It is the unchanged SVN sample: only backed up, not kept running. */
+  existing_sample?: boolean;
   modified: string[];
   permission_issues: string[];
 }

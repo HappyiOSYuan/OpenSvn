@@ -52,6 +52,7 @@ export const serverScenarios: { name: string; board: string; theme?: "light" | "
   { name: "srv-hook-fail", board: "服务端：钩子自检没通过（hook-fail）" },
   { name: "srv-hook-uninstall", board: "服务端：卸载钩子（hook-uninstall）" },
   { name: "srv-hook-outdated", board: "服务端：合并检查脚本是旧版，受保护目录含中文" },
+  { name: "srv-hook-sample", board: "服务端：钩子还是原样的 SVN 示例" },
   { name: "srv-hook-conflict", board: "服务端：保存钩子时文件被别人改过" },
   { name: "srv-bak", board: "服务端：备份（bak）" },
   { name: "srv-bak-dark", board: "服务端：备份（深色）", theme: "dark" },

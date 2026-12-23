@@ -574,6 +574,11 @@ export const useTransferStore = defineStore("transfer", () => {
     tick.value++;
   }
 
+  /** A transfer (checkout, update, commit) of this working copy is running. */
+  function isRunningIn(wcPath: string): boolean {
+    return Object.values(sessions.value).some((s) => s.wcPath === wcPath && isActive(s));
+  }
+
   return {
     sessions,
     tick,
@@ -598,6 +603,7 @@ export const useTransferStore = defineStore("transfer", () => {
     calc,
     counts,
     podSession,
+    isRunningIn,
     latestOf,
     forLog,
     freeze,

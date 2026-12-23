@@ -15,7 +15,7 @@ import type {
 import { usePodStore } from "./pod";
 import { plain, useServerStore } from "./server";
 import { t } from "../i18n";
-import { clauses } from "../i18n";
+import { clauses, listText } from "../i18n";
 
 export interface HookEditor {
   name: string;
@@ -41,7 +41,11 @@ export type HookDialog =
   | { kind: "conflict" }
   | { kind: "overwrite"; modified: string[]; run: () => void }
   | { kind: "convert" }
+  | { kind: "sample"; hook: string; run: () => void }
   | { kind: "rulesRemove" };
+
+/** The samples that fail as they are; `post-*` ones only warn. */
+const FAILING_SAMPLES = ["start-commit", "pre-commit", "post-commit", "post-revprop-change", "post-lock", "post-unlock"];
 
 /** A [hook, when it runs] pair whose text follows the language. */
 const stdHook = (name: string, when: () => string) => Object.defineProperty([name, ""], 1, { get: when, enumerable: true }) as [string, string];
@@ -71,6 +75,8 @@ export const useHooksStore = defineStore("hooks", () => {
   const msgForm = ref({ enabled: false, message: "" });
   const msgBase = ref("");
   const msgError = ref("");
+  /** A script to open once that repository's hooks are read (set from outside the page). */
+  let wanted: { repo: string; file: string } | null = null;
   /** The standard hook or file name shown on the right. */
   const sel = ref("pre-commit");
   /** pre-commit / post-commit: show the entry script instead of the settings. */
@@ -80,7 +86,7 @@ export const useHooksStore = defineStore("hooks", () => {
   /** Unsaved work and somewhere the user wants to go. */
   /** `closing`: the question came from the window refusing to close. */
   const ask = ref<{ go: () => void; closing?: boolean } | null>(null);
-  const busy = ref<"" | "save" | "rules" | "msg" | "toggle">("");
+  const busy = ref<"" | "save" | "rules" | "msg" | "toggle" | "sample">("");
   /** The file list on the left is shown (remembered). */
   const rail = ref(localStorage.getItem("opensvn.hooks.rail") !== "0");
   watch(rail, (v) => localStorage.setItem("opensvn.hooks.rail", v ? "1" : "0"));
@@ -137,6 +143,18 @@ export const useHooksStore = defineStore("hooks", () => {
       reset();
     }
     await refresh();
+    takeWanted();
+  }
+  function takeWanted() {
+    const w = wanted;
+    if (!w || w.repo !== repo() || !files.value) return;
+    wanted = null;
+    select(w.file, true);
+  }
+  /** Open `file` in the editor when that repository's hooks page shows (at once when it already does). */
+  function want(w: { repo: string; file: string }) {
+    wanted = w;
+    if (key === `${nid()}\n${repo()}` && nid() === "local") takeWanted();
   }
   async function loadFiles() {
     const k = key;
@@ -244,18 +262,17 @@ export const useHooksStore = defineStore("hooks", () => {
     if (editorDirty.value) ask.value = { go };
     else go();
   }
-  async function createFrom(hook: string, fromTemplate: boolean, name = fileNameOf(hook)) {
-    let content = isWindows.value ? "@echo off\nexit 0\n" : "#!/bin/sh\nexit 0\n";
-    if (fromTemplate) {
-      try {
-        content = (await api.hookFileRead(nid(), repo(), `${hook}.tmpl`)).content ?? content;
-      } catch (e) {
-        pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能读取 {hook}.tmpl", { hook }), sub: sv.noteErr(e) });
-        return;
-      }
+  /** A new hook starts with a script that lets the work through. */
+  async function createHook(hook: string, name = fileNameOf(hook)) {
+    let content: string;
+    try {
+      content = await api.hookDefaultScript(nid(), hook);
+    } catch (e) {
+      pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能创建 {name}", { name }), sub: sv.noteErr(e) });
+      return;
     }
     dlg.value = null;
-    newFile(name, content);
+    newFile(name, isWindows.value ? content.replace(/\r?\n/g, "\r\n") : content);
   }
 
   let checkTimer = 0;
@@ -302,6 +319,13 @@ export const useHooksStore = defineStore("hooks", () => {
       pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能算出差异"), sub: sv.noteErr(err) });
     }
   }
+  /** `content` is the SVN sample of `hook`, line endings aside. */
+  async function isSample(hook: string, content: string): Promise<boolean> {
+    if (!entry(`${hook}.tmpl`)) return false;
+    const sample = (await api.hookFileRead(nid(), repo(), `${hook}.tmpl`)).content;
+    const plainText = (s: string) => s.replace(/\r\n/g, "\n");
+    return sample !== null && plainText(sample) === plainText(content);
+  }
   /** Check, then show what changes. */
   async function save() {
     const e = ed.value;
@@ -312,7 +336,12 @@ export const useHooksStore = defineStore("hooks", () => {
       if (ed.value !== e) return;
       if (p.base_sha256 !== e.sha) dlg.value = { kind: "conflict" };
       else if (!p.check.ok) stopAtError(p.check);
-      else dlg.value = { kind: "savediff", preview: p };
+      else {
+        const review = () => (dlg.value = { kind: "savediff" as const, preview: p });
+        const hook = e.saved === null ? STANDARD_HOOKS.find(([h]) => fileNameOf(h) === e.name)?.[0] : undefined;
+        if (hook && FAILING_SAMPLES.includes(hook) && (await isSample(hook, e.content))) dlg.value = { kind: "sample", hook, run: review };
+        else review();
+      }
     } catch (err) {
       pod.result({ id: "srv-hook-file", wcPath: null, tone: "err", title: t("没能保存 {name}", { name: e.name }), sub: sv.noteErr(err) });
     } finally {
@@ -412,8 +441,67 @@ export const useHooksStore = defineStore("hooks", () => {
       }
     };
     // The file is renamed: unsaved text in it has to be dealt with first.
-    if (sel.value === hook && editorDirty.value) ask.value = { go: () => void run() };
-    else await run();
+    const proceed = () => {
+      if (sel.value === hook && editorDirty.value) ask.value = { go: () => void run() };
+      else void run();
+    };
+    if (!s.enabled && s.off?.sample && FAILING_SAMPLES.includes(hook)) dlg.value = { kind: "sample", hook, run: proceed };
+    else proceed();
+  }
+
+  // ---------- hooks still the SVN sample ----------
+  /** The ones svn (or OpenSvn's pre-commit / post-commit) runs: they refuse or warn until replaced. */
+  const samples = computed(() => {
+    const list = files.value?.files ?? [];
+    return list.filter((f) => {
+      if (!f.sample || !f.enabled || f.disabled) return false;
+      const front = f.hook?.endsWith(".local") ? f.hook.slice(0, -".local".length) : null;
+      return !front || list.some((x) => x.kind === "standard" && x.hook === front && x.exists && x.opensvn);
+    });
+  });
+  /** Unsaved text in one of `names` is dealt with before the file changes underneath it. */
+  function thenReload(names: string[], change: () => Promise<void>) {
+    const go = async () => {
+      await change();
+      await refresh();
+      const open = ed.value?.name;
+      if (open && names.includes(open) && entry(open)?.exists) await openFile(open);
+    };
+    if (editorDirty.value && ed.value && names.includes(ed.value.name)) ask.value = { go: () => void go() };
+    else void go();
+  }
+  function useDefaults() {
+    if (busy.value) return;
+    thenReload(samples.value.map((f) => f.name), async () => {
+      busy.value = "sample";
+      try {
+        const r = await api.hookUseDefaults(nid(), repo());
+        files.value = r.files;
+        if (r.failed.length)
+          pod.result({ id: "srv-hook-sample", wcPath: null, tone: "err", persistent: true, title: t("{names} 没能换成能用的脚本", { names: listText(r.failed.map((x) => x.name)) }), sub: r.failed[0].error });
+        else pod.result({ id: "srv-hook-sample", wcPath: null, title: t("已换成能用的脚本"), sub: t("{names}，原文件已备份", { names: listText(r.replaced) }), ttl: 6000 });
+        await sv.loadHook();
+      } catch (e) {
+        pod.result({ id: "srv-hook-sample", wcPath: null, tone: "err", persistent: true, title: t("没能换成能用的脚本"), sub: sv.noteErr(e) });
+      } finally {
+        busy.value = "";
+      }
+    });
+  }
+  function disableSample(name: string) {
+    if (busy.value) return;
+    thenReload([name], async () => {
+      busy.value = "toggle";
+      try {
+        files.value = await api.hookDisable(nid(), repo(), name);
+        pod.result({ id: "srv-hook-switch", wcPath: null, title: t("已停用 {hook}", { hook: name }), ttl: 5000 });
+        await sv.loadHook();
+      } catch (e) {
+        pod.result({ id: "srv-hook-switch", wcPath: null, tone: "err", title: t("没能停用 {hook}", { hook: name }), sub: sv.noteErr(e) });
+      } finally {
+        busy.value = "";
+      }
+    });
   }
 
   // ---------- commit rules ----------
@@ -594,7 +682,7 @@ export const useHooksStore = defineStore("hooks", () => {
     rail, files, filesError, rules, rulesForm, rulesError, msg, msgForm, msgError, sel, script, ed, dlg, ask, busy,
     editorDirty, rulesDirty, msgDirty, dirty, isWindows, rulesScript, converted,
     entry, slot, fileNameOf, editorName, anyRule,
-    load, refresh, select, show, openFile, newFile, createFrom, setContent, runCheck, jumpTo, showDiff, save, write, reloadFile, overwrite, restore, toggle,
+    load, refresh, want, select, show, openFile, newFile, createHook, samples, useDefaults, disableSample, setContent, runCheck, jumpTo, showDiff, save, write, reloadFile, overwrite, restore, toggle,
     saveRules, removeRules, convert, restoreTemplates, saveMsg, discard, answer, mayLeave,
   };
 });

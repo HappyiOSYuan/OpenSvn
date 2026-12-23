@@ -371,4 +371,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ("无法创建备份目录：{output}", "Could not create the backup folder: {output}"),
     ("svnadmin hotcopy 退出码 {status}", "svnadmin hotcopy exit code {status}"),
     ("仓库根目录不存在或读不到：{root}", "The repository root folder does not exist or cannot be read: {root}"),
+    // svnserve.rs
+    ("没能停止 svnserve（进程 {pid}）", "Could not stop svnserve (process {pid})"),
 ];

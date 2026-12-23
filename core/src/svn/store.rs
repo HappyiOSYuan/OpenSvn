@@ -353,6 +353,8 @@ pub struct WorkspaceEntry {
     pub path: String,
     pub name: String,
     pub added_at: u64,
+    /// The folder is not there any more.
+    pub missing: bool,
     pub url: Option<String>,
     pub revision: Option<u64>,
     /// `trunk`, `branches/xxx` or `tags/xxx`; None when the URL has none of them.
@@ -420,12 +422,14 @@ pub async fn describe(workspace: Workspace) -> WorkspaceEntry {
         path: workspace.path.clone(),
         name: workspace.name,
         added_at: workspace.added_at,
+        missing: false,
         url: None,
         revision: None,
         branch: None,
         error: None,
     };
     if !Path::new(&workspace.path).is_dir() {
+        entry.missing = true;
         entry.error = Some(tr!("目录不存在：{path}", path = workspace.path).into());
         return entry;
     }

@@ -62,7 +62,6 @@ const table: Record<string, string> = {
   "锁定文件后": "After a file is locked",
   "解锁文件前": "Before a file is unlocked",
   "解锁文件后": "After a file is unlocked",
-  "没能读取 {hook}.tmpl": "Could not read {hook}.tmpl",
   "没能算出差异": "Could not compute the diff",
   "没能保存 {name}": "Could not save {name}",
   "已保存 {name}": "Saved {name}",
@@ -248,6 +247,11 @@ const table: Record<string, string> = {
   "{revs} 等 {n} 个版本出错": "Errors in {revs} and others ({n} revisions)",
   "正在准备": "Preparing",
   "只有管理员可以把分支合并到 /trunk。请把要合并的分支和版本发给管理员。": "Only administrators can merge branches into /trunk. Send the branch and revisions to merge to an administrator.",
+  "没能创建 {name}": "Could not create {name}",
+  "{names} 没能换成能用的脚本": "Could not replace {names}",
+  "已换成能用的脚本": "Replaced with working scripts",
+  "{names}，原文件已备份": "{names}. The originals are backed up",
+  "没能换成能用的脚本": "Could not replace the scripts",
 };
 
 export default table;

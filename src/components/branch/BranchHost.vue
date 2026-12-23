@@ -44,7 +44,7 @@ function retry() {
     <pre class="state-code selectable">{{ br.fail.message }}</pre>
     <div v-if="unreach" class="note info"><Info class="ic" /><span>{{ t('如果服务器换了地址（比如域名或端口变了），可以把工作副本改成新地址，不用重新检出。') }}</span></div>
     <template #footer>
-      <Btn v-if="unreach" variant="ghost" @click="br.fail.open = false; rl.open()">{{ t('服务器地址变了…') }}</Btn>
+      <Btn v-if="unreach" variant="ghost" @click="br.fail.open = false; rl.open()">{{ t('修改服务器地址…') }}</Btn>
       <Btn variant="out" @click="br.fail.open = false">{{ t('关闭') }}</Btn>
       <Btn v-if="br.fail.retry" variant="primary" @click="retry">{{ t('重试') }}</Btn>
     </template>
