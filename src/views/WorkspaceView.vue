@@ -804,7 +804,7 @@ function openMore(e: MouseEvent) {
       { label: t("在{app}中显示", { app: fileManagerName() }), icon: FolderOpen, run: () => void revealInFolder(path.value) },
       { label: t("在终端中打开"), icon: Terminal, run: () => void extras.openInTerminal(path.value, path.value) },
       { label: t("命令记录"), sub: t("这个工作副本运行过的 svn 命令"), icon: ScrollText, run: () => (cmdlog.openFor({ wc: path.value }), void router.push("/log")) },
-      { label: t("服务器地址变了…"), sub: t("服务器换了域名、协议或端口"), icon: Server, run: () => rl.open() },
+      { label: t("修改服务器地址…"), sub: t("服务器换了域名、协议或端口"), icon: Server, run: () => rl.open() },
       { label: t("复制工作副本路径"), icon: Copy, run: () => void copyText(path.value) },
     ],
   };
@@ -1161,7 +1161,7 @@ async function fixAllPairs() {
     <pre class="state-code selectable">{{ wc.updateFail?.message }}</pre>
     <div v-if="unreach" class="note info"><Info class="ic" /><span>{{ t("如果服务器换了地址（比如域名或端口变了），可以把工作副本改成新地址，不用重新检出。") }}</span></div>
     <template #footer>
-      <Btn v-if="unreach" variant="ghost" @click="wc.updateFail!.open = false; rl.open()">{{ t("服务器地址变了…") }}</Btn>
+      <Btn v-if="unreach" variant="ghost" @click="wc.updateFail!.open = false; rl.open()">{{ t("修改服务器地址…") }}</Btn>
       <Btn variant="out" @click="wc.updateFail!.open = false">{{ t("关闭") }}</Btn>
       <Btn variant="primary" @click="wc.updateFail!.open = false; wc.runUpdate(path)">{{ t("重试") }}</Btn>
     </template>

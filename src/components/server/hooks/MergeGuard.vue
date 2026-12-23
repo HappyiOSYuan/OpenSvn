@@ -18,7 +18,9 @@ const installed = computed(() => !!sv.hook?.installed);
 const failed = computed(() => !!sv.hookSelf && !sv.hookSelf.ok);
 const win = computed(() => sv.hook?.platform === "windows");
 const perms = computed(() => sv.hook?.permission_issues ?? []);
-const existing = computed(() => sv.hook?.existing_pre_commit ?? sv.hookPv?.existing_pre_commit ?? sv.hook?.chained_original ?? null);
+/** An unchanged SVN sample is only backed up, never run behind the check. */
+const sample = computed(() => !!(sv.hook?.existing_sample ?? sv.hookPv?.existing_sample));
+const existing = computed(() => (sample.value ? null : sv.hook?.existing_pre_commit ?? sv.hookPv?.existing_pre_commit ?? sv.hook?.chained_original ?? null));
 const script = computed(() => `opensvn-merge-guard${win.value ? ".ps1" : ".sh"}`);
 
 // The install dialog lists the files of the preview.
@@ -122,6 +124,7 @@ async function update() {
     <div class="hk-sec">
       <h4>{{ t("怎么串联") }}</h4>
       <p><T :k="'{entry} 改成入口，先运行 {script}{then}。任何一个拒绝，提交就被拒绝。卸载时恢复成安装前的样子。合并检查放在前面，是为了让自检的测试事务在它这里就被拦下。'" :params="{ entry: win ? 'pre-commit.bat' : 'pre-commit', then: existing ? t('，再运行原来的脚本（改名为 pre-commit.local 原样保留）') : '' }"><template #script><span class="mono">{{ script }}</span></template></T></p>
+      <p v-if="sample">{{ t("现在的 pre-commit 是原样的 SVN 示例：只备份，不再运行。") }}</p>
     </div>
     <div class="hk-row hk-wrap">
       <Btn v-if="!installed" variant="primary" size="sm" :disabled="!cfg.admins.length || !cfg.protected.length" @click="sv.dlg = { kind: 'hookInstall' }"><ShieldCheck class="ic sm inv" />{{ t("安装钩子…") }}</Btn>

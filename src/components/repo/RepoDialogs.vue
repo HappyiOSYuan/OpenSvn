@@ -10,6 +10,7 @@ import { appPath, openDialog as pickFolder } from "../../api/bridge";
 import { useRepoStore, type Dlg } from "../../stores/repo";
 import { checkName, nameOf, parentOf } from "../../utils/files";
 import { bytesText, copyMessage, fileIcon, firstLine, isBranchLayer, joinRepoPath, shortDir } from "../../utils/repo";
+import { faultText, reasonText } from "../../utils/hookReject";
 import Btn from "../ui/Btn.vue";
 import Checkbox from "../ui/Checkbox.vue";
 import Dialog from "../ui/Dialog.vue";
@@ -25,6 +26,40 @@ function as<K extends Dlg["kind"]>(k: K) {
   return d.value?.kind === k ? (d.value as Extract<Dlg, { kind: K }>) : null;
 }
 const sep = () => (navigator.userAgent.includes("Windows") ? "\\" : "/");
+
+// ---------- change a bookmark's address ----------
+const bmu = computed(() => repo.bookmarks.find((b) => b.id === as("bm-url")?.id) ?? null);
+const bmuUrl = ref("");
+const bmuErr = ref("");
+const bmuBusy = ref(false);
+watch(
+  () => as("bm-url")?.id,
+  () => {
+    bmuUrl.value = bmu.value?.url ?? "";
+    bmuErr.value = "";
+  },
+);
+async function saveBmUrl() {
+  const b = bmu.value;
+  const url = bmuUrl.value.trim().replace(/\/+$/, "");
+  if (!b || bmuBusy.value) return;
+  if (!/^(https?|svn|svn\+ssh|file):\/\//i.test(url)) {
+    bmuErr.value = t("地址要以 https://、http://、svn:// 或 svn+ssh:// 开头");
+    return;
+  }
+  if (url === b.url) return close();
+  bmuBusy.value = true;
+  bmuErr.value = "";
+  try {
+    await repo.setBookmarkUrl(b.id, url);
+    close();
+  } catch (e) {
+    const err = e as { kind?: string; message?: string };
+    bmuErr.value = err.kind === "not_found" ? t("服务器上没有这个地址。检查一下有没有拼错") : firstLine(err.message ?? t("没能连上这个地址"));
+  } finally {
+    bmuBusy.value = false;
+  }
+}
 
 // ---------- add bookmark ----------
 const bmUrl = ref("");
@@ -292,7 +327,7 @@ const adminNote = computed(() => {
   if (!r) return "";
   const lines = [t("我的操作被服务器拒绝了，请帮忙看一下。")];
   if (repo.current?.url) lines.push(t("仓库：{url}", { url: repo.current.url }));
-  lines.push(t("操作：{what}", { what: r.what }), t("位置：{target}", { target: r.target }), r.kind === "authz" ? t("被拒原因：没有 {target} 的写权限（authz）", { target: r.target }) : t("被拒原因：服务器的 pre-commit 钩子拒绝了提交"));
+  lines.push(t("操作：{what}", { what: r.what }), t("位置：{target}", { target: r.target }), r.kind === "authz" ? t("被拒原因：没有 {target} 的写权限（authz）", { target: r.target }) : t("被拒原因：{reason}", { reason: r.fault ? faultText(r.fault) : reasonText(r.hookName) }));
   if (r.user) lines.push(t("提交人：{user}", { user: r.user }));
   return lines.join("\n");
 });
@@ -310,7 +345,6 @@ const kb = (e: KeyboardEvent, f: () => void) => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), f());
 };
 void FileDown;
-void CircleAlert;
 </script>
 
 <template>
@@ -334,6 +368,25 @@ void CircleAlert;
     <template #footer>
       <Btn variant="out" @click="close">{{ t('取消') }}</Btn>
       <Btn variant="primary" :loading="bmBusy" @click="addBm">{{ t('添加') }}</Btn>
+    </template>
+  </Dialog>
+
+  <!-- 修改书签的地址 -->
+  <Dialog v-if="as('bm-url') && bmu" :open="true" :title="t('修改地址')" :icon="FolderTree" :width="520" @close="close">
+    <div class="rb-dlg">
+      <p class="dlg-desc" style="margin: 0">{{ t('填 {name} 的新地址。连上并确认是同一个仓库后才会保存。', { name: repo.nameOfBm(bmu) }) }}</p>
+      <div class="fld">
+        <label for="bmu-url">{{ t('地址') }}</label>
+        <div>
+          <input id="bmu-url" v-model="bmuUrl" :class="['inp', 'mono', { err: !!bmuErr }]" data-autofocus type="text" spellcheck="false" style="font: 12.5px var(--mono)" @input="bmuErr = ''" @keydown.enter.prevent="saveBmUrl" />
+          <div v-if="bmuErr" class="fh" style="color: var(--c-conf)">{{ bmuErr }}</div>
+        </div>
+      </div>
+      <div v-if="bmu.workspaces.length" class="note warn"><CircleAlert class="ic" /><span>{{ t('工作副本「{name}」在用这个仓库。这里只改书签，工作副本的地址要另外改（在工作副本上右键「修改服务器地址…」）。', { name: bmu.workspaces[0].name }) }}</span></div>
+    </div>
+    <template #footer>
+      <Btn variant="out" @click="close">{{ t('取消') }}</Btn>
+      <Btn variant="primary" :loading="bmuBusy" @click="saveBmUrl">{{ bmuBusy ? t('正在确认…') : t('保存') }}</Btn>
     </template>
   </Dialog>
 
@@ -541,6 +594,9 @@ void CircleAlert;
     :msg="rej.msg"
     :message="rej.message"
     :hook="rej.hook"
+    :hook-name="rej.hookName"
+    :fault="rej.fault"
+    :url="repo.current?.url ?? ''"
     :admin-note="adminNote"
     :retryable="!!rej.retry"
     @close="close"

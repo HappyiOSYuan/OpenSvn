@@ -35,7 +35,7 @@ const table: Record<string, string> = {
   "。要拿回来，在 r{rev} 的修订详情里对它用「恢复这个文件」。": ". To get it back, use “Restore this file” on it in the details of r{rev}.",
   "。要拿回来，在修订详情里对它用「恢复这个文件」。": ". To get it back, use “Restore this file” on it in revision details.",
   "选择一个文件查看差异": "Select a file to view the diff",
-  "服务器地址变了": "The server address changed",
+  "修改服务器地址": "Change server address",
   "只改工作副本记下的服务器地址，不会改动任何文件，也不用重新检出。": "Only updates the server address stored in the working copy. No files change and nothing needs to be checked out again.",
   "原地址": "Old address",
   "新地址": "New address",

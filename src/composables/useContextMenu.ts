@@ -7,6 +7,8 @@ export interface ContextMenuItem {
   /** A second, quieter line under the label. */
   sub?: string;
   disabled?: boolean;
+  /** Removes or destroys something: drawn in red. */
+  danger?: boolean;
   /** A divider before this item. */
   sepBefore?: boolean;
   /** A check mark at the right edge: the choice in force. */

@@ -45,4 +45,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("复制 {name}", "Copy {name}"),
     ("这不是一条可撤销的复制快照", "This is not a copy snapshot you can undo"),
     ("{to} 已经提交或已经变了，没法撤销复制", "{to} has been committed or changed since, so the copy cannot be undone"),
+    // bookmarks.rs: change the address
+    ("这个地址上是另一个仓库，没有修改。要看它请新添加一个书签。", "This address holds a different repository, so nothing was changed. Add a new bookmark to view it."),
+    ("这个地址已经有书签「{name}」，没有修改。", "The bookmark \"{name}\" already uses this address. Nothing was changed."),
 ];

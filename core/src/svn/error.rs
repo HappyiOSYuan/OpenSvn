@@ -37,7 +37,7 @@ pub enum ErrorKind {
     UuidMismatch,
     /// The server's authorization (authz) refused the write.
     AuthzDenied,
-    /// A server hook (pre-commit) refused the commit; see `hook_output`.
+    /// A server hook refused the operation; see `hook_output`, `hook_name` and `hook_fault`.
     HookRejected,
     /// Server management: svnadmin / svnserve / svnlook was not found on the node.
     ToolMissing,
@@ -218,6 +218,30 @@ pub struct AccessExtra {
     pub key_files: Vec<String>,
 }
 
+/// What a `hook_rejected` error says about the hook; flattened into the error object.
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+pub struct HookExtra {
+    /// The `X` of svn's `... blocked by X hook`; omitted when svn did not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hook_name: Option<String>,
+    /// The hook script itself failed (not a refusal it decided on).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hook_fault: Option<HookFault>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct HookFault {
+    /// The script's path on the server.
+    pub path: String,
+    /// Its file name (`start-commit`, `pre-commit.local`).
+    pub script: String,
+    /// The program it could not run; omitted when the shell did not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// True: the program is not there. False: it is there but cannot be run.
+    pub missing: bool,
+}
+
 /// What every command returns on failure: `{ kind, code, message }`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CommandError {
@@ -233,6 +257,9 @@ pub struct CommandError {
     /// Only for `hook_rejected`: what the hook printed, without svn's own prefix lines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hook_output: Option<Box<String>>,
+    /// Only for `hook_rejected`: which hook, and whether its script is broken.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub hook: Option<Box<HookExtra>>,
     /// Switch / merge that stopped half way: the snapshot to undo it with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot_id: Option<Box<String>>,
@@ -294,6 +321,7 @@ impl CommandError {
             realm: None,
             cert: None,
             hook_output: None,
+            hook: None,
             snapshot_id: None,
             remote: None,
             file: None,
@@ -333,6 +361,7 @@ impl CommandError {
             realm: None,
             cert: None,
             hook_output: None,
+            hook: None,
             snapshot_id: None,
             remote: None,
             file: None,
@@ -439,15 +468,70 @@ fn refused_after_login(text: &str) -> bool {
         && !all_codes(text).iter().any(|c| c == "E170013" || c == "E215004")
 }
 
-/// What a pre-commit hook printed: the lines after svn's
-/// `Commit blocked by pre-commit hook (exit code N) with output:` line, as they are.
+/// The line of svn's `... blocked by X hook (exit code N) with output:`.
+fn blocked_line(lines: &[&str]) -> Option<usize> {
+    lines.iter().position(|l| l.contains("blocked by ") && l.contains(" hook"))
+}
+
+/// The hook svn says refused (`start-commit`, `pre-revprop-change`, ...).
+pub fn hook_name_of(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let line = lines[blocked_line(&lines)?];
+    let rest = &line[line.find("blocked by ")? + "blocked by ".len()..];
+    let (name, after) = rest.split_once(' ')?;
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    (plain && after.starts_with("hook")).then(|| name.to_string())
+}
+
+/// What a hook printed: the lines after svn's
+/// `... blocked by X hook (exit code N) with output:` line, as they are.
 pub fn hook_output_of(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    let Some(at) = lines.iter().position(|l| l.contains("blocked by pre-commit hook") && l.trim_end().ends_with("output:"))
-    else {
+    let Some(at) = blocked_line(&lines).filter(|&at| lines[at].trim_end().ends_with("output:")) else {
         return String::new();
     };
     lines[at + 1..].join("\n").trim_end().to_string()
+}
+
+/// `/…/hooks/NAME: line N: MESSAGE` (bash) or `/…/hooks/NAME: N: MESSAGE` (dash):
+/// (script path, file name, message).
+fn shell_line(line: &str) -> Option<(&str, &str, &str)> {
+    if !line.starts_with('/') {
+        return None;
+    }
+    let dir_end = line.find("/hooks/")? + "/hooks/".len();
+    let name_len = line[dir_end..].find(": ")?;
+    let (path, rest) = line.split_at(dir_end + name_len);
+    let name = &path[dir_end..];
+    if name.is_empty() || name.contains(['/', ' ']) {
+        return None;
+    }
+    let rest = &rest[2..];
+    let rest = rest.strip_prefix("line ").unwrap_or(rest);
+    let (number, message) = rest.split_once(": ")?;
+    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some((path, name, message))
+}
+
+fn missing_program(message: &str) -> Option<&str> {
+    [": command not found", ": not found", ": No such file or directory"].iter().find_map(|end| message.strip_suffix(end))
+}
+
+/// Whether the script of a hook broke on its own. Deliberately narrow: every line of the output
+/// has to be the shell complaining about that script, so a hook's own words are never read as a
+/// fault; then either every line reports a missing program or the exit code is 126 / 127.
+pub fn hook_fault_of(text: &str) -> Option<HookFault> {
+    let lines: Vec<&str> = text.lines().collect();
+    let header = lines[blocked_line(&lines)?];
+    let code: Option<u32> = header.split_once("(exit code ").and_then(|(_, r)| r.split_once(')')).and_then(|(c, _)| c.parse().ok());
+    let output = hook_output_of(text);
+    let parsed = output.lines().filter(|l| !l.trim().is_empty()).map(|l| shell_line(l.trim_end())).collect::<Option<Vec<_>>>()?;
+    let (path, script, message) = *parsed.first()?;
+    if !parsed.iter().all(|p| missing_program(p.2).is_some()) && !matches!(code, Some(126 | 127)) {
+        return None;
+    }
+    let missing = missing_program(message);
+    let program = missing.or_else(|| message.strip_suffix(": Permission denied")).map(str::to_string);
+    Some(HookFault { path: path.to_string(), script: script.to_string(), program, missing: missing.is_some() })
 }
 
 /// Find the first `svn: E######: ...` line. Returns (code, text from that line on).
@@ -500,6 +584,7 @@ impl From<SvnError> for CommandError {
                 let mut error = CommandError::plain(kind, code, message);
                 if kind == ErrorKind::HookRejected {
                     error.hook_output = Some(Box::new(hook_output_of(&text)));
+                    error.hook = Some(Box::new(HookExtra { hook_name: hook_name_of(&text), hook_fault: hook_fault_of(&text) }));
                 }
                 crate::access::annotate(&mut error, &text);
                 error
@@ -549,6 +634,52 @@ impl From<SvnError> for CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rejected(text: &str) -> serde_json::Value {
+        serde_json::to_value(CommandError::from(SvnError::CommandFailed(text.to_string()))).unwrap()
+    }
+
+    #[test]
+    fn hook_name_and_output_of_every_hook() {
+        for (head, hook) in [
+            ("svn: E165001: Commit blocked by start-commit hook (exit code 1) with output:", "start-commit"),
+            ("svn: E165001: Commit blocked by pre-commit hook (exit code 1) with output:", "pre-commit"),
+            ("svn: E165001: Revprop change blocked by pre-revprop-change hook (exit code 1) with output:", "pre-revprop-change"),
+            ("svn: E165001: Lock blocked by pre-lock hook (exit code 1) with output:", "pre-lock"),
+        ] {
+            let v = rejected(&format!("{head}\n请写单号"));
+            assert_eq!(v["kind"], "hook_rejected", "{v}");
+            assert_eq!(v["hook_name"], hook, "{v}");
+            assert_eq!(v["hook_output"], "请写单号", "{v}");
+            assert!(v.get("hook_fault").is_none(), "{v}");
+        }
+        assert_eq!(hook_name_of("svn: E165001: something refused"), None);
+    }
+
+    #[test]
+    fn a_broken_hook_script_is_told_apart_from_a_refusal() {
+        let head = |code: u32| format!("svn: E165001: Commit blocked by start-commit hook (exit code {code}) with output:\n");
+        let v = rejected(&format!("{}/srv/r/hooks/start-commit: line 77: commit-allower.pl: command not found\n", head(1)));
+        assert_eq!(v["hook_fault"]["script"], "start-commit");
+        assert_eq!(v["hook_fault"]["program"], "commit-allower.pl");
+        assert_eq!(v["hook_fault"]["missing"], true);
+        assert_eq!(v["hook_fault"]["path"], "/srv/r/hooks/start-commit");
+        // dash, and a script that is there but may not run.
+        let fault = hook_fault_of(&format!("{}/srv/r/hooks/pre-commit: 3: check.py: not found", head(127))).unwrap();
+        assert_eq!(fault.program.as_deref(), Some("check.py"));
+        let fault = hook_fault_of(&format!("{}/srv/r/hooks/pre-commit: line 3: /x/check: Permission denied", head(126))).unwrap();
+        assert!(!fault.missing);
+        // The hook's own words, alone or next to a shell complaint, are a refusal.
+        for own in [
+            "no such file or directory: 请看说明",
+            "command not found",
+            "/srv/r/hooks/pre-commit: line 3: foo: command not found\n提交说明太短",
+            "/srv/r/hooks/pre-commit: 请看说明: not found",
+        ] {
+            assert_eq!(hook_fault_of(&format!("{}{own}", head(1))), None, "{own}");
+            assert_eq!(hook_fault_of(&format!("{}{own}", head(127))), None, "{own}");
+        }
+    }
 
     #[test]
     fn parses_code_and_message() {

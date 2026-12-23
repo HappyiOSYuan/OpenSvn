@@ -559,9 +559,19 @@ pub(super) fn existing_hook(env: &Env, hooks: &std::path::Path, stem: &str, mark
     None
 }
 
+/// Whether `name` is the SVN sample `<stem>.tmpl` as it came (line endings aside). Such a file
+/// calls programs that are not there, so it is never kept running behind OpenSvn's hook.
+pub(super) fn is_pristine_sample(env: &Env, hooks: &std::path::Path, stem: &str, name: &str) -> bool {
+    let text = |n: &str| file_text(env, &hooks.join(n)).map(|t| t.replace("\r\n", "\n"));
+    text(&format!("{stem}.tmpl")).is_some_and(|t| text(name) == Some(t))
+}
+
 /// Refuse early when chaining would overwrite a `<stem>.local` somebody else made.
 pub(super) fn check_can_chain(env: &Env, hooks: &std::path::Path, stem: &str, marker: &str) -> NodeResult<()> {
-    if let Some((_, ext)) = existing_hook(env, hooks, stem, marker) {
+    if let Some((name, ext)) = existing_hook(env, hooks, stem, marker) {
+        if is_pristine_sample(env, hooks, stem, &name) {
+            return Ok(());
+        }
         if env.node.exists(&hooks.join(format!("{stem}.local{ext}"))) {
             return Err(CommandError::other(tr!("hooks 目录里已经有 {stem}.local{ext}，OpenSvn 不会覆盖它。请先处理这个文件再安装。", stem, ext)));
         }
@@ -569,13 +579,18 @@ pub(super) fn check_can_chain(env: &Env, hooks: &std::path::Path, stem: &str, ma
     Ok(())
 }
 
-/// Back up the repository's own hook and move it to `<stem>.local`.
+/// Back up the repository's own hook and move it to `<stem>.local`. An unchanged SVN sample is
+/// only backed up: kept running, it would refuse every commit.
 pub(super) fn move_aside(env: &Env, hooks: &std::path::Path, stem: &str, marker: &str) -> NodeResult<()> {
     check_can_chain(env, hooks, stem, marker)?;
     if let Some((name, ext)) = existing_hook(env, hooks, stem, marker) {
         // A copy first, then the original moves aside; the chain takes its place.
         backup_file(env, hooks, &name)?;
-        env.node.rename(&hooks.join(&name), &hooks.join(format!("{stem}.local{ext}")))?;
+        if is_pristine_sample(env, hooks, stem, &name) {
+            env.node.remove_file(&hooks.join(&name))?;
+        } else {
+            env.node.rename(&hooks.join(&name), &hooks.join(format!("{stem}.local{ext}")))?;
+        }
     }
     Ok(())
 }
@@ -727,6 +742,8 @@ pub struct HookStatus {
     pub chained_original: Option<String>,
     /// A pre-commit exists that OpenSvn has not chained yet (installing will chain it).
     pub existing_pre_commit: Option<String>,
+    /// That pre-commit is the unchanged SVN sample: it is only backed up, not kept running.
+    pub existing_sample: bool,
     /// The merge check's files that are there.
     pub files: Vec<String>,
     pub backups: Vec<String>,
@@ -805,6 +822,7 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<HookStatus> {
         .collect();
     let chained_original = chained_local(env, &names, "pre-commit");
     let existing = if chained { None } else { existing_hook(env, &hooks, "pre-commit", CHAIN_MARKER).map(|(n, _)| n) };
+    let existing_sample = existing.as_deref().is_some_and(|n| is_pristine_sample(env, &hooks, "pre-commit", n));
     let backups = names.iter().filter(|n| n.contains(".bak-") && n.starts_with("pre-commit")).cloned().collect();
     let fully_installed = installed && parsed.is_some() && names.iter().any(|n| n == guard);
     let disabled = disabled_chain(env, &hooks).guard;
@@ -820,6 +838,7 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<HookStatus> {
         config: parsed.map(|(c, _)| c),
         chained_original,
         existing_pre_commit: existing,
+        existing_sample,
         files,
         backups,
         disabled,
@@ -843,6 +862,7 @@ pub struct HookPreview {
     pub files: Vec<HookFile>,
     /// A pre-commit exists and will be kept as `pre-commit.local`, called after the merge check.
     pub existing_pre_commit: Option<String>,
+    pub existing_sample: bool,
     pub config: HookConfig,
 }
 
@@ -860,6 +880,7 @@ pub fn preview(env: &Env, repo: &str, cfg: &HookConfig) -> NodeResult<HookPrevie
         platform: env.node.platform().into(),
         files,
         existing_pre_commit: st.existing_pre_commit,
+        existing_sample: st.existing_sample,
         config: cfg,
     })
 }

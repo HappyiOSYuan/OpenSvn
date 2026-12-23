@@ -736,6 +736,10 @@ pub(crate) async fn dispatch(ctx: &Ctx, method: &str, p: Value) -> Result<Value,
             let a = args!(p, { path: String });
             encode(commands::workspace_add(ctx, a.path).await)
         }
+        "workspace_trash" => {
+            let a = args!(p, { path: String });
+            encode(commands::workspace_trash(ctx, a.path).await)
+        }
         "workspace_remove" => {
             let a = args!(p, { path: String });
             encode(commands::workspace_remove(ctx, a.path))
@@ -841,6 +845,8 @@ pub async fn run() -> i32 {
     let cleanup_dir = ctx.config_dir.clone();
     tokio::task::spawn_blocking(move || crate::snapshot::cleanup_all(&cleanup_dir));
 
+    // An svnserve left over by a core that was killed is recognised by the record kept here.
+    crate::server::svnserve::GLOBAL.set_record_dir(&ctx.config_dir);
     crate::server::spawn_scheduler(ctx.clone());
     tokio::task::spawn_blocking(crate::ext_tools::sweep_old_temp);
     tokio::task::spawn_blocking(crate::extras::preview::sweep_old_temp);

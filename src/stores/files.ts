@@ -501,7 +501,7 @@ export const useFilesStore = defineStore("files", () => {
   function lockMessage(err: CommandError): string {
     if (err.kind === "locked_by_other") return t("加锁失败：{owner} 已经锁定了这个文件", { owner: err.owner ?? t("别人") });
     if (err.kind === "lock_lost") return t("你的锁已经失效，服务器上没有这把锁了");
-    if (err.kind === "hook_rejected") return t("服务器的钩子拒绝了这次操作");
+    if (err.kind === "hook_rejected") return err.hook_name ? t("服务器的 {hook} 钩子拒绝了这次操作", { hook: err.hook_name }) : t("服务器的钩子拒绝了这次操作");
     return err.message;
   }
   async function doLock(wc: string, targets: string[], comment: string, force = false): Promise<boolean> {
@@ -564,7 +564,7 @@ export const useFilesStore = defineStore("files", () => {
       pod.result({
         wcPath: wc,
         tone: "err",
-        title: err.kind === "hook_rejected" ? t("服务器的钩子拒绝了强制解锁") : t("解锁失败"),
+        title: err.kind === "hook_rejected" ? (err.hook_name ? t("服务器的 {hook} 钩子拒绝了强制解锁", { hook: err.hook_name }) : t("服务器的钩子拒绝了强制解锁")) : t("解锁失败"),
         sub: (err.kind === "hook_rejected" ? err.hook_output : null) ?? err.message,
         persistent: true,
       });

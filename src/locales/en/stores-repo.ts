@@ -85,7 +85,6 @@ const table: Record<string, string> = {
   "退回操作前失败": "Going back failed",
   "撤销合并失败": "Undo merge failed",
   "没有 {target} 的写权限（authz）": "No write access to {target} (authz)",
-  "服务器的 pre-commit 钩子拒绝了提交": "The server's pre-commit hook rejected the commit",
   "请帮忙在 {baseName} 上撤销 {revs}。": "Please reverse {revs} on {baseName}.",
   "请帮忙把 {sourceName} 合并到 {baseName}。": "Please merge {sourceName} into {baseName}.",
   "仓库：{repoRoot}": "Repository: {repoRoot}",
@@ -235,6 +234,9 @@ const table: Record<string, string> = {
   "约 {h} 小时 {m} 分": "about {h} h {m} min",
   "剩余约 {h} 小时 {m} 分": "About {h} h {m} min left",
   "{n} 秒": "{n} s",
+  "已修改书签 {name} 的地址": "Changed the address of the bookmark {name}",
+  "服务器的 {hook} 钩子拒绝了这次操作": "The server's {hook} hook refused this operation",
+  "服务器的 {hook} 钩子拒绝了强制解锁": "The server's {hook} hook refused breaking the lock",
 };
 
 export default table;

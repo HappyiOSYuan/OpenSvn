@@ -117,11 +117,10 @@ const table: Record<string, string> = {
   "提交说明": "Commit message",
   "已自动填写": "Filled in automatically",
   "提交失败，文件版本过旧，请先更新再提交": "Commit failed: files are out of date. Update, then commit",
-  "服务器地址变了…": "Server address changed…",
+  "修改服务器地址…": "Change server address…",
   "看原因和办法": "See why and what to do",
   "服务器拒绝了这次提交": "The server rejected this commit",
   "没有这个目录的写权限。": "You don't have write access to this folder. ",
-  "提交检查（pre-commit 钩子）不允许现在提交到 {where}。": "The pre-commit hook doesn't allow commits to {where} right now. ",
   "这里": "this location",
   "撤销结果还在工作副本里。": "The revert result is still in the working copy.",
   "说明和合并结果都还在。": "Your message and the merge result are still here.",
@@ -138,6 +137,7 @@ const table: Record<string, string> = {
   "正在读取改动…": "Reading changes…",
   "还没有选择文件，勾选左侧要提交的文件": "No files selected. Tick the files to commit on the left",
   "提交 {n} 个文件": "Commit {n} {n|file|files}",
+  "服务器上的 {hook} 脚本坏了，不是你的提交有问题": "The {hook} script on the server is broken. Nothing is wrong with your commit",
 };
 
 export default table;

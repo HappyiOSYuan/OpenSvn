@@ -55,4 +55,12 @@ pub const TABLE: &[(&str, &str)] = &[
     // wcdb.rs
     ("没有 .svn/wc.db", "No .svn/wc.db"),
     ("wc.db 格式 {format} 不支持", "wc.db format {format} is not supported"),
+    // commands.rs: move a working copy to the trash
+    ("这个文件夹不在工作副本列表里，没有移动任何东西：{path}", "This folder is not in the list of working copies. Nothing was moved: {path}"),
+    ("这个路径是一个链接，没有移动任何东西：{path}", "This path is a link. Nothing was moved: {path}"),
+    ("这个文件夹里有你的个人目录或 OpenSvn 的数据，不能整个移走：{path}", "This folder contains your home folder or OpenSvn's data and cannot be moved as a whole: {path}"),
+    ("这个文件夹已经不是工作副本，没有移动它：{path}", "This folder is no longer a working copy, so it was not moved: {path}"),
+    ("里面还有列表中的另一个工作副本：{inner}。请先处理它。", "It contains another working copy from the list: {inner}. Deal with that one first."),
+    ("这个工作副本上有操作正在进行，等它结束再试。", "An operation is running on this working copy. Try again when it has finished."),
+    ("没有移走：{e}", "Nothing was moved: {e}"),
 ];

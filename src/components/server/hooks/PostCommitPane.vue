@@ -7,6 +7,7 @@ import { useServerStore } from "../../../stores/server";
 import Btn from "../../ui/Btn.vue";
 import ErrLine from "../ErrLine.vue";
 import PaneHead from "./PaneHead.vue";
+import SampleBar from "./SampleBar.vue";
 import Toggle from "./Toggle.vue";
 import { listText, t } from "../../../i18n";
 
@@ -52,12 +53,14 @@ const canSave = computed(() => !!st.value && (h.msgDirty || (f.value.enabled && 
         <Btn variant="primary" size="sm" :disabled="!canSave" :loading="h.busy === 'msg'" @click="h.saveMsg()"><Check class="ic sm inv" />{{ t("保存") }}</Btn>
       </template>
     </PaneHead>
+    <SampleBar />
     <div class="hk-body">
       <ErrLine v-if="h.msgError" :text="h.msgError" />
       <div v-if="st?.disabled" class="note warn"><TriangleAlert class="ic" /><span><b>{{ t("post-commit 已停用") }}</b>{{ t("现在提交人看不到这条信息。点左侧开关启用，或重新保存。") }}</span></div>
       <div v-if="st?.modified.length" class="note warn"><TriangleAlert class="ic" /><span><b>{{ t("脚本被手动改过") }}</b><T k="{files}。保存会覆盖它们，覆盖前会先备份。"><template #files><span class="mono">{{ listText(st.modified) }}</span></template></T></span></div>
       <div v-if="st?.permission_issues.length" class="note warn"><TriangleAlert class="ic" /><span><b>{{ t("运行 svnserve 的账号可能用不了这些文件") }}</b><T k="{files}。重新保存一次会改回 755 / 644。"><template #files><span class="mono">{{ listText(st.permission_issues) }}</span></template></T></span><Btn variant="out" size="sm" @click="h.saveMsg()">{{ t("重新保存") }}</Btn></div>
-      <div v-if="st?.existing_post_commit" class="note info"><span><T k="服务器上已有 post-commit。开启后它改名为 {file} 原样保留，先执行它，再显示下面的文字。"><template #file><span class="mono">post-commit.local</span></template></T></span></div>
+      <div v-if="st?.existing_sample" class="note info"><span>{{ t("服务器上的 post-commit 是原样的 SVN 示例。开启后只备份它，不再运行。") }}</span></div>
+      <div v-else-if="st?.existing_post_commit" class="note info"><span><T k="服务器上已有 post-commit。开启后它改名为 {file} 原样保留，先执行它，再显示下面的文字。"><template #file><span class="mono">post-commit.local</span></template></T></span></div>
 
       <div class="hk-sw-row">
         <span><b>{{ t("提交成功后显示自定义信息") }}</b><span>{{ t("提交完成并生成版本号后，把下面的文字发给提交人（默认关闭）") }}</span></span>

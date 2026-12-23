@@ -20,23 +20,31 @@ import {
   Tag,
   Terminal,
   Copy,
+  ListX,
+  Trash2,
+  Waypoints,
   TriangleAlert,
   Upload,
 } from "lucide-vue-next";
 import { computed, onMounted, ref, watch } from "vue";
-import { appInfo } from "../../api/svn";
+import { appInfo, toCommandError } from "../../api/svn";
+import type { WorkspaceEntry } from "../../api/types";
 import { incomingTitle } from "../../utils/wc";
 import { useRoute, useRouter } from "vue-router";
 import Btn from "../ui/Btn.vue";
 import ServerSide from "../server/ServerSide.vue";
 import RepoSide from "../repo/RepoSide.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
+import TrashWcDialog from "./TrashWcDialog.vue";
 import UpdateRow from "../updater/UpdateRow.vue";
 import { openWorkspaceDialog } from "../../actions";
 import { openContextMenu } from "../../composables/useContextMenu";
 import { revealInFolder } from "../../api/bridge";
 import { platformName } from "../../platform";
-import { fileManagerName } from "../../utils/conflict";
+import { fileManagerName, trashName } from "../../utils/conflict";
+import { useRelocateStore } from "../../stores/relocate";
+import { useTransferStore } from "../../stores/transfer";
+import { useWcStore } from "../../stores/wc";
 import { useAccessStore } from "../../stores/access";
 import { useCmdlogStore } from "../../stores/cmdlog";
 import { useExtrasStore } from "../../stores/extras";
@@ -74,16 +82,85 @@ const mg = useMergeStore();
 const cmdlog = useCmdlogStore();
 const extras = useExtrasStore();
 const incoming = useIncomingStore();
+const relocate = useRelocateStore();
+const transfers = useTransferStore();
+const wcs = useWcStore();
 
-/** Right-click on a working copy card: terminal, folder, path, and its command log. */
-function wcMenu(e: MouseEvent, w: { path: string; name: string }) {
+/** Why this working copy cannot be taken away right now; empty when it can. */
+function busyReason(path: string): string {
+  const checkout = (ui.checkout.phase === "running" || ui.checkout.phase === "cancelling") && ui.checkout.dest === path;
+  return checkout || wcs.updating?.path === path || transfers.isRunningIn(path) || pod.busyByPath[path] !== undefined ? t("这个工作副本上有操作正在进行") : "";
+}
+const trashing = ref<WorkspaceEntry | null>(null);
+/** The one to show once `path` is gone: the next in the list, else the one before. */
+function neighbourOf(path: string): string | null {
+  const i = ws.list.findIndex((w) => w.path === path);
+  return (ws.list[i + 1] ?? ws.list[i - 1])?.path ?? null;
+}
+/** After `path` left the list: keep the current one, else take its neighbour, else the welcome page. */
+async function afterGone(path: string, wasCurrent: boolean, next: string | null) {
+  wcs.forget(path);
+  if (wasCurrent && next) ws.select(next);
+  if (!ws.list.length && !inServer.value) await router.push("/welcome");
+}
+async function removeFromList(w: { path: string; name: string }) {
+  const previous = ws.currentPath;
+  const next = neighbourOf(w.path);
+  try {
+    await ws.remove(w.path);
+  } catch (e) {
+    pod.result({ wcPath: null, tone: "err", title: t("没能从列表移除 {name}", { name: w.name }), sub: toCommandError(e).message.split("\n")[0] });
+    return;
+  }
+  // Before the pod: a change of view takes an undo away.
+  await afterGone(w.path, previous === w.path, next);
+  pod.undo({
+    wcPath: null,
+    title: t("已从列表移除 {name}", { name: w.name }),
+    sub: t("电脑上的文件没有动"),
+    seconds: 10,
+    onUndo: () => void restore(w, previous),
+  });
+}
+async function restore(w: { path: string; name: string }, previous: string | null) {
+  try {
+    await ws.add(w.path);
+    ws.select(previous ?? w.path);
+    if (route.name === "welcome") void router.push("/workspace");
+  } catch (e) {
+    pod.result({ wcPath: null, tone: "err", title: t("没能把 {name} 加回列表", { name: w.name }), sub: toCommandError(e).message.split("\n")[0] });
+  }
+}
+async function onTrashed(path: string) {
+  const name = trashing.value?.name ?? "";
+  const wasCurrent = ws.currentPath === path;
+  const next = neighbourOf(path);
+  trashing.value = null;
+  await ws.load();
+  await afterGone(path, wasCurrent, next);
+  pod.result({ wcPath: null, tone: "ok", ttl: 6000, title: t("已把 {name} 移到{trash}", { name, trash: trashName() }), sub: t("服务器上的仓库不受影响。") });
+}
+
+/** Right-click on a working copy card: terminal, folder, path, address, log, and taking it away. */
+function wcMenu(e: MouseEvent, w: WorkspaceEntry) {
+  const busy = busyReason(w.path);
   openContextMenu(e, [
     { label: w.name, head: true, run: () => undefined },
     { label: t("在终端中打开"), icon: Terminal, run: () => void extras.openInTerminal(w.path, w.path) },
     { label: t("在{app}中显示", { app: fileManagerName() }), icon: FolderOpen, run: () => void revealInFolder(w.path) },
     { label: t("复制路径"), icon: Copy, run: () => void navigator.clipboard.writeText(w.path) },
+    { label: t("修改服务器地址…"), icon: Waypoints, disabled: !w.url || !!busy, sub: busy || undefined, run: () => relocate.open(w.path) },
     { label: t("新提交通知"), icon: Bell, sepBefore: true, sub: incoming.menuHint(w.path), checked: incoming.watches(w.path), run: () => void incoming.toggle(w.path, w.name) },
     { label: t("命令记录"), sub: t("只看这个工作副本"), icon: ScrollText, sepBefore: true, run: () => (cmdlog.openFor({ wc: w.path }), void router.push("/log")) },
+    { label: t("从列表移除"), icon: ListX, sepBefore: true, disabled: !!busy, sub: busy || undefined, run: () => void removeFromList(w) },
+    {
+      label: t("移到{trash}…", { trash: trashName() }),
+      icon: Trash2,
+      danger: true,
+      disabled: !!busy || !!w.missing,
+      sub: busy || (w.missing ? t("文件夹已经不在了") : undefined),
+      run: () => (trashing.value = w),
+    },
   ]);
 }
 
@@ -311,6 +388,7 @@ const envTitle = computed(() => {
         <i :class="['dot', { bad: !envOk }]" /><span>{{ envText }}</span><span class="env-r"><ScrollText class="ic" /><span>{{ t("命令记录") }}</span></span>
       </button>
     </div>
+    <TrashWcDialog :wc="trashing" :busy-reason="trashing ? busyReason(trashing.path) : ''" @close="trashing = null" @trashed="onTrashed" />
   </aside>
   <ConfirmDialog
     :open="leaving !== null"

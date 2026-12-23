@@ -10,6 +10,7 @@ import Btn from "../../ui/Btn.vue";
 import ErrLine from "../ErrLine.vue";
 import MergeGuard from "./MergeGuard.vue";
 import PaneHead from "./PaneHead.vue";
+import SampleBar from "./SampleBar.vue";
 import Toggle from "./Toggle.vue";
 import { listText, t } from "../../../i18n";
 
@@ -93,11 +94,13 @@ const toggleMerge = () => (sv.dlg = { kind: merge.value?.installed ? "hookUninst
         <Btn v-if="!h.converted" variant="primary" size="sm" :disabled="!canApply" :title="applyTitle" :loading="h.busy === 'rules'" @click="h.saveRules()"><Check class="ic sm inv" />{{ applied ? t("已应用") : t("应用改动") }}</Btn>
       </template>
     </PaneHead>
+    <SampleBar />
     <div v-if="off" class="me-strip hk-warn"><TriangleAlert class="ic" /><span><b>{{ t("pre-commit 已停用：") }}</b>{{ t("现在所有提交都会直接放行，不会执行下面的检查与原有脚本。随时可以重新启用。") }}</span></div>
     <div v-else class="me-strip"><Info class="ic" /><span>{{ installedAny ? t("提交写入前依次执行：管理员合并检查、提交拦截模板（已开 {n} 条），通过后执行原有脚本。", { n: onCount }) : t("开启下面的检查后，服务器会在提交写入前拦截不合要求的提交。") }}</span></div>
 
     <div class="hk-body">
       <ErrLine v-if="h.rulesError" :text="h.rulesError" />
+      <div v-if="rules?.existing_sample" class="note info"><Info class="ic" /><span>{{ t("现在的 pre-commit 是原样的 SVN 示例。应用规则后只备份它，不再运行。") }}</span></div>
       <div v-if="rules?.disabled" class="note warn"><TriangleAlert class="ic" /><span><b>{{ t("提交拦截规则没有在运行") }}</b>{{ t("pre-commit 处于停用状态。点「重新启用」恢复。") }}</span></div>
       <div v-if="rules?.permission_issues.length" class="note warn"><CircleAlert class="ic" /><span><b>{{ t("运行 svnserve 的账号可能用不了这些文件") }}</b><T k="{files}。重新保存一次规则会改回 755 / 644。"><template #files><span class="mono">{{ listText(rules.permission_issues) }}</span></template></T></span><Btn variant="out" size="sm" @click="h.saveRules(false, rules.config ?? undefined)">{{ t("重新保存") }}</Btn></div>
       <div v-if="h.converted" class="note warn hk-conv">

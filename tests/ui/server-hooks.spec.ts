@@ -181,10 +181,10 @@ test("UI-62 post-commit 失败显示成警告，写明提交已经成功", async
   await expect(page.locator(".pod")).toContainText("提交已经成功");
 });
 
-test("UI-63 新建标准钩子：从示例创建，保存后才写入", async ({ openScenario }) => {
+test("UI-63 新建标准钩子：给放行的脚本，保存后才写入", async ({ openScenario }) => {
   const page = await openScenario("srv-hook");
   await row(page, "start-commit").click();
-  await page.getByRole("button", { name: "从 start-commit.tmpl 创建" }).click();
+  await page.locator(".hk-pane").getByRole("button", { name: "创建", exact: true }).click();
   await expect(row(page, "start-commit")).toContainText("未创建");
   await confirmSave(page, "start-commit");
   await expect(row(page, "start-commit")).not.toContainText("未创建");

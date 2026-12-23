@@ -9,7 +9,7 @@ import { useWorkspaceStore } from "./workspace";
 import { useUptoStore } from "./upto";
 import { t } from "../i18n";
 
-/** 连不上服务器的错误码（更新、切换、提交、取日志）：这时给「服务器地址变了…」。 */
+/** 连不上服务器的错误码（更新、切换、提交、取日志）：这时给「修改服务器地址…」。 */
 export const UNREACH_RE = /E170013|E731001|E670008/;
 
 /** 服务器地址变了（after-commit handoff 6）：校验新地址是同一个仓库，再对工作副本和同一台服务器上的其他工作副本 svn relocate。 */
@@ -20,6 +20,8 @@ export const useRelocateStore = defineStore("relocate", () => {
 
   const dlg = reactive({
     open: false,
+    /** The working copy being changed (not always the current one). */
+    path: "",
     busy: false,
     text: "",
     phase: "idle" as "idle" | "checking" | "ok" | "mismatch" | "unreach",
@@ -28,7 +30,7 @@ export const useRelocateStore = defineStore("relocate", () => {
     /** 勾选要一起改的其他工作副本。 */
     picked: [] as string[],
   });
-  const oldUrl = computed(() => ws.current?.url ?? "");
+  const oldUrl = computed(() => ws.list.find((w) => w.path === dlg.path)?.url ?? "");
   const changed = computed(() => dlg.text.trim() !== "" && dlg.text.trim() !== oldUrl.value);
   const canRun = computed(() => dlg.phase === "ok" && !!dlg.check?.can_relocate && !dlg.busy);
   const count = computed(() => 1 + dlg.picked.length);
@@ -36,8 +38,9 @@ export const useRelocateStore = defineStore("relocate", () => {
 
   let timer = 0;
   let seq = 0;
-  function open() {
-    if (!ws.currentPath) return;
+  function open(path: string | null = ws.currentPath) {
+    if (!path) return;
+    dlg.path = path;
     Object.assign(dlg, { open: true, busy: false, text: oldUrl.value, phase: "idle", check: null, error: "", picked: [] });
   }
   function close() {
@@ -63,7 +66,7 @@ export const useRelocateStore = defineStore("relocate", () => {
     },
   );
   async function runCheck() {
-    const p = ws.currentPath;
+    const p = dlg.path;
     const url = dlg.text.trim();
     if (!p || !url) return;
     const my = ++seq;
@@ -90,7 +93,7 @@ export const useRelocateStore = defineStore("relocate", () => {
   }
 
   async function run() {
-    const p = ws.currentPath;
+    const p = dlg.path;
     if (!p || !canRun.value) return;
     const url = dlg.text.trim();
     const others = [...dlg.picked];
@@ -112,12 +115,14 @@ export const useRelocateStore = defineStore("relocate", () => {
       dlg.busy = false;
       const bad = r.outcomes.filter((o) => !o.ok);
       await ws.load();
-      await wc.refresh(p);
+      // Another working copy than the one on screen: leave it unread, and say so where it shows.
+      const at = p === ws.currentPath ? p : null;
+      if (at) await wc.refresh(p);
       void useUptoStore().refreshPinned(p);
       if (bad.length) {
-        pod.result({ wcPath: p, tone: "warn", persistent: true, title: t("{n} 个工作副本没能改成新地址", { n: bad.length }), sub: bad[0].error?.message.split("\n")[0] ?? bad[0].path });
+        pod.result({ wcPath: at, tone: "warn", persistent: true, title: t("{n} 个工作副本没能改成新地址", { n: bad.length }), sub: bad[0].error?.message.split("\n")[0] ?? bad[0].path });
       } else {
-        pod.result({ wcPath: p, tone: "ok", ttl: 6000, title: t("已改为新地址"), sub: t("{host}，{n} 个工作副本，文件都没有变", { host, n }), buttons: [{ label: t("现在更新"), kind: "link", run: () => void wc.runUpdate(p) }] });
+        pod.result({ wcPath: at, tone: "ok", ttl: 6000, title: t("已改为新地址"), sub: t("{host}，{n} 个工作副本，文件都没有变", { host, n }), buttons: [{ label: t("现在更新"), kind: "link", run: () => void wc.runUpdate(p) }] });
       }
     } catch (e) {
       pod.clear(id);
@@ -129,7 +134,7 @@ export const useRelocateStore = defineStore("relocate", () => {
         return;
       }
       dlg.open = false;
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("没能改成新地址"), sub: err.message.split("\n")[0] });
+      pod.result({ wcPath: p === ws.currentPath ? p : null, tone: "err", persistent: true, title: t("没能改成新地址"), sub: err.message.split("\n")[0] });
     }
   }
 

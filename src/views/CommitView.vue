@@ -34,6 +34,7 @@ import { useUpfStore } from "../stores/upf";
 import { isSshKind, segments } from "../utils/access";
 import FileStat from "../components/ui/FileStat.vue";
 import Skeleton from "../components/ui/Skeleton.vue";
+import { faultText, notAllowedText } from "../utils/hookReject";
 import { useMergeStore } from "../stores/merge";
 import { useClStore } from "../stores/changelist";
 import { useCommitStore, type PcFinding } from "../stores/commit";
@@ -497,7 +498,7 @@ async function submit() {
         tone: "err",
         persistent: true,
         title: t("提交被服务器拒绝了"),
-        sub: err.kind === "authz_denied" ? t("没有这个目录的写权限") : t("服务器的提交检查没有通过"),
+        sub: err.kind === "authz_denied" ? t("没有这个目录的写权限") : err.hook_fault ? t("服务器上的 {hook} 脚本坏了，不是你的提交有问题", { hook: err.hook_fault.script }) : t("服务器的提交检查没有通过"),
         buttons: [{ label: t("查看原因"), kind: "link", run: () => (mg.rejDlg.open = true) }],
       });
     } else if (err.kind !== "auth_required" && err.kind !== "cert_untrusted" && err.kind !== "cancelled") cs.error = err;
@@ -1155,7 +1156,7 @@ onBeforeUnmount(() => {
             <span class="t">
               <b>{{ cs.error.kind === "out_of_date" ? t('提交失败，文件版本过旧，请先更新再提交') : t('提交失败') }}</b>
               <span class="raw">{{ cs.error.message }}</span>
-              <button v-if="UNREACH_RE.test(cs.error.message)" type="button" class="link-btn" @click="rl.open()">{{ t("服务器地址变了…") }}</button>
+              <button v-if="UNREACH_RE.test(cs.error.message)" type="button" class="link-btn" @click="rl.open()">{{ t("修改服务器地址…") }}</button>
               <button v-if="isSshKind(cs.error.kind)" type="button" class="link-btn" @click="access.showSsh(cs.error, requestSubmit)">{{ t("看原因和办法") }}</button>
             </span>
             <button type="button" class="x" :aria-label="t('关闭')" @click="cs.error = null"><X class="ic" /></button>
@@ -1164,7 +1165,7 @@ onBeforeUnmount(() => {
             <ShieldX class="ic" />
             <span class="t">
               <b>{{ t("服务器拒绝了这次提交") }}</b>
-              <span>{{ rej.kind === "authz" ? t('没有这个目录的写权限。') : t('提交检查（pre-commit 钩子）不允许现在提交到 {where}。', { where: branch || t('这里') }) }}{{ revRec ? t('撤销结果还在工作副本里。') : t('说明和合并结果都还在。') }}</span>
+              <span>{{ rej.kind === "authz" ? t('没有这个目录的写权限。') : rej.fault ? faultText(rej.fault) : notAllowedText(rej.hookName, branch || t('这里')) }}{{ revRec ? t('撤销结果还在工作副本里。') : t('说明和合并结果都还在。') }}</span>
               <button type="button" class="link-btn" @click="mg.rejDlg.open = true">{{ t("查看原因") }}</button>
             </span>
           </div>

@@ -42,7 +42,7 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <Dialog :open="d.open" :title="t('服务器地址变了')" :width="540" :icon="Server" @close="rl.close()">
+  <Dialog :open="d.open" :title="t('修改服务器地址')" :width="540" :icon="Server" @close="rl.close()">
     <p class="dlg-desc" style="margin: 0">{{ t("只改工作副本记下的服务器地址，不会改动任何文件，也不用重新检出。") }}</p>
     <div class="rl-f"><label>{{ t("原地址") }}</label><div class="rl-old mono ell" :title="rl.oldUrl">{{ rl.oldUrl }}</div></div>
     <div class="rl-f">

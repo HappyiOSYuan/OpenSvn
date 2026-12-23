@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from "../../i18n";
-import { ChevronDown, Eye, FolderDown, EyeOff, Database, Link2, Pencil, Plus, Trash2 } from "lucide-vue-next";
+import { ChevronDown, Eye, FolderDown, EyeOff, Database, Link2, Pencil, Plus, Waypoints, Trash2 } from "lucide-vue-next";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { RepoBookmark } from "../../api/types";
@@ -64,6 +64,7 @@ function menuFor(e: MouseEvent, b: RepoBookmark) {
   const items: FMenuItem[] = [
     { label: t("打开"), run: () => void open(b) },
     { label: t("改名"), icon: Pencil, run: () => startRename(b) },
+    { label: t("修改地址…"), icon: Waypoints, run: () => (repo.dlg = { kind: "bm-url", id: b.id }) },
     { label: t("复制地址"), icon: Link2, run: () => void copyText(b.url) },
     { label: t("检出…"), icon: FolderDown, run: () => void checkout(b) },
     { sep: true },

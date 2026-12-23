@@ -9,6 +9,7 @@ import Seg from "../../ui/Seg.vue";
 import CodeArea from "./CodeArea.vue";
 import DiffLines from "./DiffLines.vue";
 import PaneHead from "./PaneHead.vue";
+import SampleBar from "./SampleBar.vue";
 import Toggle from "./Toggle.vue";
 import { t } from "../../../i18n";
 
@@ -20,11 +21,6 @@ const entry = computed(() => (ed.value ? h.entry(ed.value.name) : undefined));
 const name = computed(() => ed.value?.name ?? h.sel);
 const template = computed(() => entry.value?.kind === "template");
 const readonly = computed(() => !!ed.value?.data && (!ed.value.data.editable || template.value));
-/** `pre-commit.tmpl` -> `pre-commit`, when that hook does not exist yet. */
-const createFor = computed(() => {
-  const hook = template.value ? name.value.replace(/\.tmpl$/, "") : "";
-  return STANDARD_HOOKS.some(([n]) => n === hook) && !h.slot(hook).exists ? hook : "";
-});
 const hasTemplate = computed(() => !!h.entry(`${h.sel}.tmpl`));
 const origin = computed<[string, string]>(() => {
   const e = entry.value;
@@ -70,11 +66,12 @@ const MODES: { value: "code" | "diff"; label: string }[] = [
         </template>
       </template>
     </PaneHead>
+    <SampleBar />
 
-    <EmptyState v-if="!ed" :title="t('尚未创建 {name}', { name: h.sel })" :desc="t('触发时机：{when}。可以基于 SVN 自带的 {name}.tmpl 示例创建，或新建空白脚本。', { when: std?.[1] ?? '', name: h.sel })">
+    <EmptyState v-if="!ed" :title="t('尚未创建 {name}', { name: h.sel })" :desc="t('触发时机：{when}。新建的脚本直接放行，再按需要往里加检查。', { when: std?.[1] ?? '' })">
       <template #icon><FileCode class="ic" /></template>
-      <Btn v-if="hasTemplate" variant="primary" size="sm" @click="h.createFrom(h.sel, true)"><Plus class="ic sm inv" />{{ t("从 {name}.tmpl 创建", { name: h.sel }) }}</Btn>
-      <Btn variant="out" size="sm" @click="h.createFrom(h.sel, false)">{{ t("新建空白脚本") }}</Btn>
+      <Btn variant="primary" size="sm" @click="h.createHook(h.sel)"><Plus class="ic sm inv" />{{ t("创建") }}</Btn>
+      <Btn v-if="hasTemplate" variant="out" size="sm" @click="h.select(`${h.sel}.tmpl`, true)"><FileCode class="ic sm" />{{ t("参考 SVN 示例") }}</Btn>
     </EmptyState>
     <div v-else-if="ed.loading" class="hk-wait"><LoaderCircle class="ic spin" />{{ t("正在读取") }}</div>
     <ErrorState v-else-if="ed.error" :title="t('没能读取 {name}', { name: ed.name })" :detail="ed.error">
@@ -87,7 +84,6 @@ const MODES: { value: "code" | "diff"; label: string }[] = [
       <div class="me-strip hk-strip">
         <span :class="['tag sm', origin[0]]">{{ origin[1] }}</span>
         <span :class="['hk-grow', { ell: !inUse }]">{{ inUse ? t("正在使用的提交拦截脚本，改动后点「保存」生效") : when }}</span>
-        <Btn v-if="createFor" variant="primary" size="xs" @click="h.createFrom(createFor, true)"><Plus class="ic sm inv" />{{ t("以此创建 {name}", { name: createFor }) }}</Btn>
         <Btn v-if="h.editorDirty" variant="ghost" size="xs" @click="h.discard()">{{ t("放弃改动") }}</Btn>
         <span class="hk-num">{{ t("{n} 行", { n: lineCount }) }}</span>
       </div>

@@ -74,7 +74,7 @@ function run(i: number) {
       <template v-for="(it, i) in contextMenu.items" :key="it.label">
         <div v-if="it.sepBefore" class="m-sep" />
         <div v-if="it.head" class="m-h">{{ it.label }}</div>
-        <button v-else type="button" class="side-menu-item" :role="it.checked !== undefined ? 'menuitemradio' : 'menuitem'" :aria-checked="it.checked" :disabled="it.disabled" :aria-disabled="it.disabled" @click="!it.disabled && run(i)">
+        <button v-else type="button" class="side-menu-item" :class="{ red: it.danger }" :role="it.checked !== undefined ? 'menuitemradio' : 'menuitem'" :aria-checked="it.checked" :disabled="it.disabled" :aria-disabled="it.disabled" @click="!it.disabled && run(i)">
           <component :is="it.icon" v-if="it.icon" class="ic sm" />
           <span v-if="it.sub" class="m-t">{{ it.label }}<span class="m-s">{{ it.sub }}</span></span><template v-else>{{ it.label }}</template>
           <span v-if="it.checked !== undefined" class="menu-check"><Check v-if="it.checked" class="ic sm" /></span>

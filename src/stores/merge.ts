@@ -2,7 +2,7 @@ import { defineStore } from "pinia";
 import { computed, reactive, ref, watch } from "vue";
 import { runWithAuth } from "../api/runWithAuth";
 import { mergeEligible, mergePrecheck, mergePreview, mergeUndo, onSvnProgress, svnAuthList, svnCancel, svnMerge, toCommandError } from "../api/svn";
-import type { CommandError, MergePrecheck, MergePreview, SvnLogEntry } from "../api/types";
+import type { HookFault, CommandError, MergePrecheck, MergePreview, SvnLogEntry } from "../api/types";
 import { copyText } from "../utils/clipboard";
 import { refOf } from "../utils/branch";
 import { usePodStore } from "./pod";
@@ -12,6 +12,7 @@ import { useWcStore } from "./wc";
 import { useWorkspaceStore } from "./workspace";
 import { useWsViewStore } from "./wsView";
 import { goto, useBranchStore } from "./branch";
+import { faultText, reasonText } from "../utils/hookReject";
 import { t } from "../i18n";
 import { listText } from "../i18n";
 
@@ -46,6 +47,10 @@ export interface Rejection {
   kind: "authz" | "hook";
   message: string;
   hook: string;
+  /** The hook svn named; null when it did not. */
+  hookName: string | null;
+  /** The hook script itself is broken. */
+  fault: HookFault | null;
   /** "/trunk" */
   target: string;
   user: string;
@@ -554,7 +559,7 @@ export const useMergeStore = defineStore("merge", () => {
       return root && url.startsWith(root) ? url.slice(root.length) || "/" : `/${refOf(url).full}`;
     })();
     const user = await usernameFor(ws.list.find((w) => w.path === p)?.url);
-    rejections.value = { ...rejections.value, [p]: { kind: err.kind === "authz_denied" ? "authz" : "hook", message: err.message, hook: err.hook_output ?? "", target, user } };
+    rejections.value = { ...rejections.value, [p]: { kind: err.kind === "authz_denied" ? "authz" : "hook", message: err.message, hook: err.hook_output ?? "", hookName: err.hook_name ?? null, fault: err.hook_fault ?? null, target, user } };
     rejDlg.open = true;
     return true;
   }
@@ -568,7 +573,7 @@ export const useMergeStore = defineStore("merge", () => {
     const rj = rejectionOf(p);
     const rec = recordOf(p);
     if (!rj) return "";
-    const reason = rj.kind === "authz" ? t("没有 {target} 的写权限（authz）", { target: rj.target }) : t("服务器的 pre-commit 钩子拒绝了提交");
+    const reason = rj.kind === "authz" ? t("没有 {target} 的写权限（authz）", { target: rj.target }) : rj.fault ? faultText(rj.fault) : reasonText(rj.hookName);
     const lines: string[] = [];
     if (rec) {
       lines.push(rec.kind === "revert" ? t("请帮忙在 {baseName} 上撤销 {revs}。", { baseName: rec.baseName, revs: revText(rec.revs) }) : t("请帮忙把 {sourceName} 合并到 {baseName}。", { sourceName: rec.sourceName, baseName: rec.baseName }));

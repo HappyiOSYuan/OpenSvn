@@ -333,6 +333,8 @@ export const scenarios: ScenarioInfo[] = [
   { name: "ci-merge", board: "提交合并结果" },
   { name: "ci-rej-authz", board: "提交被拒：没有权限" },
   { name: "ci-rej-hook", board: "提交被拒：钩子拒绝" },
+  { name: "ci-rej-start", board: "提交被拒：start-commit 钩子拒绝" },
+  { name: "ci-rej-fault", board: "提交被拒：钩子脚本自己坏了" },
   // ---- 加载状态（骨架，命令不返回，保持不结束；对应的「加载完成」画板是去掉 -loading 的同名场景） ----
   { name: "files", board: "工作区：全部文件（加载完成，files-loading 的对照）" },
   { name: "files-loading", board: "工作区：全部文件，读取目录中（骨架）" },

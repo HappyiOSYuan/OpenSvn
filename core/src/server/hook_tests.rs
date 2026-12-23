@@ -773,3 +773,117 @@ async fn rpc_methods_of_the_hooks() {
     let params = json!({ "node": "local", "repo": "proj", "name": "helper.sh", "id": id });
     println!("hook_file_restore {}", super::api::dispatch(&ctx, "hook_file_restore", params).await.unwrap().unwrap());
 }
+
+fn svn_ok(server: &Server, args: &[&str]) -> String {
+    let (ok, out) = server.client("svn", "root1", args);
+    assert!(ok, "{out}");
+    out
+}
+
+/// Copy the SVN sample onto the hook, executable.
+fn put_sample(server: &Server, hook: &str) {
+    let dir = server.env.repo_path("proj").join("hooks");
+    std::fs::copy(dir.join(format!("{hook}.tmpl")), dir.join(hook)).unwrap();
+    server.env.node.set_executable(&dir.join(hook)).unwrap();
+}
+
+#[test]
+fn every_default_script_lets_work_through() {
+    let s = server();
+    let dir = s.env.repo_path("proj").join("hooks");
+    for hook in hook_files::STANDARD {
+        let script = super::hook_defaults::script(s.env.node.platform(), hook);
+        assert!(script.contains("# 参数："), "{hook}");
+        hook_files::save(&s.env, "proj", hook, &script, None, false).unwrap();
+        assert!(dir.join(hook).is_file(), "{hook}");
+    }
+    let u = s.url();
+    let wc = s.dir.path().join("wc");
+    svn_ok(&s, &["checkout", &format!("{u}/trunk"), &wc.to_string_lossy()]);
+    std::fs::write(wc.join("a.txt"), "a").unwrap();
+    let file = wc.join("a.txt").to_string_lossy().into_owned();
+    svn_ok(&s, &["add", &file]);
+    svn_ok(&s, &["commit", "-m", "add a file", &wc.to_string_lossy()]);
+    let out = svn_ok(&s, &["lock", &file]);
+    assert!(!out.contains("warning"), "{out}");
+    let out = svn_ok(&s, &["unlock", &file]);
+    assert!(!out.contains("warning"), "{out}");
+    let out = svn_ok(&s, &["propset", "--revprop", "-r", "1", "svn:log", "改过的说明", &u]);
+    assert!(!out.contains("warning"), "{out}");
+    // History properties other than the message stay as they are.
+    let (ok, out) = s.client("svn", "root1", &["propset", "--revprop", "-r", "1", "svn:author", "someone", &u]);
+    assert!(!ok && out.contains("pre-revprop-change"), "{out}");
+}
+
+/// The state found on a user's computer: all nine hooks created from the samples, then the
+/// "message required" rule switched on (by a version that kept the sample pre-commit running).
+#[test]
+fn one_repair_fixes_every_sample_at_once() {
+    let s = server();
+    let dir = s.env.repo_path("proj").join("hooks");
+    for hook in hook_files::STANDARD {
+        put_sample(&s, hook);
+    }
+    let mut rules = RulesConfig::default();
+    rules.require_message.enabled = true;
+    rules.require_message.min_chars = 3;
+    // OpenSvn now only backs the sample up; put it behind the rules as older versions did.
+    hook_rules::save(&s.env, "proj", &rules, false).unwrap();
+    assert!(!dir.join("pre-commit.local").exists());
+    std::fs::copy(dir.join("pre-commit.tmpl"), dir.join("pre-commit.local")).unwrap();
+    s.env.node.set_executable(&dir.join("pre-commit.local")).unwrap();
+
+    let u = s.url();
+    let wc = s.dir.path().join("wc");
+    svn_ok(&s, &["checkout", &format!("{u}/trunk"), &wc.to_string_lossy()]);
+    let file = wc.join("a.txt").to_string_lossy().into_owned();
+    std::fs::write(&file, "a").unwrap();
+    svn_ok(&s, &["add", &file]);
+    let wc = wc.to_string_lossy().into_owned();
+    let commit = ["commit", "-m", "要有冲突了", wc.as_str()];
+    let (ok, out) = s.client("svn", "root1", &commit);
+    assert!(!ok, "{out}");
+    let fault = crate::svn::error::hook_fault_of(&out).unwrap_or_else(|| panic!("{out}"));
+    assert_eq!((fault.script.as_str(), fault.program.as_deref()), ("start-commit", Some("commit-allower.pl")));
+    assert_eq!(super::locate::hook_repo(&s.env, &u, &fault.path).as_deref(), Some("proj"));
+    assert_eq!(super::locate::hook_repo(&s.env, "svn://other.example/proj", &fault.path), None);
+
+    let done = hook_files::use_defaults(&s.env, "proj").unwrap();
+    assert!(done.failed.is_empty(), "{:?}", done.failed);
+    let mut names = done.replaced.clone();
+    names.sort();
+    assert_eq!(names, ["post-commit", "post-lock", "post-revprop-change", "post-unlock", "pre-commit.local", "start-commit"]);
+    for name in &done.replaced {
+        assert!(!hook_files::backups(&s.env, "proj", name).unwrap().is_empty(), "{name}");
+        assert!(done.files.files.iter().any(|f| &f.name == name && f.enabled && !f.sample), "{name}");
+    }
+
+    let (ok, out) = s.client("svn", "root1", &["commit", "-m", "短", &wc]);
+    assert!(!ok && crate::svn::error::hook_name_of(&out).as_deref() == Some("pre-commit"), "{out}");
+    assert_eq!(crate::svn::error::hook_fault_of(&out), None, "{out}");
+    let out = svn_ok(&s, &commit);
+    assert!(!out.contains("arning"), "{out}");
+    for args in [&["lock", file.as_str()][..], &["unlock", file.as_str()], &["propset", "--revprop", "-r", "1", "svn:log", "改过的说明", u.as_str()]] {
+        let out = svn_ok(&s, args);
+        assert!(!out.contains("arning"), "{args:?}: {out}");
+    }
+}
+
+#[test]
+fn an_edited_sample_is_never_replaced_and_a_sample_is_not_chained() {
+    let s = server();
+    let dir = s.env.repo_path("proj").join("hooks");
+    put_sample(&s, "start-commit");
+    let edited = std::fs::read_to_string(dir.join("start-commit")).unwrap() + "# mine\n";
+    std::fs::write(dir.join("start-commit"), &edited).unwrap();
+    assert!(hook_files::use_defaults(&s.env, "proj").unwrap().replaced.is_empty());
+    assert_eq!(std::fs::read_to_string(dir.join("start-commit")).unwrap(), edited);
+
+    put_sample(&s, "post-commit");
+    let cfg = MessageConfig { message: "提交成功".into() };
+    let preview = hook_message::preview(&s.env, "proj", &cfg).unwrap();
+    assert!(preview.existing_sample);
+    hook_message::save(&s.env, "proj", &cfg, false).unwrap();
+    assert!(!dir.join("post-commit.local").exists());
+    assert!(!hook_files::backups(&s.env, "proj", "post-commit").unwrap().is_empty());
+}

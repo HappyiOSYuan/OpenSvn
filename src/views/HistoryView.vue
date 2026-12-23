@@ -1020,7 +1020,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
     <div v-else-if="!search.active && error && entries.length === 0" class="paper h2-paper-fill">
       <ErrorState :title="t('读取历史失败')" :detail="error.message">
         <Btn variant="primary" @click="loadFirst"><RefreshCw class="ic sm inv" />{{ t("重试") }}</Btn>
-        <Btn v-if="UNREACH_RE.test(error.message)" @click="rl.open()">{{ t("服务器地址变了…") }}</Btn>
+        <Btn v-if="UNREACH_RE.test(error.message)" @click="rl.open()">{{ t("修改服务器地址…") }}</Btn>
         <Btn v-if="isSshKind(error.kind)" @click="access.showSsh(error, loadFirst)">{{ t("看原因和办法") }}</Btn>
       </ErrorState>
     </div>

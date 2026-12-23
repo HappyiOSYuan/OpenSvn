@@ -525,6 +525,8 @@ pub struct RulesStatus {
     pub files: Vec<String>,
     pub chained_original: Option<String>,
     pub existing_pre_commit: Option<String>,
+    /// It is the unchanged SVN sample: only backed up, not kept running.
+    pub existing_sample: bool,
     /// OpenSvn scripts edited by hand: saving or removing needs `confirmOverwrite`.
     pub modified: Vec<String>,
     pub permission_issues: Vec<String>,
@@ -574,6 +576,7 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<RulesStatus> {
         defaults: RulesConfig::default(),
         files: [script, RULES_CONF].iter().filter(|n| names.iter().any(|x| x == **n)).map(|n| n.to_string()).collect(),
         chained_original: hooks::chained_local(env, &names, "pre-commit"),
+        existing_sample: existing.as_deref().is_some_and(|n| hooks::is_pristine_sample(env, &hooks_dir, "pre-commit", n)),
         existing_pre_commit: existing,
         modified: modified(env, &hooks_dir),
         permission_issues,
@@ -588,6 +591,8 @@ pub struct RulesPreview {
     /// The ticket format as the regular expression the script uses.
     pub ticket_pattern: Option<String>,
     pub existing_pre_commit: Option<String>,
+    /// It is the unchanged SVN sample: only backed up, not kept running.
+    pub existing_sample: bool,
     pub modified: Vec<String>,
 }
 
@@ -620,6 +625,7 @@ pub fn preview(env: &Env, repo: &str, cfg: &RulesConfig) -> NodeResult<RulesPrev
         config: cfg,
         files,
         existing_pre_commit: st.existing_pre_commit,
+        existing_sample: st.existing_sample,
         modified: st.modified,
     })
 }

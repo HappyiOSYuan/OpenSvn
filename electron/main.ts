@@ -30,7 +30,7 @@ const WRITE_METHODS = new Set([
   "hook_rules_save", "hook_rules_remove", "hook_message_save", "hook_message_remove",
   "user_disable", "user_enable", "note_set", "repo_verify", "backup_verify",
   "server_schedule_save", "server_schedule_remove", "server_schedule_run", "repo_dump", "repo_load",
-  "users_import_apply", "authz_copy_apply",
+  "users_import_apply", "authz_copy_apply", "hook_use_defaults", "workspace_trash",
 ]);
 let writesRunning = 0;
 let notifier: Notifier;
@@ -152,6 +152,7 @@ const METHODS = new Set([
   "workspace_list",
   "workspace_add",
   "workspace_remove",
+  "workspace_trash",
   "server_nodes",
   "server_node_set",
   "server_node_add",
@@ -207,6 +208,9 @@ const METHODS = new Set([
   "hook_file_backups",
   "hook_file_restore",
   "hook_file_delete",
+  "hook_default_script",
+  "hook_use_defaults",
+  "server_hook_locate",
   "hook_enable",
   "hook_disable",
   "hook_rules_get",
@@ -245,6 +249,7 @@ const METHODS = new Set([
   "repo_bookmarks_list",
   "repo_bookmark_add",
   "repo_bookmark_rename",
+  "repo_bookmark_set_url",
   "repo_bookmark_remove",
   "repo_bookmark_hide",
   "repo_bookmark_unhide",

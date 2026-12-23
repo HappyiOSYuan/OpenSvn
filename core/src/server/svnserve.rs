@@ -4,11 +4,12 @@
 
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::env::Env;
 use super::node::NodeResult;
@@ -176,6 +177,23 @@ pub fn base_url(host: &str, port: u16) -> String {
     }
 }
 
+/// What identifies the svnserve we started, kept in the config directory while it runs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Record {
+    pid: u32,
+    port: u16,
+    root: String,
+    exe: String,
+    listen_host: String,
+    /// The process start time as the system tells it: a reused pid has another one.
+    process_start: String,
+    started_at: i64,
+}
+
+const RECORD_FILE: &str = "svnserve_process.json";
+/// How long a verified process is believed before the system is asked again.
+const CHECK_TTL: Duration = Duration::from_secs(10);
+
 struct Running {
     child: Child,
     port: u16,
@@ -190,28 +208,181 @@ impl Drop for Running {
     }
 }
 
+/// (command line, start time) of a running process.
+#[cfg(unix)]
+fn query(pid: u32) -> Option<(String, String)> {
+    let ps = |field: &str| {
+        let locale = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
+        let out = Command::new("/bin/ps")
+            .args(["-ww", "-p", &pid.to_string(), "-o", field])
+            .env("LC_ALL", locale)
+            .env("TZ", "UTC")
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !text.is_empty()).then_some(text)
+    };
+    Some((ps("command=")?, ps("lstart=")?))
+}
+
+#[cfg(windows)]
+fn query(pid: u32) -> Option<(String, String)> {
+    use std::os::windows::process::CommandExt;
+    let script = format!(
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $p=Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; \
+if($p){{$p.ExecutablePath; $p.CommandLine; $p.CreationDate.ToUniversalTime().ToString('o')}}"
+    );
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(0x0800_0000)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut lines = text.lines().map(str::trim);
+    let (exe, command, start) = (lines.next()?, lines.next()?, lines.next()?);
+    Some((format!("{exe}\n{command}"), start.to_string()))
+}
+
+/// Executable, root and port of the process are the recorded ones.
+#[cfg(unix)]
+fn same_command(record: &Record, command: &str) -> bool {
+    command == format!("{} -d --foreground -r {} --listen-port {} --listen-host {}", record.exe, record.root, record.port, record.listen_host)
+}
+
+#[cfg(windows)]
+fn same_command(record: &Record, command: &str) -> bool {
+    let Some((exe, line)) = command.split_once('\n') else { return false };
+    let line = line.replace('"', "");
+    exe.eq_ignore_ascii_case(&record.exe) && line.contains(&format!("-r {} --listen-port {} ", record.root, record.port))
+}
+
+fn verified(record: &Record) -> bool {
+    record.pid > 1
+        && i32::try_from(record.pid).is_ok()
+        && query(record.pid).is_some_and(|(command, start)| start == record.process_start && same_command(record, &command))
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only asks whether the process exists; `pid` was checked to be above 1.
+    i32::try_from(pid).is_ok_and(|p| p > 1 && unsafe { libc::kill(p, 0) } == 0)
+}
+
+#[cfg(windows)]
+fn alive(_pid: u32) -> bool {
+    true
+}
+
+/// End a process that was just verified to be ours, and wait until it is gone.
+fn end(record: &Record) -> Result<(), CommandError> {
+    #[cfg(unix)]
+    {
+        // SAFETY: `verified` accepted the pid (above 1, fits i32) a moment ago.
+        unsafe { libc::kill(record.pid as i32, libc::SIGKILL) };
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill").args(["/F", "/PID", &record.pid.to_string()]).creation_flags(0x0800_0000).output();
+    }
+    let started = Instant::now();
+    while verified(record) {
+        if started.elapsed() > Duration::from_secs(3) {
+            return Err(CommandError::other(tr!("没能停止 svnserve（进程 {pid}）", pid = record.pid)));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Manager {
     inner: Mutex<Option<Running>>,
+    /// Where the record lives; without it nothing is recorded and nothing taken over.
+    record_dir: Mutex<Option<PathBuf>>,
+    /// A recorded svnserve that is not our child, and when it was last verified.
+    adopted: Mutex<Option<(Record, Instant)>>,
 }
 
-pub static GLOBAL: Manager = Manager { inner: Mutex::new(None) };
+pub static GLOBAL: Manager = Manager { inner: Mutex::new(None), record_dir: Mutex::new(None), adopted: Mutex::new(None) };
 
 impl Manager {
     pub fn new() -> Manager {
         Manager::default()
     }
 
-    /// Whether our own svnserve is up (and forget it if it has exited).
-    pub fn is_running(&self) -> bool {
+    pub fn set_record_dir(&self, dir: &Path) {
+        if let Ok(mut slot) = self.record_dir.lock() {
+            *slot = Some(dir.to_path_buf());
+        }
+    }
+
+    fn record_file(&self) -> Option<PathBuf> {
+        Some(self.record_dir.lock().ok()?.as_ref()?.join(RECORD_FILE))
+    }
+
+    fn write_record(&self, record: &Record) {
+        let Some(file) = self.record_file() else { return };
+        let tmp = file.with_extension("json.tmp");
+        // Failing to record only means the server cannot be taken over later.
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(text) = serde_json::to_vec(record) {
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, &file);
+            }
+        }
+    }
+
+    fn forget_record(&self) {
+        if let Some(file) = self.record_file() {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    /// The svnserve a previous core left running, if the record still describes exactly it.
+    /// `fresh` asks the system again; a record that no longer fits is dropped, nothing is killed.
+    fn adopted(&self, fresh: bool) -> Option<Record> {
+        let mut slot = self.adopted.lock().ok()?;
+        if let Some((record, checked)) = slot.as_ref() {
+            if !fresh && checked.elapsed() < CHECK_TTL && alive(record.pid) {
+                return Some(record.clone());
+            }
+        }
+        *slot = None;
+        let file = self.record_file()?;
+        let text = std::fs::read(&file).ok()?;
+        match serde_json::from_slice::<Record>(&text).ok().filter(verified) {
+            Some(record) => {
+                *slot = Some((record.clone(), Instant::now()));
+                Some(record)
+            }
+            None => {
+                let _ = std::fs::remove_file(&file);
+                None
+            }
+        }
+    }
+
+    /// Whether our own svnserve is up as a child (and forget it if it has exited).
+    fn child_running(&self) -> bool {
         let Ok(mut guard) = self.inner.lock() else { return false };
         if let Some(r) = guard.as_mut() {
             if matches!(r.child.try_wait(), Ok(None)) {
                 return true;
             }
             *guard = None;
+            self.forget_record();
         }
         false
+    }
+
+    /// Whether our own svnserve is up: a child, or one taken over from the record.
+    pub fn is_running(&self) -> bool {
+        self.child_running() || self.adopted(false).is_some()
     }
 
     pub fn status(&self, env: &Env) -> ServerStatus {
@@ -234,20 +405,21 @@ impl Manager {
             ssh: None,
             fingerprint: None,
         };
-        if self.is_running() {
-            if let Ok(guard) = self.inner.lock() {
-                if let Some(r) = guard.as_ref() {
-                    status.state = "running".into();
-                    status.pid = Some(r.child.id());
-                    status.port = r.port;
-                    status.root = r.root.clone();
-                    status.started_at = Some(r.started);
-                    status.uptime_secs = Some((unix_now() - r.started).max(0));
-                    status.local_url = base_url("127.0.0.1", r.port);
-                    status.lan_urls = status.lan_addresses.iter().map(|ip| base_url(ip, r.port)).collect();
-                    return status;
-                }
-            }
+        let child = if self.child_running() {
+            self.inner.lock().ok().and_then(|g| g.as_ref().map(|r| (r.child.id(), r.port, r.root.clone(), r.started)))
+        } else {
+            None
+        };
+        if let Some((pid, port, root, started)) = child.or_else(|| self.adopted(false).map(|r| (r.pid, r.port, r.root, r.started_at))) {
+            status.state = "running".into();
+            status.pid = Some(pid);
+            status.port = port;
+            status.root = root;
+            status.started_at = Some(started);
+            status.uptime_secs = Some((unix_now() - started).max(0));
+            status.local_url = base_url("127.0.0.1", port);
+            status.lan_urls = status.lan_addresses.iter().map(|ip| base_url(ip, port)).collect();
+            return status;
         }
         status.state = match probe_port(port) {
             PortState::Free => "stopped",
@@ -335,8 +507,20 @@ impl Manager {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        let started = unix_now();
+        if let Some((_, process_start)) = self.record_file().and_then(|_| query(child.id())) {
+            self.write_record(&Record {
+                pid: child.id(),
+                port,
+                root: env.cfg.root.clone(),
+                exe: svnserve.path.clone(),
+                listen_host: env.cfg.listen_host().to_string(),
+                process_start,
+                started_at: started,
+            });
+        }
         *self.inner.lock().map_err(|_| CommandError::other(tr!("svnserve 状态锁已损坏")))? =
-            Some(Running { child, port, root: env.cfg.root.clone(), started: unix_now() });
+            Some(Running { child, port, root: env.cfg.root.clone(), started });
         Ok(self.status(env))
     }
 
@@ -344,9 +528,19 @@ impl Manager {
     pub fn stop(&self, env: &Env) -> NodeResult<ServerStatus> {
         let taken = self.inner.lock().map_err(|_| CommandError::other(tr!("svnserve 状态锁已损坏")))?.take();
         match taken {
-            Some(running) => drop(running),
+            Some(running) => {
+                drop(running);
+                self.forget_record();
+            }
             None => {
-                if probe_port(env.cfg.port) == PortState::Svnserve {
+                // Verified again right before it is ended: the pid may have been reused.
+                if let Some(record) = self.adopted(true) {
+                    end(&record)?;
+                    self.forget_record();
+                    if let Ok(mut slot) = self.adopted.lock() {
+                        *slot = None;
+                    }
+                } else if probe_port(env.cfg.port) == PortState::Svnserve {
                     return Err(CommandError::with_kind(
                         ErrorKind::ExternalSvnserve,
                         tr!("正在运行的 svnserve 不是 OpenSvn 启动的，OpenSvn 不会停止它。"),
@@ -359,8 +553,14 @@ impl Manager {
 
     /// Stop quietly (the app is going away).
     pub fn shutdown(&self) {
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.take();
+        let child = self.inner.lock().ok().and_then(|mut guard| guard.take());
+        if child.is_some() {
+            drop(child);
+            self.forget_record();
+        } else if let Some(record) = self.adopted(true) {
+            if end(&record).is_ok() {
+                self.forget_record();
+            }
         }
     }
 }

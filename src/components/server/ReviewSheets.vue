@@ -298,7 +298,8 @@ const roleText: Record<string, [string, string]> = {
       <div class="sv-sec">{{ t("会改动的文件") }}</div>
       <div class="eff">
         <div v-for="f in hookFiles" :key="f.name" class="eff-r"><span class="mono" style="width: 210px; flex: none">{{ f.name }}</span><span :class="['tag sm', roleText[f.role]?.[1] ?? 'add']">{{ roleText[f.role]?.[0] ?? t("新建") }}</span></div>
-        <div v-if="sv.hookPv?.existing_pre_commit" class="eff-r"><span class="mono" style="width: 210px; flex: none">pre-commit.local</span><span class="tag add sm">{{ t("新建") }}</span><span class="muted ell" style="font-size: 12px">{{ t("原来的 pre-commit 内容，原样复制；原文件会先备份") }}</span></div>
+        <p v-if="sv.hookPv?.existing_sample" class="dlg-desc">{{ t("现在的 pre-commit 是原样的 SVN 示例：只备份，不再运行。") }}</p>
+        <div v-else-if="sv.hookPv?.existing_pre_commit" class="eff-r"><span class="mono" style="width: 210px; flex: none">pre-commit.local</span><span class="tag add sm">{{ t("新建") }}</span><span class="muted ell" style="font-size: 12px">{{ t("原来的 pre-commit 内容，原样复制；原文件会先备份") }}</span></div>
       </div>
       <template v-if="sv.hookStep !== null">
         <div class="sv-sec">{{ t("进度") }}</div>

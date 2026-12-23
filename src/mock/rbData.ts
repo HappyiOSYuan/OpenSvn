@@ -262,9 +262,10 @@ function bookmarks(env: RbEnv): RepoBookmark[] {
     { id: ROOT3, url: ROOT3, start: "", start_url: ROOT3, name: "ops-console", source: "manual", hidden: false, uuid: "a4", workspaces: [] },
   ];
   if (env.scenario === "rb-bm-empty") return [];
-  return list.map((b) => ({ ...b, ...(extraNames[b.id] ? { name: extraNames[b.id] } : {}) }));
+  return list.map((b) => ({ ...b, ...(extraNames[b.id] ? { name: extraNames[b.id] } : {}), ...(movedUrls[b.id] ? { url: movedUrls[b.id] } : {}) }));
 }
 const extraNames: Record<string, string> = {};
+const movedUrls: Record<string, string> = {};
 const hiddenIds = new Set<string>();
 const removed = new Set<string>();
 
@@ -294,6 +295,14 @@ export function rbMock(cmd: string, a: Record<string, any>, env: RbEnv): unknown
       const url = String(a.url).replace(/\/+$/, "");
       const { repo } = repoOf(url);
       return { bookmark: { id: repo.root, url: repo.root, start: "", start_url: repo.root, name: a.name || repo.root.split("/").pop(), source: "manual", hidden: false, uuid: "x", workspaces: [] }, existed: false };
+    }
+    case "repo_bookmark_set_url": {
+      const url = String(a.url).replace(/\/+$/, "");
+      const b = bookmarks(env).find((x) => x.id === a.id);
+      if (!b) throw err("not_found", "没有这个书签");
+      if (/other-repo/.test(url)) throw err("other", "这个地址上是另一个仓库，没有修改。要看它请新添加一个书签。");
+      movedUrls[b.id] = url;
+      return { ...b, url };
     }
     case "repo_bookmark_rename":
       extraNames[String(a.id)] = String(a.name);
