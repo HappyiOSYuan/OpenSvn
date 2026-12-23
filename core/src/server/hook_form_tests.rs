@@ -994,7 +994,12 @@ fn without_a_utf8_locale_chinese_rules_refuse() {
     save(&s, "pre-commit", pre_commit(vec![]));
     allowed(s.put("x", "%E4%B8%AD%E6%96%87", 1));
     let out = lock(&s, "dev1", "trunk/%E4%B8%AD%E6%96%87", &[]);
-    assert!(out.contains("blocked by pre-lock"), "svnserve in the C locale must not let it pass: {out}");
+    // Not locked, either way: the script refuses (macOS), or svnserve cannot even start a hook
+    // whose argument it cannot convert (Linux).
+    let refused_it = out.contains("blocked by pre-lock") || (out.contains("Failed to start") && out.contains("pre-lock' hook"));
+    assert!(out.contains("E200009") && refused_it, "svnserve in the C locale must not let it pass: {out}");
+    let repo = s.env.repo_path("proj").to_string_lossy().into_owned();
+    assert_eq!(s.env.run_tool_ok("svnlook", &["lock", &repo, "/trunk/中文"]).unwrap(), "");
 }
 
 #[test]

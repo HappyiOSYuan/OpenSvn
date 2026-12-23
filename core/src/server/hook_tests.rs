@@ -844,7 +844,9 @@ fn one_repair_fixes_every_sample_at_once() {
     let (ok, out) = s.client("svn", "root1", &commit);
     assert!(!ok, "{out}");
     let fault = crate::svn::error::hook_fault_of(&out).unwrap_or_else(|| panic!("{out}"));
-    assert_eq!((fault.script.as_str(), fault.program.as_deref()), ("start-commit", Some("commit-allower.pl")));
+    // The sample names the program alone or (Linux) by its full path.
+    let program = fault.program.as_deref().and_then(|p| std::path::Path::new(p).file_name()?.to_str());
+    assert_eq!((fault.script.as_str(), program), ("start-commit", Some("commit-allower.pl")), "{out}");
     assert_eq!(super::locate::hook_repo(&s.env, &u, &fault.path).as_deref(), Some("proj"));
     assert_eq!(super::locate::hook_repo(&s.env, "svn://other.example/proj", &fault.path), None);
 
