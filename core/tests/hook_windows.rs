@@ -112,8 +112,10 @@ fn locks() {
     let lock = |user: &str, steal: bool, path: &str| r.attempt("pre-lock", user, 1, "10:00", steal, path).0;
     assert_eq!(lock("dev1", false, "/trunk/a.PSD"), 0);
     assert_eq!(lock("dev3", false, "/trunk/a.psd"), 1);
-    assert_eq!(lock("dev3", false, "/trunk/a.txt"), 0);
-    assert_eq!(lock("dev3", false, "/branches/a.psd"), 0);
+    assert_eq!(lock("dev3", false, "/trunk/a.txt"), 1);
+    assert_eq!(lock("dev3", false, "/branches/a.psd"), 1);
+    assert_eq!(lock("dev1", false, "/trunk/a.txt"), 1);
+    assert_eq!(lock("dev1", false, "/branches/a.psd"), 1);
     assert_eq!(lock("dev1", true, "/trunk/a.psd"), 1);
     assert_eq!(r.real("pre-lock", &["/trunk/a.psd", "dev3", "comment", "0"], ""), (1, "不能锁定这个文件。".to_string()));
     assert_eq!(r.real("pre-lock", &["/trunk/a.psd", "dev1", "comment", "0"], "").0, 0);

@@ -253,7 +253,8 @@ foreach ($p in $wanted) { if (Test-Under $path $p) { $inPath = $true } }
 $kinds = @($cfg.extensions)
 $inKind = $kinds.Count -eq 0
 foreach ($x in $kinds) { if ($path.ToLowerInvariant().EndsWith('.' + $x)) { $inKind = $true } }
-if (-not $inPath -or -not $inKind) { Finish 0 }
+# Only these folders and file types may be locked, whoever asks.
+if (-not $inPath -or -not $inKind) { Write-Err $cfg.message; Finish 1 }
 if (@($cfg.allowed).Count -gt 0 -and -not (Test-Listed $cfg.allowed $user)) { Write-Err $cfg.message; Finish 1 }
 if ($steal -eq '1' -and $cfg.forbid_steal -and -not (Test-Listed $cfg.steal_exceptions $user)) { Write-Err $cfg.message; Finish 1 }
 Finish 0

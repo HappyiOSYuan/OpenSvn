@@ -1,22 +1,25 @@
 <script setup lang="ts">
-import { Check, CircleAlert, FileCode, History, Info, LoaderCircle, Lock, Plus, RefreshCw, Terminal, TriangleAlert } from "lucide-vue-next";
+import { CircleAlert, FileCode, History, Info, LoaderCircle, Lock, Plus, RefreshCw, Terminal, TriangleAlert } from "lucide-vue-next";
 import { computed } from "vue";
 import { STANDARD_HOOKS, useHooksStore } from "../../../stores/hooks";
+import { hookTitle, hookWhen, isHook, stateTag } from "../../../utils/hookForm";
 import Btn from "../../ui/Btn.vue";
 import EmptyState from "../../ui/EmptyState.vue";
 import ErrorState from "../../ui/ErrorState.vue";
 import Seg from "../../ui/Seg.vue";
 import CodeArea from "./CodeArea.vue";
 import DiffLines from "./DiffLines.vue";
+import HookActions from "./HookActions.vue";
+import HookTag from "./HookTag.vue";
 import PaneHead from "./PaneHead.vue";
 import SampleBar from "./SampleBar.vue";
-import Toggle from "./Toggle.vue";
 import { t } from "../../../i18n";
 
 const h = useHooksStore();
 const ed = computed(() => h.ed);
 const std = computed(() => STANDARD_HOOKS.find(([n]) => n === h.sel));
-const slot = computed(() => (std.value ? h.slot(h.sel) : null));
+const form = computed(() => (isHook(h.sel) ? h.formOf(h.sel) : undefined));
+const tag = computed(() => stateTag(form.value?.state ?? "none", h.sel));
 const entry = computed(() => (ed.value ? h.entry(ed.value.name) : undefined));
 const name = computed(() => ed.value?.name ?? h.sel);
 const template = computed(() => entry.value?.kind === "template");
@@ -28,18 +31,17 @@ const origin = computed<[string, string]>(() => {
   if (e.opensvn) return ["pri", t("OpenSvn 写的")];
   if (e.kind === "template") return ["neu", t("SVN 示例")];
   if (e.kind === "other") return ["neu", t("辅助文件")];
-  return ["mod", t("原有脚本")];
+  return ["warn", t("原有脚本")];
 });
-const when = computed(() => STANDARD_HOOKS.find(([n]) => n === entry.value?.hook?.replace(/\.local$/, ""))?.[1] ?? std.value?.[1] ?? t("不会被 svn 直接执行"));
+const when = computed(() => hookWhen(entry.value?.hook?.replace(/\.local$/, "") ?? "") || hookWhen(h.sel) || t("不会被 svn 直接执行"));
 /** The script behind the commit rules of the pre-commit page. */
 const isRules = computed(() => h.sel === h.rulesScript);
-const inUse = computed(() => isRules.value && !h.editorDirty && !!h.rules?.installed && !h.rules.disabled && h.slot("pre-commit").enabled);
+const inUse = computed(() => isRules.value && !h.editorDirty && !!h.formOf("pre-commit")?.config && h.slot("pre-commit").enabled);
 const lineCount = computed(() => ed.value?.content.split("\n").length ?? 0);
 const check = computed(() => ed.value?.check ?? null);
 const errors = computed(() => check.value?.errors ?? []);
 const errorLine = computed(() => errors.value.find((e) => e.line)?.line ?? null);
 const raw = computed(() => errors.value.map((e) => (e.source ? `${e.message}\n    ${e.source}` : e.message)).join("\n"));
-const canSave = computed(() => h.editorDirty && (!check.value || check.value.ok));
 const mode = computed({ get: () => ed.value?.mode ?? "code", set: (v: "code" | "diff") => void h.showDiff(v) });
 const MODES: { value: "code" | "diff"; label: string }[] = [
   { value: "code", get label() { return t("编辑"); } },
@@ -49,26 +51,15 @@ const MODES: { value: "code" | "diff"; label: string }[] = [
 
 <template>
   <div class="paper hk-pane">
-    <PaneHead>
-      <h3 :title="name">{{ name }}</h3>
-      <template v-if="ed">
-        <span v-if="h.editorDirty" class="hk-dirty" :title="t('有未保存改动')" /><span v-if="h.editorDirty" class="tag sm mod hide-min">{{ t("未保存") }}</span>
-        <span v-if="readonly" class="tag sm neu">{{ t("只读") }}</span>
-      </template>
-      <span v-else class="tag sm neu">{{ t("未创建") }}</span>
-      <template #acts>
-        <Toggle v-if="slot?.exists" :on="slot.enabled" :label="slot.enabled ? t('停用此钩子') : t('启用此钩子')" @toggle="h.toggle(h.sel)" />
-        <Btn v-if="isRules || h.sel === 'pre-commit' || h.sel === 'post-commit'" variant="out" size="sm" @click="h.select(isRules ? 'pre-commit' : h.sel)">{{ t("返回设置") }}</Btn>
-        <template v-if="ed?.data?.content != null">
-          <Seg v-if="!readonly" v-model="mode" :options="MODES" />
-          <Btn v-if="ed.data.exists" variant="out" size="sm" :title="t('备份与回滚')" :aria-label="t('备份与回滚')" @click="h.dlg = { kind: 'backups' }"><History class="ic sm" /><span class="hide-min">{{ t("回滚") }}</span></Btn>
-          <Btn v-if="!readonly" variant="primary" size="sm" :disabled="!canSave" :loading="h.busy === 'save'" @click="h.save()"><Check class="ic sm inv" />{{ t("保存") }}</Btn>
-        </template>
-      </template>
+    <PaneHead :title="std ? hookTitle(h.sel) : name" :code="std ? name : undefined" :file="!std">
+      <template v-if="h.editorDirty"><span class="hk-dirty" :title="t('有未保存改动')" /><span class="hk-tag is-warn">{{ t("未保存") }}</span></template>
+      <HookTag v-else-if="form" :tone="tag.tone" :text="tag.text" icon />
+      <span v-if="readonly" class="hk-tag is-neu">{{ t("只读") }}</span>
+      <template #acts><HookActions /></template>
     </PaneHead>
     <SampleBar />
 
-    <EmptyState v-if="!ed" :title="t('尚未创建 {name}', { name: h.sel })" :desc="t('触发时机：{when}。新建的脚本直接放行，再按需要往里加检查。', { when: std?.[1] ?? '' })">
+    <EmptyState v-if="!ed" :title="t('尚未创建 {name}', { name: h.sel })" :desc="t('触发时机：{when}。新建的脚本直接放行，再按需要往里加检查。', { when: hookWhen(h.sel) })">
       <template #icon><FileCode class="ic" /></template>
       <Btn variant="primary" size="sm" @click="h.createHook(h.sel)"><Plus class="ic sm inv" />{{ t("创建") }}</Btn>
       <Btn v-if="hasTemplate" variant="out" size="sm" @click="h.select(`${h.sel}.tmpl`, true)"><FileCode class="ic sm" />{{ t("参考 SVN 示例") }}</Btn>
@@ -82,10 +73,12 @@ const MODES: { value: "code" | "diff"; label: string }[] = [
     </EmptyState>
     <template v-else>
       <div class="me-strip hk-strip">
-        <span :class="['tag sm', origin[0]]">{{ origin[1] }}</span>
-        <span :class="['hk-grow', { ell: !inUse }]">{{ inUse ? t("正在使用的提交拦截脚本，改动后点「保存」生效") : when }}</span>
+        <span :class="['hk-tag', `is-${origin[0]}`]">{{ origin[1] }}</span>
+        <span :class="['hk-grow', { ell: !inUse }]">{{ inUse ? t("正在使用的提交拦截脚本，改动后点「应用改动」生效") : when }}</span>
         <Btn v-if="h.editorDirty" variant="ghost" size="xs" @click="h.discard()">{{ t("放弃改动") }}</Btn>
-        <span class="hk-num">{{ t("{n} 行", { n: lineCount }) }}</span>
+        <span class="hk-num hk-lines">{{ t("{n} 行", { n: lineCount }) }}</span>
+        <Seg v-if="!readonly" v-model="mode" :options="MODES" />
+        <Btn v-if="ed.data.exists" variant="out" size="xs" :title="t('备份与回滚')" :aria-label="t('备份与回滚')" @click="h.dlg = { kind: 'backups' }"><History class="ic sm" /><span class="hide-min">{{ t("回滚") }}</span></Btn>
       </div>
       <template v-if="ed.mode === 'diff' && !readonly">
         <div v-if="!ed.preview" class="hk-wait"><LoaderCircle class="ic spin" />{{ t("正在比较") }}</div>

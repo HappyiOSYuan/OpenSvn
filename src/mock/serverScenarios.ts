@@ -5,6 +5,7 @@ import { sshNode } from "./serverData";
 
 export const serverScenarios: { name: string; board: string; theme?: "light" | "dark"; size?: [number, number] }[] = [
   { name: "srv-local", board: "服务端：本机概览，svnserve 运行中（DesignMockups/server local-win 的 macOS 版）" },
+  { name: "srv-local-one", board: "服务端：本机概览，只有一个仓库" },
   { name: "srv-local-dark", board: "服务端：本机概览（深色）", theme: "dark" },
   { name: "srv-local-small", board: "服务端：本机概览（最小窗口）", size: [960, 600] },
   { name: "srv-local-stopped", board: "服务端：svnserve 已停止（local-stopped）" },
@@ -54,6 +55,14 @@ export const serverScenarios: { name: string; board: string; theme?: "light" | "
   { name: "srv-hook-outdated", board: "服务端：合并检查脚本是旧版，受保护目录含中文" },
   { name: "srv-hook-sample", board: "服务端：钩子还是原样的 SVN 示例" },
   { name: "srv-hook-conflict", board: "服务端：保存钩子时文件被别人改过" },
+  { name: "srv-hooks-full", board: "服务端：钩子总览，多数已启用" },
+  { name: "srv-hooks-error", board: "服务端：钩子脚本出错" },
+  { name: "srv-hooks-manual", board: "服务端：脚本被手工改过" },
+  { name: "srv-hooks-empty", board: "服务端：还没有任何钩子" },
+  { name: "srv-hooks-new", board: "服务端：新仓库，没有账号" },
+  { name: "srv-hooks-many", board: "服务端：25 条目录规则" },
+  { name: "srv-hooks-applyfail", board: "服务端：应用改动失败后重试" },
+  { name: "srv-hooks-slow", board: "服务端：应用中" },
   { name: "srv-bak", board: "服务端：备份（bak）" },
   { name: "srv-bak-dark", board: "服务端：备份（深色）", theme: "dark" },
   { name: "srv-bak-small", board: "服务端：备份（最小窗口）", size: [960, 600] },
@@ -167,7 +176,7 @@ export async function runServerScenario(router: Router, name: string) {
     }
     return;
   }
-  const inRepo = !["srv-local", "srv-local-stopped", "srv-local-busy", "srv-local-nf", "srv-local-setup", "srv-local-conf", "srv-autostart", "srv-firewall"].includes(name);
+  const inRepo = !["srv-local", "srv-local-one", "srv-local-stopped", "srv-local-busy", "srv-local-nf", "srv-local-setup", "srv-local-conf", "srv-autostart", "srv-firewall"].includes(name);
   await router.push(inRepo ? "/server/local/repo/team-docs" : "/server/local");
   await waitFor(() => sv.loaded);
   if (!inRepo) {

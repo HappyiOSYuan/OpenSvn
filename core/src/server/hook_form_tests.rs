@@ -612,7 +612,7 @@ fn locking_by_account_path_type_and_takeover() {
     let tried = hook_run::try_op(&s.env, "proj", try_input("lock", "root1", 1, "10:00", &["/trunk/a.psd"])).unwrap();
     assert_eq!((tried.verdict.as_str(), tried.output.as_str()), ("refuse", out.as_str()));
     assert!(lock(&s, "root1", "trunk/%E8%AE%BE%E8%AE%A1.PSD", &[]).contains("不能锁定"));
-    assert!(lock(&s, "root1", "trunk/b.txt", &[]).contains("locked by user"), "not a psd");
+    assert!(lock(&s, "root1", "trunk/b.txt", &[]).contains("不能锁定"), "not a psd");
     let out = lock(&s, "dev1", "trunk/a.psd", &[]);
     assert!(out.contains("locked by user"), "{out}");
     let shown = s.env.run_tool_ok("svnlook", &["lock", &s.env.repo_path("proj").to_string_lossy(), "/trunk/a.psd"]).unwrap();
@@ -637,6 +637,48 @@ fn locking_by_account_path_type_and_takeover() {
     assert!(lock(&s, "dev1", "trunk/b.txt", &["--force"]).contains("设置读不到"));
     remove_edited(&s, "pre-lock");
     assert!(s.read("pre-lock").contains("opaquelocktoken:mine-"));
+}
+
+#[test]
+fn only_the_named_folders_and_file_types_can_be_locked() {
+    let s = server();
+    accounts(&s, GROUPS);
+    for f in ["trunk/a.psd", "trunk/b.txt", "top.psd"] {
+        allowed(put(&s, "dev1", f));
+    }
+    let repo = s.env.repo_path("proj").to_string_lossy().into_owned();
+    let check = |user: &str, path: &str, locks: bool| {
+        let out = lock(&s, user, path, &[]);
+        let held = s.env.run_tool_ok("svnlook", &["lock", &repo, &format!("/{path}")]).unwrap();
+        if locks {
+            assert!(out.contains("locked by user") && !held.is_empty(), "{user} {path}: {out}");
+            svn(&s, user, &["unlock", &target(&s, path)]);
+        } else {
+            assert!(out.contains("不能锁定这个文件。") && held.is_empty(), "{user} {path}: {out}");
+        }
+    };
+
+    save(&s, "pre-lock", pre_lock(&[], &["/trunk"], &[], false, &[]));
+    assert_eq!(form(&s, "pre-lock").state, "active");
+    check("dev1", "trunk/b.txt", true);
+    check("dev1", "top.psd", false);
+
+    save(&s, "pre-lock", pre_lock(&[], &[], &["psd"], false, &[]));
+    assert_eq!(form(&s, "pre-lock").state, "active");
+    check("dev1", "top.psd", true);
+    check("dev1", "trunk/b.txt", false);
+
+    save(&s, "pre-lock", pre_lock(&[], &["/trunk"], &["psd"], false, &[]));
+    check("dev1", "trunk/a.psd", true);
+    check("dev1", "top.psd", false);
+    check("dev1", "trunk/b.txt", false);
+
+    // Being on the list does not widen what can be locked.
+    save(&s, "pre-lock", pre_lock(&["dev1"], &["/trunk"], &["psd"], false, &[]));
+    check("dev1", "trunk/a.psd", true);
+    check("dev2", "trunk/a.psd", false);
+    check("dev1", "top.psd", false);
+    check("dev1", "trunk/b.txt", false);
 }
 
 #[test]

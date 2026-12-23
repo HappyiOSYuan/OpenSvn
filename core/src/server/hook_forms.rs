@@ -841,7 +841,7 @@ fn no_rule(hook: &str, config: &Value) -> bool {
             config["guard"].is_null() && !rules && !dirs
         }
         "post-commit" => !is(&config["message_enabled"]) && !is(&config["notify"]["enabled"]),
-        "pre-lock" => empty(&config["allowed"]) && !is(&config["forbid_steal"]),
+        "pre-lock" => ["allowed", "paths", "extensions"].iter().all(|k| empty(&config[*k])) && !is(&config["forbid_steal"]),
         "pre-unlock" => !is(&config["restrict"]),
         "post-revprop-change" | "post-lock" | "post-unlock" => !is(&config["log"]) && !is(&config["notify"]["enabled"]),
         _ => false,

@@ -152,7 +152,8 @@ test.describe("有任务时退出", () => {
   test("UI-94 同时有未保存的钩子脚本：先问脚本，再问任务，不连弹也不漏问", async () => {
     const { app, proc, page, gone } = await withTask("srv-hook");
     try {
-      await page.locator(".hk-reg .hk-item").filter({ hasText: "pre-lock" }).first().click();
+      await page.locator('.hk-reg [data-hook="pre-lock"]').click();
+      await page.locator(".hk-ph").getByRole("button", { name: "编辑脚本" }).click();
       const script = page.getByRole("textbox", { name: "pre-lock 脚本内容" });
       const unsaved = page.getByRole("dialog", { name: "pre-lock 有未保存的改动" });
       const ask = page.getByRole("dialog", { name: ASK });

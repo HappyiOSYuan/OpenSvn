@@ -4,11 +4,13 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, type RouteLocationN
 import "../../styles/hooks.css";
 import { useHooksStore } from "../../stores/hooks";
 import { useServerStore } from "../../stores/server";
+import { isHook } from "../../utils/hookForm";
 import SvSkeleton from "./SvSkeleton.vue";
 import HookDialogs from "./hooks/HookDialogs.vue";
 import HookTree from "./hooks/HookTree.vue";
-import PostCommitPane from "./hooks/PostCommitPane.vue";
-import PreCommitPane from "./hooks/PreCommitPane.vue";
+import HookFormPane from "./hooks/HookFormPane.vue";
+import HookOverviewPane from "./hooks/HookOverviewPane.vue";
+import HookSimPane from "./hooks/HookSimPane.vue";
 import ScriptEditor from "./hooks/ScriptEditor.vue";
 
 const sv = useServerStore();
@@ -21,7 +23,7 @@ const guard = (to: RouteLocationNormalized) => h.mayLeave(() => void router.push
 onBeforeRouteLeave(guard);
 onBeforeRouteUpdate(guard);
 
-const pane = computed(() => (!h.script && h.sel === "pre-commit" ? PreCommitPane : !h.script && h.sel === "post-commit" ? PostCommitPane : ScriptEditor));
+const pane = computed(() => (h.sim ? HookSimPane : !h.sel ? HookOverviewPane : !h.script && isHook(h.sel) ? HookFormPane : ScriptEditor));
 </script>
 
 <template>
@@ -31,7 +33,7 @@ const pane = computed(() => (!h.script && h.sel === "pre-commit" ? PreCommitPane
   </template>
   <template v-else>
     <HookTree v-if="h.rail" />
-    <component :is="pane" />
+    <component :is="pane" :key="`${sv.curRepo}:${h.sim ? 'sim' : h.sel}`" />
   </template>
   <HookDialogs />
 </template>

@@ -434,6 +434,8 @@ export function check({ files, tables, pending = [] }) {
       problem,
       chinese: (line) => m.ignored.has(line) || lines.add(line),
       use: ({ key, ctx, line, params }) => {
+        // `##` separates the context in the tables. The page's t() would show it (tr! in Rust strips it).
+        if (kind === "ts" && key.includes("##")) return problem(line, `"${key}": write the context as { ctx: "..." }, not ##`);
         const full = ctx ? `${key}##${ctx}` : key;
         used[kind].add(full);
         const entry = table.get(full);

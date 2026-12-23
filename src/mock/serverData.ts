@@ -371,7 +371,7 @@ export const live = {
   users: JSON.parse(JSON.stringify(users)) as UsersOverview,
   authz: has("srv-acl-paths") ? authzText + pathsAuthz() : authzText,
   backups: backups.map((b) => ({ ...b })),
-  repos: has("srv-local-setup") ? ([] as AdminRepo[]) : repos.map((r) => ({ ...r })),
+  repos: has("srv-local-setup") ? ([] as AdminRepo[]) : repos.slice(0, has("srv-local-one") ? 1 : repos.length).map((r) => ({ ...r })),
   hookCfg: hookConfig,
   seq: 1,
   permFixed: false,
@@ -397,7 +397,7 @@ export function addDemoRepo(node: string, repo: AdminRepo) {
 
 /** The demo answer of a server-management method, or `undefined` when it is not one. */
 export function serverMock(cmd: string, a: Record<string, any>): unknown | Promise<unknown> {
-  const fromHooks = hookMock(cmd, a, { scenario, guard: () => live.hook.installed, err });
+  const fromHooks = hookMock(cmd, a, { scenario, guard: () => live.hook.installed, guardConfig: () => (live.hook.installed ? live.hook.config : null), err });
   if (fromHooks !== undefined) return fromHooks;
   switch (cmd) {
     case "server_nodes":

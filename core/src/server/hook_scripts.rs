@@ -467,7 +467,8 @@ BEGIN {
     tail = "." x[i]
     if (length(low) > length(tail) && substr(low, length(low) - length(tail) + 1) == tail) in_ext = 1
   }
-  if (!in_path || !in_ext) exit 0
+  # Only these folders and file types may be locked, whoever asks.
+  if (!in_path || !in_ext) { print ENVIRON["OS_MESSAGE"]; exit 1 }
   user = ENVIRON["OS_USER"]
   if (ENVIRON["OS_ALLOWED"] != "" && !listed(ENVIRON["OS_ALLOWED"], user)) { print ENVIRON["OS_MESSAGE"]; exit 1 }
   if (ENVIRON["OS_STEAL"] == "1" && ENVIRON["OS_FORBID_STEAL"] == "1" && !listed(ENVIRON["OS_STEAL_EXCEPT"], user)) { print ENVIRON["OS_MESSAGE"]; exit 1 }

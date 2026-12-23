@@ -7,15 +7,19 @@ import type {
   HookContent,
   HookEntry,
   HookFilePreview,
+  HookCfgs,
   HookFiles,
-  HookMessageStatus,
+  HookForm,
+  HookForms,
+  HookName,
   HookRulesConfig,
-  HookRulesStatus,
+  PreCommitCfg,
 } from "../api/types";
 import { usePodStore } from "./pod";
 import { plain, useServerStore } from "./server";
 import { t } from "../i18n";
 import { clauses, listText } from "../i18n";
+import { ALL_HOOKS, hideUrl, hookTitle, isHook, periodProblem } from "../utils/hookForm";
 
 export interface HookEditor {
   name: string;
@@ -42,24 +46,24 @@ export type HookDialog =
   | { kind: "overwrite"; modified: string[]; run: () => void }
   | { kind: "convert" }
   | { kind: "sample"; hook: string; run: () => void }
-  | { kind: "rulesRemove" };
+  | { kind: "rulesRemove" }
+  | { kind: "log"; hook: HookName };
 
 /** The samples that fail as they are; `post-*` ones only warn. */
 const FAILING_SAMPLES = ["start-commit", "pre-commit", "post-commit", "post-revprop-change", "post-lock", "post-unlock"];
 
-/** A [hook, when it runs] pair whose text follows the language. */
-const stdHook = (name: string, when: () => string) => Object.defineProperty([name, ""], 1, { get: when, enumerable: true }) as [string, string];
-export const STANDARD_HOOKS: [string, string][] = [
-  stdHook("start-commit", () => t("准备提交前（未传文件）")),
-  stdHook("pre-commit", () => t("提交写入前（可拦截）")),
-  stdHook("post-commit", () => t("提交完成后（通知与提示）")),
-  stdHook("pre-revprop-change", () => t("修改版本属性前（如提交说明）")),
-  stdHook("post-revprop-change", () => t("修改版本属性后")),
-  stdHook("pre-lock", () => t("锁定文件前")),
-  stdHook("post-lock", () => t("锁定文件后")),
-  stdHook("pre-unlock", () => t("解锁文件前")),
-  stdHook("post-unlock", () => t("解锁文件后")),
-];
+/** The nine hooks as [name, what it is] pairs; the second follows the language. */
+export const STANDARD_HOOKS: [string, string][] = ALL_HOOKS.map(
+  (h) => Object.defineProperty([h.name as string, ""], 1, { get: () => h.title, enumerable: true }) as [string, string],
+);
+
+/** What the form of a hook edits: the server's config, without the merge check (it has its own buttons). */
+function draftOf(f: HookForm): any {
+  const cfg = plain(f.config ?? f.defaults) as any;
+  if (f.hook === "pre-commit") delete cfg.guard;
+  return cfg;
+}
+const anyRule = (c: HookRulesConfig) => c.require_message.enabled || c.ticket.enabled || c.max_file_size.enabled || c.forbidden_extensions.enabled;
 
 export const useHooksStore = defineStore("hooks", () => {
   const sv = useServerStore();
@@ -67,41 +71,49 @@ export const useHooksStore = defineStore("hooks", () => {
 
   const files = ref<HookFiles | null>(null);
   const filesError = ref("");
-  const rules = ref<HookRulesStatus | null>(null);
-  const rulesForm = ref<HookRulesConfig | null>(null);
-  const rulesBase = ref("");
-  const rulesError = ref("");
-  const msg = ref<HookMessageStatus | null>(null);
-  const msgForm = ref({ enabled: false, message: "" });
-  const msgBase = ref("");
-  const msgError = ref("");
+  const forms = ref<HookForms | null>(null);
+  const formsError = ref("");
+  /** What each form shows, and what the server has (as JSON). */
+  const drafts = ref<Record<string, any>>({});
+  const bases = ref<Record<string, string>>({});
+  /** A hook not created yet, switched on but not applied. */
+  const draftOn = ref<HookName | "">("");
+  /** Why the last apply of a hook failed. */
+  const failed = ref<Record<string, string>>({});
+  /** The directory rule open in the editor. */
+  const rule = ref("");
+  /** The trial pane covers the right side. */
+  const sim = ref(false);
   /** A script to open once that repository's hooks are read (set from outside the page). */
   let wanted: { repo: string; file: string } | null = null;
-  /** The standard hook or file name shown on the right. */
-  const sel = ref("pre-commit");
-  /** pre-commit / post-commit: show the entry script instead of the settings. */
+  /** The standard hook or file name shown on the right; "" is the overview. */
+  const sel = ref("");
+  /** A standard hook: show its script instead of the settings. */
   const script = ref(false);
   const ed = ref<HookEditor | null>(null);
   const dlg = ref<HookDialog | null>(null);
   /** Unsaved work and somewhere the user wants to go. */
   /** `closing`: the question came from the window refusing to close. */
-  const ask = ref<{ go: () => void; closing?: boolean } | null>(null);
-  const busy = ref<"" | "save" | "rules" | "msg" | "toggle" | "sample">("");
+  const ask = ref<{ go: () => void; closing?: boolean; to?: string } | null>(null);
+  const busy = ref<"" | "save" | "form" | "toggle" | "sample">("");
   /** The file list on the left is shown (remembered). */
   const rail = ref(localStorage.getItem("opensvn.hooks.rail") !== "0");
   watch(rail, (v) => localStorage.setItem("opensvn.hooks.rail", v ? "1" : "0"));
   let key = "";
   let jumps = 0;
+  /** The line to go to once that script is read. */
+  let jumpAfter: { name: string; line: number } | null = null;
 
   const repo = () => sv.curRepo ?? "";
   const nid = () => sv.nodeId;
   const stale = (k: string) => k !== key;
 
   const editorDirty = computed(() => !!ed.value && !!ed.value.data?.editable && ed.value.content !== ed.value.saved);
-  const rulesDirty = computed(() => !!rulesForm.value && JSON.stringify(rulesForm.value) !== rulesBase.value);
-  const msgDirty = computed(() => !!msgBase.value && JSON.stringify(msgForm.value) !== msgBase.value);
-  const dirty = computed(() => editorDirty.value || rulesDirty.value || msgDirty.value);
-
+  const formOf = (hook: string): HookForm | undefined => forms.value?.hooks.find((f) => f.hook === hook);
+  const formDirty = (hook: string) => !!drafts.value[hook] && JSON.stringify(drafts.value[hook]) !== bases.value[hook];
+  /** The hook whose form has work that is not on the server (switching a new one on counts). */
+  const dirtyHook = computed<HookName | "">(() => ALL_HOOKS.find((h) => formDirty(h.name))?.name ?? draftOn.value);
+  const dirty = computed(() => editorDirty.value || !!dirtyHook.value);
   const isWindows = computed(() => files.value?.platform === "windows");
   const entry = (name: string): HookEntry | undefined => files.value?.files.find((f) => f.name === name);
   /** The files of a standard hook: the live one (if any) and the switched off one. */
@@ -114,26 +126,30 @@ export const useHooksStore = defineStore("hooks", () => {
   const fileNameOf = (hook: string) => (isWindows.value ? `${hook}.bat` : hook);
 
   const rulesScript = computed(() => (isWindows.value ? "opensvn-commit-rules.ps1" : "opensvn-commit-rules.sh"));
-  /** The rules script was edited by hand: the forms stand back (the backend says so, nothing is stored here). */
-  const converted = computed(() => !!rules.value?.modified.includes(rulesScript.value));
+  /** The rules script or a setting was edited by hand and cannot be read: the pre-commit form stands back. */
+  const converted = computed(() => {
+    const f = formOf("pre-commit");
+    return f?.state === "manual" || !!f?.modified.includes(rulesScript.value);
+  });
 
   // ---------- loading ----------
   function reset() {
     files.value = null;
     filesError.value = "";
-    rules.value = null;
-    rulesForm.value = null;
-    rulesBase.value = "";
-    rulesError.value = "";
-    msg.value = null;
-    msgForm.value = { enabled: false, message: "" };
-    msgBase.value = "";
-    msgError.value = "";
-    sel.value = "pre-commit";
+    forms.value = null;
+    formsError.value = "";
+    drafts.value = {};
+    bases.value = {};
+    draftOn.value = "";
+    failed.value = {};
+    rule.value = "";
+    sim.value = false;
+    sel.value = "";
     script.value = false;
     ed.value = null;
     dlg.value = null;
     ask.value = null;
+    busy.value = "";
   }
   async function load() {
     if (!sv.curRepo) return;
@@ -167,60 +183,54 @@ export const useHooksStore = defineStore("hooks", () => {
       if (!stale(k)) filesError.value = sv.noteErr(e);
     }
   }
-  function takeRules(st: HookRulesStatus) {
-    const keep = rulesDirty.value;
-    rules.value = st;
-    if (keep) return;
-    rulesForm.value = plain(st.config ?? st.defaults);
-    rulesBase.value = JSON.stringify(rulesForm.value);
+  /** Forms with unsaved work keep it; the others show what the server has. */
+  function takeForms(next: HookForms) {
+    for (const f of next.hooks) {
+      const server = draftOf(f);
+      if (!formDirty(f.hook)) drafts.value[f.hook] = server;
+      bases.value[f.hook] = JSON.stringify(server);
+    }
+    if (draftOn.value && next.hooks.find((f) => f.hook === draftOn.value)?.state !== "none") draftOn.value = "";
+    forms.value = next;
   }
-  function takeMsg(st: HookMessageStatus) {
-    const keep = msgDirty.value;
-    msg.value = st;
-    if (keep) return;
-    msgForm.value = { enabled: st.installed, message: (st.config ?? st.defaults).message };
-    msgBase.value = JSON.stringify(msgForm.value);
-  }
-  async function loadRules() {
+  async function loadForms() {
     const k = key;
     try {
-      const st = await api.hookRulesGet(nid(), repo());
-      if (!stale(k)) (takeRules(st), (rulesError.value = ""));
+      const next = await api.hookFormsGet(nid(), repo());
+      if (!stale(k)) (takeForms(next), (formsError.value = ""));
     } catch (e) {
-      if (!stale(k)) rulesError.value = sv.noteErr(e);
+      if (!stale(k)) formsError.value = sv.noteErr(e);
     }
   }
-  async function loadMsg() {
-    const k = key;
-    try {
-      const st = await api.hookMessageGet(nid(), repo());
-      if (!stale(k)) (takeMsg(st), (msgError.value = ""));
-    } catch (e) {
-      if (!stale(k)) msgError.value = sv.noteErr(e);
-    }
-  }
-  const refresh = () => Promise.all([loadFiles(), loadRules(), loadMsg()]);
+  const refresh = () => Promise.all([loadFiles(), loadForms()]);
 
   // ---------- selection and editor ----------
   /** The file a selection edits; null: the hook does not exist. */
   function editorName(name: string): string | null {
-    if (!STANDARD_HOOKS.some(([h]) => h === name)) return name;
+    if (!isHook(name)) return name;
     const s = slot(name);
     return s.live?.name ?? s.off?.name ?? null;
   }
-  const isEditorView = (name: string, asScript: boolean) => asScript || (name !== "pre-commit" && name !== "post-commit");
+  const isEditorView = (name: string, asScript: boolean) => asScript || (name !== "" && !isHook(name));
 
   async function show(name: string, asScript = false) {
+    if (name !== sel.value) rule.value = "";
+    sim.value = false;
     sel.value = name;
     script.value = asScript;
     const file = isEditorView(name, asScript) ? editorName(name) : null;
     if (!file) return void (ed.value = null);
     await openFile(file);
   }
-  /** Go to a hook or a file; asks first when the editor has unsaved text. */
+  /** What "you are about to …" says in the unsaved question. */
+  const goingTo = (name: string, asScript: boolean) =>
+    !name ? t("切换到总览") : asScript ? t("打开 {name} 的脚本", { name }) : isHook(name) ? t("切换到「{title}（{hook}）」", { title: hookTitle(name), hook: name }) : t("打开 {name}", { name });
+  /** Go to a hook, the overview or a file; asks first when something is unsaved. */
   function select(name: string, asScript = false) {
-    if (name === sel.value && asScript === script.value && ed.value && !ed.value.error) return;
-    if (editorDirty.value) return void (ask.value = { go: () => void show(name, asScript) });
+    // Choosing the current hook again closes the rule editor.
+    if (name === sel.value && asScript === script.value && !sim.value && !ed.value?.error) return void (rule.value = "");
+    const leaving = editorDirty.value || (!!dirtyHook.value && (name !== dirtyHook.value || asScript));
+    if (leaving) return void (ask.value = { go: () => void show(name, asScript), to: goingTo(name, asScript) });
     void show(name, asScript);
   }
 
@@ -237,6 +247,7 @@ export const useHooksStore = defineStore("hooks", () => {
       cur.content = cur.saved = data.content ?? "";
       cur.sha = data.sha256;
       cur.loading = false;
+      if (jumpAfter?.name === name) (jumpTo(jumpAfter.line), (jumpAfter = null));
       if (data.editable && data.content !== null) void runCheck();
     } catch (e) {
       if (stale(k) || ed.value !== cur) return;
@@ -248,6 +259,7 @@ export const useHooksStore = defineStore("hooks", () => {
   function newFile(name: string, content: string) {
     const go = () => {
       const standard = STANDARD_HOOKS.find(([h]) => h === name || fileNameOf(h) === name)?.[0];
+      sim.value = false;
       sel.value = standard ?? name;
       script.value = true;
       ed.value = {
@@ -259,7 +271,7 @@ export const useHooksStore = defineStore("hooks", () => {
       };
       void runCheck();
     };
-    if (editorDirty.value) ask.value = { go };
+    if (dirty.value) ask.value = { go };
     else go();
   }
   /** A new hook starts with a script that lets the work through. */
@@ -419,25 +431,31 @@ export const useHooksStore = defineStore("hooks", () => {
   }
 
   async function toggle(hook: string) {
+    if (busy.value) return;
+    const state = formOf(hook)?.state;
+    if (state === "none" && isHook(hook)) return toggleNew(hook);
     const s = slot(hook);
-    if (!s.exists || busy.value) return;
+    if (!s.exists) return;
     const run = async () => {
+      const k = key;
       busy.value = "toggle";
       try {
-        files.value = s.enabled ? await api.hookDisable(nid(), repo(), hook) : await api.hookEnable(nid(), repo(), hook);
+        const list = s.enabled ? await api.hookDisable(nid(), repo(), hook) : await api.hookEnable(nid(), repo(), hook);
+        if (stale(k)) return;
+        files.value = list;
         pod.result({
           id: "srv-hook-switch",
           wcPath: null,
           title: s.enabled ? t("已停用 {hook}", { hook }) : t("已启用 {hook}", { hook }),
-          sub: s.enabled && hook === "pre-commit" ? t("现在所有提交都会直接放行") : undefined,
+          sub: !s.enabled ? undefined : hook === "pre-commit" ? t("现在所有提交都会直接放行") : hook === "pre-revprop-change" ? t("现在任何人都不能修改历史提交说明") : undefined,
           ttl: 5000,
         });
         await Promise.all([refresh(), sv.loadHook()]);
-        if (sel.value === hook && ed.value) await show(hook, script.value);
+        if (!stale(k) && sel.value === hook && ed.value) await show(hook, script.value);
       } catch (e) {
-        pod.result({ id: "srv-hook-switch", wcPath: null, tone: "err", title: s.enabled ? t("没能停用 {hook}", { hook }) : t("没能启用 {hook}", { hook }), sub: sv.noteErr(e) });
+        if (!stale(k)) pod.result({ id: "srv-hook-switch", wcPath: null, tone: "err", title: s.enabled ? t("没能停用 {hook}", { hook }) : t("没能启用 {hook}", { hook }), sub: sv.noteErr(e) });
       } finally {
-        busy.value = "";
+        if (!stale(k)) busy.value = "";
       }
     };
     // The file is renamed: unsaved text in it has to be dealt with first.
@@ -447,6 +465,41 @@ export const useHooksStore = defineStore("hooks", () => {
     };
     if (!s.enabled && s.off?.sample && FAILING_SAMPLES.includes(hook)) dlg.value = { kind: "sample", hook, run: proceed };
     else proceed();
+  }
+  /** A hook not created yet: the switch only opens a draft, Apply writes it. */
+  function toggleNew(hook: HookName) {
+    if (draftOn.value === hook) {
+      draftOn.value = "";
+      drafts.value[hook] = JSON.parse(bases.value[hook]);
+      delete failed.value[hook];
+      return;
+    }
+    const go = () => {
+      draftOn.value = hook;
+      void show(hook);
+    };
+    if (editorDirty.value || (dirtyHook.value && dirtyHook.value !== hook)) ask.value = { go, to: goingTo(hook, false) };
+    else go();
+  }
+  /** Open a hook's form with something filled in (the starting points of an empty repository). */
+  function start(hook: HookName, fill: (draft: any) => void) {
+    const go = () => {
+      void show(hook);
+      fill(drafts.value[hook]);
+      if (formOf(hook)?.state === "none") draftOn.value = hook;
+    };
+    if (editorDirty.value || (dirtyHook.value && dirtyHook.value !== hook)) ask.value = { go, to: goingTo(hook, false) };
+    else go();
+  }
+  /** Open the broken script and stop at the line. */
+  function fix(hook: HookName) {
+    const err = formOf(hook)?.error;
+    const file = err?.file.split(/[/\\]/).pop();
+    const target = file && file !== fileNameOf(hook) && entry(file)?.exists ? file : hook;
+    const name = editorName(target);
+    jumpAfter = err?.line && name ? { name, line: err.line } : null;
+    select(target, true);
+    if (jumpAfter && ed.value?.name === jumpAfter.name && !ed.value.loading) (jumpTo(jumpAfter.line), (jumpAfter = null));
   }
 
   // ---------- hooks still the SVN sample ----------
@@ -504,109 +557,113 @@ export const useHooksStore = defineStore("hooks", () => {
     });
   }
 
-  // ---------- commit rules ----------
-  const anyRule = (c: HookRulesConfig) => c.require_message.enabled || c.ticket.enabled || c.max_file_size.enabled || c.forbidden_extensions.enabled;
+  // ---------- hook forms ----------
+  /** Why the draft cannot be applied; "" when it can. */
+  function problem(hook: HookName): string {
+    const d = drafts.value[hook];
+    if (!d) return "";
+    const lists: { periods: any[] }[] = hook === "start-commit" ? [d] : hook === "pre-commit" ? d.dirs : [];
+    for (const item of lists) {
+      for (const p of item.periods) {
+        const why = periodProblem(p);
+        if (why) return why;
+      }
+    }
+    if (hook === "pre-commit") {
+      for (const r of d.dirs as PreCommitCfg["dirs"]) {
+        if (!r.name.trim()) return t("有目录规则还没有名称");
+        if (!r.path.trim().startsWith("/")) return t("规则「{name}」的目录要以 / 开头", { name: r.name });
+      }
+    }
+    if (d.notify?.enabled && !/^https?:\/\/\S+$/i.test(d.notify.url.trim())) return t("群机器人地址要以 http:// 或 https:// 开头");
+    if (d.message_enabled && !d.message.trim()) return t("提示文字还是空的");
+    return "";
+  }
+  /** The merge check as the server has it: the form writes it back unchanged. */
+  const guard = () => (sv.hook ? (sv.hook.installed ? sv.hook.config : null) : ((formOf("pre-commit")?.config as PreCommitCfg | null)?.guard ?? null));
+  /** Everything that is switched off and empty: applying it means uninstalling the rules. */
+  function emptied(hook: HookName, cfg: any): boolean {
+    if (hook !== "pre-commit" || cfg.guard || cfg.dirs.length || anyRule(cfg.rules)) return false;
+    const had = formOf(hook)?.config as PreCommitCfg | null | undefined;
+    return !!had && (anyRule(had.rules) || had.dirs.length > 0);
+  }
 
-  async function saveRules(confirm = false, config?: HookRulesConfig): Promise<boolean> {
-    const cfg = plain(config ?? rulesForm.value);
-    if (!cfg || busy.value) return false;
-    if (!anyRule(cfg)) {
-      // Everything off is the same as removing the rules.
-      if (rules.value?.files.length) dlg.value = { kind: "rulesRemove" };
+  /** Write one hook's form to the server; false when nothing was written. */
+  async function apply(hook: HookName, confirm = false): Promise<boolean> {
+    const form = formOf(hook);
+    const draft = drafts.value[hook];
+    if (!form || !draft || busy.value) return false;
+    const why = problem(hook);
+    if (why) {
+      failed.value[hook] = why;
       return false;
     }
+    const cfg = plain(draft) as any;
+    if (hook === "pre-commit") cfg.guard = plain(guard());
+    if (emptied(hook, cfg)) {
+      dlg.value = { kind: "rulesRemove" };
+      return false;
+    }
+    return send(hook, () => api.hookFormSave(nid(), repo(), hook, cfg as HookCfgs[HookName], confirm), () => void apply(hook, true), confirm);
+  }
+  /** Takes OpenSvn's rules out; the repository's own script goes back. */
+  const removeRules = (confirm = false): Promise<boolean> =>
+    send("pre-commit", () => api.hookFormRemove(nid(), repo(), "pre-commit", confirm), () => void removeRules(true), confirm, true);
+
+  async function send(hook: HookName, call: () => ReturnType<typeof api.hookFormRemove>, again: () => void, confirmed: boolean, removing = false): Promise<boolean> {
     const k = key;
-    busy.value = "rules";
-    rulesError.value = "";
+    busy.value = "form";
+    delete failed.value[hook];
     try {
-      const r = await api.hookRulesSave(nid(), repo(), cfg, confirm);
+      const r = await call();
       if (stale(k)) return false;
       if (r.needs_confirm) {
-        dlg.value = { kind: "overwrite", modified: r.modified, run: () => void saveRules(true, config) };
+        dlg.value = { kind: "overwrite", modified: r.modified, run: () => ((dlg.value = null), again()) };
         return false;
       }
       dlg.value = null;
-      rulesBase.value = JSON.stringify(rulesForm.value);
-      takeRules(r.status);
-      pod.result({ id: "srv-hook-rules", wcPath: null, title: t("提交拦截规则已生效"), sub: confirm && r.modified.length ? t("手改过的文件已先备份") : undefined, ttl: 4000 });
+      // What was sent is on the server now: the form follows what the server answers.
+      bases.value[hook] = JSON.stringify(drafts.value[hook]);
+      if (draftOn.value === hook) draftOn.value = "";
+      takeForms(r.forms);
+      pod.result({
+        id: "srv-hook-form",
+        wcPath: null,
+        title: removing ? t("提交拦截规则已卸载") : t("已应用改动"),
+        sub: removing ? undefined : confirmed && r.modified.length ? t("{hook} 已写到服务器，手改过的文件已先备份", { hook }) : t("{hook} 已写到服务器", { hook }),
+        ttl: 4000,
+      });
       await Promise.all([loadFiles(), sv.loadHook()]);
       return true;
     } catch (e) {
-      rulesError.value = sv.noteErr(e);
-      dlg.value = null;
-      return false;
-    } finally {
-      busy.value = "";
-    }
-  }
-  async function removeRules(confirm = false): Promise<boolean> {
-    const k = key;
-    busy.value = "rules";
-    try {
-      const r = await api.hookRulesRemove(nid(), repo(), confirm);
-      if (stale(k)) return false;
-      if (r.needs_confirm) {
-        dlg.value = { kind: "overwrite", modified: r.modified, run: () => void removeRules(true) };
-        return false;
+      if (!stale(k)) {
+        failed.value[hook] = hideUrl(sv.noteErr(e), drafts.value[hook]?.notify?.url ?? "");
+        dlg.value = null;
       }
-      dlg.value = null;
-      rulesForm.value = null;
-      takeRules(r.status);
-      pod.result({ id: "srv-hook-rules", wcPath: null, title: t("提交拦截规则已卸载"), ttl: 4000 });
-      await Promise.all([loadFiles(), sv.loadHook()]);
-      return true;
-    } catch (e) {
-      rulesError.value = sv.noteErr(e);
-      dlg.value = null;
       return false;
     } finally {
-      busy.value = "";
+      if (!stale(k)) busy.value = "";
     }
   }
-  /** Make sure the script is there, then open it for editing. */
+  /** Writes what the server already has once more: repairs permissions. */
+  async function resave(hook: HookName) {
+    const cfg = formOf(hook)?.config;
+    if (!cfg || busy.value) return;
+    await send(hook, () => api.hookFormSave(nid(), repo(), hook, plain(cfg), false), () => void apply(hook, true), false);
+  }
+  /** Make sure the rules script is there, then open it for editing. */
   async function convert() {
     dlg.value = null;
-    if ((rulesDirty.value || !rules.value?.installed) && !(await saveRules())) return;
+    if ((formDirty("pre-commit") || !formOf("pre-commit")?.config) && !(await apply("pre-commit"))) return;
     select(rulesScript.value, true);
   }
   /** Back to the forms; the backend backs the edited script up. */
-  async function restoreTemplates() {
-    const cfg = rules.value?.config;
-    if (cfg) await saveRules(true, cfg);
-  }
-
-  // ---------- success message ----------
-  async function saveMsg(confirm = false): Promise<boolean> {
-    const st = msg.value;
-    if (!st || busy.value) return false;
-    const k = key;
-    busy.value = "msg";
-    msgError.value = "";
-    const on = msgForm.value.enabled;
-    try {
-      if (!on && !st.installed && !st.disabled) {
-        msgBase.value = JSON.stringify(msgForm.value);
-        return true;
-      }
-      const r = on ? await api.hookMessageSave(nid(), repo(), { message: msgForm.value.message }, confirm) : await api.hookMessageRemove(nid(), repo(), confirm);
-      if (stale(k)) return false;
-      if (r.needs_confirm) {
-        dlg.value = { kind: "overwrite", modified: r.modified, run: () => void saveMsg(true) };
-        return false;
-      }
-      dlg.value = null;
-      msgBase.value = JSON.stringify(msgForm.value);
-      takeMsg(r.status);
-      pod.result({ id: "srv-hook-msg", wcPath: null, title: on ? t("提交成功信息已保存") : t("已关闭提交成功信息"), ttl: 4000 });
-      await loadFiles();
-      return true;
-    } catch (e) {
-      msgError.value = sv.noteErr(e);
-      dlg.value = null;
-      return false;
-    } finally {
-      busy.value = "";
-    }
+  async function restoreForm(hook: HookName) {
+    const f = formOf(hook);
+    if (!f || busy.value) return;
+    const cfg = plain(f.config ?? f.defaults) as any;
+    if (hook === "pre-commit") cfg.guard = plain(guard());
+    await send(hook, () => api.hookFormSave(nid(), repo(), hook, cfg, true), () => {}, true);
   }
 
   // ---------- unsaved work ----------
@@ -620,8 +677,13 @@ export const useHooksStore = defineStore("hooks", () => {
         void runCheck();
       }
     }
-    if (rulesDirty.value) rulesForm.value = JSON.parse(rulesBase.value) as HookRulesConfig;
-    if (msgDirty.value) msgForm.value = JSON.parse(msgBase.value) as { enabled: boolean; message: string };
+    for (const h of ALL_HOOKS) {
+      if (!formDirty(h.name)) continue;
+      drafts.value[h.name] = JSON.parse(bases.value[h.name]);
+      delete failed.value[h.name];
+    }
+    draftOn.value = "";
+    rule.value = "";
   }
   /** The main process waits to hear whether the close (or quit) it asked for goes on. */
   const stayOpen = (a: { closing?: boolean } | null) => a?.closing && window.opensvn?.closeAnswer?.(false);
@@ -636,7 +698,7 @@ export const useHooksStore = defineStore("hooks", () => {
       return;
     }
     void (async () => {
-      const saved = (!editorDirty.value || (await write())) && (!rulesDirty.value || (await saveRules())) && (!msgDirty.value || (await saveMsg()));
+      const saved = (!editorDirty.value || (await write())) && (!dirtyHook.value || (await apply(dirtyHook.value)));
       if (saved) a.go();
       else stayOpen(a);
     })();
@@ -679,10 +741,10 @@ export const useHooksStore = defineStore("hooks", () => {
   );
 
   return {
-    rail, files, filesError, rules, rulesForm, rulesError, msg, msgForm, msgError, sel, script, ed, dlg, ask, busy,
-    editorDirty, rulesDirty, msgDirty, dirty, isWindows, rulesScript, converted,
-    entry, slot, fileNameOf, editorName, anyRule,
+    rail, files, filesError, forms, formsError, drafts, draftOn, failed, rule, sim, sel, script, ed, dlg, ask, busy,
+    editorDirty, dirtyHook, dirty, isWindows, rulesScript, converted,
+    formOf, formDirty, entry, slot, fileNameOf, editorName,
     load, refresh, want, select, show, openFile, newFile, createHook, samples, useDefaults, disableSample, setContent, runCheck, jumpTo, showDiff, save, write, reloadFile, overwrite, restore, toggle,
-    saveRules, removeRules, convert, restoreTemplates, saveMsg, discard, answer, mayLeave,
+    toggleNew, start, fix, problem, apply, resave, removeRules, convert, restoreForm, discard, answer, mayLeave,
   };
 });

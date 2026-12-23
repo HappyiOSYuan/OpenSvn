@@ -922,7 +922,6 @@ const table: Record<string, string> = {
   "应用并打开脚本": "Apply and open script",
   "已应用": "Applied",
   "表单里的内容已经应用到服务器": "What the form shows is already on the server",
-  "正在使用的提交拦截脚本，改动后点「保存」生效": "The commit check script in use. Changes take effect when you click Save.",
   "未连接": "Not connected",
 };
 

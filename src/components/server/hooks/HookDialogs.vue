@@ -8,6 +8,8 @@ import { STANDARD_HOOKS, useHooksStore } from "../../../stores/hooks";
 import { useServerStore } from "../../../stores/server";
 import Btn from "../../ui/Btn.vue";
 import Dialog from "../../ui/Dialog.vue";
+import HookLogDialog from "./HookLogDialog.vue";
+import { hookTitle } from "../../../utils/hookForm";
 import DiffLines from "./DiffLines.vue";
 import { listText, t } from "../../../i18n";
 
@@ -16,7 +18,7 @@ const sv = useServerStore();
 const kind = computed(() => h.dlg?.kind ?? "");
 const close = () => (h.dlg = null);
 /** Converting saves the form first when it has something the server does not. */
-const applies = computed(() => h.rulesDirty || !h.rules?.installed);
+const applies = computed(() => h.formDirty("pre-commit") || !h.formOf("pre-commit")?.config);
 const name = computed(() => h.ed?.name ?? "");
 
 // ---- new hook or file ----
@@ -93,7 +95,11 @@ const when = (c: string) => c.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*$/, "$
 
 const save = computed(() => (h.dlg?.kind === "savediff" ? h.dlg.preview : null));
 const over = computed(() => (h.dlg?.kind === "overwrite" ? h.dlg : null));
-const askName = computed(() => (h.editorDirty ? name.value : h.rulesDirty ? t("提交拦截规则") : t("提交成功信息")));
+const askTitle = computed(() => (h.editorDirty ? t("{name} 有未保存的改动", { name: name.value }) : t("{name}有未保存的改动", { name: hookTitle(h.dirtyHook) })));
+const askBody = computed(() =>
+  h.ask?.closing || !h.ask?.to ? t("现在离开，刚才改的内容不会写到服务器上，会丢失。") : t("你正准备{action}。如果现在直接离开，刚才改的内容不会写到服务器上，会丢失。", { action: h.ask.to }),
+);
+const logHook = computed(() => (h.dlg?.kind === "log" ? h.dlg.hook : null));
 </script>
 
 <template>
@@ -159,12 +165,14 @@ const askName = computed(() => (h.editorDirty ? name.value : h.rulesDirty ? t("�
   </Dialog>
 
   <Dialog :open="kind === 'rulesRemove'" :title="t('卸载提交拦截规则？')" :width="440" :icon="Trash2" danger @close="close">
-    <p class="dlg-desc">{{ t("四条规则都关掉了，这等于卸载：删除规则脚本和配置。管理员合并检查和原有脚本不受影响。") }}</p>
-    <template #footer><Btn variant="out" @click="close">{{ t("取消") }}</Btn><Btn variant="red" :loading="h.busy === 'rules'" @click="h.removeRules()">{{ t("卸载") }}</Btn></template>
+    <p class="dlg-desc">{{ t("提交规范和目录规则都关掉了，这等于卸载：删除规则脚本和配置。原有脚本不受影响。") }}</p>
+    <template #footer><Btn variant="out" @click="close">{{ t("取消") }}</Btn><Btn variant="red" :loading="h.busy === 'form'" @click="h.removeRules()">{{ t("卸载") }}</Btn></template>
   </Dialog>
 
-  <Dialog :open="!!h.ask" :title="t('{name} 有未保存的改动', { name: askName })" :width="480" :icon="TriangleAlert" @close="h.answer('stay')">
-    <p class="dlg-desc">{{ t("现在离开，这些改动会丢失。") }}</p>
+  <HookLogDialog :hook="logHook" @close="close" />
+
+  <Dialog :open="!!h.ask" :title="askTitle" :width="480" :icon="TriangleAlert" @close="h.answer('stay')">
+    <p class="dlg-desc">{{ askBody }}</p>
     <template #footer>
       <Btn variant="out" data-autofocus @click="h.answer('stay')">{{ h.ask?.closing ? t("继续编辑") : t("留在当前") }}</Btn>
       <Btn variant="out" @click="h.answer('discard')">{{ h.ask?.closing ? t("不保存并关闭") : t("不保存并切换") }}</Btn>
