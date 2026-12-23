@@ -548,32 +548,58 @@ impl<'a> HookDir<'a> {
         hook_message::chain_parts(self.env, &self.dir)
     }
 
-    /// The settings of `hook` as OpenSvn's files say; None when a needed file cannot be read.
+    /// The settings files of `hook` that are there but cannot be read, whatever the chain says.
+    fn unreadable(&self, hook: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut check = |name: String, readable: bool| {
+            if self.has(&name) && !readable {
+                out.push(name);
+            }
+        };
+        match hook {
+            "pre-commit" => {
+                check(hooks::CONF_NAME.into(), self.guard_config().is_some());
+                check(hook_rules::RULES_CONF.into(), self.rules_config().is_some());
+                check(scripts::conf_name(DIRS), self.dirs_config().is_some());
+            }
+            "post-commit" => {
+                check(hook_message::MESSAGE_CONF.into(), hook_message::read_config(self.env, &self.dir).is_some());
+                check(scripts::conf_name(hook), self.check_config(hook).is_some());
+            }
+            _ => check(scripts::conf_name(hook), self.check_config(hook).is_some()),
+        }
+        out
+    }
+
+    /// The settings of `hook` as OpenSvn's files say. A part of pre-commit or post-commit that
+    /// cannot be read has its default (`modified` names the file), so that restoring the form
+    /// keeps the other parts; any other hook has None.
     fn config_of(&self, hook: &str) -> Option<Value> {
         let value = match hook {
             "pre-commit" => {
                 let chained = hooks::all_chained(self.env, &self.dir);
-                let guard = if chained.guard { Some(self.guard_config()?) } else { None };
-                let rules = if chained.rules { self.rules_config()? } else { RulesConfig::default() };
-                let dirs = if chained.dirs { self.dirs_config()? } else { vec![] };
+                let guard = if chained.guard { self.guard_config() } else { None };
+                let rules = if chained.rules { self.rules_config() } else { None }.unwrap_or_default();
+                let dirs = if chained.dirs { self.dirs_config() } else { None }.unwrap_or_default();
                 serde_json::to_value(PreCommitCfg { rules, guard, dirs })
             }
             "post-commit" => {
                 let (message_on, script) = self.post_parts();
-                let kept = if script {
-                    match self.check_config(hook)? {
-                        (CheckCfg::PostCommit(c), _) => Some(c),
-                        _ => None,
-                    }
-                } else {
-                    None
+                let kept = match self.check_config(hook) {
+                    Some((CheckCfg::PostCommit(c), _)) if script => Some(c),
+                    _ => None,
                 };
                 let message = if message_on {
-                    hook_message::read_config(self.env, &self.dir)?.message
+                    hook_message::read_config(self.env, &self.dir).map(|c| c.message)
                 } else {
-                    kept.as_ref()?.message.clone()
+                    kept.as_ref().map(|c| c.message.clone())
                 };
-                let notify = kept.map(|c| c.notify).unwrap_or_default();
+                let message = message.unwrap_or_else(|| default_config(hook)["message"].as_str().unwrap_or_default().to_string());
+                // The address has a file of its own: it stays when the settings cannot be read.
+                let notify = kept.map(|c| c.notify).unwrap_or_else(|| {
+                    let url = if script { self.text(&scripts::url_name(hook)) } else { None };
+                    Notify { url: url.map(|u| u.trim().to_string()).unwrap_or_default(), ..Notify::default() }
+                });
                 serde_json::to_value(PostCommitCfg { message_enabled: message_on, message, notify })
             }
             _ => serde_json::to_value(self.check_config(hook)?.0),
@@ -1295,21 +1321,25 @@ pub fn save(env: &Env, repo: &str, hook: &str, config: &Value, confirm_overwrite
         "post-commit" => save_post_commit(env, config)?,
         _ => save_other(env, hook, config)?,
     };
-    let edited = {
+    let (mut edited, drops_guard) = {
         let d = HookDir::open(env, repo)?;
-        if d.active_ours(hook) || d.off_ours(hook) {
-            d.modified(hook)
-        } else {
-            vec![]
-        }
+        let edited = if d.active_ours(hook) || d.off_ours(hook) { d.modified(hook) } else { vec![] };
+        // The merge check has its own uninstall: a form without it does not remove it unasked.
+        let drops_guard = hook == "pre-commit" && config["guard"].is_null() && hooks::all_chained(env, &d.dir).guard;
+        (edited, drops_guard)
     };
-    if !edited.is_empty() && !confirm_overwrite {
+    if !confirm_overwrite && (drops_guard || !edited.is_empty()) {
+        if drops_guard && !edited.iter().any(|n| n == hooks::CONF_NAME) {
+            edited.push(hooks::CONF_NAME.to_string());
+        }
         return changed(env, repo, false, edited);
     }
     env.node.mkdir_all(&require_repo(env, repo)?.join("hooks"))?;
     let d = HookDir::open(env, repo)?;
     all_or_nothing(env, &d.dir, hook, || {
-        keep_edits(&d, &edited)?;
+        let mut aside = edited.clone();
+        aside.extend(d.unreadable(hook).into_iter().filter(|n| !edited.contains(n)));
+        keep_edits(&d, &aside)?;
         change(&d)
     })?;
     // The records go where whoever can write the repository can write.

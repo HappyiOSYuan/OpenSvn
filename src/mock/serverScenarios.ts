@@ -58,6 +58,7 @@ export const serverScenarios: { name: string; board: string; theme?: "light" | "
   { name: "srv-hooks-full", board: "服务端：钩子总览，多数已启用" },
   { name: "srv-hooks-error", board: "服务端：钩子脚本出错" },
   { name: "srv-hooks-manual", board: "服务端：脚本被手工改过" },
+  { name: "srv-hooks-unreadable", board: "服务端：部分钩子设置读不出来" },
   { name: "srv-hooks-empty", board: "服务端：还没有任何钩子" },
   { name: "srv-hooks-new", board: "服务端：新仓库，没有账号" },
   { name: "srv-hooks-many", board: "服务端：25 条目录规则" },

@@ -11,6 +11,7 @@ import type {
   HookForms,
   HookName,
   HookTryInput,
+  PreCommitCfg,
   HookTryResult,
   HookTryStep,
 } from "../api/types";
@@ -184,6 +185,7 @@ function removeChain(name: string) {
 
 function writeForm(hook: string, config: any) {
   cfgs[hook] = structuredClone(config);
+  for (const n of [...unreadable]) if (n === `opensvn-${hook}.conf` || (hook === "pre-commit" && /merge-guard|dir-rules/.test(n))) unreadable.delete(n);
   for (const [name, content] of scriptOf(hook, config)) files.set(name, { content, ours: true });
   moveAside(hook);
   files.set(hook, chain(`OPENSVN-${hook.toUpperCase()}-CHAIN`));
@@ -213,7 +215,11 @@ function formOf(hook: HookName, env: HookEnv): HookForm {
     const config = cfgs[hook] ?? (guard ? structuredClone(FORM_DEFAULTS["pre-commit"]) : null);
     if (config && hook === "pre-commit") config.guard = guard;
     out.config = structuredClone(config);
-    out.modified = modifiedOf(hook);
+    const lost = [...unreadable].filter((n) => (hook === "pre-commit" ? n === "opensvn-merge-guard.conf" || n === "opensvn-dir-rules.conf" : n === `opensvn-${hook}.conf`));
+    // What cannot be read has its default.
+    if (lost.includes("opensvn-dir-rules.conf")) (out.config as PreCommitCfg).dirs = [];
+    else if (lost.length && hook !== "pre-commit") out.config = structuredClone(FORM_DEFAULTS[hook]);
+    out.modified = [...modifiedOf(hook), ...lost];
     out.local_script = files.has(`${hook}.local`) ? `${hook}.local` : null;
     if (hook.startsWith("post-")) out.last_notify = presets.notify(env.scenario, hook);
   }
@@ -312,8 +318,13 @@ function seedForms(scenario: string) {
     files.delete(hook);
   }
   for (const name of preset.edited) files.get(name)!.content += "# 手工改过\n";
+  for (const name of preset.unreadable ?? []) unreadable.add(name);
 }
 let seededForms = false;
+const unreadable = new Set<string>();
+
+/** As the backend reports it: a switched-off pre-commit is not "installed". */
+export const preCommitOff = () => files.has("pre-commit.disabled");
 
 export function hookMock(cmd: string, a: Record<string, any>, env: HookEnv): unknown {
   const name: string = a.name;
@@ -393,6 +404,8 @@ export function hookMock(cmd: string, a: Record<string, any>, env: HookEnv): unk
         const edited = modifiedOf(hook);
         if (edited.length && !a.confirmOverwrite) return { saved: false, needs_confirm: true, modified: edited, forms: forms(env) };
         for (const n of edited) backup(n);
+        // What was asked for, for the UI tests to look at.
+        if (cmd === "hook_form_save") ((window as any).__hookSaves ??= []).push(structuredClone(a.config));
         if (cmd === "hook_form_save") writeForm(hook, a.config);
         else removeForm(hook);
         return { saved: true, needs_confirm: false, modified: edited, forms: forms(env) };

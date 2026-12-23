@@ -112,6 +112,8 @@ interface Preset {
   forms: [HookName, object][];
   off: HookName[];
   edited: string[];
+  /** Settings files that are there but cannot be read. */
+  unreadable?: string[];
 }
 const local = "#!/bin/sh\n# 原来的提交检查：trunk 上不允许提交 .orig 文件\n\"$SVNLOOK\" changed -t \"$2\" \"$1\" | grep -q '\\.orig$' && exit 1\nexit 0\n";
 const brokenLocal = ["#!/bin/sh", "# 原来的提交检查", 'REPOS="$1"', 'TXN="$2"', "", "# 单号检查", 'LOG=$("$SVNLOOK" log -t "$TXN" "$REPOS")', "", 'case "$LOG" in', "  *) ;;", "esac", "", "# 多出来的一个 fi", "fi", "exit 0", ""].join("\n");
@@ -139,6 +141,7 @@ export const presets = {
     if (scenario === "srv-hooks-many") return full(true);
     if (scenario === "srv-hooks-error") return { ...full(), files: [["pre-commit", brokenLocal]] };
     if (scenario === "srv-hooks-manual") return { ...full(), edited: ["opensvn-commit-rules.sh", "opensvn-pre-lock.sh"] };
+    if (scenario === "srv-hooks-unreadable") return { ...full(), unreadable: ["opensvn-merge-guard.conf", "opensvn-dir-rules.conf", "opensvn-pre-lock.conf"] };
     if (scenario === "srv-hooks-empty" || scenario === "srv-hooks-new") return { remove: ["pre-commit", "pre-lock"], files: [], forms: [], off: [], edited: [] };
     return null;
   },

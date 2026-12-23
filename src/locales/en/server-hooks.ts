@@ -567,6 +567,21 @@ const table: Record<string, string> = {
   "开始和结束时间不能一样": "Start and end can't be the same",
   "东八区": "UTC+8",
   "修改##edit": "Edit",
+  "提交规则（说明、单号、大小、类型）的设置": "the commit rule settings (message, ticket, size, file types)",
+  "目录规则": "the folder rules",
+  "提交成功提示的设置": "the settings of the message after a commit",
+  "群机器人通知的设置": "the chat bot notification settings",
+  "合并检查的名单": "the lists of the merge check",
+  "{title}的设置": "the settings of “{title}”",
+  "恢复为表单管理？": "Go back to the form?",
+  "会用表单里的设置覆盖手动改过的内容，覆盖前先备份。涉及的文件：{files}。": "The form settings replace what was edited by hand; it is backed up first. Files concerned: {files}.",
+  "{part}读不出来，应用后需要重新设置。": "Could not read {part}: set them up again after applying.",
+  "{part}读不出来，会按表单里现在的内容写入。": "Could not read {part}: what the form shows now is written.",
+  "{part}读不出来，恢复后需要重新设置。": "Could not read {part}: set them up again after restoring.",
+  "{part}读不出来，恢复后变回默认。": "Could not read {part}: restoring puts the defaults back.",
+  "备份并恢复": "Back up and restore",
+  "要改名单或脚本，先启用 pre-commit。": "To change the lists or the script, enable pre-commit first.",
+  "已装好，pre-commit 停用中，现在合并不会被拦": "Installed, but pre-commit is off: merges are not stopped now",
 };
 
 export default table;

@@ -978,17 +978,6 @@ fn states_of_scripts_that_are_not_opensvns() {
 #[test]
 fn bad_input_writes_nothing_and_a_failed_save_is_undone() {
     let s = server();
-    let listing = |s: &Server| {
-        let mut names: Vec<(String, Vec<u8>)> = std::fs::read_dir(s.hooks())
-            .unwrap()
-            .map(|e| e.unwrap())
-            .filter(|e| e.file_type().unwrap().is_file())
-            .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap()))
-            .filter(|(n, _)| !n.contains(".bak-"))
-            .collect();
-        names.sort();
-        names
-    };
     let before = listing(&s);
     let mut bad_period = access(&[], &[], "no");
     bad_period["periods"] = json!([{ "days": [1], "start": "10:00", "end": "10:00" }]);
@@ -1022,6 +1011,129 @@ fn bad_input_writes_nothing_and_a_failed_save_is_undone() {
     let cfg = json!({ "rules": hook_rules::RulesConfig::default(), "guard": guard, "dirs": [dir_rule("x", "/", true, access(&[], &[], "no"))] });
     assert!(hook_forms::save(&s.env, "proj", "pre-commit", &cfg, true).is_err());
     assert_eq!(listing(&s), before);
+}
+
+/// The files of `hooks/` that are not backups, with their contents.
+fn listing(s: &Server) -> Vec<(String, Vec<u8>)> {
+    let mut names: Vec<(String, Vec<u8>)> = std::fs::read_dir(s.hooks())
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.file_type().unwrap().is_file())
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap()))
+        .filter(|(n, _)| !n.contains(".bak-"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The contents of the backups of `name` in `hooks/`.
+fn backups_of(s: &Server, name: &str) -> Vec<String> {
+    let prefix = format!("{name}.bak-");
+    let names = std::fs::read_dir(s.hooks()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned());
+    names.filter(|n| n.starts_with(&prefix)).map(|n| s.read(&n)).collect()
+}
+
+const BROKEN: &str = "OPENSVN_CONF='broken\n";
+
+#[test]
+fn one_unreadable_part_of_pre_commit_keeps_the_other_two() {
+    let guard = json!({ "admins": ["root1"], "protected": ["/trunk"], "message": "只有管理员可以合并。" });
+    let mut rules = hook_rules::RulesConfig::default();
+    rules.require_message.enabled = true;
+    rules.require_message.min_chars = 4;
+    rules.require_message.message = "说明太短。".into();
+    let dirs = json!([dir_rule("trunk", "/trunk", true, access(&["@release"], &[], "trunk 受保护。"))]);
+    let full = json!({ "rules": rules, "guard": guard, "dirs": dirs });
+    for (broken, part) in [(hooks::CONF_NAME, "guard"), (hook_rules::RULES_CONF, "rules"), ("opensvn-dir-rules.conf", "dirs")] {
+        let s = server();
+        accounts(&s, GROUPS);
+        save(&s, "pre-commit", full.clone());
+        let before = form(&s, "pre-commit").config.unwrap();
+        std::fs::write(hook_path(&s, broken), BROKEN).unwrap();
+
+        let f = form(&s, "pre-commit");
+        assert_eq!((f.state.as_str(), f.modified.clone()), ("manual", vec![broken.to_string()]), "{f:?}");
+        let cfg = f.config.unwrap();
+        for other in ["guard", "rules", "dirs"] {
+            let expected = if other == part { f.defaults[other].clone() } else { before[other].clone() };
+            assert_eq!(cfg[other], expected, "{broken}: {other}");
+        }
+        // Asks first, then saves.
+        save_over(&s, "pre-commit", cfg.clone());
+        assert_eq!(backups_of(&s, broken), [BROKEN], "{broken}");
+        assert_eq!(form(&s, "pre-commit").state, "active", "{broken}");
+
+        let commit = |user: &str, message: &str| s.mucc(user, &["-m", message, "mkdir", &target(&s, &format!("trunk/d{}", s.youngest()))]);
+        if part != "rules" {
+            refused(&commit("dev1", "x"), "说明太短。");
+        }
+        if part != "dirs" {
+            refused(&commit("root1", "long enough"), "trunk 受保护。");
+        }
+        if part != "guard" {
+            s.ok("dev1", &["-m", "long enough", "cp", "HEAD", &target(&s, "trunk"), &target(&s, "branches/feature")]);
+            refused(&s.mucc("dev1", &["-m", "long enough", "propset", "svn:mergeinfo", "/branches/feature:1", &target(&s, "trunk")]), "只有管理员可以合并。");
+        }
+    }
+}
+
+#[test]
+fn one_unreadable_part_of_post_commit_keeps_the_other() {
+    let url = "http://127.0.0.1:9/hook";
+    let full = json!({ "message_enabled": true, "message": "收到版本 {rev}", "notify": { "enabled": true, "url": url } });
+    let conf = super::hook_scripts::conf_name("post-commit");
+    for broken in [hook_message::MESSAGE_CONF, conf.as_str()] {
+        let s = server();
+        save(&s, "post-commit", full.clone());
+        std::fs::write(hook_path(&s, broken), BROKEN).unwrap();
+        let f = form(&s, "post-commit");
+        assert_eq!((f.state.as_str(), f.modified.clone()), ("manual", vec![broken.to_string()]), "{f:?}");
+        let cfg = f.config.unwrap();
+        assert_eq!(cfg["message_enabled"], json!(true));
+        if broken == conf {
+            assert_eq!(cfg["message"], json!("收到版本 {rev}"));
+            // The address has its own file and is not lost with the settings.
+            assert_eq!(cfg["notify"], json!({ "enabled": false, "url": url }));
+        } else {
+            assert_eq!(cfg["message"], f.defaults["message"]);
+            assert_eq!(cfg["notify"], full["notify"]);
+        }
+        assert!(hook_forms::save(&s.env, "proj", "post-commit", &cfg, true).unwrap().saved);
+        assert_eq!(backups_of(&s, broken), [BROKEN], "{broken}");
+        assert!(backups_of(&s, &super::hook_scripts::url_name("post-commit")).is_empty());
+        assert_eq!(s.read(&super::hook_scripts::url_name("post-commit")).trim(), url);
+        assert_eq!(form(&s, "post-commit").state, "active");
+        let out = s.put("x", "a", 1).1;
+        assert!(out.contains(if broken == conf { "收到版本" } else { "提交成功" }), "{out}");
+    }
+}
+
+#[test]
+fn saving_without_the_merge_check_asks_first() {
+    let s = server();
+    accounts(&s, GROUPS);
+    hooks::install(&s.env, "proj", &super::hook_tests::guard_config()).unwrap();
+    let dirs = vec![dir_rule("分支", "/branches", true, access(&[], &["root1"], "分支受保护。"))];
+    for disabled in [false, true] {
+        if disabled {
+            hook_files::disable(&s.env, "proj", "pre-commit").unwrap();
+        }
+        let before = listing(&s);
+        let r = hook_forms::save(&s.env, "proj", "pre-commit", &pre_commit(dirs.clone()), false).unwrap();
+        assert!(!r.saved && r.needs_confirm, "disabled: {disabled}");
+        assert_eq!(r.modified, [hooks::CONF_NAME]);
+        assert_eq!(listing(&s), before);
+    }
+
+    // Saving with the check, while switched off, leaves it working.
+    let mut cfg = form(&s, "pre-commit").config.unwrap();
+    cfg["dirs"] = json!(dirs);
+    save(&s, "pre-commit", cfg);
+    s.ok("root1", &["-m", "long enough", "cp", "HEAD", &target(&s, "trunk"), &target(&s, "branches/feature")]);
+    refused(&s.mucc("dev1", &["-m", "long enough", "propset", "svn:mergeinfo", "/branches/feature:1", &target(&s, "trunk")]), "只有管理员可以合并。");
+
+    assert!(hook_forms::save(&s.env, "proj", "pre-commit", &pre_commit(dirs), true).unwrap().saved);
+    assert!(!hook_path(&s, hooks::CONF_NAME).exists() && !s.read("pre-commit").contains("merge-guard"));
 }
 
 #[test]

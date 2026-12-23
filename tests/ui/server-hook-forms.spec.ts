@@ -197,6 +197,7 @@ test("UI-299 手工改过的脚本：表单锁定，恢复为表单管理时先�
   await expect(page.getByText("脚本被手工改过，当前无法按表单解析")).toBeVisible();
   await expect(sw(page, "禁止强行抢走别人的锁")).toBeDisabled();
   await page.getByRole("button", { name: "恢复为表单管理" }).click();
+  await page.getByRole("dialog", { name: "恢复为表单管理？" }).getByRole("button", { name: "备份并恢复" }).click();
   await expect(sw(page, "禁止强行抢走别人的锁")).toBeEnabled();
   await expect(page.getByText("手改过的文件已先备份", { exact: false })).toBeVisible();
 });

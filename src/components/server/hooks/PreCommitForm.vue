@@ -81,16 +81,19 @@ const removeExt = (e: string) => (rules.value.forbidden_extensions.extensions = 
 
 // ---- only admins may merge ----
 const merge = computed(() => sv.hook);
+/** Installed, also while pre-commit is switched off: the lists are still there. */
+const present = computed(() => !!(merge.value?.installed || merge.value?.disabled));
 const mergeTag = computed<[string, string] | null>(() => {
   if (!merge.value) return ["neu", t("读取中")];
   if (sv.hookSelf && !sv.hookSelf.ok) return ["err", t("自检没通过")];
+  if (merge.value.disabled) return ["neu", t("已停用")];
   if (!merge.value.installed) return null;
   if (merge.value.non_ascii_unprotected || merge.value.outdated) return ["err", t("需要更新")];
   if (merge.value.permission_issues.length) return ["warn", t("权限需修复")];
   return null;
 });
 const mergeDesc = computed(() => {
-  const c = merge.value?.installed ? merge.value.config : null;
+  const c = present.value ? merge.value?.config : null;
   return c ? t("合并进 {dirs} 时仅允许 {admins}", { dirs: listText(c.protected), admins: names(c.admins) }) : t("在服务器上检查每一次提交，合并进受保护目录要管理员来做");
 });
 watch(
@@ -98,7 +101,7 @@ watch(
   (v) => v && (open.value = "merge"),
   { immediate: true },
 );
-const toggleMerge = () => (sv.dlg = { kind: merge.value?.installed ? "hookUninstall" : "hookInstall" });
+const toggleMerge = () => (sv.dlg = { kind: present.value ? "hookUninstall" : "hookInstall" });
 
 const locked = computed(() => [t("按目录限制提交人员与时间"), ...SPECS.value.map((s) => s.title), t("只允许管理员合并")]);
 const script = computed(() => h.formOf("pre-commit")?.modified[0] ?? h.rulesScript);
@@ -212,7 +215,7 @@ const script = computed(() => h.formOf("pre-commit")?.modified[0] ?? h.rulesScri
           <ChevronRight :class="['hk-tw', { open: open === 'merge' }]" />
           <span class="hk-spec-t"><b>{{ t("只允许管理员合并") }}</b><span>{{ mergeDesc }}</span></span>
           <span v-if="mergeTag" :class="['hk-tag', `is-${mergeTag[0]}`]">{{ mergeTag[1] }}</span>
-          <Toggle :on="!!merge?.installed" :disabled="!merge" :label="t('只允许管理员合并')" @toggle="toggleMerge" />
+          <Toggle :on="present" :disabled="!merge" :label="t('只允许管理员合并')" @toggle="toggleMerge" />
         </div>
         <div v-show="open === 'merge'" class="hk-spec-b"><MergeGuard /></div>
       </div>

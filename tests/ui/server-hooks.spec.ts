@@ -136,6 +136,7 @@ test("UI-57 单号试一试；转为直接编辑脚本后表单停用，可以�
   await expect(page.locator(".hk-ph").getByRole("button", { name: "已应用" })).toBeDisabled();
   await expect(card(page, "ticket").getByRole("switch")).toHaveCount(0);
   await page.getByRole("button", { name: "恢复为表单管理" }).click();
+  await page.getByRole("dialog", { name: "恢复为表单管理？" }).getByRole("button", { name: "备份并恢复" }).click();
   await expect(card(page, "ticket").getByRole("switch")).toHaveAttribute("aria-checked", "true");
 });
 

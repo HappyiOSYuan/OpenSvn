@@ -9,7 +9,7 @@ import { useServerStore } from "../../../stores/server";
 import Btn from "../../ui/Btn.vue";
 import Dialog from "../../ui/Dialog.vue";
 import HookLogDialog from "./HookLogDialog.vue";
-import { hookTitle } from "../../../utils/hookForm";
+import { hookTitle, unreadable } from "../../../utils/hookForm";
 import DiffLines from "./DiffLines.vue";
 import { listText, t } from "../../../i18n";
 
@@ -95,6 +95,9 @@ const when = (c: string) => c.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*$/, "$
 
 const save = computed(() => (h.dlg?.kind === "savediff" ? h.dlg.preview : null));
 const over = computed(() => (h.dlg?.kind === "overwrite" ? h.dlg : null));
+const back = computed(() => (h.dlg?.kind === "restore" ? h.dlg : null));
+const lost = computed(() => unreadable(back.value?.modified ?? []));
+const overLost = computed(() => unreadable(over.value?.modified ?? []));
 const askTitle = computed(() => (h.editorDirty ? t("{name} 有未保存的改动", { name: name.value }) : t("{name}有未保存的改动", { name: hookTitle(h.dirtyHook) })));
 const askBody = computed(() =>
   h.ask?.closing || !h.ask?.to ? t("现在离开，刚才改的内容不会写到服务器上，会丢失。") : t("你正准备{action}。如果现在直接离开，刚才改的内容不会写到服务器上，会丢失。", { action: h.ask.to }),
@@ -152,8 +155,15 @@ const logHook = computed(() => (h.dlg?.kind === "log" ? h.dlg.hook : null));
     <template #footer><Btn variant="out" @click="close">{{ t("取消") }}</Btn><Btn variant="primary" :disabled="!pick || diff === null" @click="h.restore(pick)">{{ t("回滚到此版本") }}</Btn></template>
   </Dialog>
 
+  <Dialog :open="!!back" :title="t('恢复为表单管理？')" :width="480" :icon="TriangleAlert" danger @close="close">
+    <p class="dlg-desc"><T k="会用表单里的设置覆盖手动改过的内容，覆盖前先备份。涉及的文件：{files}。"><template #files><span class="mono">{{ listText(back?.modified ?? []) }}</span></template></T></p>
+    <div v-for="x in lost" :key="x.file" class="note warn" data-lost><TriangleAlert class="ic" /><span>{{ x.guard ? t("{part}读不出来，恢复后需要重新设置。", { part: x.part }) : t("{part}读不出来，恢复后变回默认。", { part: x.part }) }}</span></div>
+    <template #footer><Btn variant="out" data-autofocus @click="close">{{ t("取消") }}</Btn><Btn variant="red" :loading="h.busy === 'form'" @click="back && h.doRestore(back.hook)">{{ t("备份并恢复") }}</Btn></template>
+  </Dialog>
+
   <Dialog :open="kind === 'overwrite'" :title="t('覆盖手动改过的脚本？')" :width="480" :icon="TriangleAlert" danger @close="close">
     <p class="dlg-desc"><T k="这些文件被手动改过：{files}。继续会用 OpenSvn 生成的内容覆盖（或删除）它们，覆盖前先备份。"><template #files><span class="mono">{{ listText(over?.modified ?? []) }}</span></template></T></p>
+    <div v-for="x in overLost" :key="x.file" class="note warn"><TriangleAlert class="ic" /><span>{{ x.guard ? t("{part}读不出来，应用后需要重新设置。", { part: x.part }) : t("{part}读不出来，会按表单里现在的内容写入。", { part: x.part }) }}</span></div>
     <template #footer><Btn variant="out" @click="close">{{ t("取消") }}</Btn><Btn variant="red" @click="over?.run()">{{ t("备份并覆盖") }}</Btn></template>
   </Dialog>
 

@@ -1,4 +1,4 @@
-import { hookMock } from "./hookData";
+import { hookMock, preCommitOff } from "./hookData";
 // Demo data for server management (npm run dev:mock). Names, users and numbers follow
 // DesignMockups/server/srv-data.js; nothing here reaches a real server.
 import type {
@@ -631,7 +631,7 @@ function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise
       };
     }
     case "hook_status":
-      return live.hook;
+      return live.hook.installed && preCommitOff() ? { ...live.hook, installed: false, disabled: true } : live.hook;
     case "hook_preview":
       return { platform: "unix", files: mkHookFiles(a.config), existing_pre_commit: null, config: a.config } satisfies HookPreview;
     case "hook_install":

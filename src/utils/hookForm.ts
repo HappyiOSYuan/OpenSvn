@@ -200,3 +200,19 @@ export function hookWhen(name: string): string {
     default: return "";
   }
 }
+
+/** OpenSvn settings files named in `modified`: they cannot be read, so their part is not filled in. */
+export function unreadable(modified: string[]): { file: string; part: string; guard: boolean }[] {
+  const PARTS: Record<string, string> = {
+    "opensvn-commit-rules.conf": t("提交规则（说明、单号、大小、类型）的设置"),
+    "opensvn-dir-rules.conf": t("目录规则"),
+    "opensvn-post-message.conf": t("提交成功提示的设置"),
+    "opensvn-post-commit.conf": t("群机器人通知的设置"),
+  };
+  return modified.flatMap((file): { file: string; part: string; guard: boolean }[] => {
+    if (file === "opensvn-merge-guard.conf") return [{ file, part: t("合并检查的名单"), guard: true }];
+    const hook = /^opensvn-(.+)\.conf$/.exec(file)?.[1];
+    const part = PARTS[file] ?? (hook ? t("{title}的设置", { title: hookTitle(hook as HookName) }) : null);
+    return part ? [{ file, part, guard: false }] : [];
+  });
+}

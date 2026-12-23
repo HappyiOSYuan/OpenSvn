@@ -47,6 +47,7 @@ export type HookDialog =
   | { kind: "convert" }
   | { kind: "sample"; hook: string; run: () => void }
   | { kind: "rulesRemove" }
+  | { kind: "restore"; hook: HookName; modified: string[] }
   | { kind: "log"; hook: HookName };
 
 /** The samples that fail as they are; `post-*` ones only warn. */
@@ -579,8 +580,16 @@ export const useHooksStore = defineStore("hooks", () => {
     if (d.message_enabled && !d.message.trim()) return t("提示文字还是空的");
     return "";
   }
-  /** The merge check as the server has it: the form writes it back unchanged. */
-  const guard = () => (sv.hook ? (sv.hook.installed ? sv.hook.config : null) : ((formOf("pre-commit")?.config as PreCommitCfg | null)?.guard ?? null));
+  /**
+   * The merge check as the server has it: the form writes it back unchanged. A switched-off
+   * pre-commit is "not installed" but keeps its lists; when the two sources differ the one that
+   * has lists wins, so that a save never drops the check.
+   */
+  const guard = () => {
+    const s = sv.hook;
+    const read = s && (s.installed || s.disabled) ? s.config : null;
+    return read ?? (formOf("pre-commit")?.config as PreCommitCfg | null)?.guard ?? null;
+  };
   /** Everything that is switched off and empty: applying it means uninstalling the rules. */
   function emptied(hook: HookName, cfg: any): boolean {
     if (hook !== "pre-commit" || cfg.guard || cfg.dirs.length || anyRule(cfg.rules)) return false;
@@ -657,8 +666,13 @@ export const useHooksStore = defineStore("hooks", () => {
     if ((formDirty("pre-commit") || !formOf("pre-commit")?.config) && !(await apply("pre-commit"))) return;
     select(rulesScript.value, true);
   }
-  /** Back to the forms; the backend backs the edited script up. */
-  async function restoreForm(hook: HookName) {
+  /** Back to the forms: asks first. */
+  function restoreForm(hook: HookName) {
+    const f = formOf(hook);
+    if (f && !busy.value) dlg.value = { kind: "restore", hook, modified: f.modified };
+  }
+  /** The backend backs the edited files up. */
+  async function doRestore(hook: HookName) {
     const f = formOf(hook);
     if (!f || busy.value) return;
     const cfg = plain(f.config ?? f.defaults) as any;
@@ -732,6 +746,16 @@ export const useHooksStore = defineStore("hooks", () => {
     };
   });
 
+  // Uninstalling the merge check is meant: the forms' copy of its lists must not bring it back.
+  watch(
+    () => sv.guardRemoved,
+    () => {
+      const cfg = formOf("pre-commit")?.config as PreCommitCfg | null | undefined;
+      if (cfg) cfg.guard = null;
+    },
+    { flush: "sync" },
+  );
+
   // The merge check writes into hooks/ too.
   watch(
     () => sv.hook,
@@ -745,6 +769,6 @@ export const useHooksStore = defineStore("hooks", () => {
     editorDirty, dirtyHook, dirty, isWindows, rulesScript, converted,
     formOf, formDirty, entry, slot, fileNameOf, editorName,
     load, refresh, want, select, show, openFile, newFile, createHook, samples, useDefaults, disableSample, setContent, runCheck, jumpTo, showDiff, save, write, reloadFile, overwrite, restore, toggle,
-    toggleNew, start, fix, problem, apply, resave, removeRules, convert, restoreForm, discard, answer, mayLeave,
+    toggleNew, start, fix, problem, apply, resave, removeRules, convert, restoreForm, doRestore, discard, answer, mayLeave,
   };
 });

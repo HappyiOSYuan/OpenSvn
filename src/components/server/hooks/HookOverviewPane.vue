@@ -116,6 +116,8 @@ const cells = computed(() => {
     ].filter(Boolean);
     if (size.length) out.push({ key: "size", hook: "pre-commit", title: t("文件大小与类型"), desc: listText(size), tone: "ok", tag: t("拦截中") });
   }
+  if (pre?.state === "disabled" && (pre.config as PreCommitCfg | null)?.guard)
+    out.push({ key: "merge-off", hook: "pre-commit", title: t("只允许管理员合并"), desc: t("已装好，pre-commit 停用中，现在合并不会被拦"), tone: "neu", tag: t("已停用") });
   for (const f of hooks.value) {
     const name = t("{title}（{hook}）", { title: hookTitle(f.hook), hook: f.hook });
     if (f.state === "no_rule") out.push({ key: f.hook, hook: f.hook, title: name, desc: isPost(f.hook) ? t("已开启但什么都不记录、不通知") : t("已开启但没有任何规则，现在直接放行"), tone: "hollow", tag: t("已开无规则") });

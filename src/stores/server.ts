@@ -856,9 +856,16 @@ export const useServerStore = defineStore("server", () => {
   const hookStep = ref<number | null>(null);
   const hookError = ref("");
   const hookCfg = ref<HookConfig>({ admins: [], protected: ["/trunk"], message: "" });
+  /** Counts uninstalls of the merge check. */
+  const guardRemoved = ref(0);
   async function loadHook() {
     if (!curRepo.value) return;
-    hook.value = await api.hookStatus(nid(), curRepo.value);
+    const node = nid();
+    const repo = curRepo.value;
+    const next = await api.hookStatus(node, repo);
+    // Another repository was opened meanwhile: this answer is not about it.
+    if (node !== nid() || repo !== curRepo.value) return;
+    hook.value = next;
     if (hook.value.config) hookCfg.value = plain(hook.value.config);
     else if (!hookCfg.value.admins.length) {
       const adm = users.value?.groups.find((g) => g.name === "admins");
@@ -957,6 +964,7 @@ export const useServerStore = defineStore("server", () => {
     hookBusy.value = "uninstall";
     try {
       hook.value = await api.hookUninstall(nid(), curRepo.value);
+      guardRemoved.value++;
       hookSelf.value = null;
       dlg.value = null;
       pod.result({ id: "srv-hook", wcPath: null, title: t("已卸载钩子"), sub: t("pre-commit 恢复成安装前的样子"), ttl: 4000 });
@@ -1311,7 +1319,7 @@ export const useServerStore = defineStore("server", () => {
     snapshot, workText, workParsed, extraPaths, rawMode, rawParse, rawErrors, backupsAuthz, effective, freshPaths, saving, preview, previewBusy, previewError, reviewText,
     scope, scopeRepo, ownRule, moveToRepo, addPrincipal, dirty, dirtyCount, paths, pathKinds, columns, loadAuthz, setWorkText, setCell, addPath, discard, setRaw, cellOf, changedCell, originalCell, loadEffective, selectPerson,
     openReview, reloadForReview, saveAuthz, openBackups, protectPreview, protectBusy, runProtect, applyProtect, podDirty,
-    hook, hookPv, hookSelf, hookBusy, hookStep, hookError, hookCfg, loadHook, loadHookPreview, installHook, selftest, saveHookConfig, fixHookPermissions, uninstallHook,
+    hook, hookPv, hookSelf, hookBusy, hookStep, hookError, hookCfg, loadHook, loadHookPreview, installHook, guardRemoved, selftest, saveHookConfig, fixHookPermissions, uninstallHook,
     backups, backupsLoaded, bakRunning, freshBackup, loadBackups, backupNow, restoreBackup, deleteBackup, setSchedule, setBackupDir, listenSchedule,
     connectClient,
   };
