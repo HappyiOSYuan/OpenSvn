@@ -21,7 +21,14 @@ const form = computed(() => h.rulesForm);
 const rules = computed(() => h.rules);
 const open = ref<string>("merge");
 const flip = (id: string) => (open.value = open.value === id ? "" : id);
-const canApply = computed(() => !h.converted && !!form.value && (h.rulesDirty || (!!rules.value && !rules.value.installed && h.anyRule(form.value))));
+const canApply = computed(() => !!form.value && (h.rulesDirty || (!!rules.value && !rules.value.installed && h.anyRule(form.value))));
+
+/** The server has what the form shows: the button says so instead of looking like work left to do. */
+const applied = computed(() => !!rules.value?.installed && !rules.value.disabled && !off.value && !h.rulesDirty);
+const applyTitle = computed(() => {
+  if (applied.value) return t("表单里的内容已经应用到服务器");
+  return form.value && !rules.value?.installed && !h.anyRule(form.value) ? t("先开启一条规则") : "";
+});
 
 type Key = keyof HookRulesConfig;
 const RULES = computed<{ id: Key; title: string; desc: string }[]>(() => [
@@ -83,7 +90,7 @@ const toggleMerge = () => (sv.dlg = { kind: merge.value?.installed ? "hookUninst
       <template #acts>
         <Btn v-if="slot.exists" :variant="off ? 'primary' : 'red-soft'" size="sm" :loading="h.busy === 'toggle'" @click="h.toggle('pre-commit')"><component :is="off ? Play : Ban" class="ic sm" />{{ off ? t("重新启用") : t("停用") }}</Btn>
         <Btn v-if="slot.exists" variant="out" size="sm" :title="t('打开 pre-commit 入口脚本')" @click="h.select('pre-commit', true)"><FileCode class="ic sm" /><span class="hide-min">{{ t("入口脚本") }}</span></Btn>
-        <Btn variant="primary" size="sm" :disabled="!canApply" :loading="h.busy === 'rules'" @click="h.saveRules()"><Check class="ic sm inv" />{{ t("应用改动") }}</Btn>
+        <Btn v-if="!h.converted" variant="primary" size="sm" :disabled="!canApply" :title="applyTitle" :loading="h.busy === 'rules'" @click="h.saveRules()"><Check class="ic sm inv" />{{ applied ? t("已应用") : t("应用改动") }}</Btn>
       </template>
     </PaneHead>
     <div v-if="off" class="me-strip hk-warn"><TriangleAlert class="ic" /><span><b>{{ t("pre-commit 已停用：") }}</b>{{ t("现在所有提交都会直接放行，不会执行下面的检查与原有脚本。随时可以重新启用。") }}</span></div>

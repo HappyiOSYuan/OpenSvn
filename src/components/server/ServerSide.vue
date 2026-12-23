@@ -14,7 +14,8 @@ const route = useRoute();
 const router = useRouter();
 
 onMounted(() => {
-  if (!sv.loaded) void sv.load();
+  // A page of another node loads it itself; loading the current one as well would race with it.
+  if (!sv.loaded && (!route.params.node || route.params.node === sv.nodeId)) void sv.load();
 });
 
 // 账号数、检查状态：节点能读了就取一次
@@ -46,6 +47,7 @@ function stateOf(n: ServerNode): [string, string, boolean?] {
   if (n.kind === "ssh") {
     const c = sv.connOf(n.id);
     if (isCur(n) && !sv.loaded) return ["off", t("正在连接"), true];
+    if (c === "idle") return ["off", t("未连接")];
     return c === "ok" ? ["", t("已连接")] : c === "down" ? ["bad", t("连不上")] : ["off", t("正在连接"), true];
   }
   if (!isCur(n)) return ["off", ""];

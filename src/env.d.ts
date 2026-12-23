@@ -10,6 +10,7 @@ interface Window {
   __dumpPick?: string;
   /** Demo only: every path handed to `openPath`. */
   __opened?: string[];
+  __sshCalls?: string[];
   /** Exposed by electron/preload.ts; in demo mode installed by src/mock. */
   opensvn?: {
     /** Resolves to `{ ok }` or `{ err }` (a CommandError); never rejects for backend errors. */

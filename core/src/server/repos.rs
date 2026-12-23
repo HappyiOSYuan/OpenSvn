@@ -98,32 +98,158 @@ pub struct TreeEntry {
     pub path: String,
 }
 
-/// The directories directly under `path` in HEAD (one level; files are left out).
-pub fn tree(env: &Env, repo: &str, path: &str) -> NodeResult<Vec<TreeEntry>> {
-    let repo_path = require_repo(env, repo)?;
+fn check_tree_path(path: &str) -> NodeResult<String> {
     if path.contains(['\n', '\r']) || path.split('/').any(|c| c == "..") {
         return Err(CommandError::with_kind(ErrorKind::InvalidName, tr!("路径无效：{path}", path)));
     }
-    let base = format!("/{}", path.trim_matches('/'));
+    Ok(format!("/{}", path.trim_matches('/')))
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PathKind {
+    /// As it was asked for.
+    pub path: String,
+    /// `dir`, `file`, or none when HEAD has no such path.
+    pub kind: Option<&'static str>,
+}
+
+/// The children of a folder by name: `dir` or `file`.
+pub(crate) type Listing = HashMap<String, &'static str>;
+
+/// `{U+4E2D}` back to the character: how svnlook writes what the locale cannot carry. Anything that
+/// is not such an escape stays as it is.
+fn unescape_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some(at) = rest.find("{U+") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + 3..];
+        let decoded = tail.find('}').filter(|n| (4..=6).contains(n)).and_then(|n| {
+            let hex = &tail[..n];
+            let code = hex.chars().all(|c| c.is_ascii_hexdigit()).then(|| u32::from_str_radix(hex, 16).ok())??;
+            Some((char::from_u32(code)?, n))
+        });
+        match decoded {
+            Some((c, n)) => {
+                out.push(c);
+                rest = &tail[n + 1..];
+            }
+            None => {
+                out.push_str("{U+");
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The output of `svnlook tree --non-recursive`: the first line is the folder itself, its children
+/// are indented by one space, folders end with a slash. A `?\228` escape is a byte that cannot be
+/// put back reliably: an error, so nothing is taken for missing.
+pub(crate) fn parse_listing(stdout: &str) -> NodeResult<Vec<(String, &'static str)>> {
+    stdout
+        .lines()
+        .skip(1)
+        .map(|line| {
+            if line.as_bytes().windows(5).any(|w| w.starts_with(b"?\\") && w[2..].iter().all(u8::is_ascii_digit)) {
+                return Err(CommandError::other(tr!("svnlook 失败：{text}", text = line.trim())));
+            }
+            let name = line.strip_prefix(' ').unwrap_or(line);
+            Ok(match name.strip_suffix('/') {
+                Some(dir) => (unescape_name(dir), "dir"),
+                None => (unescape_name(name), "file"),
+            })
+        })
+        .collect()
+}
+
+/// What each of `paths` is in HEAD, in the order given. Asked for up to a thousand paths at once, so
+/// folders are listed from the root down, each only once, and nothing below a missing one is asked.
+/// A listing that fails is an error, never "not there".
+pub fn path_kinds(env: &Env, repo: &str, paths: &[String]) -> NodeResult<Vec<PathKind>> {
+    let repo_text = require_repo(env, repo)?.to_string_lossy().into_owned();
+    kinds_by_listing(paths, |dir| {
+        let out = env.run_tool("svnlook", &["tree", "--non-recursive", &repo_text, dir])?;
+        if !out.success() {
+            let text = out.failure_text();
+            // E160016: a parent of `dir` is a file, so there is no such path either.
+            if is_not_found(&text) || text.contains("E160016") {
+                return Ok(None);
+            }
+            return Err(CommandError::other(tr!("svnlook 失败：{text}", text)));
+        }
+        Ok(Some(parse_listing(&out.stdout)?.into_iter().collect()))
+    })
+}
+
+/// `list` gives the children of a folder (`/`, `/trunk`), or none when there is no such path.
+pub(crate) fn kinds_by_listing(
+    paths: &[String],
+    mut list: impl FnMut(&str) -> NodeResult<Option<Listing>>,
+) -> NodeResult<Vec<PathKind>> {
+    let mut listed: HashMap<String, Listing> = HashMap::new();
+    // Without a UTF-8 locale a listing can also lose accents without any escape. Before the first
+    // non-ASCII name counts as missing, svnlook is asked for it by name, which fails in that case.
+    let mut names_trusted = false;
+    paths
+        .iter()
+        .map(|path| {
+            let base = check_tree_path(path)?;
+            let mut dir = "/".to_string();
+            let mut kind = Some("dir");
+            // The root is listed even when only `/` is asked, so an unreadable repository is an error.
+            if !listed.contains_key(&dir) {
+                let root = list(&dir)?.ok_or_else(|| CommandError::other(tr!("svnlook 失败：{text}", text = dir)))?;
+                listed.insert(dir.clone(), root);
+            }
+            for name in base.split('/').filter(|c| !c.is_empty()) {
+                if kind != Some("dir") {
+                    kind = None;
+                    break;
+                }
+                if !listed.contains_key(&dir) {
+                    let children = list(&dir)?.ok_or_else(|| CommandError::other(tr!("svnlook 失败：{text}", text = dir)))?;
+                    listed.insert(dir.clone(), children);
+                }
+                kind = listed[&dir].get(name).copied();
+                let child = format!("{}/{name}", dir.trim_end_matches('/'));
+                if kind.is_none() && !names_trusted && !name.is_ascii() {
+                    if list(&child)?.is_some() {
+                        return Err(CommandError::other(tr!("svnlook 失败：{text}", text = child)));
+                    }
+                    names_trusted = true;
+                }
+                dir = child;
+            }
+            Ok(PathKind { path: path.clone(), kind })
+        })
+        .collect()
+}
+
+fn is_not_found(text: &str) -> bool {
+    text.contains("E160013") || text.contains("File not found")
+}
+
+/// The directories directly under `path` in HEAD (one level; files are left out).
+pub fn tree(env: &Env, repo: &str, path: &str) -> NodeResult<Vec<TreeEntry>> {
+    let repo_path = require_repo(env, repo)?;
+    let base = check_tree_path(path)?;
     let repo_text = repo_path.to_string_lossy().into_owned();
     // An empty repository has no HEAD tree to list.
     let out = env.run_tool("svnlook", &["tree", "--non-recursive", &repo_text, &base])?;
     if !out.success() {
         let text = out.failure_text();
-        if text.contains("E160013") || text.contains("File not found") {
+        if is_not_found(&text) {
             return Ok(vec![]);
         }
         return Err(CommandError::other(tr!("svnlook 失败：{text}", text)));
     }
     let prefix = if base == "/" { String::new() } else { base.clone() };
-    let mut entries: Vec<TreeEntry> = out
-        .stdout
-        .lines()
-        .skip(1) // the first line is `path` itself
-        .filter_map(|l| {
-            let name = l.trim().strip_suffix('/')?; // directories end with a slash
-            (!name.is_empty()).then(|| TreeEntry { name: name.to_string(), path: format!("{prefix}/{name}") })
-        })
+    let mut entries: Vec<TreeEntry> = parse_listing(&out.stdout)?
+        .into_iter()
+        .filter(|(name, kind)| *kind == "dir" && !name.is_empty())
+        .map(|(name, _)| TreeEntry { path: format!("{prefix}/{name}"), name })
         .collect();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(entries)

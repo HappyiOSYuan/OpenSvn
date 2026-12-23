@@ -35,6 +35,9 @@ const origin = computed<[string, string]>(() => {
   return ["mod", t("原有脚本")];
 });
 const when = computed(() => STANDARD_HOOKS.find(([n]) => n === entry.value?.hook?.replace(/\.local$/, ""))?.[1] ?? std.value?.[1] ?? t("不会被 svn 直接执行"));
+/** The script behind the commit rules of the pre-commit page. */
+const isRules = computed(() => h.sel === h.rulesScript);
+const inUse = computed(() => isRules.value && !h.editorDirty && !!h.rules?.installed && !h.rules.disabled && h.slot("pre-commit").enabled);
 const lineCount = computed(() => ed.value?.content.split("\n").length ?? 0);
 const check = computed(() => ed.value?.check ?? null);
 const errors = computed(() => check.value?.errors ?? []);
@@ -59,7 +62,7 @@ const MODES: { value: "code" | "diff"; label: string }[] = [
       <span v-else class="tag sm neu">{{ t("未创建") }}</span>
       <template #acts>
         <Toggle v-if="slot?.exists" :on="slot.enabled" :label="slot.enabled ? t('停用此钩子') : t('启用此钩子')" @toggle="h.toggle(h.sel)" />
-        <Btn v-if="h.sel === 'pre-commit' || h.sel === 'post-commit'" variant="out" size="sm" @click="h.select(h.sel)">{{ t("返回设置") }}</Btn>
+        <Btn v-if="isRules || h.sel === 'pre-commit' || h.sel === 'post-commit'" variant="out" size="sm" @click="h.select(isRules ? 'pre-commit' : h.sel)">{{ t("返回设置") }}</Btn>
         <template v-if="ed?.data?.content != null">
           <Seg v-if="!readonly" v-model="mode" :options="MODES" />
           <Btn v-if="ed.data.exists" variant="out" size="sm" :title="t('备份与回滚')" :aria-label="t('备份与回滚')" @click="h.dlg = { kind: 'backups' }"><History class="ic sm" /><span class="hide-min">{{ t("回滚") }}</span></Btn>
@@ -83,7 +86,7 @@ const MODES: { value: "code" | "diff"; label: string }[] = [
     <template v-else>
       <div class="me-strip hk-strip">
         <span :class="['tag sm', origin[0]]">{{ origin[1] }}</span>
-        <span class="hk-grow ell">{{ when }}</span>
+        <span :class="['hk-grow', { ell: !inUse }]">{{ inUse ? t("正在使用的提交拦截脚本，改动后点「保存」生效") : when }}</span>
         <Btn v-if="createFor" variant="primary" size="xs" @click="h.createFrom(createFor, true)"><Plus class="ic sm inv" />{{ t("以此创建 {name}", { name: createFor }) }}</Btn>
         <Btn v-if="h.editorDirty" variant="ghost" size="xs" @click="h.discard()">{{ t("放弃改动") }}</Btn>
         <span class="hk-num">{{ t("{n} 行", { n: lineCount }) }}</span>

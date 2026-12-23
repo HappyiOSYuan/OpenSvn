@@ -31,6 +31,7 @@ async function load(node: string) {
     people.reset();
   }
   loadError.value = null;
+  people.staleKinds();
   void people.loadNotes(node);
   void sv.loadAuthz().catch(() => {});
   try {
@@ -94,7 +95,7 @@ watch(
 
 // ---- 仓库账本 ----
 const repoQuery = ref("");
-const access = computed(() => (people.access?.name === people.selected ? people.access : null));
+const access = computed(() => (people.shown?.name === people.selected ? people.shown : null));
 const rows = computed(() => {
   const q = repoQuery.value.trim().toLowerCase();
   return (access.value?.repos ?? []).filter((r) => !q || r.repo.toLowerCase().includes(q) || (notes.value.repos[r.repo] ?? "").toLowerCase().includes(q));
@@ -139,6 +140,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
     <span v-if="sv.users" class="sub ell hide-min">{{ clauses([t("{n} 个账号（停用 {off}）", { n: users.length, off: offCount }), t("{n} 个仓库", { n: sv.repos.length })]) }}</span>
     <span class="sp" />
     <Btn variant="glass" size="sm" :disabled="!sv.users" @click="bulk.start()"><Upload class="ic sm" />{{ t("批量导入…") }}</Btn>
+    <Btn variant="glass" size="sm" :disabled="!sv.users" @click="sv.dlg = { kind: 'groupAdd' }"><Users class="ic sm" />{{ t("新建组") }}</Btn>
     <Btn variant="glass" size="sm" :disabled="!sv.users" @click="sv.dlg = { kind: 'userAdd' }"><UserPlus class="ic sm" />{{ t("新建账号") }}</Btn>
   </div>
 
@@ -244,6 +246,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
                 <div v-for="p in r.paths" :key="p.path" :class="['c-sub-row', { cur: shownRepo?.repo === r.repo && shownPath === p.path }]" role="button" tabindex="0" :data-path="p.path" @click="pickRepo(r, p.path)" @keydown.enter="pickRepo(r, p.path)">
                   <div class="c-repo-top">
                     <span class="mono sub-path" :title="p.path">{{ p.path }}</span>
+                    <span v-if="p.missing" class="tag sm neu">{{ t("仓库里没有") }}</span>
                     <span v-if="p.source" class="prov" :title="who(p.source).all">
                       <span v-for="n in who(p.source).list" :key="n" :class="['prov-chip', { grp: n.startsWith('@') }]">{{ whoText(n) }}</span>
                       <span v-if="who(p.source).more > 0" class="prov-chip">+{{ who(p.source).more }}</span>

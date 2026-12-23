@@ -222,7 +222,7 @@ dpReset(baseName);
 rbReset(baseName);
 ahReset(baseName);
 const state = {
-  accounts: (baseName === "settings-accounts-empty" || baseName === "settings" || scenarioName === "login" || scenarioName === "login-repo" || scenarioName === "login-add" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
+  accounts: (baseName === "settings-accounts-empty" || baseName === "settings" || scenarioName === "login" || scenarioName === "login-repo" || scenarioName === "login-add" || scenarioName === "login-checkout" ? [] : [...SAVED_ACCOUNTS]) as SavedAccount[],
   detection: detectionFor(scenarioName),
   status: initialStatus(baseName),
   pinned: (baseName.startsWith("up-pinned") || baseName === "up-latest" ? 4815 : null) as number | null,
@@ -531,6 +531,8 @@ function handler(cmd: string, payload: unknown): unknown {
     if (cmd === "repo_info") return { url: a.url };
     return { bookmark: { id: a.url, url: a.url, start: "", start_url: a.url, name: a.name || "secure-repo", source: "manual", hidden: false, uuid: "x", workspaces: [] }, existed: false };
   }
+  // login-checkout: the server wants a login for a checkout.
+  if (scenarioName === "login-checkout" && cmd.startsWith("svn_checkout") && (a.credentials as { password?: string } | null)?.password !== "demo-password") throw err("auth_required", "需要认证", { realm: REALM });
   const rbOut = rbMock(cmd, a, rbEnv);
   if (rbOut !== undefined) return rbOut;
   switch (cmd) {
@@ -1212,6 +1214,9 @@ export function installMock() {
   if (!window.opensvn) {
     window.opensvn = {
       invoke: async (cmd, payload) => {
+        // What was asked of remote nodes, for the UI tests.
+        const node = String((payload as { node?: unknown } | undefined)?.node ?? "");
+        if (node.startsWith("ssh-")) (window.__sshCalls ??= []).push(`${node} ${cmd}`);
         try {
           return { ok: await handler(cmd, payload) };
         } catch (e) {

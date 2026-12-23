@@ -34,6 +34,7 @@ const origin = ref<Record<string, string>>({});
 let counted = false;
 const layer = useDialogLayer(() => card.value);
 const z = layer.z;
+const under = layer.under;
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -107,7 +108,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="dlg" appear>
-      <div v-if="open" class="dlg-root pk-root" :style="{ zIndex: z }">
+      <div v-if="open" class="dlg-root pk-root" :class="{ 'dlg-under': under }" :style="{ zIndex: z }">
         <div class="scrim" />
         <div class="dlg-wrap" @mousedown.self="emit('close')">
           <div

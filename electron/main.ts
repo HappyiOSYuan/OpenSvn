@@ -167,6 +167,7 @@ const METHODS = new Set([
   "repo_admin_list",
   "repo_admin_info",
   "repo_admin_tree",
+  "repo_admin_path_kinds",
   "repo_admin_create",
   "repo_admin_delete",
   "repo_admin_url",

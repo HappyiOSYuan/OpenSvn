@@ -1334,6 +1334,12 @@ export interface AdminTreeEntry {
   path: string;
 }
 
+/** What a path is in a repository's HEAD (`repoAdminPathKinds`); `null` when it is not there. */
+export interface AdminPathKind {
+  path: string;
+  kind: "dir" | "file" | null;
+}
+
 export interface AdminRepoUrls {
   local: string;
   lan: string[];
@@ -2768,6 +2774,10 @@ export interface PathAccess {
   path: string;
   access: "rw" | "r" | "";
   source: AccessSource | null;
+  /** authz has a `[this repository:/path]` section, not only `[/path]`. */
+  own_section: boolean;
+  /** Set by the page: the repository has no such path in HEAD. */
+  missing?: boolean;
 }
 export interface RepoAccess {
   repo: string;

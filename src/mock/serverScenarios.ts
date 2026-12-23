@@ -35,6 +35,8 @@ export const serverScenarios: { name: string; board: string; theme?: "light" | "
   { name: "srv-acl-saving", board: "服务端：保存中（acl-saving）" },
   { name: "srv-acl-rollback", board: "服务端：回滚到一份备份（acl-rollback）" },
   { name: "srv-acl-shared", board: "服务端：权限文件被多个仓库共用" },
+  { name: "srv-acl-paths", board: "服务端：权限表，部分共用路径本仓库里没有" },
+  { name: "srv-acl-paths-fail", board: "服务端：权限表，读不到仓库里的路径时全部列出" },
   { name: "srv-protect", board: "服务端：保护分支（protect）" },
   { name: "srv-user-add", board: "服务端：新建用户（user-add）" },
   { name: "srv-user-add-dup", board: "服务端：新建用户，重名（user-add-dup）" },
@@ -57,6 +59,7 @@ export const serverScenarios: { name: string; board: string; theme?: "light" | "
   { name: "srv-bak-running", board: "服务端：备份中（bak-running）" },
   { name: "srv-bak-failed", board: "服务端：备份失败（bak-failed）" },
   { name: "srv-bak-restore", board: "服务端：从备份恢复（bak-restore）" },
+  { name: "srv-nodes", board: "服务端：两个远程节点，进「服务端」时都不连接" },
   { name: "srv-remote", board: "服务端：远程节点概览，systemd 运行中（srv-remote）" },
   { name: "srv-remote-dark", board: "服务端：远程节点概览（深色）", theme: "dark" },
   { name: "srv-remote-small", board: "服务端：远程节点概览（最小窗口）", size: [960, 600] },
@@ -82,6 +85,7 @@ export const serverScenarios: { name: string; board: string; theme?: "light" | "
   { name: "srv-node-perm", board: "服务端：连接失败，没有权限读 conf（node-perm）" },
   { name: "srv-people", board: "服务端：账号与权限" },
   { name: "srv-people-dark", board: "服务端：账号与权限（深色）", theme: "dark" },
+  { name: "srv-people-paths", board: "服务端：账号与权限，共用路径只有部分仓库有" },
   { name: "srv-people-small", board: "服务端：账号与权限（最小窗口）", size: [960, 600] },
   { name: "srv-people-stress", board: "服务端：账号与权限（200 账号、60 仓库、最长内容）" },
   { name: "srv-people-empty", board: "服务端：账号与权限，没有账号" },
@@ -132,6 +136,8 @@ async function runRemoteScenario(router: Router, name: string) {
 }
 
 export async function runServerScenario(router: Router, name: string) {
+  // Stays where the app starts: the test goes to 服务端 itself.
+  if (name === "srv-nodes") return;
   const page = name.match(/^srv-(people|verify)/)?.[1];
   if (page) return void (await router.push(`/server/local/${page}`));
   if (name.startsWith("srv-sched") || name.startsWith("srv-dump")) {
