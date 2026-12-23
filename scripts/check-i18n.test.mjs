@@ -39,6 +39,13 @@ test("table mistakes are reported", () => {
   has(run("src/a.ts", "export const a = 1;", { ts: '"多余": "Extra"' }), "not used");
 });
 
+test("## written inside the text is an error", () => {
+  has(run("src/a.ts", `${IMPORT}export const f = () => t("关##switch");`, { ts: '"关##switch": "Off"' }), "not ##");
+  has(run("src/A.vue", '<template><T k="关##switch" /></template>', { ts: '"关##switch": "Off"' }), "not ##");
+  // Rust writes its context this way: tr! takes the suffix off.
+  assert.deepEqual(run("core/src/a.rs", 'fn f() -> String { tr!("关##switch") }', { rs: '("关##switch", "Off")' }), []);
+});
+
 test("t() at the top level and with a variable key are errors", () => {
   has(run("src/a.ts", `${IMPORT}export const A = t("好");`, { ts: '"好": "Good"' }), "top level");
   has(run("src/a.ts", `${IMPORT}export const f = (k) => t(k);`), "string literal");

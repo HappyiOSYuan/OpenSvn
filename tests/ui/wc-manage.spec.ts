@@ -4,7 +4,11 @@ import { test, expect } from "./fixtures";
 const card = (page: Page, name: string) => page.locator(".wcs .wc-row:not(.rb-sec .wc-row)").filter({ has: page.locator(".wc-n", { hasText: name }) });
 const menu = (page: Page) => page.locator(".ctx-menu");
 const item = (page: Page, label: string) => menu(page).getByRole("menuitem", { name: label });
-const row = (page: Page, name: string) => page.locator(".hk-reg .hk-item").filter({ has: page.locator("b", { hasText: new RegExp(`^${name.replace(/\./g, "\\.")}$`) }) });
+const row = (page: Page, name: string) => page.locator(`.hk-reg [data-hook="${name}"], .hk-reg [data-file="${name}"]`);
+const openScript = async (page: Page, name: string) => {
+  await row(page, name).click();
+  await page.locator(".hk-ph").getByRole("button", { name: "编辑脚本" }).click();
+};
 const editor = (page: Page, name: string) => page.getByRole("textbox", { name: `${name} 脚本内容` });
 
 const FIRST = "电商结算中心";
@@ -147,24 +151,24 @@ test("UI-288 启用原样示例要先确认", async ({ openScenario }) => {
 
 test("UI-289 新建钩子给放行的脚本；SVN 示例只能看", async ({ openScenario }) => {
   const page = await openScenario("srv-hook");
-  await row(page, "start-commit").click();
+  await openScript(page, "start-commit");
   await page.getByRole("button", { name: "参考 SVN 示例" }).click();
   await expect(editor(page, "start-commit.tmpl")).toHaveAttribute("readonly", "");
   await expect(page.getByRole("button", { name: /以此创建/ })).toHaveCount(0);
-  await row(page, "start-commit").click();
+  await openScript(page, "start-commit");
   await page.locator(".hk-pane").getByRole("button", { name: "创建", exact: true }).click();
   await expect(editor(page, "start-commit")).toHaveValue(/直接放行[\s\S]*exit 0/);
-  await page.locator(".hk-ph").getByRole("button", { name: "保存", exact: true }).click();
+  await page.locator(".hk-ph").getByRole("button", { name: "应用改动", exact: true }).click();
   await page.getByRole("dialog", { name: "保存 start-commit？" }).getByRole("button", { name: "确认保存" }).click();
   await expect(row(page, "start-commit").getByRole("switch")).toHaveAttribute("aria-checked", "true");
 });
 
 test("UI-290 把原样示例贴进新钩子保存，要先确认", async ({ openScenario }) => {
   const page = await openScenario("srv-hook");
-  await row(page, "start-commit").click();
+  await openScript(page, "start-commit");
   await page.locator(".hk-pane").getByRole("button", { name: "创建", exact: true }).click();
   await editor(page, "start-commit").fill('#!/bin/sh\n# start-commit 示例（SVN 自带）\nREPOS="$1"\nexit 0\n');
-  await page.locator(".hk-ph").getByRole("button", { name: "保存", exact: true }).click();
+  await page.locator(".hk-ph").getByRole("button", { name: "应用改动", exact: true }).click();
   const ask = page.getByRole("dialog", { name: "start-commit 还是原样的 SVN 示例" });
   await expect(ask).toBeVisible();
   await ask.getByRole("button", { name: "仍然启用" }).click();

@@ -14,7 +14,9 @@ import { listText, t } from "../../../i18n";
 const sv = useServerStore();
 const h = useHooksStore();
 const cfg = computed(() => sv.hookCfg);
-const installed = computed(() => !!sv.hook?.installed);
+/** pre-commit is switched off. Writing the check now (`hook_install`) would switch it on again. */
+const off = computed(() => !!sv.hook?.disabled);
+const installed = computed(() => !!(sv.hook?.installed || sv.hook?.disabled));
 const failed = computed(() => !!sv.hookSelf && !sv.hookSelf.ok);
 const win = computed(() => sv.hook?.platform === "windows");
 const perms = computed(() => sv.hook?.permission_issues ?? []);
@@ -65,9 +67,9 @@ async function update() {
 <template>
   <SvSkeleton v-if="!sv.hook" kind="hook" />
   <template v-else>
-    <div v-if="sv.hook.disabled" class="note warn"><TriangleAlert class="ic" /><span><b>{{ t("合并检查没有在运行") }}</b>{{ t("pre-commit 处于停用状态，现在合并不会被拦。") }}</span></div>
-    <div v-if="sv.hook.non_ascii_unprotected" class="note red"><CircleAlert class="ic" /><span><b>{{ t("受保护目录含中文，旧脚本拦不住，请更新") }}</b>{{ t("现在合并进这些目录的提交会直接放行。") }}</span><Btn variant="red" size="sm" :loading="updating" @click="update">{{ t("更新脚本") }}</Btn></div>
-    <div v-else-if="sv.hook.outdated" class="note warn"><TriangleAlert class="ic" /><span><b>{{ t("合并检查脚本有新版本") }}</b>{{ t("设置不变，只换脚本。") }}</span><Btn variant="out" size="sm" :loading="updating" @click="update">{{ t("一键更新") }}</Btn></div>
+    <div v-if="sv.hook.disabled" class="note warn"><TriangleAlert class="ic" /><span><b>{{ t("合并检查没有在运行") }}</b>{{ t("pre-commit 处于停用状态，现在合并不会被拦。") }}{{ t("要改名单或脚本，先启用 pre-commit。") }}</span></div>
+    <div v-if="sv.hook.non_ascii_unprotected" class="note red"><CircleAlert class="ic" /><span><b>{{ t("受保护目录含中文，旧脚本拦不住，请更新") }}</b>{{ t("现在合并进这些目录的提交会直接放行。") }}</span><Btn variant="red" size="sm" :loading="updating" :disabled="off" @click="update">{{ t("更新脚本") }}</Btn></div>
+    <div v-else-if="sv.hook.outdated" class="note warn"><TriangleAlert class="ic" /><span><b>{{ t("合并检查脚本有新版本") }}</b>{{ t("设置不变，只换脚本。") }}</span><Btn variant="out" size="sm" :loading="updating" :disabled="off" @click="update">{{ t("一键更新") }}</Btn></div>
     <div v-if="sv.hook.modified" class="note warn"><TriangleAlert class="ic" /><span><b>{{ t("脚本被手动改过") }}</b><T k="{script}。保存配置会覆盖它。"><template #script><span class="mono">{{ script }}</span></template></T></span></div>
 
     <div v-if="sv.hookSelf" class="hk-sec">
@@ -129,8 +131,8 @@ async function update() {
     <div class="hk-row hk-wrap">
       <Btn v-if="!installed" variant="primary" size="sm" :disabled="!cfg.admins.length || !cfg.protected.length" @click="sv.dlg = { kind: 'hookInstall' }"><ShieldCheck class="ic sm inv" />{{ t("安装钩子…") }}</Btn>
       <template v-else>
-        <Btn variant="out" size="sm" :loading="sv.hookBusy === 'install'" @click="sv.saveHookConfig()"><Check class="ic sm" />{{ t("保存配置") }}</Btn>
-        <Btn variant="out" size="sm" :loading="sv.hookBusy === 'selftest'" @click="sv.selftest()"><RefreshCw class="ic sm" />{{ t("重新自检") }}</Btn>
+        <Btn variant="out" size="sm" :loading="sv.hookBusy === 'install'" :disabled="off" @click="sv.saveHookConfig()"><Check class="ic sm" />{{ t("保存配置") }}</Btn>
+        <Btn variant="out" size="sm" :loading="sv.hookBusy === 'selftest'" :disabled="off" @click="sv.selftest()"><RefreshCw class="ic sm" />{{ t("重新自检") }}</Btn>
         <Btn variant="out" size="sm" @click="h.select(script, true)">{{ t("查看脚本") }}</Btn>
         <span class="hk-grow" />
         <Btn variant="ghost" size="sm" class="red-t" @click="sv.dlg = { kind: 'hookUninstall' }">{{ t("卸载") }}</Btn>

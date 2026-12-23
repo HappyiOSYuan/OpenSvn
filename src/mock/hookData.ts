@@ -1,21 +1,25 @@
-/** The demo `hooks/` directory, commit rules and post-commit message. */
+/** The demo `hooks/` directory and the settings forms of the nine hooks. */
 import type {
   CommandError,
   HookCheck,
+  HookConfig,
   HookContent,
   HookEntry,
   HookFiles,
-  HookMessageConfig,
-  HookMessageStatus,
-  HookRulesConfig,
-  HookRulesStatus,
+  HookForm,
+  HookFormChanged,
+  HookForms,
+  HookName,
+  HookTryInput,
+  PreCommitCfg,
+  HookTryResult,
+  HookTryStep,
 } from "../api/types";
+import { inPeriods, under } from "../utils/hookForm";
+import { FORM_DEFAULTS, formScript, groups, noRule, presets, records, scriptOf, users } from "./hookForms";
 
 const STANDARD = ["start-commit", "pre-commit", "post-commit", "pre-revprop-change", "post-revprop-change", "pre-lock", "post-lock", "pre-unlock", "post-unlock"];
 const RULES_SH = "opensvn-commit-rules.sh";
-const RULES_CONF = "opensvn-commit-rules.conf";
-const MSG_SH = "opensvn-post-message.sh";
-const MSG_CONF = "opensvn-post-message.conf";
 
 interface File {
   content: string;
@@ -67,19 +71,11 @@ const sampleOf = (name: string) => {
   return BROKEN.includes(hook) && !name.endsWith(".tmpl") && content !== undefined && content === files.get(`${hook}.tmpl`)?.content;
 };
 
-let rules: HookRulesConfig | null = null;
-let message: HookMessageConfig | null = null;
+/** The settings OpenSvn wrote, by hook. */
+const cfgs: Record<string, any> = {};
 let conflicted = false;
+let refused = false;
 const saved = new Map<string, number>();
-
-const defaults: HookRulesConfig = {
-  require_message: { enabled: false, min_chars: 5, message: "请写提交说明（至少 5 个字）。" },
-  ticket: { enabled: false, format: "{KEY}-{n}", regex: false, message: "提交说明里要写单号，例如 PROJ-123。" },
-  max_file_size: { enabled: false, max_bytes: 10 * 1024 * 1024, message: "有文件超过大小上限，不能提交：" },
-  forbidden_extensions: { enabled: false, extensions: [], message: "这些类型的文件不能提交：" },
-};
-
-const rulesScript = "#!/bin/sh\n# OPENSVN-COMMIT-RULES\n# pre-commit check: message, ticket number, file size, file types.\nREPOS=\"$1\"\nTXN=\"$2\"\nexit 0\n";
 
 const sha = (s: string) => {
   let h = 0;
@@ -130,6 +126,7 @@ export interface HookEnv {
   scenario: string;
   /** The merge check is installed (its files then exist). */
   guard: () => boolean;
+  guardConfig: () => HookConfig | null;
   err: (kind: CommandError["kind"], message: string) => CommandError;
 }
 
@@ -186,47 +183,153 @@ function removeChain(name: string) {
   files.delete(`${name}.disabled`);
 }
 
-function modifiedRules(): string[] {
-  const f = files.get(RULES_SH);
-  return f && f.content !== rulesScript ? [RULES_SH] : [];
+function writeForm(hook: string, config: any) {
+  cfgs[hook] = structuredClone(config);
+  for (const n of [...unreadable]) if (n === `opensvn-${hook}.conf` || (hook === "pre-commit" && /merge-guard|dir-rules/.test(n))) unreadable.delete(n);
+  for (const [name, content] of scriptOf(hook, config)) files.set(name, { content, ours: true });
+  moveAside(hook);
+  files.set(hook, chain(`OPENSVN-${hook.toUpperCase()}-CHAIN`));
+  files.delete(`${hook}.disabled`);
 }
-function rulesStatus(): HookRulesStatus {
-  const present = !!rules && files.has(RULES_SH);
+function removeForm(hook: string) {
+  for (const [name] of scriptOf(hook, cfgs[hook])) files.delete(name);
+  if (hook === "pre-commit") files.delete(RULES_SH);
+  delete cfgs[hook];
+  removeChain(hook);
+}
+const modifiedOf = (hook: string) =>
+  scriptOf(hook, cfgs[hook])
+    .filter(([name]) => files.has(name) && files.get(name)!.content !== formScript(name))
+    .map(([name]) => name);
+
+function formOf(hook: HookName, env: HookEnv): HookForm {
+  const out: HookForm = { hook, state: "none", config: null, defaults: structuredClone(FORM_DEFAULTS[hook]), local_script: null, modified: [], error: null, permission_issues: [], last_notify: null };
+  const guard = hook === "pre-commit" ? env.guardConfig() : null;
+  const active = !!files.get(hook)?.ours || (!!guard && !files.has(`${hook}.disabled`));
+  const off = !!files.get(`${hook}.disabled`)?.ours;
+  const broken = (name: string) => {
+    const e = check(files.get(name)?.content ?? "#!/bin/sh").errors[0];
+    return e ? { file: name, line: e.line, message: e.message } : null;
+  };
+  if (active || off) {
+    const config = cfgs[hook] ?? (guard ? structuredClone(FORM_DEFAULTS["pre-commit"]) : null);
+    if (config && hook === "pre-commit") config.guard = guard;
+    out.config = structuredClone(config);
+    const lost = [...unreadable].filter((n) => (hook === "pre-commit" ? n === "opensvn-merge-guard.conf" || n === "opensvn-dir-rules.conf" : n === `opensvn-${hook}.conf`));
+    // What cannot be read has its default.
+    if (lost.includes("opensvn-dir-rules.conf")) (out.config as PreCommitCfg).dirs = [];
+    else if (lost.length && hook !== "pre-commit") out.config = structuredClone(FORM_DEFAULTS[hook]);
+    out.modified = [...modifiedOf(hook), ...lost];
+    out.local_script = files.has(`${hook}.local`) ? `${hook}.local` : null;
+    if (hook.startsWith("post-")) out.last_notify = presets.notify(env.scenario, hook);
+  }
+  if (active) {
+    out.error = out.local_script ? broken(out.local_script) : null;
+    out.state = out.error ? "error" : out.modified.length || !out.config ? "manual" : noRule(hook, out.config) ? "no_rule" : "active";
+  } else if (off) out.state = "disabled";
+  else if (files.has(hook)) {
+    if (sampleOf(hook)) out.state = "sample";
+    else {
+      out.error = broken(hook);
+      out.state = out.error ? "error" : "custom";
+    }
+  } else if (files.has(`${hook}.disabled`)) out.state = "disabled";
+  return out;
+}
+
+function forms(env: HookEnv): HookForms {
+  const bare = env.scenario === "srv-hooks-new";
   return {
     platform: "unix",
-    installed: present && !!files.get("pre-commit")?.ours,
-    disabled: present && files.has("pre-commit.disabled"),
-    config: rules ? structuredClone(rules) : null,
-    defaults: structuredClone(defaults),
-    svnlook: rules ? "/opt/homebrew/bin/svnlook" : null,
-    files: present ? [RULES_SH, RULES_CONF] : [],
-    chained_original: files.has("pre-commit.local") ? "pre-commit.local" : null,
-    existing_pre_commit: files.get("pre-commit") && !files.get("pre-commit")!.ours ? "pre-commit" : null,
-    existing_sample: sampleOf("pre-commit"),
-    modified: modifiedRules(),
-    permission_issues: [],
+    hooks: (STANDARD as HookName[]).map((h) => formOf(h, env)),
+    users: bare ? [] : users,
+    groups: bare ? [] : groups,
+    accounts_error: null,
+    server_time: "2026-12-23T14:35:00+08:00",
   };
 }
-function messageStatus(): HookMessageStatus {
-  const present = !!message && files.has(MSG_SH);
-  return {
-    platform: "unix",
-    installed: present && !!files.get("post-commit")?.ours,
-    disabled: present && files.has("post-commit.disabled"),
-    config: message ? { ...message } : null,
-    defaults: { message: "提交成功，版本 {rev}。" },
-    files: present ? [MSG_SH, MSG_CONF] : [],
-    chained_original: files.has("post-commit.local") ? "post-commit.local" : null,
-    existing_post_commit: files.get("post-commit") && !files.get("post-commit")!.ours ? "post-commit" : null,
-    existing_sample: sampleOf("post-commit"),
-    modified: [],
-    permission_issues: [],
+
+// ---- 试一下 ----
+const listed = (list: string[], user: string) => list.some((p) => (p.startsWith("@") ? groups.find((g) => g.name === p.slice(1))?.members.includes(user) : p === user));
+
+function tryOp(input: HookTryInput, env: HookEnv): HookTryResult {
+  const steps: HookTryStep[] = [];
+  let stopped: ["refuse" | "error", string, string] | null = null;
+  const step = (hook: string, script: string, result: HookTryStep["result"], note: string | null = null, rule: string | null = null) => steps.push({ hook, script, result, note, rule });
+  const stop = (hook: string, script: string, result: "refuse" | "error", said: string, rule: string | null = null) => {
+    stopped = [result, hook, said];
+    step(hook, script, result, null, rule);
   };
+  const hooks: HookName[] = input.op === "commit" ? ["start-commit", "pre-commit"] : input.op === "revprop" ? ["pre-revprop-change"] : input.op === "lock" ? ["pre-lock"] : ["pre-unlock"];
+  for (const hook of hooks) {
+    const f = formOf(hook, env);
+    const script = hook === "pre-commit" ? "opensvn-dir-rules.sh" : `opensvn-${hook}.sh`;
+    if (stopped) step(hook, hook, "skipped", "前面已经拒绝");
+    else if (f.state === "none") step(hook, hook, "none");
+    else if (f.state === "disabled") step(hook, hook, "skipped", "钩子已停用");
+    else if (f.state === "custom") step(hook, hook, "unknown", "这是自己写的脚本，试运行不运行它");
+    else if (f.state === "sample") step(hook, hook, "unknown", "这是原样的 SVN 示例脚本，试运行不运行它");
+    else if (f.state === "error") stop(hook, f.error!.file, "error", f.error!.message);
+    else if (f.state === "manual") step(hook, script, "unknown", "脚本被手工改过，这里不运行它");
+    else {
+      const c = f.config as any;
+      const allowed = (list: string[]) => listed(list, input.user);
+      const outside = (r: any) => inPeriods(r.periods, input.day, input.time) && !allowed(r.allowed) && !allowed(r.exceptions);
+      if (hook === "start-commit") outside(c) ? stop(hook, script, "refuse", c.message) : step(hook, script, "pass");
+      else if (hook === "pre-commit") {
+        if (c.guard) step(hook, "opensvn-merge-guard.sh", "unknown", "合并检查要有真实的提交内容，试运行不检查");
+        if (Object.values(c.rules).some((r: any) => r.enabled)) step(hook, RULES_SH, "unknown", "提交规则要有真实的提交内容，试运行不检查");
+        if (c.dirs.length) {
+          const hit = c.dirs.find((r: any) => r.enabled && outside(r) && input.paths.some((p) => under(p, r.path, r.recursive)));
+          hit ? stop(hook, script, "refuse", hit.message, hit.name) : step(hook, script, "pass");
+        }
+      } else if (hook === "pre-revprop-change") {
+        const own = c.mode !== "listed" && input.user === "zhou.mh";
+        own || (c.mode !== "own" && allowed(c.allowed)) ? step(hook, script, "pass") : stop(hook, script, "refuse", c.message);
+      } else if (hook === "pre-lock") {
+        const file = input.paths.map((p) => (p.startsWith("/") ? p : `/${p}`)).every((p) => (!c.paths.length || c.paths.some((d: string) => under(p, d, true))) && (!c.extensions.length || c.extensions.some((e: string) => p.toLowerCase().endsWith(`.${e}`))));
+        const ok = (!c.allowed.length || allowed(c.allowed)) && file && !(input.steal && c.forbid_steal && !allowed(c.steal_exceptions));
+        ok ? step(hook, script, "pass") : stop(hook, script, "refuse", c.message);
+      } else {
+        c.restrict && input.steal !== false && !allowed(c.allowed) ? stop(hook, script, "refuse", c.message) : step(hook, script, "pass");
+      }
+    }
+    if (f.local_script && f.state !== "error") step(hook, f.local_script, stopped ? "skipped" : "unknown", stopped ? "前面已经拒绝" : "试运行不运行原有脚本");
+  }
+  if (input.op === "revprop" && steps.every((s) => s.result === "none" || s.result === "skipped"))
+    return { verdict: "refuse", output: "svn: E165006: Repository has not been enabled to accept revision propchanges;\nask the administrator to create a pre-revprop-change hook\n", steps };
+  const s = stopped as ["refuse" | "error", string, string] | null;
+  if (!s) return { verdict: steps.some((x) => x.result === "unknown") ? "unknown" : "pass", output: "", steps };
+  const [verdict, hook, said] = s;
+  const what = hook === "pre-revprop-change" ? "Revprop change" : hook === "pre-lock" ? "Lock" : hook === "pre-unlock" ? "Unlock" : "Commit";
+  const head = hook === "pre-lock" || hook === "pre-unlock" ? "svn: warning: W165001" : "svn: E165001";
+  return { verdict, output: `${head}: ${what} blocked by ${hook} hook (exit code 1) with output:\n${said}\n`, steps };
 }
+
+function seedForms(scenario: string) {
+  const preset = presets.of(scenario);
+  if (!preset || seededForms) return;
+  seededForms = true;
+  for (const h of preset.remove) files.delete(h);
+  for (const [name, content] of preset.files) files.set(name, { content });
+  for (const [hook, config] of preset.forms) writeForm(hook, config);
+  for (const hook of preset.off) {
+    files.set(`${hook}.disabled`, files.get(hook)!);
+    files.delete(hook);
+  }
+  for (const name of preset.edited) files.get(name)!.content += "# 手工改过\n";
+  for (const name of preset.unreadable ?? []) unreadable.add(name);
+}
+let seededForms = false;
+const unreadable = new Set<string>();
+
+/** As the backend reports it: a switched-off pre-commit is not "installed". */
+export const preCommitOff = () => files.has("pre-commit.disabled");
 
 export function hookMock(cmd: string, a: Record<string, any>, env: HookEnv): unknown {
   const name: string = a.name;
   seed(env.scenario);
+  seedForms(env.scenario);
   const f = files.get(name);
   switch (cmd) {
     case "hook_default_script":
@@ -288,46 +391,35 @@ export function hookMock(cmd: string, a: Record<string, any>, env: HookEnv): unk
       files.set(to, file);
       return list(env);
     }
-    case "hook_rules_get":
-      return rulesStatus();
-    case "hook_rules_save": {
-      const edited = modifiedRules();
-      if (edited.length && !a.confirmOverwrite) return { saved: false, needs_confirm: true, modified: edited, status: rulesStatus() };
-      if (edited.length) backup(RULES_SH);
-      rules = structuredClone(a.config);
-      files.set(RULES_SH, { content: rulesScript, ours: true });
-      files.set(RULES_CONF, { content: "# OpenSvn commit rules config.\n", ours: true });
-      moveAside("pre-commit");
-      files.set("pre-commit", chain("OPENSVN-PRE-COMMIT-CHAIN"));
-      files.delete("pre-commit.disabled");
-      return { saved: true, needs_confirm: false, modified: edited, status: rulesStatus() };
+    case "hook_forms_get":
+      return forms(env);
+    case "hook_form_save":
+    case "hook_form_remove": {
+      const hook = a.hook as HookName;
+      const act = (): HookFormChanged => {
+        if (env.scenario === "srv-hooks-applyfail" && !refused) {
+          refused = true;
+          throw env.err("other", "写不进 hooks/pre-commit：Permission denied");
+        }
+        const edited = modifiedOf(hook);
+        if (edited.length && !a.confirmOverwrite) return { saved: false, needs_confirm: true, modified: edited, forms: forms(env) };
+        for (const n of edited) backup(n);
+        // What was asked for, for the UI tests to look at.
+        if (cmd === "hook_form_save") ((window as any).__hookSaves ??= []).push(structuredClone(a.config));
+        if (cmd === "hook_form_save") writeForm(hook, a.config);
+        else removeForm(hook);
+        return { saved: true, needs_confirm: false, modified: edited, forms: forms(env) };
+      };
+      return env.scenario === "srv-hooks-slow" ? new Promise((done) => setTimeout(() => done(act()), 2500)) : act();
     }
-    case "hook_rules_remove": {
-      const edited = modifiedRules();
-      if (edited.length && !a.confirmOverwrite) return { saved: false, needs_confirm: true, modified: edited, status: rulesStatus() };
-      if (edited.length) backup(RULES_SH);
-      rules = null;
-      files.delete(RULES_SH);
-      files.delete(RULES_CONF);
-      removeChain("pre-commit");
-      return { saved: true, needs_confirm: false, modified: edited, status: rulesStatus() };
+    case "hook_try":
+      return tryOp(a as unknown as HookTryInput, env);
+    case "hook_notify_test":
+      return /fail|down/.test(a.url) ? { ok: false, error: "连不上通知地址（curl 退出码 7）" } : { ok: true, error: null };
+    case "hook_log_read": {
+      const lines = records(env.scenario, a.hook);
+      return { lines: lines.slice(0, a.limit), truncated: lines.length > a.limit, path: `/Users/linzhiyuan/SvnRepos/team-docs/opensvn-logs/${a.hook}.log` };
     }
-    case "hook_message_get":
-      return messageStatus();
-    case "hook_message_save":
-      message = { ...a.config };
-      files.set(MSG_SH, { content: "#!/bin/sh\n# OPENSVN-POST-MESSAGE\nexit 86\n", ours: true });
-      files.set(MSG_CONF, { content: "# OpenSvn post-commit message config.\n", ours: true });
-      moveAside("post-commit");
-      files.set("post-commit", chain("OPENSVN-POST-MESSAGE-CHAIN"));
-      files.delete("post-commit.disabled");
-      return { saved: true, needs_confirm: false, modified: [], status: messageStatus() };
-    case "hook_message_remove":
-      message = null;
-      files.delete(MSG_SH);
-      files.delete(MSG_CONF);
-      removeChain("post-commit");
-      return { saved: true, needs_confirm: false, modified: [], status: messageStatus() };
     default:
       return undefined;
   }

@@ -44,16 +44,18 @@ import type {
   ScheduleProgress,
   ScheduleStatus,
   HookBackup,
-  HookChanged,
   HookCheck,
   HookConfig,
   HookContent,
   HookFilePreview,
+  HookCfgs,
   HookFiles, HooksReplaced,
-  HookMessageConfig,
-  HookMessageStatus,
-  HookRulesConfig,
-  HookRulesStatus,
+  HookFormChanged,
+  HookForms,
+  HookLog,
+  HookName,
+  HookTryInput,
+  HookTryResult,
   HookSaveResult,
   HookPreview,
   HookSelftest,
@@ -224,16 +226,15 @@ export const hookUseDefaults = (node: string, repo: string) => call<HooksReplace
 export const serverHookLocate = (url: string, script: string) => call<string | null>("server_hook_locate", { url, script });
 export const hookDisable = (node: string, repo: string, name: string) => call<HookFiles>("hook_disable", { node, repo, name });
 // ---- commit rules (pre-commit) and success message (post-commit) ----
-export const hookRulesGet = (node: string, repo: string) => call<HookRulesStatus>("hook_rules_get", { node, repo });
-export const hookRulesSave = (node: string, repo: string, config: HookRulesConfig, confirmOverwrite = false) =>
-  call<HookChanged<HookRulesStatus>>("hook_rules_save", { node, repo, config, confirmOverwrite });
-export const hookRulesRemove = (node: string, repo: string, confirmOverwrite = false) =>
-  call<HookChanged<HookRulesStatus>>("hook_rules_remove", { node, repo, confirmOverwrite });
-export const hookMessageGet = (node: string, repo: string) => call<HookMessageStatus>("hook_message_get", { node, repo });
-export const hookMessageSave = (node: string, repo: string, config: HookMessageConfig, confirmOverwrite = false) =>
-  call<HookChanged<HookMessageStatus>>("hook_message_save", { node, repo, config, confirmOverwrite });
-export const hookMessageRemove = (node: string, repo: string, confirmOverwrite = false) =>
-  call<HookChanged<HookMessageStatus>>("hook_message_remove", { node, repo, confirmOverwrite });
+// ---- hook settings forms (2.12) ----
+export const hookFormsGet = (node: string, repo: string) => call<HookForms>("hook_forms_get", { node, repo });
+export const hookFormSave = <K extends HookName>(node: string, repo: string, hook: K, config: HookCfgs[K], confirmOverwrite = false) =>
+  call<HookFormChanged>("hook_form_save", { node, repo, hook, config, confirmOverwrite });
+export const hookFormRemove = (node: string, repo: string, hook: HookName, confirmOverwrite = false) =>
+  call<HookFormChanged>("hook_form_remove", { node, repo, hook, confirmOverwrite });
+export const hookTry = (node: string, repo: string, input: HookTryInput) => call<HookTryResult>("hook_try", { node, repo, ...input });
+export const hookNotifyTest = (node: string, repo: string, url: string) => call<{ ok: boolean; error: string | null }>("hook_notify_test", { node, repo, url });
+export const hookLogRead = (node: string, repo: string, hook: HookName, limit: number) => call<HookLog>("hook_log_read", { node, repo, hook, limit });
 
 // ---- backups ----
 export const backupList = (node: string, repo?: string) => call<BackupEntry[]>("backup_list", { node, repo: repo ?? null });

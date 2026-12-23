@@ -53,6 +53,12 @@ fn windows_conf(cfg: &MessageConfig, svnlook: &str) -> String {
     serde_json::to_string_pretty(&serde_json::json!({ "svnlook": svnlook, "message": cfg.message })).unwrap_or_default()
 }
 
+/// The message of the settings file, when it can be read.
+pub(super) fn read_config(env: &Env, hooks_dir: &Path) -> Option<MessageConfig> {
+    let text = env.read_text(&hooks_dir.join(MESSAGE_CONF)).ok()?;
+    parse_conf(env.node.platform(), &text)
+}
+
 fn parse_conf(platform: &str, text: &str) -> Option<MessageConfig> {
     let message = if platform == "windows" {
         let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
@@ -183,7 +189,7 @@ rem Written by OpenSvn. The PowerShell script runs post-commit.local.* first, th
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0opensvn-post-message.ps1\" %1 %2 %3\r\n\
 exit /b %errorlevel%\r\n";
 
-fn script_name(platform: &str) -> &'static str {
+pub(super) fn script_name(platform: &str) -> &'static str {
     if platform == "windows" {
         MESSAGE_PS1
     } else {
@@ -207,12 +213,71 @@ fn script_text(platform: &str) -> String {
     }
 }
 
-fn chain_text(platform: &str) -> &'static str {
+/// The post-commit for the message and / or the notification script of the hook forms
+/// (`opensvn-post-commit`). With the message alone it is the text earlier releases installed.
+fn chain_text(platform: &str, message: bool, notify: bool) -> String {
+    let script = super::hook_scripts::script_name(platform, "post-commit");
     if platform == "windows" {
-        CHAIN_BAT
-    } else {
-        CHAIN_SH
+        let run = format!(
+            "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0{script}\" %1 %2 %3 >nul 2>nul\r\n"
+        );
+        return match (message, notify) {
+            (true, false) => CHAIN_BAT.to_string(),
+            (true, true) => CHAIN_BAT.replacen("powershell.exe", &format!("{run}powershell.exe"), 1),
+            (false, _) => {
+                let mut out = format!(
+                    "@echo off\r\nrem {POST_MARKER}\r\nrem Written by OpenSvn. Sends the notification, then runs post-commit.local.*.\r\n{run}"
+                );
+                for ext in ["bat", "cmd", "exe"] {
+                    let call = if ext == "exe" { "" } else { "call " };
+                    out.push_str(&format!(
+                        "if exist \"%~dp0post-commit.local.{ext}\" (\r\n  {call}\"%~dp0post-commit.local.{ext}\" %*\r\n  if errorlevel 1 exit /b 1\r\n)\r\n"
+                    ));
+                }
+                out.push_str("exit /b 0\r\n");
+                out
+            }
+        };
     }
+    let send = format!("\"$HERE/{script}\" \"$@\" </dev/null >/dev/null 2>&1\n");
+    match (message, notify) {
+        (true, false) => CHAIN_SH.to_string(),
+        (true, true) => CHAIN_SH.replacen("HERE=\"${0%/*}\"\n", &format!("HERE=\"${{0%/*}}\"\n{send}"), 1),
+        (false, _) => format!(
+            "#!/bin/sh\n# {POST_MARKER}\n\
+# Written by OpenSvn. Sends the notification, then runs the repository's own post-commit\n\
+# (kept as post-commit.local).\n\
+HERE=\"${{0%/*}}\"\n{send}if [ -x \"$HERE/post-commit.local\" ]; then\n  exec \"$HERE/post-commit.local\" \"$@\"\nfi\nexit 0\n"
+        ),
+    }
+}
+
+/// Which parts the post-commit chain (switched on, else off) runs: (message, notification).
+pub(super) fn chain_parts(env: &Env, hooks_dir: &Path) -> (bool, bool) {
+    let platform = env.node.platform();
+    let front = chain_name(platform);
+    for name in [front.to_string(), hooks::disabled_name(front)] {
+        let Some(text) = hooks::file_text(env, &hooks_dir.join(name)).filter(|t| t.contains(POST_MARKER)) else { continue };
+        return (
+            text.contains(script_name(platform)),
+            text.contains(&super::hook_scripts::script_name(platform, "post-commit")),
+        );
+    }
+    (false, false)
+}
+
+/// Write the chain as the active post-commit (the repository's own one is moved aside before).
+pub(super) fn write_chain(env: &Env, hooks_dir: &Path, message: bool, notify: bool) -> NodeResult<()> {
+    let platform = env.node.platform();
+    let chain = chain_name(platform);
+    let path = hooks_dir.join(chain);
+    env.node.write_atomic(&path, chain_text(platform, message, notify).as_bytes())?;
+    env.node.set_executable(&path)?;
+    let off = hooks_dir.join(hooks::disabled_name(chain));
+    if is_ours(env, &off) {
+        env.node.remove_file(&off)?;
+    }
+    Ok(())
 }
 
 pub fn generate(platform: &str, cfg: &MessageConfig, svnlook: &str) -> Vec<HookFile> {
@@ -221,7 +286,7 @@ pub fn generate(platform: &str, cfg: &MessageConfig, svnlook: &str) -> Vec<HookF
     vec![
         file(script_name(platform), "message", script_text(platform)),
         file(MESSAGE_CONF, "config", conf),
-        file(chain_name(platform), "chain", chain_text(platform).to_string()),
+        file(chain_name(platform), "chain", chain_text(platform, true, false)),
     ]
 }
 
@@ -246,7 +311,7 @@ fn is_ours(env: &Env, path: &Path) -> bool {
     hooks::file_text(env, path).map(|t| t.contains(POST_MARKER)).unwrap_or(false)
 }
 
-fn modified(env: &Env, hooks_dir: &Path) -> Vec<String> {
+pub(super) fn modified(env: &Env, hooks_dir: &Path) -> Vec<String> {
     let platform = env.node.platform();
     let chain = chain_name(platform);
     let mut out = Vec::new();
@@ -256,7 +321,12 @@ fn modified(env: &Env, hooks_dir: &Path) -> Vec<String> {
     }
     for name in [chain.to_string(), hooks::disabled_name(chain)] {
         let path = hooks_dir.join(&name);
-        if is_ours(env, &path) && hooks::file_text(env, &path).as_deref() != Some(chain_text(platform)) {
+        let expected = |text: &str| {
+            let message = text.contains(script_name(platform));
+            let notify = text.contains(&super::hook_scripts::script_name(platform, "post-commit"));
+            text == chain_text(platform, message, notify)
+        };
+        if is_ours(env, &path) && hooks::file_text(env, &path).is_some_and(|t| !expected(&t)) {
             out.push(name);
         }
     }
@@ -277,7 +347,8 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<MessageStatus> {
     let chain = chain_name(platform);
     let present = names.iter().any(|n| n == script) && config.is_some();
     let active = is_ours(env, &hooks_dir.join(chain));
-    let installed = present && active;
+    let prints = |name: &str| hooks::file_text(env, &hooks_dir.join(name)).is_some_and(|t| t.contains(POST_MARKER) && t.contains(script));
+    let installed = present && prints(chain);
     let existing = if active { None } else { hooks::existing_hook(env, &hooks_dir, "post-commit", POST_MARKER).map(|(n, _)| n) };
     let mut permission_issues = Vec::new();
     if installed && platform != "windows" {
@@ -290,7 +361,7 @@ pub fn status(env: &Env, repo: &str) -> NodeResult<MessageStatus> {
     Ok(MessageStatus {
         platform: platform.into(),
         installed,
-        disabled: present && is_ours(env, &hooks_dir.join(hooks::disabled_name(chain))),
+        disabled: present && prints(&hooks::disabled_name(chain)),
         config,
         defaults: default_config(),
         files: [script, MESSAGE_CONF].iter().filter(|n| names.iter().any(|x| x == **n)).map(|n| n.to_string()).collect(),
@@ -353,15 +424,9 @@ pub fn save(env: &Env, repo: &str, cfg: &MessageConfig, confirm_overwrite: bool)
         env.node.write_atomic(&path, f.content.as_bytes())?;
         env.node.set_mode(&path, if f.role == "config" { 0o644 } else { 0o755 })?;
     }
+    let notify = chain_parts(env, &hooks_dir).1;
     hooks::move_aside(env, &hooks_dir, "post-commit", POST_MARKER)?;
-    let chain = chain_name(env.node.platform());
-    let path = hooks_dir.join(chain);
-    env.node.write_atomic(&path, chain_text(env.node.platform()).as_bytes())?;
-    env.node.set_executable(&path)?;
-    let off = hooks_dir.join(hooks::disabled_name(chain));
-    if is_ours(env, &off) {
-        env.node.remove_file(&off)?;
-    }
+    write_chain(env, &hooks_dir, true, notify)?;
     Ok(Changed { saved: true, needs_confirm: false, modified: edited, status: status(env, repo)? })
 }
 
@@ -376,9 +441,16 @@ pub fn remove(env: &Env, repo: &str, confirm_overwrite: bool) -> NodeResult<Chan
         hooks::backup_file(env, &hooks_dir, name)?;
     }
     let chain = chain_name(platform);
+    // The notification of the hook forms stays, in a chain without the message.
+    let notify = chain_parts(env, &hooks_dir).1;
     for (name, active) in [(chain.to_string(), true), (hooks::disabled_name(chain), false)] {
         let path = hooks_dir.join(&name);
         if !is_ours(env, &path) {
+            continue;
+        }
+        if notify {
+            env.node.write_atomic(&path, chain_text(platform, false, true).as_bytes())?;
+            env.node.set_executable(&path)?;
             continue;
         }
         env.node.remove_file(&path)?;

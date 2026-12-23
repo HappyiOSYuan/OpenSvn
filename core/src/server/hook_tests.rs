@@ -17,17 +17,17 @@ use crate::rpc::Ctx;
 use crate::svn::error::ErrorKind;
 use crate::svn::net::{Credentials, NetSession};
 
-const PASSWORD: &str = "hook-test-pw";
+pub(super) const PASSWORD: &str = "hook-test-pw";
 
-fn tool(name: &str) -> String {
+pub(super) fn tool(name: &str) -> String {
     super::tools::find(&super::node::LocalNode::new(), name, false)
         .unwrap_or_else(|| panic!("{name} is needed for these tests"))
         .path
 }
 
-struct Server {
-    dir: tempfile::TempDir,
-    env: Env,
+pub(super) struct Server {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) env: Env,
     child: Child,
 }
 
@@ -39,7 +39,7 @@ impl Drop for Server {
 }
 
 /// Repository `proj` with `/trunk`, users root1 / dev1, its own svnserve run with `LC_ALL=locale`.
-fn server_in(locale: &str) -> Server {
+pub(super) fn server_in(locale: &str) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let port = free_port();
     let env = env_in(dir.path(), port);
@@ -72,29 +72,29 @@ fn server_in(locale: &str) -> Server {
     server
 }
 
-fn server() -> Server {
+pub(super) fn server() -> Server {
     server_in("en_US.UTF-8")
 }
 
 impl Server {
-    fn url(&self) -> String {
+    pub(super) fn url(&self) -> String {
         format!("svn://127.0.0.1:{}/proj", self.env.cfg.port)
     }
 
-    fn hooks(&self) -> PathBuf {
+    pub(super) fn hooks(&self) -> PathBuf {
         self.env.repo_path("proj").join("hooks")
     }
 
-    fn read(&self, name: &str) -> String {
+    pub(super) fn read(&self, name: &str) -> String {
         std::fs::read_to_string(self.hooks().join(name)).unwrap()
     }
 
-    fn script(&self, name: &str, text: &str) {
+    pub(super) fn script(&self, name: &str, text: &str) {
         std::fs::write(self.hooks().join(name), text).unwrap();
         self.env.node.set_executable(&self.hooks().join(name)).unwrap();
     }
 
-    fn client(&self, program: &str, user: &str, args: &[&str]) -> (bool, String) {
+    pub(super) fn client(&self, program: &str, user: &str, args: &[&str]) -> (bool, String) {
         let out = Command::new(tool(program))
             .env("LC_ALL", "en_US.UTF-8")
             .args(["--non-interactive", "--no-auth-cache", "--username", user, "--password", PASSWORD])
@@ -104,34 +104,34 @@ impl Server {
         (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
     }
 
-    fn mucc(&self, user: &str, args: &[&str]) -> (bool, String) {
+    pub(super) fn mucc(&self, user: &str, args: &[&str]) -> (bool, String) {
         self.client("svnmucc", user, args)
     }
 
-    fn ok(&self, user: &str, args: &[&str]) -> String {
+    pub(super) fn ok(&self, user: &str, args: &[&str]) -> String {
         let (ok, out) = self.mucc(user, args);
         assert!(ok, "{out}");
         out
     }
 
     /// Commit a new file `trunk/<name>` of `size` bytes with `message`.
-    fn put(&self, message: &str, name: &str, size: usize) -> (bool, String) {
+    pub(super) fn put(&self, message: &str, name: &str, size: usize) -> (bool, String) {
         let file = self.dir.path().join("payload");
         std::fs::write(&file, "a".repeat(size)).unwrap();
         let target = format!("{}/trunk/{name}", self.url());
         self.mucc("dev1", &["-m", message, "put", &file.to_string_lossy(), &target])
     }
 
-    fn youngest(&self) -> u64 {
+    pub(super) fn youngest(&self) -> u64 {
         self.env.run_tool_ok("svnlook", &["youngest", &self.env.repo_path("proj").to_string_lossy()]).unwrap().trim().parse().unwrap()
     }
 }
 
-fn net() -> NetSession {
+pub(super) fn net() -> NetSession {
     NetSession::from_credentials(Some(&Credentials { username: "dev1".into(), password: PASSWORD.into(), remember: false }))
 }
 
-fn guard_config() -> HookConfig {
+pub(super) fn guard_config() -> HookConfig {
     HookConfig { admins: vec!["root1".into()], protected: vec!["/trunk".into()], message: "只有管理员可以合并。".into() }
 }
 
@@ -148,11 +148,11 @@ fn save_rules(s: &Server, cfg: &RulesConfig) {
     assert!(r.saved && r.status.installed, "{:?}", r.status);
 }
 
-fn refused(result: &(bool, String), text: &str) {
+pub(super) fn refused(result: &(bool, String), text: &str) {
     assert!(!result.0 && result.1.contains("E165001") && result.1.contains(text), "{}", result.1);
 }
 
-fn allowed(result: (bool, String)) {
+pub(super) fn allowed(result: (bool, String)) {
     assert!(result.0, "{}", result.1);
 }
 
@@ -396,10 +396,10 @@ fn rules_are_validated() {
     assert_eq!(hook_rules::parse_windows_conf(&conf).unwrap().0, c);
     let script = hook_rules::script_text("windows");
     assert!(script.starts_with('\u{feff}') && script.contains("'filesize'") && !script.contains("$(x)"));
-    let both = hooks::chain_text("windows", true, true);
+    let both = hooks::chain_text("windows", true, true, false);
     assert!(both.find("merge-guard.ps1").unwrap() < both.find("commit-rules.ps1").unwrap());
-    assert!(both.contains("pre-commit.local.exe") && hooks::chain_text("windows", true, false).contains("merge-guard.ps1"));
-    assert!(!hooks::chain_text("windows", false, true).contains("merge-guard.ps1"));
+    assert!(both.contains("pre-commit.local.exe") && hooks::chain_text("windows", true, false, false).contains("merge-guard.ps1"));
+    assert!(!hooks::chain_text("windows", false, true, false).contains("merge-guard.ps1"));
     let message = hook_message::generate("windows", &MessageConfig { message: "{rev} $(x)".into() }, "C:\\svnlook.exe");
     assert!(message[0].content.ends_with("exit 86\r\n") && !message[0].content.contains("$(x)"));
     assert!(message[2].content.contains("opensvn-post-message.ps1\" %1 %2 %3"));
@@ -844,7 +844,9 @@ fn one_repair_fixes_every_sample_at_once() {
     let (ok, out) = s.client("svn", "root1", &commit);
     assert!(!ok, "{out}");
     let fault = crate::svn::error::hook_fault_of(&out).unwrap_or_else(|| panic!("{out}"));
-    assert_eq!((fault.script.as_str(), fault.program.as_deref()), ("start-commit", Some("commit-allower.pl")));
+    // The sample names the program alone or (Linux) by its full path.
+    let program = fault.program.as_deref().and_then(|p| std::path::Path::new(p).file_name()?.to_str());
+    assert_eq!((fault.script.as_str(), program), ("start-commit", Some("commit-allower.pl")), "{out}");
     assert_eq!(super::locate::hook_repo(&s.env, &u, &fault.path).as_deref(), Some("proj"));
     assert_eq!(super::locate::hook_repo(&s.env, "svn://other.example/proj", &fault.path), None);
 

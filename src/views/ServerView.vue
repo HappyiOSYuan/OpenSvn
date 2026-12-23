@@ -226,7 +226,7 @@ const portNote = "svnserve: E000048: Can't bind server socket: Address already i
               <span class="fact-c"><T k="版本 {v}"><template #v><b>{{ sv.svnVersion }}</b></template></T></span>
               <span class="fact-c"><T k="端口 {port}"><template #port><b>{{ sv.status?.port ?? node?.port }}</b></template></T></span>
               <span class="fact-c"><Folder /><b class="ell" style="max-width: 280px">{{ sv.status?.root ?? node?.root }}</b></span>
-              <span class="fact-c hide-min"><Database /><b>{{ sv.repos.length }}</b> {{ sv.repos.length === 1 ? t("个仓库##one") : t("个仓库") }}</span>
+              <span class="fact-c hide-min"><Database /><b>{{ sv.repos.length }}</b> {{ sv.repos.length === 1 ? t("个仓库", { ctx: "one" }) : t("个仓库") }}</span>
             </div>
             <div v-if="st === 'busy'" class="note red" style="margin: 14px 0 0 22px">
               <CircleAlert class="ic" />

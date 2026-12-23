@@ -26,7 +26,7 @@ const SCREENS: Screen[] = [
   { n: 191, scenario: "srv-repo-info", text: "Access settings" },
   { n: 192, scenario: "srv-acl", text: "Protect branch…" },
   { n: 193, scenario: "srv-people", text: "Account and rule sources" },
-  { n: 194, scenario: "srv-hook", text: "Require a commit message" },
+  { n: 194, scenario: "srv-hook", text: "Require a commit message", open: (p: Page) => p.locator('.hk-reg [data-hook="pre-commit"]').click() },
   { n: 195, scenario: "srv-hook-install", text: "Install and self-test", root: DIALOG },
   { n: 196, scenario: "srv-bak", text: "Back up now" },
   { n: 197, scenario: "srv-remote", text: "Connection settings…" },

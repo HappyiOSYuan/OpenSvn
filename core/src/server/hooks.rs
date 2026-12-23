@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::env::{file_url, Env};
+use super::hook_scripts;
 use super::hook_rules::{RULES_PS1, RULES_SH, UTF8_LOCALE_SH};
 use super::node::NodeResult;
 use super::repos::require_repo;
@@ -337,11 +338,11 @@ pub fn guard_text(platform: &str) -> String {
 /// The pre-commit that runs the installed checks (merge check, then commit rules), then the
 /// repository's own `pre-commit.local`. With the merge check alone it is the text earlier
 /// versions installed.
-pub fn chain_text(platform: &str, guard: bool, rules: bool) -> String {
+pub fn chain_text(platform: &str, guard: bool, rules: bool, dirs: bool) -> String {
     if platform == "windows" {
-        return windows_chain_text(guard, rules);
+        return windows_chain_text(guard, rules, dirs);
     }
-    if guard && !rules {
+    if guard && !rules && !dirs {
         return CHAIN_SH_TEXT.to_string();
     }
     let mut text = String::from(
@@ -351,7 +352,8 @@ pub fn chain_text(platform: &str, guard: bool, rules: bool) -> String {
 # (kept as pre-commit.local). Any one refusing refuses the commit.\n\
 HERE=\"${0%/*}\"\n",
     );
-    for (on, script) in [(guard, GUARD_SH), (rules, RULES_SH)] {
+    let dir_rules = hook_scripts::script_name(platform, hook_scripts::DIRS);
+    for (on, script) in [(guard, GUARD_SH), (rules, RULES_SH), (dirs, dir_rules.as_str())] {
         if on {
             text.push_str(&format!("\"$HERE/{script}\" \"$@\" || exit $?\n"));
         }
@@ -360,12 +362,13 @@ HERE=\"${0%/*}\"\n",
     text
 }
 
-fn windows_chain_text(guard: bool, rules: bool) -> String {
-    if guard && !rules {
+fn windows_chain_text(guard: bool, rules: bool, dirs: bool) -> String {
+    if guard && !rules && !dirs {
         return CHAIN_BAT_TEXT.to_string();
     }
     let mut run = String::new();
-    for (on, script) in [(guard, GUARD_PS1), (rules, RULES_PS1)] {
+    let dir_rules = hook_scripts::script_name("windows", hook_scripts::DIRS);
+    for (on, script) in [(guard, GUARD_PS1), (rules, RULES_PS1), (dirs, dir_rules.as_str())] {
         if on {
             run.push_str(&format!(
                 "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0{script}\" %1 %2\r\n\
@@ -505,13 +508,13 @@ pub fn generate(platform: &str, cfg: &HookConfig, svnlook: &str) -> Vec<HookFile
         vec![
             file(GUARD_PS1, "guard", guard_text(platform)),
             file(CONF_NAME, "config", windows_conf(cfg, svnlook)),
-            file("pre-commit.bat", "chain", chain_text(platform, true, false)),
+            file("pre-commit.bat", "chain", chain_text(platform, true, false, false)),
         ]
     } else {
         vec![
             file(GUARD_SH, "guard", guard_text(platform)),
             file(CONF_NAME, "config", unix_conf(cfg, svnlook)),
-            file("pre-commit", "chain", chain_text(platform, true, false)),
+            file("pre-commit", "chain", chain_text(platform, true, false, false)),
         ]
     }
 }
@@ -648,13 +651,16 @@ fn chain_paths(env: &Env, hooks: &std::path::Path) -> Vec<std::path::PathBuf> {
 pub(super) struct Chained {
     pub guard: bool,
     pub rules: bool,
+    /// The directory rules of the hook forms.
+    pub dirs: bool,
 }
 
 fn chained_in(env: &Env, path: &std::path::Path) -> Chained {
     let text = file_text(env, path).filter(|t| t.contains(CHAIN_MARKER)).unwrap_or_default();
     let guard = if env.node.platform() == "windows" { GUARD_PS1 } else { GUARD_SH };
     let rules = if env.node.platform() == "windows" { RULES_PS1 } else { RULES_SH };
-    Chained { guard: text.contains(guard), rules: text.contains(rules) }
+    let dirs = hook_scripts::script_name(env.node.platform(), hook_scripts::DIRS);
+    Chained { guard: text.contains(guard), rules: text.contains(rules), dirs: text.contains(&dirs) }
 }
 
 /// The checks of the active pre-commit.
@@ -670,7 +676,7 @@ pub(super) fn disabled_chain(env: &Env, hooks: &std::path::Path) -> Chained {
 
 pub(super) fn all_chained(env: &Env, hooks: &std::path::Path) -> Chained {
     let (a, d) = (active_chain(env, hooks), disabled_chain(env, hooks));
-    Chained { guard: a.guard || d.guard, rules: a.rules || d.rules }
+    Chained { guard: a.guard || d.guard, rules: a.rules || d.rules, dirs: a.dirs || d.dirs }
 }
 
 /// Chain files (active or switched off) that differ from what OpenSvn writes: edited by hand.
@@ -679,7 +685,7 @@ pub(super) fn modified_chains(env: &Env, hooks: &std::path::Path) -> Vec<String>
         .into_iter()
         .filter(|p| {
             let c = chained_in(env, p);
-            file_text(env, p) != Some(chain_text(env.node.platform(), c.guard, c.rules))
+            file_text(env, p) != Some(chain_text(env.node.platform(), c.guard, c.rules, c.dirs))
         })
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect()
@@ -689,7 +695,7 @@ pub(super) fn modified_chains(env: &Env, hooks: &std::path::Path) -> Vec<String>
 pub(super) fn install_chain(env: &Env, hooks: &std::path::Path, want: Chained) -> NodeResult<()> {
     let platform = env.node.platform();
     let name = chain_name(platform);
-    let text = chain_text(platform, want.guard, want.rules);
+    let text = chain_text(platform, want.guard, want.rules, want.dirs);
     for n in modified_chains(env, hooks) {
         backup_file(env, hooks, &n)?;
     }
@@ -713,8 +719,8 @@ pub(super) fn shrink_chain(env: &Env, hooks: &std::path::Path, left: Chained) ->
         backup_file(env, hooks, &n)?;
     }
     for path in chain_paths(env, hooks) {
-        if left.guard || left.rules {
-            env.node.write_atomic(&path, chain_text(platform, left.guard, left.rules).as_bytes())?;
+        if left.guard || left.rules || left.dirs {
+            env.node.write_atomic(&path, chain_text(platform, left.guard, left.rules, left.dirs).as_bytes())?;
             env.node.set_executable(&path)?;
             continue;
         }
@@ -759,6 +765,15 @@ pub struct HookStatus {
     /// Files whose permissions the account running svnserve may not be able to use
     /// (the config is not readable by others, a script is not executable); `fix_permissions` repairs them.
     pub permission_issues: Vec<String>,
+}
+
+/// The merge check script differs from this release's and from the earlier ones: edited.
+pub(super) fn guard_modified(env: &Env, hooks: &std::path::Path) -> bool {
+    let platform = env.node.platform();
+    let guard = if platform == "windows" { GUARD_PS1 } else { GUARD_SH };
+    env.node
+        .read(&hooks.join(guard))
+        .is_ok_and(|b| !OLD_GUARDS.contains(&sha256_hex(&b).as_str()) && b != guard_text(platform).as_bytes())
 }
 
 /// The mode each file needs: scripts 755, the config 644 (it holds no passwords).
@@ -871,10 +886,10 @@ pub fn preview(env: &Env, repo: &str, cfg: &HookConfig) -> NodeResult<HookPrevie
     let svnlook = super::tools::require(env.node.as_ref(), "svnlook")?;
     let st = status(env, repo)?;
     let hooks = require_repo(env, repo)?.join("hooks");
-    let rules = all_chained(env, &hooks).rules;
+    let c = all_chained(env, &hooks);
     let mut files = generate(env.node.platform(), &cfg, &svnlook.path);
     for f in files.iter_mut().filter(|f| f.role == "chain") {
-        f.content = chain_text(env.node.platform(), true, rules);
+        f.content = chain_text(env.node.platform(), true, c.rules, c.dirs);
     }
     Ok(HookPreview {
         platform: env.node.platform().into(),
@@ -904,8 +919,8 @@ pub fn install(env: &Env, repo: &str, cfg: &HookConfig) -> NodeResult<HookStatus
             env.node.set_executable(&path)?;
         }
     }
-    let rules = all_chained(env, &hooks).rules;
-    install_chain(env, &hooks, Chained { guard: true, rules })?;
+    let c = all_chained(env, &hooks);
+    install_chain(env, &hooks, Chained { guard: true, ..c })?;
     // The config must be readable by whoever runs svnserve.
     status(env, repo)
 }
@@ -913,8 +928,8 @@ pub fn install(env: &Env, repo: &str, cfg: &HookConfig) -> NodeResult<HookStatus
 pub fn uninstall(env: &Env, repo: &str) -> NodeResult<HookStatus> {
     let repo_path = require_repo(env, repo)?;
     let hooks = repo_path.join("hooks");
-    let rules = all_chained(env, &hooks).rules;
-    shrink_chain(env, &hooks, Chained { guard: false, rules })?;
+    let c = all_chained(env, &hooks);
+    shrink_chain(env, &hooks, Chained { guard: false, ..c })?;
     for name in [GUARD_SH, GUARD_PS1, CONF_NAME] {
         let p = hooks.join(name);
         if env.node.exists(&p) {

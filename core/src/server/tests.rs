@@ -985,7 +985,12 @@ fn backup_restore_and_prune() {
     assert_eq!(e.kind, ErrorKind::ConfirmMismatch);
     assert_eq!(youngest(&f.env, "proj"), rev_at_backup + 2, "nothing changed");
     let pid_before = f.manager.status(&f.env).pid;
+    // The records of the hooks are not in a backup; a restore keeps them.
+    let logs = f.env.repo_path("proj").join("opensvn-logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("post-lock.log"), "kept\n").unwrap();
     let result = backup::restore(&f.env, &f.manager, "proj", &b.id, "proj", &noop).unwrap();
+    assert_eq!(std::fs::read_to_string(logs.join("post-lock.log")).unwrap(), "kept\n");
     assert_eq!(result.revision_before, Some(rev_at_backup + 2));
     assert_eq!(result.revision_after, Some(rev_at_backup));
     assert!(result.restarted);

@@ -11,6 +11,9 @@
 //   hooks.rs     the "only administrators may merge" pre-commit hook and the hook chain
 //   hook_files.rs   the files of `hooks/`: list, edit, check, back up, enable / disable
 //   hook_rules.rs   commit rules refused by pre-commit (message, ticket, size, extensions)
+//   hook_forms.rs   the nine hooks as forms: state, save, remove
+//   hook_scripts.rs the check scripts behind the forms (hook_scripts_ps.rs: Windows)
+//   hook_run.rs     trial runs, test notification, records
 //   hook_message.rs the message shown after a successful commit (post-commit)
 //   backup.rs    hotcopy backups, restore, the daily schedule
 //   bulk_users.rs many accounts from pasted text or a CSV file
@@ -37,8 +40,12 @@ pub mod copy_perms;
 pub mod env;
 pub mod hook_defaults;
 pub mod hook_files;
+pub mod hook_forms;
 pub mod hook_message;
 pub mod hook_rules;
+pub mod hook_run;
+pub mod hook_scripts;
+mod hook_scripts_ps;
 pub mod hooks;
 pub mod locate;
 pub mod node;
@@ -55,6 +62,8 @@ pub mod verify;
 // The tests run sh hooks and make symbolic links.
 #[cfg(all(test, unix))]
 mod hook_tests;
+#[cfg(all(test, unix))]
+mod hook_form_tests;
 #[cfg(all(test, unix))]
 mod cron_tests;
 #[cfg(all(test, unix))]

@@ -2745,43 +2745,152 @@ export interface HookRulesConfig {
   max_file_size: { enabled: boolean; max_bytes: number; message: string };
   forbidden_extensions: { enabled: boolean; extensions: string[]; message: string };
 }
-export interface HookRulesStatus {
-  platform: "unix" | "windows";
-  installed: boolean;
-  disabled: boolean;
-  config: HookRulesConfig | null;
-  defaults: HookRulesConfig;
-  svnlook: string | null;
-  files: string[];
-  chained_original: string | null;
-  existing_pre_commit: string | null;
-  /** It is the unchanged SVN sample: only backed up, not kept running. */
-  existing_sample?: boolean;
-  modified: string[];
-  permission_issues: string[];
+
+// ---- 钩子可视化（2.12） ----
+/** `"zhou.mh"` or `"@release"` (a group). */
+export type HookPrincipal = string;
+export interface HookPeriod {
+  /** 1 = Monday … 7 = Sunday, not empty. */
+  days: number[];
+  start: string;
+  /** May be "24:00"; before `start` means the next day; never equal to it. */
+  end: string;
 }
-export interface HookMessageConfig {
+export interface HookAccessRule {
+  /** Who may act during the restricted time; empty = nobody. */
+  allowed: HookPrincipal[];
+  exceptions: HookPrincipal[];
+  /** Empty = restricted at any time. */
+  periods: HookPeriod[];
   message: string;
 }
-export interface HookMessageStatus {
-  platform: "unix" | "windows";
-  installed: boolean;
-  disabled: boolean;
-  config: HookMessageConfig | null;
-  defaults: HookMessageConfig;
-  files: string[];
-  chained_original: string | null;
-  existing_post_commit: string | null;
-  /** It is the unchanged SVN sample: only backed up, not kept running. */
-  existing_sample?: boolean;
-  modified: string[];
-  permission_issues: string[];
+export interface HookDirRule extends HookAccessRule {
+  id: string;
+  enabled: boolean;
+  name: string;
+  /** "/" is the whole repository. */
+  path: string;
+  /** false: the folder itself and its direct children. */
+  recursive: boolean;
 }
-export interface HookChanged<S> {
+export type StartCommitCfg = HookAccessRule;
+export interface PreCommitCfg {
+  rules: HookRulesConfig;
+  /** null = the merge check is off. */
+  guard: HookConfig | null;
+  dirs: HookDirRule[];
+}
+export interface RevpropCfg {
+  mode: "own" | "listed" | "own_or_listed";
+  allowed: HookPrincipal[];
+  message: string;
+}
+export interface PreLockCfg {
+  /** Empty = everyone. */
+  allowed: HookPrincipal[];
+  /** `paths` and `extensions` both empty = every file; both filled = both must match. */
+  paths: string[];
+  extensions: string[];
+  forbid_steal: boolean;
+  steal_exceptions: HookPrincipal[];
+  message: string;
+}
+export interface PreUnlockCfg {
+  /** Restrict breaking other people's locks. */
+  restrict: boolean;
+  allowed: HookPrincipal[];
+  message: string;
+}
+export interface HookNotify {
+  enabled: boolean;
+  /** A secret: never shown in full unless it is being edited, never logged. */
+  url: string;
+}
+export interface PostCommitCfg {
+  message_enabled: boolean;
+  message: string;
+  notify: HookNotify;
+}
+export interface PostRevpropCfg {
+  log: boolean;
+  notify: HookNotify;
+}
+/** post-lock and post-unlock. */
+export type PostLockCfg = PostRevpropCfg;
+export interface HookCfgs {
+  "start-commit": StartCommitCfg;
+  "pre-commit": PreCommitCfg;
+  "pre-revprop-change": RevpropCfg;
+  "pre-lock": PreLockCfg;
+  "pre-unlock": PreUnlockCfg;
+  "post-commit": PostCommitCfg;
+  "post-revprop-change": PostRevpropCfg;
+  "post-lock": PostLockCfg;
+  "post-unlock": PostLockCfg;
+}
+export type HookName = keyof HookCfgs;
+export type HookState = "active" | "no_rule" | "error" | "sample" | "manual" | "custom" | "disabled" | "none";
+export interface HookForm {
+  hook: HookName;
+  state: HookState;
+  config: HookCfgs[HookName] | null;
+  defaults: HookCfgs[HookName];
+  /** The `xxx.local` that runs after the rules. */
+  local_script: string | null;
+  /** OpenSvn files edited by hand. */
+  modified: string[];
+  error: { file: string; line: number | null; message: string } | null;
+  permission_issues: string[];
+  last_notify: { ok: boolean; time: string; error: string | null } | null;
+}
+export interface HookForms {
+  platform: "unix" | "windows";
+  /** Always the nine standard hooks. */
+  hooks: HookForm[];
+  users: { name: string; enabled: boolean }[];
+  /** `members` has nested groups already expanded. */
+  groups: { name: string; members: string[] }[];
+  /** The accounts or the permission file could not be read. */
+  accounts_error: string | null;
+  /** e.g. "2026-12-23T14:35:00+08:00". */
+  server_time: string;
+}
+export interface HookFormChanged {
   saved: boolean;
   needs_confirm: boolean;
   modified: string[];
-  status: S;
+  forms: HookForms;
+}
+export type HookTryOp = "commit" | "revprop" | "lock" | "unlock";
+export interface HookTryInput {
+  op: HookTryOp;
+  user: string;
+  /** 1 = Monday … 7 = Sunday. */
+  day: number;
+  time: string;
+  paths: string[];
+  steal?: boolean;
+  rev?: number;
+}
+export type HookTryVerdict = "pass" | "refuse" | "error" | "unknown";
+export interface HookTryStep {
+  hook: string;
+  script: string;
+  result: HookTryVerdict | "skipped" | "none";
+  rule: string | null;
+  note: string | null;
+}
+export interface HookTryResult {
+  verdict: HookTryVerdict;
+  /** What the client on the other side sees, svn's own lines included. */
+  output: string;
+  steps: HookTryStep[];
+}
+export interface HookLog {
+  /** Newest first. */
+  lines: string[];
+  truncated: boolean;
+  path: string;
 }
 
 // ---- 账号停用、个人权限、备注、仓库检查（2.8） ----

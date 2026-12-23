@@ -479,7 +479,7 @@ const HOLD: Record<string, string[]> = {
   "srv-loading": ["server_status"],
   "srv-repo-loading": ["repo_admin_info"],
   "srv-acl-loading": ["authz_get", "users_list"],
-  "srv-hook-loading": ["hook_status", "hook_files"],
+  "srv-hook-loading": ["hook_status", "hook_files", "hook_forms_get"],
   "srv-bak-loading": ["backup_list"],
   "cmp-loading": ["svn_compare"],
   "rl-checking": ["svn_relocate_check"],

@@ -261,7 +261,7 @@ fn written_by_opensvn(env: &Env, path: &Path, raw: &Raw) -> bool {
         && raw.size.map(|s| s < 64 * 1024).unwrap_or(false)
         && matches!(classify(env, &raw.name).0, "standard" | "other")
         && hooks::file_text(env, path)
-            .map(|t| t.contains(hooks::CHAIN_MARKER) || t.contains(super::hook_message::POST_MARKER))
+            .map(|t| t.contains(hooks::CHAIN_MARKER) || t.contains(super::hook_message::POST_MARKER) || t.contains(super::hook_scripts::HOOK_MARKER))
             .unwrap_or(false)
 }
 
@@ -520,7 +520,7 @@ fn shell_of(text: &str) -> Result<&'static str, String> {
 }
 
 /// `sh -n` / `bash -n` with the script on stdin: parsed, never run.
-fn check_bytes(env: &Env, bytes: &[u8]) -> NodeResult<Check> {
+pub(super) fn check_bytes(env: &Env, bytes: &[u8]) -> NodeResult<Check> {
     let mut check = Check { checkable: false, ok: true, reason: None, errors: vec![], warnings: vec![] };
     if env.node.platform() == "windows" {
         check.reason = Some(tr!("Windows 上的脚本不做语法检查"));
