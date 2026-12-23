@@ -40,13 +40,25 @@ const notes: Notes = {
 };
 if (stress) for (const u of users) notes.users[u.name] = LONG_NOTE;
 
+/** Groups made on the demo page itself. */
+const made: { name: string; members: string[] }[] = [];
+
 const overview = (): UsersOverview => ({
   users: users.map((u) => ({ ...u, groups: [...u.groups] })),
-  groups: (stress ? EIGHT : ["admins", "dev", "ci"]).map((name) => ({ name, members: users.filter((u) => u.groups.includes(name)).map((u) => u.name) })),
+  groups: [...(stress ? EIGHT : ["admins", "dev", "ci"]).map((name) => ({ name, members: users.filter((u) => u.groups.includes(name)).map((u) => u.name) })), ...made.map((g) => ({ name: g.name, members: [...g.members] }))],
   passwd: { path: "/Users/linzhiyuan/SvnRepos/conf/passwd", exists: true, used_by: names },
   authz: { path: "/Users/linzhiyuan/SvnRepos/conf/authz", exists: true, used_by: names },
   plain_text_passwords: true,
 });
+
+/** srv-people-paths: `[/appleTree]` applies to three repositories; web-portal has the folder, coupon-rules cannot be read. */
+const PATHS_DEMO = scenario === "srv-people-paths";
+const APPLE_REPOS = ["web-portal", "settle-sandbox", "coupon-rules"];
+function withApple(r: RepoAccess): RepoAccess {
+  if (!PATHS_DEMO || !APPLE_REPOS.includes(r.repo)) return r;
+  const apple = { path: "/appleTree", access: "" as const, own_section: false, source: { section_path: "/appleTree", scope: "global" as const, rules: [{ principal: "*", access: "" as const }] } };
+  return { ...r, summary: "mixed", paths: [apple] };
+}
 
 function accessOf(user: string, repo: string): RepoAccess {
   const u = users.find((x) => x.name === user);
@@ -60,8 +72,8 @@ function accessOf(user: string, repo: string): RepoAccess {
         ...of("rw", "/", "global", `@${group}`),
         summary: "mixed",
         paths: [
-          { path: "/trunk/finance", access: "r", source: { section_path: "/trunk/finance", scope: "repo", rules: [rule(user, "r")] } },
-          { path: "/trunk/hr/salary-adjustment-records-2026", access: "", source: { section_path: "/trunk/hr/salary-adjustment-records-2026", scope: "repo", rules: [rule("*", "")] } },
+          { path: "/trunk/finance", access: "r", own_section: true, source: { section_path: "/trunk/finance", scope: "repo", rules: [rule(user, "r")] } },
+          { path: "/trunk/hr/salary-adjustment-records-2026", access: "", own_section: true, source: { section_path: "/trunk/hr/salary-adjustment-records-2026", scope: "repo", rules: [rule("*", "")] } },
         ],
       };
     case "settle-sandbox":
@@ -156,11 +168,23 @@ export function peopleMock(cmd: string, a: Record<string, any>, emit: (e: string
       if (scenario === "srv-people-loading") return new Promise(() => {});
       if (scenario === "srv-people-error") throw fail("other", "ssh: read /srv/svn/conf/passwd: permission denied (mode 0600, owner root)");
       return scenario === "srv-people-empty" ? { ...overview(), users: [] } : overview();
+    case "users_group_add":
+      made.push({ name: a.name, members: [] });
+      return null;
+    case "users_group_set_members": {
+      const g = made.find((x) => x.name === a.name);
+      if (g) g.members = [...a.members];
+      return null;
+    }
     case "user_access": {
       const u = users.find((x) => x.name === a.name);
       if (!u) throw fail("not_found", `没有用户 ${a.name}`);
-      return { name: u.name, disabled: u.disabled, repos: names.map((r) => accessOf(u.name, r)) };
+      return { name: u.name, disabled: u.disabled, repos: names.map((r) => withApple(accessOf(u.name, r))) };
     }
+    case "repo_admin_path_kinds":
+      if (!PATHS_DEMO) return undefined;
+      if (a.repo === "coupon-rules") throw fail("other", "svnlook: E000013: Permission denied");
+      return (a.paths as string[]).map((path) => ({ path, kind: path === "/appleTree" && a.repo !== "web-portal" ? null : "dir" }));
     case "user_disable":
     case "user_enable": {
       const u = users.find((x) => x.name === a.name)!;

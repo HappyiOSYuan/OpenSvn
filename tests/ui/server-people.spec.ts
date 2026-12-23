@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import { expectNoTruncation } from "./truncation";
 
 test("UI-33 账号与权限：按目录不同的仓库展开子目录，右栏写出来源", async ({ openScenario }) => {
   const page = await openScenario("srv-people");
@@ -71,4 +72,57 @@ test("UI-38 账号与权限：跳到权限表时带上仓库和账号；停用�
   await page.getByRole("button", { name: "跳到 team-docs 权限表" }).click();
   await expect(page.locator(".ppl .pu.cur")).toContainText("xu.jn");
   await expect(page.locator(".ppl .pu", { hasText: "wang.lei" })).toContainText("已停用");
+});
+
+test("UI-264 账号与权限页新建组：建成后有提示，再建同名被拦", async ({ openScenario }) => {
+  const page = await openScenario("srv-people");
+  await page.locator(".bar").getByRole("button", { name: "新建组" }).click();
+  const dlg = page.getByRole("dialog", { name: "新建组" });
+  await expect(dlg).toContainText("建好后到仓库的「用户与权限」里给它设");
+  await dlg.getByRole("textbox", { name: "组名" }).fill("qa");
+  await dlg.getByRole("button", { name: "新建组" }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(page.getByText("已新建组 @qa")).toBeVisible();
+  await expect(page.getByText("还没有成员")).toBeVisible();
+  await page.locator(".bar").getByRole("button", { name: "新建组" }).click();
+  await dlg.getByRole("textbox", { name: "组名" }).fill("qa");
+  await expect(dlg).toContainText("已经有叫 qa 的组");
+  await expect(dlg.getByRole("button", { name: "新建组" })).toBeDisabled();
+});
+
+test("UI-269 英文账号与权限页顶栏两个尺寸都放得下", async ({ openScenario }) => {
+  const page = await openScenario("srv-people", { lang: "en" });
+  await expect(page.locator(".bar").getByRole("button", { name: "New group" })).toBeVisible();
+  for (const [width, height] of [[1280, 800], [960, 600]] as const) {
+    await page.setViewportSize({ width, height });
+    await expectNoTruncation(page, ".bar");
+  }
+});
+
+test("UI-270 账号与权限：仓库里没有的共用目录不算「按目录不同」，展开能看到带标记的行", async ({ openScenario }) => {
+  const page = await openScenario("srv-people-paths");
+  await page.locator(".c-roster").getByRole("button", { name: /lin\.zy/ }).click();
+  const group = (key: string) => page.locator(`[data-group="${key}"]`);
+  await expect(group("mixed").locator('[data-repo="web-portal"]')).toBeVisible();
+  // 读取失败的仓库保持原分组。
+  await expect(group("mixed").locator('[data-repo="coupon-rules"]')).toBeVisible();
+  await expect(group("r").locator('[data-repo="settle-sandbox"]')).toBeVisible();
+  await expect(group("mixed").locator('[data-repo="settle-sandbox"]')).toHaveCount(0);
+  await group("r").getByRole("button", { name: "展开 settle-sandbox 的子目录" }).click();
+  const gone = group("r").locator('[data-path="/appleTree"]');
+  await expect(gone).toContainText("仓库里没有");
+  await gone.click();
+  await expect(page.locator(".insp-src")).toContainText("[/appleTree]");
+  await group("mixed").getByRole("button", { name: "展开 web-portal 的子目录" }).click();
+  await expect(group("mixed").locator('[data-path="/appleTree"]')).not.toContainText("仓库里没有");
+});
+
+test("UI-271 英文账号与权限页展开缺失的子目录，两个尺寸都不截断", async ({ openScenario }) => {
+  const page = await openScenario("srv-people-paths", { lang: "en" });
+  await page.locator(".c-roster").getByRole("button", { name: /lin\.zy/ }).click();
+  await page.getByRole("button", { name: "Show subfolders of settle-sandbox" }).click();
+  for (const [width, height] of [[1280, 800], [960, 600]] as const) {
+    await page.setViewportSize({ width, height });
+    await expectNoTruncation(page, ".pp-mid");
+  }
 });

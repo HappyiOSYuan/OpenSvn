@@ -27,6 +27,7 @@ let counted = false;
 let lastFocus: HTMLElement | null = null;
 const layer = useDialogLayer(() => modal.value);
 const z = layer.z;
+const under = layer.under;
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 function onKey(e: KeyboardEvent) {
@@ -92,7 +93,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="dlg" appear>
-      <div v-if="open" class="dlg-root" :style="{ zIndex: z }">
+      <div v-if="open" class="dlg-root" :class="{ 'dlg-under': under }" :style="{ zIndex: z }">
         <div class="scrim" />
         <div class="dlg-wrap" @mousedown.self="!busy && emit('close')">
           <div ref="modal" class="dlg w440" :style="origin" role="alertdialog" aria-modal="true" :aria-label="title" tabindex="-1">

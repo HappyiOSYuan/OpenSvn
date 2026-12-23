@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { sentences } from "./sentences";
 import { T } from "../../i18n/T";
-import { CircleAlert, CopyPlus, Database, Ellipsis, File, Folder, Globe, History, Info, Key, KeyRound, Plus, ShieldCheck, Trash2, User, UserPlus, Users, X, Download } from "lucide-vue-next";
+import { ChevronRight, CircleAlert, CopyPlus, Database, Ellipsis, File, Folder, Globe, History, Info, Key, KeyRound, Plus, ShieldCheck, Trash2, User, UserPlus, Users, X, Download } from "lucide-vue-next";
 import { computed, nextTick, ref, watch } from "vue";
 import { avHue, avTxt } from "../../utils/avatar";
 import { useCopyPermsStore } from "../../stores/copyPerms";
@@ -51,7 +51,21 @@ const delGroup = (g: string) => guard(() => sv.removeGroup(g), t("没能删除�
 
 // ---- 权限表 ----
 const selUser = computed(() => (sv.selPerson && !sv.selPerson.startsWith("@") && u.value?.users.some((x) => x.name === sv.selPerson) ? sv.selPerson : null));
-const rows = computed(() => sv.paths.map((p) => ({ p, depth: p === "/" ? 0 : p.split("/").length - 2 })));
+// `[/path]` 的规则所有仓库共用：这个仓库里没有的路径默认收起（本仓库自己写了规则的、刚添加的照常列出）。
+const gone = (p: string) => sv.scope === "repo" && p !== "/" && sv.pathKinds?.[p] === null;
+const ownSection = (p: string) => [sv.workParsed, sv.snapshot?.parsed].some((x) => x?.sections.some((s) => s.repo === sv.curRepo && s.path === p));
+const folded = computed(() => sv.paths.filter((p) => gone(p) && !ownSection(p) && !sv.extraPaths.includes(p)));
+const showFolded = ref(false);
+watch(() => sv.curRepo, () => (showFolded.value = false));
+/** 路径文字和缩进都相对同一段里已列出的上级；`/` 不算一级。 */
+function nest(list: string[]) {
+  return list.map((p) => {
+    const up = list.filter((a) => a !== "/" && p.startsWith(`${a}/`));
+    const near = up.reduce((n, a) => Math.max(n, a.length), 0);
+    return { p, depth: up.length, label: p.slice(near) };
+  });
+}
+const rows = computed(() => [...nest(sv.paths.filter((p) => !folded.value.includes(p))), ...(showFolded.value ? nest(folded.value) : [])]);
 const readOnlyColumn = (c: string) => c.startsWith("&") || c.startsWith("~");
 const colSub = (c: string) => {
   if (c === "*") return t("所有人");
@@ -296,7 +310,7 @@ watch(
         <Btn v-if="!sv.columns.includes(selUser)" variant="out" size="xs" @click="ownColumn(selUser)"><UserPlus class="ic sm" />{{ t("单独给 TA 设权限") }}</Btn>
         <span class="cmd-hint hide-min">svnauthz accessof</span>
       </div>
-      <SvSkeleton v-if="!sv.snapshot" kind="matrix" />
+      <SvSkeleton v-if="!sv.snapshot || !sv.pathKinds" kind="matrix" />
       <div v-else ref="tableEl" class="acl-scroll">
         <table class="mx">
           <thead>
@@ -310,7 +324,10 @@ watch(
             <tr v-for="r in rows" :key="r.p" :class="{ fresh: sv.freshPaths.includes(r.p) }">
               <td>
                 <div class="path-c">
-                  <span class="path" :title="r.p" :style="{ paddingLeft: `${Math.min(r.depth, 4) * 16}px` }"><Database v-if="r.p === '/'" /><File v-else-if="/\.\w+$/.test(r.p)" /><Folder v-else /><span class="ell">{{ r.p === "/" ? "/" : r.p.slice(r.p.lastIndexOf("/")) }}</span></span>
+                  <span class="acl-name" :style="{ paddingLeft: `${Math.min(r.depth, 4) * 16}px` }">
+                    <span class="path" :title="r.p"><Database v-if="r.p === '/'" /><File v-else-if="sv.pathKinds?.[r.p] === 'file'" /><Folder v-else /><span class="ell">{{ r.label }}</span></span>
+                    <span v-if="gone(r.p)" class="tag sm neu">{{ t("仓库里没有") }}</span>
+                  </span>
                   <PopMenu v-if="hasGlobal(r.p)" :items="rowItems" :width="270" @pick="moveRow(r.p)">
                     <template #default="{ toggle }"><Btn variant="ghost" size="xs" icon :title="t('{path} 有所有仓库共用的规则', { path: r.p })" :aria-label="t('{path} 的更多操作', { path: r.p })" @click="toggle"><Ellipsis class="ic sm" /></Btn></template>
                   </PopMenu>
@@ -326,6 +343,7 @@ watch(
             </tr>
           </tbody>
         </table>
+        <div v-if="folded.length" class="acl-folded"><Btn variant="link" size="xs" :aria-expanded="showFolded" @click="showFolded = !showFolded"><ChevronRight :class="['ic sm', { open: showFolded }]" />{{ t("另有 {n} 个所有仓库共用的路径，{repo} 里没有", { n: folded.length, repo: sv.curRepo ?? "" }) }}</Btn></div>
         <div style="padding: 8px 10px"><Btn variant="link" size="xs" @click="sv.dlg = { kind: 'addPath' }"><Plus class="ic sm" />{{ t("添加路径") }}</Btn></div>
         <div class="mx-leg">
           <span class="l"><AclCell :cell="{ v: 'rw', inh: false, from: null }" ro /><AclCell :cell="{ v: 'r', inh: false, from: null }" ro /><AclCell :cell="{ v: '', inh: false, from: null }" ro />{{ t("写明的规则") }}</span>

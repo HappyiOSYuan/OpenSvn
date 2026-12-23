@@ -22,7 +22,8 @@ export const test = base.extend<Fixtures>({
       // rm=1: no animations, so assertions never wait on a transition.
       const query = { scenario: name, rm: "1", ...extraQuery };
       app = await _electron.launch({
-        args: [path.join(here, "electron-main.cjs")],
+        // macOS asks "reopen windows?" after a crash of the test Electron and waits for a click: ignore the saved state.
+        args: [path.join(here, "electron-main.cjs"), ...(process.platform === "darwin" ? ["-ApplePersistenceIgnoreState", "YES"] : [])],
         env: { ...process.env, UITEST_DIST: dist, UITEST_QUERY: JSON.stringify(query) },
       });
       const page = await app.firstWindow();

@@ -13,6 +13,7 @@ import ServerPeopleView from "../views/ServerPeopleView.vue";
 import ServerVerifyView from "../views/ServerVerifyView.vue";
 import RepoView from "../views/RepoView.vue";
 import { useWorkspaceStore } from "../stores/workspace";
+import { useServerStore } from "../stores/server";
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -28,7 +29,7 @@ const router = createRouter({
     { path: "/settings", name: "settings", component: SettingsView, meta: { legacy: false } },
     { path: "/repo", name: "repo", component: RepoView, meta: { legacy: false } },
     // The node is part of the address; the old addresses go to the node last used (the local one at first).
-    { path: "/server", redirect: () => `/server/${encodeURIComponent(localStorage.getItem("opensvn.server.node") || "local")}` },
+    { path: "/server", redirect: () => `/server/${encodeURIComponent(useServerStore().nodeId)}` },
     { path: "/server/repo/:name", redirect: (to) => `/server/local/repo/${String(to.params.name)}` },
     { path: "/server/:node", name: "server", component: ServerView, meta: { legacy: false } },
     { path: "/server/:node/people", name: "server-people", component: ServerPeopleView, meta: { legacy: false } },

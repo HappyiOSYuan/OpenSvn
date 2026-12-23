@@ -241,6 +241,11 @@ async fn run(ctx: &Ctx, method: &str, p: Value) -> Result<Value, CommandError> {
             let env = env_for(ctx, &a.node).await?;
             out(blocking(move || repos::tree(&env, &a.repo, a.path.as_deref().unwrap_or("/"))).await?)
         }
+        "repo_admin_path_kinds" => {
+            let a = args!(p, { node: String, repo: String, paths: Vec<String> });
+            let env = env_for(ctx, &a.node).await?;
+            out(blocking(move || repos::path_kinds(&env, &a.repo, &a.paths)).await?)
+        }
         "repo_admin_create" => {
             let a = args!(p, { node: String, name: String, standard_layout: Option<bool> });
             let env = env_for(ctx, &a.node).await?;

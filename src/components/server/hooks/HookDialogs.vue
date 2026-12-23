@@ -16,6 +16,8 @@ const h = useHooksStore();
 const sv = useServerStore();
 const kind = computed(() => h.dlg?.kind ?? "");
 const close = () => (h.dlg = null);
+/** Converting saves the form first when it has something the server does not. */
+const applies = computed(() => h.rulesDirty || !h.rules?.installed);
 const name = computed(() => h.ed?.name ?? "");
 
 // ---- new hook or file ----
@@ -139,8 +141,9 @@ const askName = computed(() => (h.editorDirty ? name.value : h.rulesDirty ? t("�
 
   <Dialog :open="kind === 'convert'" :title="t('转为直接编辑脚本？')" :width="520" :icon="FileCode" @close="close">
     <p class="dlg-desc"><T k="前 4 条提交拦截模板的参数会写入 {script} 和它的配置文件，随后打开代码编辑器由你修改脚本。"><template #script><span class="mono">{{ h.rulesScript }}</span></template></T></p>
+    <p v-if="applies" class="dlg-desc">{{ t("你在表单里的改动会先应用到服务器，立即生效。") }}</p>
     <div class="note warn"><TriangleAlert class="ic" /><span>{{ t("保存你改过的脚本后，前 4 条模板的表单会停用，不会覆盖你的脚本。想改回来时点「恢复为模板管理」，会先备份你的脚本。管理员合并检查不受影响。") }}</span></div>
-    <template #footer><Btn variant="out" @click="close">{{ t("取消") }}</Btn><Btn variant="primary" data-autofocus @click="h.convert()">{{ t("转换并打开") }}</Btn></template>
+    <template #footer><Btn variant="out" @click="close">{{ t("取消") }}</Btn><Btn variant="primary" data-autofocus @click="h.convert()">{{ applies ? t("应用并打开脚本") : t("转换并打开") }}</Btn></template>
   </Dialog>
 
   <Dialog :open="kind === 'rulesRemove'" :title="t('卸载提交拦截规则？')" :width="440" :icon="Trash2" danger @close="close">

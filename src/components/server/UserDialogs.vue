@@ -5,6 +5,7 @@ import { Check, CircleAlert, Database, Download, FolderOpen, Info, KeyRound, Loc
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { usePeopleStore } from "../../stores/people";
+import { usePodStore } from "../../stores/pod";
 import { openDialog } from "../../api/bridge";
 import { platformName } from "../../platform";
 import { useServerStore } from "../../stores/server";
@@ -16,6 +17,7 @@ import CopyBtn from "./CopyBtn.vue";
 import { listText, t } from "../../i18n";
 
 const sv = useServerStore();
+const pod = usePodStore();
 const router = useRouter();
 const route = useRoute();
 /** The dialog about a new account only offers an address inside a repository page. */
@@ -170,8 +172,12 @@ async function addGroup() {
   if (!gname.value || gErr.value) return;
   busy.value = true;
   try {
-    await sv.addGroup(gname.value, [...gpicked.value]);
+    const name = gname.value;
+    const n = gpicked.value.length;
+    const done = await sv.addGroup(name, [...gpicked.value]);
     close();
+    // 账号与权限页不列组：不提示的话，建完看不出变化。
+    if (done && !inRepo.value) pod.result({ id: "srv-group-add", wcPath: null, title: t("已新建组 @{name}", { name }), sub: n ? t("{n} 位成员", { n }) : t("还没有成员") });
   } catch (e) {
     err.value = sv.noteErr(e);
   } finally {
@@ -330,7 +336,7 @@ async function connect() {
         <div class="ck-row"><button v-for="x in sv.users.users" :key="x.name" type="button" :class="['ckl', { on: gpicked.includes(x.name) }]" @click="toggle(gpicked, x.name)"><span :class="['cb', { on: gpicked.includes(x.name) }]"><Check class="ic" /></span><span class="mono">{{ x.name }}</span></button></div>
       </div>
     </div>
-    <div class="note"><Info class="ic" /><span>{{ t("新组还没有任何权限。建好后在右边的表格里给它设。") }}</span></div>
+    <div class="note"><Info class="ic" /><span>{{ inRepo ? t("新组还没有任何权限。建好后在右边的表格里给它设。") : t("新组还没有任何权限。建好后到仓库的「用户与权限」里给它设。") }}</span></div>
     <ErrLine v-if="err" :text="err" />
     <template #footer><Btn variant="out" @click="close">{{ t("取消") }}</Btn><Btn variant="primary" :loading="busy" :disabled="!gname || !!gErr" @click="addGroup">{{ t("新建组") }}</Btn></template>
   </Dialog>

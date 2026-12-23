@@ -19,7 +19,7 @@ import type {
   AdminRepo,
   AdminRepoInfo,
   AdminRepoUrls,
-  AdminTreeEntry,
+  AdminPathKind, AdminTreeEntry,
   AuthzBackup,
   AuthzMoved,
   AuthzEffective,
@@ -134,6 +134,9 @@ export const repoAdminDelete = (node: string, name: string, confirm: string, bac
   call<RepoDeleteResult>("repo_admin_delete", { node, name, confirm, backupFirst });
 /** The directories directly under `path` in HEAD (one level, no files); empty when the path does not exist. */
 export const repoAdminTree = (node: string, repo: string, path = "/") => call<AdminTreeEntry[]>("repo_admin_tree", { node, repo, path });
+/** What each path is in HEAD, in the order given; fails when the repository cannot be read. */
+export const repoAdminPathKinds = (node: string, repo: string, paths: string[]) =>
+  call<AdminPathKind[]>("repo_admin_path_kinds", { node, repo, paths });
 /** Repository addresses for clients. Pass `local` + a username + the typed password to `svnCheckout`. */
 export const repoAdminUrl = (node: string, name: string) => call<AdminRepoUrls>("repo_admin_url", { node, name });
 

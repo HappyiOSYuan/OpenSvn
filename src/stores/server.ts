@@ -5,6 +5,7 @@ import * as api from "../api/server";
 import { onHostKeyProblem } from "../api/server";
 import { onSvnProgress, svnCheckout, toCommandError } from "../api/svn";
 import type {
+  AdminPathKind,
   AdminRepo,
   AdminRepoInfo,
   AuthzBackup,
@@ -36,10 +37,9 @@ import { useWorkspaceStore } from "./workspace";
 import { clauses, listText } from "../i18n";
 import { getLang, t } from "../i18n";
 
-/** Where a remote node (SSH) is: `ok`, `down` (could not connect) or `connecting`. */
-export type NodeConn = "ok" | "down" | "connecting";
+/** Where a remote node (SSH) is: `idle` (not asked for in this run), `connecting`, `ok` or `down` (could not connect). */
+export type NodeConn = "idle" | "ok" | "down" | "connecting";
 
-const NODE_KEY = "opensvn.server.node";
 const SETUP_KEY = "opensvn.server.setup";
 /** Values that cross the Electron bridge must not be Vue proxies. */
 export const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v ?? null)) as T;
@@ -101,12 +101,20 @@ export interface Cell {
 }
 
 export const parentOf = (p: string): string | null => (p === "/" ? null : p.lastIndexOf("/") === 0 ? "/" : p.slice(0, p.lastIndexOf("/")));
-export const sortPaths = (ps: string[]) => [...ps].sort((a, b) => (a === "/" ? -1 : b === "/" ? 1 : a.localeCompare(b)));
+/** A folder is followed by what is inside it: compared one level at a time, so `/a-b` cannot come between `/a` and `/a/x`. */
+function comparePaths(a: string, b: string): number {
+  const x = a.split("/").filter(Boolean);
+  const y = b.split("/").filter(Boolean);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i].localeCompare(y[i]) || (x[i] < y[i] ? -1 : 1);
+  return x.length - y.length;
+}
+export const sortPaths = (ps: string[]) => [...ps].sort(comparePaths);
 
 export const useServerStore = defineStore("server", () => {
   const pod = usePodStore();
   const nodes = ref<ServerNode[]>([]);
-  const nodeId = ref(localStorage.getItem(NODE_KEY) || api.LOCAL_NODE);
+  /** Not remembered between runs: a remote node is connected only when the user goes to it. */
+  const nodeId = ref(api.LOCAL_NODE);
   const nid = () => nodeId.value;
   const node = computed<ServerNode | null>({
     get: () => nodes.value.find((n) => n.id === nodeId.value) ?? null,
@@ -118,9 +126,9 @@ export const useServerStore = defineStore("server", () => {
     },
   });
   const isRemote = computed(() => node.value?.kind === "ssh");
-  /** Connection state of every remote node (the current one is read on entering; the others in the background). */
+  /** Connection state of every remote node used in this run (only the one in use is ever connected). */
   const conn = ref<Record<string, { state: NodeConn; error: CommandError | null }>>({});
-  const connOf = (id: string) => conn.value[id]?.state ?? "connecting";
+  const connOf = (id: string) => conn.value[id]?.state ?? "idle";
   const nodeConn = computed<NodeConn>(() => (isRemote.value ? connOf(nodeId.value) : "ok"));
   const connError = computed(() => conn.value[nodeId.value]?.error ?? null);
   /** The last error with a command or a path to show (remote_permission, server_busy, tool_missing). */
@@ -205,7 +213,6 @@ export const useServerStore = defineStore("server", () => {
   }
   function setNodeId(id: string) {
     nodeId.value = id;
-    localStorage.setItem(NODE_KEY, id);
   }
   function setConn(id: string, state: NodeConn, error: CommandError | null = null) {
     conn.value = { ...conn.value, [id]: { state, error } };
@@ -219,24 +226,31 @@ export const useServerStore = defineStore("server", () => {
 
   async function load(refreshTools = false) {
     loadError.value = null;
+    let id = nodeId.value;
+    // Another node may have been picked while this one was being read: its answers are dropped.
+    const left = () => nodeId.value !== id;
     try {
       nodes.value = await api.serverNodes();
       if (!node.value) setNodeId(api.LOCAL_NODE);
-      const id = nodeId.value;
+      id = nodeId.value;
       if (node.value?.kind === "ssh") {
         await loadRemote(id, refreshTools);
       } else {
-        tools.value = await api.serverTools(refreshTools);
-        if (!tools.value.missing.length) {
-          status.value = await api.serverStatus(id);
-          repos.value = await api.repoAdminList(id);
+        const found = await api.serverTools(refreshTools);
+        if (left()) return;
+        tools.value = found;
+        if (!found.missing.length) {
+          const st = await api.serverStatus(id);
+          const list = await api.repoAdminList(id);
+          if (left()) return;
+          status.value = st;
+          repos.value = list;
         }
       }
     } catch (e) {
-      loadError.value = toCommandError(e);
+      if (!left()) loadError.value = toCommandError(e);
     } finally {
-      loaded.value = true;
-      void checkOthers();
+      if (!left()) loaded.value = true;
     }
   }
   /** Connect to the current remote node and read what the pages need; a failure marks it as down. */
@@ -254,25 +268,6 @@ export const useServerStore = defineStore("server", () => {
       status.value = null;
       repos.value = [];
       setConn(id, "down", toCommandError(e));
-    }
-  }
-  /** The other remote nodes: one quiet look each, so the sidebar can say 已连接 or 连不上. */
-  let checking = false;
-  async function checkOthers() {
-    if (checking) return;
-    checking = true;
-    try {
-      for (const n of nodes.value.filter((x) => x.kind === "ssh" && x.id !== nodeId.value && !conn.value[x.id])) {
-        setConn(n.id, "connecting");
-        try {
-          await api.serverStatus(n.id);
-          setConn(n.id, "ok");
-        } catch (e) {
-          setConn(n.id, "down", toCommandError(e));
-        }
-      }
-    } finally {
-      checking = false;
     }
   }
   /** Make `id` the current node (the route says which). */
@@ -462,10 +457,20 @@ export const useServerStore = defineStore("server", () => {
     if (selPerson.value === name) selPerson.value = null;
     pod.result({ id: "srv-user-del", wcPath: null, title: t("已删除用户 {name}", { name }), ttl: 6000 });
   }
-  async function addGroup(name: string, members: string[]) {
+  /** False: the group was made but its members could not be set (already reported in the pod). */
+  async function addGroup(name: string, members: string[]): Promise<boolean> {
     await api.usersGroupAdd(nid(), name);
-    if (members.length) await api.usersGroupSetMembers(nid(), name, members);
+    if (members.length) {
+      try {
+        await api.usersGroupSetMembers(nid(), name, members);
+      } catch (e) {
+        await Promise.all([loadUsers(), loadAuthz()]).catch(() => {});
+        failPod("srv-group-add", t("已新建组 @{name}，但没能添加成员", { name }), e);
+        return false;
+      }
+    }
     await Promise.all([loadUsers(), loadAuthz()]);
+    return true;
   }
   async function setMembers(group: string, members: string[]) {
     await api.usersGroupSetMembers(nid(), group, [...members]);
@@ -522,6 +527,8 @@ export const useServerStore = defineStore("server", () => {
     workParsed.value = null;
     extraPaths.value = [];
     extraPrincipals.value = [];
+    kindsSeq++;
+    pathKinds.value = null;
     scope.value = "repo";
     rawMode.value = false;
     rawParse.value = null;
@@ -626,6 +633,27 @@ export const useServerStore = defineStore("server", () => {
     for (const p of extraPaths.value) set.add(p);
     return sortPaths([...set]);
   });
+  /**
+   * What each listed path is in the current repository (`[/path]` rules are every repository's, the folder
+   * may not be). Null until the first answer; empty when it could not be read, so no row is left out.
+   */
+  const pathKinds = ref<Record<string, AdminPathKind["kind"]> | null>(null);
+  let kindsSeq = 0;
+  async function loadPathKinds() {
+    const repo = curRepo.value;
+    if (!repo || !snapshot.value) return;
+    const seq = ++kindsSeq;
+    let found: Record<string, AdminPathKind["kind"]> = {};
+    try {
+      const list = await api.repoAdminPathKinds(nid(), repo, [...paths.value]);
+      found = Object.fromEntries(list.map((x) => [x.path, x.kind]));
+    } catch {
+      // Not knowing is not the same as not there.
+    }
+    if (seq === kindsSeq && curRepo.value === repo) pathKinds.value = found;
+  }
+  watch([curRepo, snapshot, () => paths.value.join("\n")], () => void loadPathKinds());
+
   /** Groups, `*`, then everybody else a visible rule names (saved or working), plus the ones added by hand. */
   const columns = computed(() => {
     const base = [...(workParsed.value?.groups ?? []).map((g) => `@${g.name}`), "*"];
@@ -1281,7 +1309,7 @@ export const useServerStore = defineStore("server", () => {
     curRepo, repoInfo, repoUrls, openRepo, createRepo, deleteRepo,
     users, selPerson, peopleView, loadUsers, addUser, resetPassword, removeUser, addGroup, setMembers, removeGroup, groupsOf,
     snapshot, workText, workParsed, extraPaths, rawMode, rawParse, rawErrors, backupsAuthz, effective, freshPaths, saving, preview, previewBusy, previewError, reviewText,
-    scope, scopeRepo, ownRule, moveToRepo, addPrincipal, dirty, dirtyCount, paths, columns, loadAuthz, setWorkText, setCell, addPath, discard, setRaw, cellOf, changedCell, originalCell, loadEffective, selectPerson,
+    scope, scopeRepo, ownRule, moveToRepo, addPrincipal, dirty, dirtyCount, paths, pathKinds, columns, loadAuthz, setWorkText, setCell, addPath, discard, setRaw, cellOf, changedCell, originalCell, loadEffective, selectPerson,
     openReview, reloadForReview, saveAuthz, openBackups, protectPreview, protectBusy, runProtect, applyProtect, podDirty,
     hook, hookPv, hookSelf, hookBusy, hookStep, hookError, hookCfg, loadHook, loadHookPreview, installHook, selftest, saveHookConfig, fixHookPermissions, uninstallHook,
     backups, backupsLoaded, bakRunning, freshBackup, loadBackups, backupNow, restoreBackup, deleteBackup, setSchedule, setBackupDir, listenSchedule,

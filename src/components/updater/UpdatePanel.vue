@@ -90,6 +90,7 @@ function getInstaller() {
 // ---- 弹窗层：焦点、Esc、Tab ----
 const layer = useDialogLayer(() => card.value);
 const z = layer.z;
+const under = layer.under;
 let lastFocus: HTMLElement | null = null;
 let counted = false;
 
@@ -154,7 +155,7 @@ watch(phase, (p) => {
 <template>
   <Teleport to="body">
     <Transition name="dlg">
-      <div v-if="open" class="dlg-root" :style="{ zIndex: z }">
+      <div v-if="open" class="dlg-root" :class="{ 'dlg-under': under }" :style="{ zIndex: z }">
         <div class="scrim" />
         <div class="dlg-wrap upd-wrap" @mousedown.self="later">
           <div ref="card" class="dlg upd-dlg" role="dialog" aria-modal="true" aria-labelledby="upd-title" tabindex="-1">

@@ -179,9 +179,9 @@ html.rm .ah-sshw { transition: none; }
 .ah-rawwrap .ah-rawb { margin-left: -4px; }
 .ah-rawwrap .raw { margin-top: 4px; max-height: 160px; overflow: auto; }
 .rb-dlg .raw.adm { white-space: pre-wrap; max-height: none; }
-/* 原因对话框叠上来：后面那张退后一层 */
-.dlg-root:has(~ .dlg-root) .dlg { transform: scale(.96); opacity: .5; transition: transform 220ms var(--e-out), opacity 220ms var(--e-out); }
-.dlg-root:has(~ .dlg-root) .scrim { background: transparent; }
+/* 原因对话框叠上来：后面那张退后一层（上下层按 dialogStack 的打开顺序，不看 DOM 顺序） */
+.dlg-root.dlg-under .dlg { transform: scale(.96); opacity: .5; transition: transform 220ms var(--e-out), opacity 220ms var(--e-out); }
+.dlg-root.dlg-under .scrim { background: transparent; }
 
 /* ---------- 历史：缓存按钮、搜索结果 ---------- */
 .ah-field { width: 250px; }

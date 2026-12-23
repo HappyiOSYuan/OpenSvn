@@ -912,6 +912,18 @@ const table: Record<string, string> = {
   "这台电脑的系统用户": "your user on this computer",
   "复制原文": "Copy original",
   "出错的版本：{list}": "Failed revisions: {list}",
+  "仓库里没有": "Not in repository",
+  "另有 {n} 个所有仓库共用的路径，{repo} 里没有": "{n} more shared {n|path|paths} not in {repo}",
+  "新组还没有任何权限。建好后到仓库的「用户与权限」里给它设。": "The new group has no access yet. Set it under a repository's \"Users and permissions\" after creating.",
+  "已新建组 @{name}": "Group @{name} created",
+  "已新建组 @{name}，但没能添加成员": "Group @{name} created, but members weren't added",
+  "还没有成员": "No members yet",
+  "你在表单里的改动会先应用到服务器，立即生效。": "Your changes in the form are applied to the server first and take effect right away.",
+  "应用并打开脚本": "Apply and open script",
+  "已应用": "Applied",
+  "表单里的内容已经应用到服务器": "What the form shows is already on the server",
+  "正在使用的提交拦截脚本，改动后点「保存」生效": "The commit check script in use. Changes take effect when you click Save.",
+  "未连接": "Not connected",
 };
 
 export default table;

@@ -40,6 +40,7 @@ let counted = false;
 const origin = ref<Record<string, string>>({});
 const layer = useDialogLayer(() => modal.value);
 const z = layer.z;
+const under = layer.under;
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -122,7 +123,7 @@ const w = () => props.width ?? (props.size === "sm" ? 440 : props.size === "lg" 
 <template>
   <Teleport to="body">
     <Transition name="dlg" appear>
-      <div v-if="open" class="dlg-root" :style="{ zIndex: z }">
+      <div v-if="open" class="dlg-root" :class="{ 'dlg-under': under }" :style="{ zIndex: z }">
         <div class="scrim" />
         <div class="dlg-wrap" @mousedown.self="onBackdrop">
           <div ref="modal" :class="['dlg', `w${w()}`]" :style="origin" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1">

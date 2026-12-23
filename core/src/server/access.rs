@@ -131,6 +131,8 @@ pub struct PathAccess {
     /// `rw`, `r` or empty.
     pub access: String,
     pub source: Option<Source>,
+    /// authz has a `[this repository:/path]` section (not only the `[/path]` every repository reads).
+    pub own_section: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -214,7 +216,8 @@ pub fn user_access(env: &Env, name: &str) -> NodeResult<UserAccess> {
                     let at = index.effective(Some(&name), &s.name, path);
                     let at_access = access_of(rank(&at.access).min(limit));
                     if at_access != access {
-                        paths.push(PathAccess { path: path.to_string(), access: at_access.into(), source: source_of(at) });
+                        let own_section = own.get(s.name.as_str()).is_some_and(|o| o.contains(path));
+                        paths.push(PathAccess { path: path.to_string(), access: at_access.into(), source: source_of(at), own_section });
                     }
                 }
                 access

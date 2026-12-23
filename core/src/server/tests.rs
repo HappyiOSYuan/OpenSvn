@@ -1217,6 +1217,116 @@ fn tools_are_found_with_versions() {
 // ------------------------------------------------------------------ batch fixes
 
 #[test]
+fn path_kinds_lists_each_folder_once_and_nothing_below_a_missing_one() {
+    let mut calls = Vec::new();
+    let mut ask = |paths: &[String]| {
+        calls.clear();
+        let got = repos::kinds_by_listing(paths, |dir| {
+            calls.push(dir.to_string());
+            Ok(Some([("trunk".to_string(), "dir")].into_iter().collect()))
+        })
+        .unwrap();
+        (got, calls.clone())
+    };
+    // 1000 paths whose first folder is not there: the root is listed, once.
+    let missing: Vec<String> = (0..1000).map(|i| format!("/gone{i}/deeper/{i}")).collect();
+    let (got, calls_made) = ask(&missing);
+    assert!(got.iter().all(|k| k.kind.is_none()));
+    assert_eq!(calls_made, vec!["/"]);
+    let shared: Vec<String> = ["/trunk/a", "/trunk/b", "/trunk/trunk", "/trunk/x/y"].map(String::from).to_vec();
+    assert_eq!(ask(&shared).1, vec!["/", "/trunk"]);
+}
+
+#[test]
+fn listing_escapes_are_put_back_or_refused() {
+    let got = repos::parse_listing("/\n {U+4E2D}{U+6587}/\n a{U+1F600}.txt\n {a}/\n {U+12}/\n {U+zzzz}\n {U+D800}\n").unwrap();
+    let names: Vec<(&str, &str)> = got.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+    assert_eq!(
+        names,
+        [("中文", "dir"), ("a😀.txt", "file"), ("{a}", "dir"), ("{U+12}", "dir"), ("{U+zzzz}", "file"), ("{U+D800}", "file")]
+    );
+    assert!(repos::parse_listing("/\n ?\\228?\\184?\\173/\n").is_err());
+}
+
+/// What a node without a UTF-8 locale (CentOS 7 has no C.UTF-8) answers, from the real svnlook.
+#[cfg(unix)]
+#[test]
+fn path_kinds_without_a_utf8_locale_never_takes_a_folder_for_missing() {
+    let f = fixture();
+    repos::create(&f.env, "proj", false).unwrap();
+    let repo = f.env.repo_path("proj");
+    let u = super::env::file_url(&repo);
+    let (ok, text) = client(
+        "svnmucc",
+        Some(("anyone", "x")),
+        &["-m", "seed", "mkdir", &format!("{u}/中文"), "mkdir", &format!("{u}/中文/子"), "mkdir", &format!("{u}/é"), "mkdir", &format!("{u}/{{a}}")],
+    );
+    assert!(ok, "{text}");
+    let ask = |path: &str| {
+        repos::kinds_by_listing(&[path.to_string()], |dir| {
+            let out = Command::new(tool("svnlook")).env("LC_ALL", "C").args(["tree", "--non-recursive"]).arg(&repo).arg(dir).output().unwrap();
+            if out.status.success() {
+                return Ok(Some(repos::parse_listing(&String::from_utf8_lossy(&out.stdout))?.into_iter().collect()));
+            }
+            let text = String::from_utf8_lossy(&out.stderr).into_owned();
+            if text.contains("E160013") {
+                return Ok(None);
+            }
+            Err(crate::svn::error::CommandError::other(text))
+        })
+        .map(|k| k[0].kind)
+    };
+    assert_eq!(ask("/中文").unwrap(), Some("dir"));
+    assert_eq!(ask("/{a}").unwrap(), Some("dir"));
+    assert_eq!(ask("/nope").unwrap(), None);
+    // Listing below it needs the name as an argument, which this locale cannot pass.
+    assert!(ask("/中文/子").is_err());
+    // The accent is dropped from the listing without an escape.
+    assert!(ask("/é").is_err());
+    // With the usual locale the same questions have answers.
+    let paths = ["/中文/子", "/é", "/没有", "/也没有"].map(String::from);
+    let got: Vec<_> = repos::path_kinds(&f.env, "proj", &paths).unwrap().into_iter().map(|k| k.kind).collect();
+    assert_eq!(got, [Some("dir"), Some("dir"), None, None]);
+}
+
+#[test]
+fn path_kinds_are_per_repository() {
+    let f = fixture();
+    repos::create(&f.env, "first", true).unwrap();
+    repos::create(&f.env, "second", true).unwrap();
+    repos::create(&f.env, "empty", false).unwrap();
+    let u = super::env::file_url(&f.env.repo_path("first"));
+    let file = f.dir.path().join("empty.txt");
+    std::fs::write(&file, "x").unwrap();
+    let (ok, text) = client(
+        "svnmucc",
+        Some(("anyone", "x")),
+        &[
+            "-m", "seed",
+            "mkdir", &format!("{u}/appleTree"),
+            "mkdir", &format!("{u}/appleTree/1.0"),
+            "mkdir", &format!("{u}/appleTree/中文目录"),
+            "put", &file.to_string_lossy(), &format!("{u}/appleTree/说明.txt"),
+        ],
+    );
+    assert!(ok, "{text}");
+    let paths: Vec<String> = ["/", "/appleTree", "/appleTree/1.0", "/appleTree/中文目录", "/appleTree/说明.txt", "/appleTree/nope", "/appleTree/说明.txt/below"]
+        .map(String::from)
+        .to_vec();
+    let kinds = |repo: &str| -> Vec<Option<&'static str>> {
+        let got = repos::path_kinds(&f.env, repo, &paths).unwrap();
+        assert_eq!(got.iter().map(|k| &k.path).collect::<Vec<_>>(), paths.iter().collect::<Vec<_>>());
+        got.into_iter().map(|k| k.kind).collect()
+    };
+    let (dir, file) = (Some("dir"), Some("file"));
+    assert_eq!(kinds("first"), vec![dir, dir, dir, dir, file, None, None]);
+    assert_eq!(kinds("second"), vec![dir, None, None, None, None, None, None]);
+    assert_eq!(kinds("empty"), vec![dir, None, None, None, None, None, None]);
+    assert!(repos::path_kinds(&f.env, "missing", &paths).is_err());
+    assert!(repos::path_kinds(&f.env, "first", &["/a/../b".to_string()]).is_err());
+}
+
+#[test]
 fn repository_tree_lists_one_level_of_directories() {
     let f = fixture();
     repos::create(&f.env, "proj", true).unwrap();
@@ -1435,6 +1545,7 @@ fn personal_access_over_all_repositories() {
     let paths: Vec<(&str, &str, &str)> =
         mix.paths.iter().map(|p| (p.path.as_str(), p.access.as_str(), p.source.as_ref().unwrap().scope)).collect();
     assert_eq!(paths, [("/secret", "", "global"), ("/trunk", "r", "repo")]);
+    assert_eq!(mix.paths.iter().map(|p| p.own_section).collect::<Vec<_>>(), [false, true]);
     let ro = repo("ro");
     assert_eq!((ro.access.as_str(), ro.summary, ro.paths.len()), ("r", "r", 0));
     let none = repo("no");

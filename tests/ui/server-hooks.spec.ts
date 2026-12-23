@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { expectNoTruncation } from "./truncation";
 
 const row = (page: Page, name: string) => page.locator(".hk-reg .hk-item").filter({ has: page.locator("b", { hasText: new RegExp(`^${name.replace(/\./g, "\\.")}$`) }) });
 const card = (page: Page, id: string) => page.locator(`[data-rule="${id}"]`);
@@ -117,12 +118,13 @@ test("UI-57 单号试一试；转为直接编辑脚本后表单停用，可以�
   await t.getByRole("textbox", { name: "试测用的提交说明" }).fill("修一下");
   await expect(t.getByText("会被拒绝")).toBeVisible();
   await t.getByRole("button", { name: "转为直接编辑脚本" }).click();
-  await page.getByRole("dialog", { name: "转为直接编辑脚本？" }).getByRole("button", { name: "转换并打开" }).click();
+  await page.getByRole("dialog", { name: "转为直接编辑脚本？" }).getByRole("button", { name: "应用并打开脚本" }).click();
   const name = "opensvn-commit-rules.sh";
   await editor(page, name).fill("#!/bin/sh\n# 手改\nexit 0\n");
   await confirmSave(page, name);
   await row(page, "pre-commit").click();
   await expect(page.getByText("提交拦截模板已转为直接编辑脚本")).toBeVisible();
+  await expect(page.locator(".hk-ph").getByRole("button", { name: /应用改动|已应用/ })).toHaveCount(0);
   await expect(card(page, "ticket").getByRole("switch")).toHaveCount(0);
   await page.getByRole("button", { name: "恢复为模板管理" }).click();
   await expect(card(page, "ticket").getByRole("switch")).toHaveAttribute("aria-checked", "true");
@@ -210,4 +212,52 @@ test("UI-65 有未保存的钩子改动时不能重启更新", async ({ openScen
   await page.getByRole("button", { name: "放弃改动" }).click();
   await page.locator("[data-au-row]").click();
   await expect(panel).not.toContainText("钩子页有没保存的改动");
+});
+
+test("UI-272 不点应用直接转换脚本：写明会立即生效，返回设置后值还在、按钮是「已应用」", async ({ openScenario }) => {
+  const page = await openScenario("srv-hook");
+  const c = card(page, "require_message");
+  await c.getByRole("switch").click();
+  await c.getByRole("spinbutton").fill("12");
+  await c.getByRole("textbox", { name: "必须写提交说明的拒绝文字" }).fill("说明写清楚一点");
+  await c.getByRole("button", { name: "转为直接编辑脚本" }).click();
+  const dlg = page.getByRole("dialog", { name: "转为直接编辑脚本？" });
+  await expect(dlg).toContainText("你在表单里的改动会先应用到服务器，立即生效。");
+  await dlg.getByRole("button", { name: "应用并打开脚本" }).click();
+  await expect(editor(page, "opensvn-commit-rules.sh")).toBeVisible();
+  await expect(page.getByText("正在使用的提交拦截脚本，改动后点「保存」生效")).toBeVisible();
+  await page.getByRole("button", { name: "返回设置" }).click();
+  const applied = page.locator(".hk-ph").getByRole("button", { name: "已应用" });
+  await expect(applied).toBeDisabled();
+  await expect(applied).toHaveAttribute("title", "表单里的内容已经应用到服务器");
+  await c.locator(".hk-card-h").click();
+  await expect(c.getByRole("spinbutton")).toHaveValue("12");
+  await expect(c.getByRole("textbox", { name: "必须写提交说明的拒绝文字" })).toHaveValue("说明写清楚一点");
+  await c.getByRole("button", { name: "转为直接编辑脚本" }).click();
+  await expect(dlg).not.toContainText("立即生效");
+  await expect(dlg.getByRole("button", { name: "转换并打开" })).toBeVisible();
+  await dlg.getByRole("button", { name: "取消" }).click();
+  await c.getByRole("spinbutton").fill("13");
+  await expect(page.locator(".hk-ph").getByRole("button", { name: "应用改动" })).toBeEnabled();
+  // 改回原值：又是「已应用」（留着未保存的改动会让窗口拒绝关闭）。
+  await c.getByRole("spinbutton").fill("12");
+  await expect(applied).toBeDisabled();
+});
+
+test("UI-273 英文钩子页与规则脚本页头两个尺寸都不截断", async ({ openScenario }) => {
+  const page = await openScenario("srv-hook", { lang: "en" });
+  await card(page, "require_message").getByRole("switch").click();
+  await card(page, "require_message").getByRole("button", { name: "Edit script directly" }).click();
+  const sizes = [[1280, 800], [960, 600]] as const;
+  const check = async () => {
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await expectNoTruncation(page, ".hk-pane");
+    }
+  };
+  await page.getByRole("dialog").getByRole("button", { name: "Apply and open script" }).click();
+  await check();
+  await page.getByRole("button", { name: "Back to settings" }).click();
+  await expect(page.locator(".hk-ph").getByRole("button", { name: "Applied" })).toBeDisabled();
+  await check();
 });

@@ -73,6 +73,9 @@ export const sshNode: ServerNode = {
   key_path: "~/.ssh/id_ed25519",
 };
 
+/** A second remote node, only listed by the srv-nodes demo (which remote nodes get connected). */
+const sshNode2: ServerNode = { ...sshNode, id: "ssh-77b0d2e9", name: "备份机房", host: "10.20.9.30" };
+
 const sshFingerprint = { algo: "ED25519", sha256: "q3J8vXk0d2bQe7mR1tYw5LcN9sHf4GzPaUo6KiE2jVw" };
 const sshNewFingerprint = { algo: "ED25519", sha256: "Zt0pR6mWq1kD8vXy3NbC5eLh7JfA2sGu9TiO4oPa1Ec" };
 
@@ -346,6 +349,19 @@ export function lineDiff(a: string, b: string): string {
   return out.some((o) => o[0] !== " " && o !== "@@") ? `--- a/conf/authz\n+++ b/conf/authz\n${out.join("\n")}\n` : "";
 }
 
+/** `[/path]` sections whose folders only team-docs has, and one rule of settle-sandbox for a folder it lacks (srv-acl-paths). */
+function pathsAuthz(): string {
+  const shared = ["/appleTree", "/appleTree/README.md", "/appleTree/tags/1.0", "/importTree/trunk"].map((p) => `\n[${p}]\n@dev = rw\n`);
+  return `${shared.join("")}\n[settle-sandbox:/release]\n@dev = r\n`;
+}
+/** What a path is in HEAD: everything is a folder, except in the srv-acl-paths demo. */
+function pathKind(repo: string, path: string): "dir" | "file" | null {
+  if (!has("srv-acl-paths")) return "dir";
+  if (path === "/release") return null;
+  if (path.startsWith("/appleTree") || path.startsWith("/importTree")) return repo !== "team-docs" ? null : path.endsWith(".md") ? "file" : "dir";
+  return "dir";
+}
+
 /** Mutable demo state: svnserve runs until the demo stops it. */
 export const live = {
   status: has("srv-local-stopped") || has("srv-local-setup") ? { ...status, state: "stopped" as const, pid: null, started_at: null, uptime_secs: null } : has("srv-local-busy") ? { ...status, state: "port_in_use" as const, pid: null, started_at: null, uptime_secs: null } : { ...status },
@@ -353,7 +369,7 @@ export const live = {
     ? { ...hookStatus, installed: true, outdated: true, non_ascii_unprotected: true, config: { ...hookConfig, protected: ["/trunk", "/发布版本"] }, svnlook: "/opt/homebrew/bin/svnlook" }
     : { ...hookStatus }) as HookStatus,
   users: JSON.parse(JSON.stringify(users)) as UsersOverview,
-  authz: authzText,
+  authz: has("srv-acl-paths") ? authzText + pathsAuthz() : authzText,
   backups: backups.map((b) => ({ ...b })),
   repos: has("srv-local-setup") ? ([] as AdminRepo[]) : repos.map((r) => ({ ...r })),
   hookCfg: hookConfig,
@@ -385,7 +401,7 @@ export function serverMock(cmd: string, a: Record<string, any>): unknown | Promi
   if (fromHooks !== undefined) return fromHooks;
   switch (cmd) {
     case "server_nodes":
-      return [node, sshNode];
+      return has("srv-nodes") ? [node, sshNode, sshNode2] : [node, sshNode];
     case "server_node_set":
       if (a.node === sshNode.id) {
         Object.assign(sshNode, a.patch);
@@ -484,6 +500,9 @@ function serverMockLocal(cmd: string, a: Record<string, any>): unknown | Promise
       const base: string = a.path === "/" || !a.path ? "/" : String(a.path).replace(/\/+$/, "");
       return (dirs[base] ?? []).map((name) => ({ name, path: `${base === "/" ? "" : base}/${name}` }));
     }
+    case "repo_admin_path_kinds":
+      if (has("srv-acl-paths-fail")) throw err("other", "svnlook 失败：E000013: Permission denied");
+      return (a.paths as string[]).map((path) => ({ path, kind: pathKind(a.repo, path) }));
     case "repo_admin_url":
       return { local: `svn://127.0.0.1/${a.name}`, lan: [`svn://192.168.1.23/${a.name}`] };
     case "users_list":

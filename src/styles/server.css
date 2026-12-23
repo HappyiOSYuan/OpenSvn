@@ -224,6 +224,12 @@ html.dark .plain .note b { color: var(--ink); }
 .path-c { display: flex; align-items: center; justify-content: space-between; gap: 4px; max-width: 230px; }
 .app.small .path-c { max-width: 190px; }
 .path-c .path { min-width: 0; }
+/* 「仓库里没有」放得下就在路径右边，放不下换到下一行，不挤掉路径 */
+.acl-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-width: 0; }
+.acl-name .path { max-width: 100%; }
+.acl-folded { padding: 8px 10px 0; }
+.acl-folded .ic { transition: transform 160ms var(--e-move); }
+.acl-folded .ic.open { transform: rotate(90deg); }
 .mx th .who-h b { max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mx th .who-h span { white-space: nowrap; }
 .acl-scope { flex-wrap: wrap; row-gap: 6px; }
