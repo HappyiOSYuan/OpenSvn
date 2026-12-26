@@ -54,7 +54,9 @@ const ROW = 30;
 const scroller = ref<HTMLElement | null>(null);
 const scrollTop = ref(0);
 const viewH = ref(600);
-const menu = ref<{ x: number; y: number; items: FMenuItem[] } | null>(null);
+const menu = ref<{ x: number; y: number; items: () => FMenuItem[] } | null>(null);
+/** Worked out again when the language changes, so the open menu follows it. */
+const menuItems = computed(() => (menu.value ? menu.value.items() : []));
 const moreBtn = ref<HTMLElement | null>(null);
 
 const b = computed(() => repo.current);
@@ -130,7 +132,7 @@ const shownCrumbs = computed(() => {
 });
 function hiddenMenu(e: MouseEvent) {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  menu.value = { x: r.left, y: r.bottom + 4, items: shownCrumbs.value.hidden.map((p) => ({ label: nameOf(p), run: () => void repo.cd(p) })) };
+  menu.value = { x: r.left, y: r.bottom + 4, items: () => shownCrumbs.value.hidden.map((p) => ({ label: nameOf(p), run: () => void repo.cd(p) })) };
 }
 
 // ---- row helpers ----
@@ -196,11 +198,11 @@ function rowItems(r: Extract<Row, { t: "item" }>): FMenuItem[] {
 function rowMenu(ev: MouseEvent, r: Extract<Row, { t: "item" }>) {
   ev.preventDefault();
   if (!isSel(r.path)) repo.select(r.path);
-  menu.value = { x: ev.clientX, y: ev.clientY, items: rowItems(r) };
+  menu.value = { x: ev.clientX, y: ev.clientY, items: () => rowItems(r) };
 }
 function inspMenu(x: number, y: number) {
   const r = repo.itemRows.find((q) => q.path === repo.sel);
-  if (r) menu.value = { x, y, items: rowItems(r) };
+  if (r) menu.value = { x, y, items: () => rowItems(r) };
 }
 function blankMenu(ev: MouseEvent) {
   if ((ev.target as HTMLElement).closest(".rb-r")) return;
@@ -209,7 +211,7 @@ function blankMenu(ev: MouseEvent) {
   menu.value = {
     x: ev.clientX,
     y: ev.clientY,
-    items: [
+    items: () => [
       { label: t("新建目录"), icon: FolderPlus, disabled: past.value, why: pastTip(), run: () => mkHere() },
       { label: t("导入…"), icon: FolderInput, disabled: past.value, why: pastTip(), run: () => void importTo(repo.dir) },
       { sep: true },
@@ -226,7 +228,7 @@ function openMore() {
   menu.value = {
     x: r.right - 200,
     y: r.bottom + 6,
-    items: [
+    items: () => [
       { label: t("复制地址"), icon: Link2, run: () => void repo.copyUrl(repo.dir) },
       { label: t("检出这一层…"), icon: FolderDown, run: () => repo.openCheckout(repo.dir) },
       { label: t("导出这一层…"), icon: FileDown, run: () => exportAt(repo.dir, false) },
@@ -277,7 +279,7 @@ function dropDrop(e: DragEvent) {
   const entry = e.dataTransfer?.items?.[0]?.webkitGetAsEntry?.();
   if (!f) return;
   if (entry && !entry.isDirectory) {
-    pod.result({ wcPath: null, tone: "info", title: t("这里只能导入文件夹"), sub: t("把整个文件夹拖进来"), ttl: 4000 });
+    pod.result({ wcPath: null, tone: "info", title: () => t("这里只能导入文件夹"), sub: () => t("把整个文件夹拖进来"), ttl: 4000 });
     return;
   }
   const local = window.opensvn?.pathForFile?.(f) || "";
@@ -669,5 +671,5 @@ void Upload;
       <span v-if="drag.over !== null" class="k">{{ drag.copy ? t('复制到') : t('移动到') }} {{ drag.over ? nameOf(drag.over) : t('根目录') }}</span>
     </div>
   </Teleport>
-  <FilesMenu v-if="menu" :x="menu.x" :y="menu.y" :items="menu.items" @close="menu = null" />
+  <FilesMenu v-if="menu" :x="menu.x" :y="menu.y" :items="menuItems" @close="menu = null" />
 </template>

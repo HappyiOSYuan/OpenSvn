@@ -108,8 +108,8 @@ export const useIncomingStore = defineStore("incoming", () => {
       wcPath: null,
       tone: "ok",
       ttl: 4000,
-      title: on ? t("已开启「{name}」的新提交通知", { name }) : t("已关闭「{name}」的新提交通知", { name }),
-      buttons: [{ label: t("通知设置"), kind: "link", run: () => (pod.clear("notify-toggle"), void router?.push({ name: "settings", query: { section: "notify" } })) }],
+      title: on ? () => t("已开启「{name}」的新提交通知", { name }) : () => t("已关闭「{name}」的新提交通知", { name }),
+      buttons: [{ label: () => t("通知设置"), kind: "link", run: () => (pod.clear("notify-toggle"), void router?.push({ name: "settings", query: { section: "notify" } })) }],
     });
   }
 

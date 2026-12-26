@@ -333,7 +333,7 @@ function setView(v: "status" | "group") {
   cl.view = v;
 }
 function groupMenu(e: MouseEvent, name: string) {
-  openContextMenuAt(e.currentTarget as HTMLElement, [
+  openContextMenuAt(e.currentTarget as HTMLElement, () => [
     { label: t("改名"), run: () => cl.startRename(name) },
     { label: t("解散分组"), sub: t("文件回到不在分组里，改动不受影响"), run: () => void cl.deleteGroup(name) },
   ]);
@@ -344,9 +344,11 @@ function fileMenu(e: MouseEvent, file: string) {
   if (locked.value) return;
   const ids = [file];
   const { clientX: x, clientY: y } = e;
-  const items: ContextMenuItem[] = [{ label: t("移到分组…"), icon: Layers, run: () => void (picker.value = { ids, x, y }) }];
-  if (ids.some((id) => cl.groupOf(id))) items.push({ label: t("移出分组"), icon: Undo2, run: () => void cl.moveTo(null, ids) });
-  openContextMenu(e, [...items, ...openEntries(file, true)]);
+  openContextMenu(e, () => {
+    const items: ContextMenuItem[] = [{ label: t("移到分组…"), icon: Layers, run: () => void (picker.value = { ids, x, y }) }];
+    if (ids.some((id) => cl.groupOf(id))) items.push({ label: t("移出分组"), icon: Undo2, run: () => void cl.moveTo(null, ids) });
+    return [...items, ...openEntries(file, true)];
+  });
 }
 const openStore = useOpenFileStore();
 /** "用默认程序打开": none for folders; disabled, with the reason, for a file that is not on disk. */
@@ -360,7 +362,7 @@ function openEntries(file: string, sepBefore = false): ContextMenuItem[] {
 }
 /** Rows that cannot be committed (conflicts, missing files) have no grouping actions, only this one. */
 function blockedMenu(e: MouseEvent, file: string) {
-  openContextMenu(e, openEntries(file));
+  openContextMenu(e, () => openEntries(file));
 }
 const { drag, onDown } = useClDrag({
   enabled: () => inGroups.value && !locked.value && !cl.edit,
@@ -456,11 +458,12 @@ async function submit() {
   });
   xfFilter.value = "all";
   xfFollow.value = true;
+  const branchName = branch.value;
   const taskId = pod.task({
     id: POD_TASK,
-    title: t("正在提交 {n} 个文件", { n: files.length }),
-    sub: branch.value ? t("正在向 {branch} 传输变更数据", { branch: branch.value }) : t("正在连接服务器"),
-    sideText: t("正在提交…"),
+    title: () => t("正在提交 {n} 个文件", { n: files.length }),
+    sub: branchName ? () => t("正在向 {branch} 传输变更数据", { branch: branchName }) : () => t("正在连接服务器"),
+    sideText: () => t("正在提交…"),
   });
   try {
     const g = grp.value;
@@ -474,10 +477,10 @@ async function submit() {
     pod.result({
       id: "commit-done",
       tone: "ok",
-      title: t("已提交 r{rev}", { rev: res.revision }),
-      sub: merged ? (merged.kind === "revert" ? t("撤销了 {revs}", { revs: listText(merged.revs.map((r) => `r${r}`)) }) : t("合并了 {name} 的 {n} 个版本", { name: merged.sourceName, n: merged.count })) : g ? (left ? t("{n} 个文件，分组「{group}」还剩 {left} 个文件", { n: files.length, group: g, left }) : t("{n} 个文件，分组「{group}」已清空", { n: files.length, group: g })) : t("{n} 个文件", { n: files.length }),
-      buttons: [{ label: t("查看历史"), kind: "link", run: () => void router.push("/history") }, { label: t("详情"), kind: "link", run: () => tf.openPanel(xid) }],
-      ...postCommitPod(res, t("已提交 r{rev}", { rev: res.revision }), [{ label: t("查看历史"), kind: "link", run: () => void router.push("/history") }]),
+      title: () => t("已提交 r{rev}", { rev: res.revision }),
+      sub: () => (merged ? (merged.kind === "revert" ? t("撤销了 {revs}", { revs: listText(merged.revs.map((r) => `r${r}`)) }) : t("合并了 {name} 的 {n} 个版本", { name: merged.sourceName, n: merged.count })) : g ? (left ? t("{n} 个文件，分组「{group}」还剩 {left} 个文件", { n: files.length, group: g, left }) : t("{n} 个文件，分组「{group}」已清空", { n: files.length, group: g })) : t("{n} 个文件", { n: files.length })),
+      buttons: [{ label: () => t("查看历史"), kind: "link", run: () => void router.push("/history") }, { label: () => t("详情"), kind: "link", run: () => tf.openPanel(xid) }],
+      ...postCommitPod(res, () => t("已提交 r{rev}", { rev: res.revision }), [{ label: () => t("查看历史"), kind: "link", run: () => void router.push("/history") }]),
     });
     cs.resetCheck();
     cs.setDraft(path.value, "");
@@ -497,9 +500,9 @@ async function submit() {
         id: "commit-rejected",
         tone: "err",
         persistent: true,
-        title: t("提交被服务器拒绝了"),
-        sub: err.kind === "authz_denied" ? t("没有这个目录的写权限") : err.hook_fault ? t("服务器上的 {hook} 脚本坏了，不是你的提交有问题", { hook: err.hook_fault.script }) : t("服务器的提交检查没有通过"),
-        buttons: [{ label: t("查看原因"), kind: "link", run: () => (mg.rejDlg.open = true) }],
+        title: () => t("提交被服务器拒绝了"),
+        sub: err.kind === "authz_denied" ? () => t("没有这个目录的写权限") : err.hook_fault ? () => t("服务器上的 {hook} 脚本坏了，不是你的提交有问题", { hook: err.hook_fault?.script ?? "" }) : () => t("服务器的提交检查没有通过"),
+        buttons: [{ label: () => t("查看原因"), kind: "link", run: () => (mg.rejDlg.open = true) }],
       });
     } else if (err.kind !== "auth_required" && err.kind !== "cert_untrusted" && err.kind !== "cancelled") cs.error = err;
   } finally {
@@ -719,7 +722,7 @@ async function updateThenCommit() {
   if (!res) return;
   cs.error = null;
   if (res.conflicts.length) void router.push("/workspace");
-  else toast.success(t("已更新到 r{rev}", { rev: res.revision }));
+  else toast.success(() => t("已更新到 r{rev}", { rev: res.revision }));
 }
 
 async function cleanupThenRefresh() {
@@ -885,10 +888,10 @@ watch(
     pod.check({
       id: POD_CHECK,
       tone: "scan",
-      title: t("正在本机检查 {n} 个文件", { n }),
-      sub: small ? t("检查新增改动、大文件与同目录未加入文件") : t("检查新增改动中的调试代码、疑似密钥、大文件与同目录未加入文件"),
+      title: () => t("正在本机检查 {n} 个文件", { n }),
+      sub: small ? () => t("检查新增改动、大文件与同目录未加入文件") : () => t("检查新增改动中的调试代码、疑似密钥、大文件与同目录未加入文件"),
       progress: null,
-      buttons: [{ label: t("取消"), kind: "secondary", run: cancelCheck }],
+      buttons: [{ label: () => t("取消"), kind: "secondary", run: cancelCheck }],
     });
   },
   { immediate: true },
@@ -904,15 +907,15 @@ watch(
     pod.check({
       id: POD_LOCATE,
       tone: "warn",
-      title: small ? t("还有 {n} 处提醒", { n: left }) : t("提交前检查还有 {n} 处提醒", { n: left }),
-      line2: small ? t("{name} 第 {line} 行", { name, line: loc.line ?? "" }) : t("当前定位：{name} 第 {line} 行", { name, line: loc.line ?? "" }),
+      title: small ? () => t("还有 {n} 处提醒", { n: left }) : () => t("提交前检查还有 {n} 处提醒", { n: left }),
+      line2: small ? () => t("{name} 第 {line} 行", { name, line: loc.line ?? "" }) : () => t("当前定位：{name} 第 {line} 行", { name, line: loc.line ?? "" }),
       closable: true,
       onClose: () => {
         cs.locate = null;
       },
       buttons: [
-        { label: t("重新检查"), kind: "secondary", icon: RefreshCw, disabled: lock || n === 0, run: () => void startCheck(true) },
-        { label: t("查看全部提醒"), kind: "primary", run: () => (cs.stage = "review") },
+        { label: () => t("重新检查"), kind: "secondary", icon: RefreshCw, disabled: lock || n === 0, run: () => void startCheck(true) },
+        { label: () => t("查看全部提醒"), kind: "primary", run: () => (cs.stage = "review") },
       ],
     });
   },
@@ -929,9 +932,9 @@ watch(
     pod.result({
       id: POD_ERR,
       tone: "err",
-      title: ood ? t("提交失败，文件版本过旧") : t("提交失败"),
-      sub: t("提交说明和勾选都保留着"),
-      buttons: ood ? [{ label: t("更新"), kind: "primary", icon: ArrowDownToLine, run: () => void updateThenCommit() }] : [],
+      title: ood ? () => t("提交失败，文件版本过旧") : () => t("提交失败"),
+      sub: () => t("提交说明和勾选都保留着"),
+      buttons: ood ? [{ label: () => t("更新"), kind: "primary", icon: ArrowDownToLine, run: () => void updateThenCommit() }] : [],
     });
   },
   { immediate: true },

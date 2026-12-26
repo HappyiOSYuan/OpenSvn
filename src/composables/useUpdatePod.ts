@@ -25,13 +25,13 @@ export function useUpdatePod() {
       id: idOf(s.version),
       wcPath: null,
       icon: RotateCw,
-      title: t("OpenSvn {version} 已下载好", { version: s.version }),
-      sub: t("重启后生效"),
+      title: () => t("OpenSvn {version} 已下载好", { version: s.version }),
+      sub: () => t("重启后生效"),
       closable: true,
       ttl: 8000,
       buttons: [
-        { label: t("更新说明"), kind: "link", run: () => (pod.clear(idOf(s.version)), up.openPanel()) },
-        { label: t("重启更新"), kind: "primary", icon: RotateCw, run: () => (pod.clear(idOf(s.version)), void up.restart()) },
+        { label: () => t("更新说明"), kind: "link", run: () => (pod.clear(idOf(s.version)), up.openPanel()) },
+        { label: () => t("重启更新"), kind: "primary", icon: RotateCw, run: () => (pod.clear(idOf(s.version)), void up.restart()) },
       ],
     });
   }
@@ -58,11 +58,11 @@ export function useUpdatePod() {
         id,
         wcPath: null,
         icon: CircleCheck,
-        title: unsaved ? t("改动处理完了，可以重启更新了") : done ? t("{done}，可以重启更新了", { done: done.title }) : t("操作完成，可以重启更新了"),
-        sub: t("更新到 {version}", { version }),
+        title: unsaved ? () => t("改动处理完了，可以重启更新了") : done ? () => t("{done}，可以重启更新了", { done: done.title }) : () => t("操作完成，可以重启更新了"),
+        sub: () => t("更新到 {version}", { version }),
         buttons: [
-          { label: t("稍后"), kind: "secondary", run: () => pod.clear(id) },
-          { label: t("重启更新"), kind: "primary", icon: RotateCw, run: () => (pod.clear(id), void up.restart()) },
+          { label: () => t("稍后"), kind: "secondary", run: () => pod.clear(id) },
+          { label: () => t("重启更新"), kind: "primary", icon: RotateCw, run: () => (pod.clear(id), void up.restart()) },
         ],
       });
     },

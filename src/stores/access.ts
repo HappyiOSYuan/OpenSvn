@@ -133,7 +133,7 @@ export const useAccessStore = defineStore("access", () => {
     if (cur?.phase === "running") return;
     upgrades.value[path] = { phase: "running", dir: "", count: 0, error: null };
     const id = `upgrade:${path}`;
-    pod.task({ id, wcPath: path, title: t("正在升级 {name}", { name: name || t("工作副本") }), sub: "svn upgrade", sideText: t("正在升级…"), progress: null });
+    pod.task({ id, wcPath: path, title: () => t("正在升级 {name}", { name: name || t("工作副本") }), sub: "svn upgrade", sideText: () => t("正在升级…"), progress: null });
     let off: (() => void) | null = null;
     try {
       off = await onSvnProgress((p) => {
@@ -155,7 +155,7 @@ export const useAccessStore = defineStore("access", () => {
       await checkFormat(path);
       void useWorkspaceStore().load();
       void useWcStore().refresh(path);
-      pod.result({ id: `upgraded:${path}`, wcPath: path, tone: "ok", ttl: 5000, title: t("已升级到格式 {after}", { after }), sub: t("svn 1.7 及更早的客户端不能再打开它") });
+      pod.result({ id: `upgraded:${path}`, wcPath: path, tone: "ok", ttl: 5000, title: () => t("已升级到格式 {after}", { after }), sub: () => t("svn 1.7 及更早的客户端不能再打开它") });
     } catch (e) {
       pod.clear(id);
       upgrades.value[path] = { phase: "fail", dir: "", count: 0, error: toCommandError(e) };
@@ -300,7 +300,7 @@ export const useAccessStore = defineStore("access", () => {
       certDlg.pass = "";
       if (certDlg.mode === "add") {
         certDlg.open = false;
-        pod.result({ id: "cert-added", wcPath: null, tone: "ok", title: t("已保存客户端证书"), sub: hostOf(server) });
+        pod.result({ id: "cert-added", wcPath: null, tone: "ok", title: () => t("已保存客户端证书"), sub: hostOf(server) });
       } else answerCert(entry);
     } catch (e) {
       if (certAsks[0] !== asking) return;
@@ -315,7 +315,7 @@ export const useAccessStore = defineStore("access", () => {
     try {
       await clientCertRemove(server);
       certs.value = certs.value.filter((c) => c.server !== server);
-      pod.result({ id: "cert-removed", wcPath: null, tone: "ok", title: t("已移除证书"), sub: hostOf(server) });
+      pod.result({ id: "cert-removed", wcPath: null, tone: "ok", title: () => t("已移除证书"), sub: hostOf(server) });
     } catch (e) {
       pod.result({ id: "cert-removed", wcPath: null, tone: "err", title: toCommandError(e).message });
     }
@@ -337,9 +337,9 @@ export const useAccessStore = defineStore("access", () => {
           wcPath: null,
           tone: "warn",
           persistent: true,
-          title: c.expired ? t("{host} 的客户端证书已经过期", { host: hostOf(c.server) }) : t("{host} 的客户端证书 {days_left} 天后到期", { host: hostOf(c.server), days_left: c.days_left }),
-          sub: t("到期后连不上这台服务器，请管理员发一张新的"),
-          buttons: [{ label: t("查看"), kind: "link", run: () => void import("../router").then((m) => m.default.push("/settings?section=certs")) }],
+          title: c.expired ? () => t("{host} 的客户端证书已经过期", { host: hostOf(c.server) }) : () => t("{host} 的客户端证书 {days_left} 天后到期", { host: hostOf(c.server), days_left: c.days_left }),
+          sub: () => t("到期后连不上这台服务器，请管理员发一张新的"),
+          buttons: [{ label: () => t("查看"), kind: "link", run: () => void import("../router").then((m) => m.default.push("/settings?section=certs")) }],
         });
       }
     } catch {
@@ -373,7 +373,7 @@ export const useAccessStore = defineStore("access", () => {
     try {
       await sshTrustHost(e.ssh_host, `SHA256:${e.fingerprint.sha256}`, e.ssh_port ?? null);
       sshDlg.busy = false;
-      pod.result({ id: "ssh-trusted", wcPath: null, tone: "ok", title: t("已信任 {ssh_host}", { ssh_host: e.ssh_host }), sub: t("指纹已写入 known_hosts") });
+      pod.result({ id: "ssh-trusted", wcPath: null, tone: "ok", title: () => t("已信任 {ssh_host}", { ssh_host: e.ssh_host ?? "" }), sub: () => t("指纹已写入 known_hosts") });
       retrySsh();
     } catch (err) {
       sshDlg.busy = false;
@@ -447,7 +447,7 @@ export const useAccessStore = defineStore("access", () => {
     try {
       await onHistoryCacheProgress((p) => {
         cacheProgress.value[p.path] = { done: p.done, total: p.total };
-        pod.progress(`cache:${p.path}`, p.total ? Math.round((p.done / p.total) * 100) : null, t("已存 {done} / {total} 个版本", { done: p.done, total: p.total }));
+        pod.progress(`cache:${p.path}`, p.total ? Math.round((p.done / p.total) * 100) : null, () => t("已存 {done} / {total} 个版本", { done: p.done, total: p.total }));
       });
     } catch {
       listening = false;
@@ -477,11 +477,11 @@ export const useAccessStore = defineStore("access", () => {
     if (kind !== "update") pod.task({
       id,
       wcPath: path,
-      title: t("正在缓存历史"),
-      sub: total ? t("已存 {done} / {total} 个版本", { done: cacheProgress.value[path].done, total }) : t("正在连接服务器"),
+      title: () => t("正在缓存历史"),
+      sub: total ? () => t("已存 {done} / {total} 个版本", { done: cacheProgress.value[path]?.done ?? 0, total }) : () => t("正在连接服务器"),
       progress: total ? Math.round((cacheProgress.value[path].done / total) * 100) : null,
-      sideText: t("正在缓存历史…"),
-      buttons: [{ label: t("暂停"), kind: "secondary", run: () => void pauseCache(path) }],
+      sideText: () => t("正在缓存历史…"),
+      buttons: [{ label: () => t("暂停"), kind: "secondary", run: () => void pauseCache(path) }],
     });
     try {
       const fn = kind === "rebuild" ? historyCacheRebuild : kind === "update" ? historyCacheUpdate : historyCacheBuild;
@@ -489,9 +489,9 @@ export const useAccessStore = defineStore("access", () => {
       cache.value[path] = s;
       pod.clear(id);
       if (cachePaused.value[path]) {
-        pod.result({ id: `cache-done:${path}`, wcPath: path, tone: "info", ttl: 5000, title: t("已暂停缓存"), sub: t("已下载的部分保留，下次接着下") });
+        pod.result({ id: `cache-done:${path}`, wcPath: path, tone: "info", ttl: 5000, title: () => t("已暂停缓存"), sub: () => t("已下载的部分保留，下次接着下") });
       } else if (kind !== "update") {
-        pod.result({ id: `cache-done:${path}`, wcPath: path, tone: "ok", ttl: 4000, title: t("历史已缓存，{revision_count} 个版本，{size}", { revision_count: s.revision_count, size: mb(s.size_bytes) }), sub: t("搜索在本机完成") });
+        pod.result({ id: `cache-done:${path}`, wcPath: path, tone: "ok", ttl: 4000, title: () => t("历史已缓存，{revision_count} 个版本，{size}", { revision_count: s.revision_count, size: mb(s.size_bytes) }), sub: () => t("搜索在本机完成") });
       }
       return true;
     } catch (e) {
@@ -499,9 +499,9 @@ export const useAccessStore = defineStore("access", () => {
       const err = toCommandError(e);
       if (err.kind === "cancelled") {
         await loadCache(path);
-        pod.result({ id: `cache-done:${path}`, wcPath: path, tone: "info", ttl: 5000, title: t("已暂停缓存"), sub: t("已下载的部分保留，下次接着下") });
+        pod.result({ id: `cache-done:${path}`, wcPath: path, tone: "info", ttl: 5000, title: () => t("已暂停缓存"), sub: () => t("已下载的部分保留，下次接着下") });
       } else if (err.kind !== "auth_required" && err.kind !== "cert_untrusted") {
-        pod.result({ id: `cache-fail:${path}`, wcPath: path, tone: "err", persistent: true, title: t("缓存历史没有完成"), sub: err.message.split("\n")[0] });
+        pod.result({ id: `cache-fail:${path}`, wcPath: path, tone: "err", persistent: true, title: () => t("缓存历史没有完成"), sub: err.message.split("\n")[0] });
       }
       return false;
     } finally {
@@ -620,7 +620,7 @@ export const useAccessStore = defineStore("access", () => {
   /** Open an issue address in the system browser (the status pod says so). */
   function openIssue(m: { text: string; url: string }) {
     if (import.meta.env.MODE !== "mock") window.open(m.url, "_blank", "noopener");
-    pod.result({ id: "issue-opened", wcPath: null, tone: "info", ttl: 2500, title: t("已在浏览器里打开 {text}", { text: m.text }) });
+    pod.result({ id: "issue-opened", wcPath: null, tone: "info", ttl: 2500, title: () => t("已在浏览器里打开 {text}", { text: m.text }) });
   }
   const lastOpened = ref("");
 

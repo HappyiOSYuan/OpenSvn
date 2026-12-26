@@ -14,7 +14,7 @@ import Dialog from "../ui/Dialog.vue";
 import Seg from "../ui/Seg.vue";
 import ErrLine from "./ErrLine.vue";
 import FixBlock from "./FixBlock.vue";
-import { listText, t } from "../../i18n";
+import { listText, readText, t } from "../../i18n";
 
 const sv = useServerStore();
 const router = useRouter();
@@ -199,7 +199,7 @@ async function trust() {
     if (id && flowAdd) await router.push(`/server/${encodeURIComponent(id)}`);
   } catch (e) {
     sv.dlg = null;
-    sv.failPod("srv-fp", t("没能记下主机指纹"), e);
+    sv.failPod("srv-fp", () => t("没能记下主机指纹"), e);
   } finally {
     fpBusy.value = false;
   }
@@ -356,7 +356,7 @@ const re = computed(() => (sv.dlg?.kind === "remoteErr" ? sv.dlg : null));
   </Dialog>
 
   <!-- 带命令的错误 -->
-  <Dialog :open="kind === 'remoteErr'" :title="re?.title ?? ''" :width="484" :icon="CircleAlert" danger @close="close">
+  <Dialog :open="kind === 'remoteErr'" :title="readText(re?.title ?? '')" :width="484" :icon="CircleAlert" danger @close="close">
     <p v-if="re" class="dlg-desc">{{ re.err.message }}</p>
     <FixBlock v-if="re" :err="re.err" />
     <template #footer><Btn variant="out" @click="close">{{ t("关闭") }}</Btn></template>

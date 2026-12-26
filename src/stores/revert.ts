@@ -153,8 +153,8 @@ export const useRevertStore = defineStore("revert", () => {
     panel.step = "form";
     const id = `revert:${p}`;
     const total = revs.length;
-    const title = total === 1 ? t("正在撤销 r{rev}", { rev: revs[0] }) : t("正在撤销 {revs}", { revs: listText(revs.map((r) => `r${r}`)) });
-    pod.task({ id, wcPath: p, title, sub: t("时光机正在存一份"), sideText: total === 1 ? t("正在撤销 r{rev}…", { rev: revs[0] }) : t("正在撤销 {n} 个提交…", { n: total }), progress: null, buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("revert_commits").catch(() => undefined) }] });
+    const title = total === 1 ? () => t("正在撤销 r{rev}", { rev: revs[0] }) : () => t("正在撤销 {revs}", { revs: listText(revs.map((r) => `r${r}`)) });
+    pod.task({ id, wcPath: p, title, sub: () => t("时光机正在存一份"), sideText: total === 1 ? () => t("正在撤销 r{rev}…", { rev: revs[0] }) : () => t("正在撤销 {n} 个提交…", { n: total }), progress: null, buttons: [{ label: () => t("取消"), kind: "secondary", run: () => void svnCancel("revert_commits").catch(() => undefined) }] });
     let off: (() => void) | null = null;
     let seen = 0;
     try {
@@ -164,7 +164,7 @@ export const useRevertStore = defineStore("revert", () => {
         if (m) {
           seen++;
           const n = Number(m[1] ?? m[2]);
-          pod.progress(id, total > 1 ? Math.min(95, Math.round((seen / total) * 90)) : null, total > 1 ? t("r{n}，第 {seen} / {total} 个", { n, seen: Math.min(seen, total), total }) : `r${n}`);
+          pod.progress(id, total > 1 ? Math.min(95, Math.round((seen / total) * 90)) : null, total > 1 ? () => t("r{n}，第 {seen} / {total} 个", { n, seen: Math.min(seen, total), total }) : `r${n}`);
         }
       });
       const r = await runWithAuth((c) => svnRevertCommits(p, revs, c));
@@ -193,17 +193,17 @@ export const useRevertStore = defineStore("revert", () => {
       mg.setRecord(rec);
       useWsViewStore().stamp++;
       const n = r.conflicts.length;
-      const rt = listText(revs.map((x) => `r${x}`));
-      const back = { label: t("退回操作前"), kind: "secondary" as const, run: () => mg.askUndo(rec.snapshotId) };
+      const rt = () => listText(revs.map((x) => `r${x}`));
+      const back = { label: () => t("退回操作前"), kind: "secondary" as const, run: () => mg.askUndo(rec.snapshotId) };
       if (n) {
-        pod.result({ id: `revert-done:${p}`, wcPath: p, tone: "warn", persistent: true, title: t("已撤销 {rt}，{n} 个文件有冲突", { rt, n }), sub: t("{file} 要先解决才能提交", { file: r.conflicts[0].split("/").pop() ?? "" }), buttons: [{ label: t("去解决"), kind: "primary", run: () => goto("/conflict") }] });
+        pod.result({ id: `revert-done:${p}`, wcPath: p, tone: "warn", persistent: true, title: () => t("已撤销 {rt}，{n} 个文件有冲突", { rt: rt(), n }), sub: () => t("{file} 要先解决才能提交", { file: r.conflicts[0].split("/").pop() ?? "" }), buttons: [{ label: () => t("去解决"), kind: "primary", run: () => goto("/conflict") }] });
         const view = useWsViewStore();
         view.selected = [r.conflicts[0]];
         view.focus = r.conflicts[0];
         view.anchor = r.conflicts[0];
         goto("/workspace");
       } else {
-        pod.result({ id: `revert-done:${p}`, wcPath: p, tone: "ok", ttl: 6000, title: t("已撤销 {rt} 的改动", { rt }), sub: t("结果在工作副本里，还没提交"), buttons: [back] });
+        pod.result({ id: `revert-done:${p}`, wcPath: p, tone: "ok", ttl: 6000, title: () => t("已撤销 {rt} 的改动", { rt: rt() }), sub: () => t("结果在工作副本里，还没提交"), buttons: [back] });
         goto("/commit");
       }
     } catch (e) {
@@ -218,10 +218,10 @@ export const useRevertStore = defineStore("revert", () => {
       }
       if (err.kind === "cancelled") {
         await wc.refresh(p);
-        pod.result({ id: `revert-fail:${p}`, wcPath: p, tone: "warn", persistent: true, title: t("已取消撤销"), sub: t("工作副本里可能留下了撤销的一部分"), buttons: err.snapshot_id ? [{ label: t("退回操作前"), kind: "primary", run: () => mg.askUndo(err.snapshot_id ?? null, { baseName: base.full, baseRev }) }] : [] });
+        pod.result({ id: `revert-fail:${p}`, wcPath: p, tone: "warn", persistent: true, title: () => t("已取消撤销"), sub: () => t("工作副本里可能留下了撤销的一部分"), buttons: err.snapshot_id ? [{ label: () => t("退回操作前"), kind: "primary", run: () => mg.askUndo(err.snapshot_id ?? null, { baseName: base.full, baseRev }) }] : [] });
         return;
       }
-      pod.result({ id: `revert-fail:${p}`, wcPath: p, tone: "err", persistent: true, title: t("撤销失败"), sub: t("工作副本没有变化"), buttons: [{ label: t("查看原因"), kind: "link", run: () => br.showFail(t("撤销失败"), err.message) }] });
+      pod.result({ id: `revert-fail:${p}`, wcPath: p, tone: "err", persistent: true, title: () => t("撤销失败"), sub: () => t("工作副本没有变化"), buttons: [{ label: () => t("查看原因"), kind: "link", run: () => br.showFail(t("撤销失败"), err.message) }] });
     } finally {
       running.value = false;
       pod.clear(id);

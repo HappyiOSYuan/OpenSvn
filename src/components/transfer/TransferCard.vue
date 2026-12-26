@@ -37,7 +37,7 @@ async function copyRev() {
   const r = props.session.revision;
   if (!r) return;
   await copyText(`r${r}`);
-  toast.success(t("已复制 r{r}", { r }));
+  toast.success(() => t("已复制 r{r}", { r }));
 }
 </script>
 

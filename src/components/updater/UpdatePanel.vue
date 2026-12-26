@@ -84,7 +84,7 @@ async function retry() {
 }
 function getInstaller() {
   void up.openRelease();
-  pod.result({ id: "update-opened", wcPath: null, tone: "ok", ttl: 3000, title: t("已在浏览器里打开发布页") });
+  pod.result({ id: "update-opened", wcPath: null, tone: "ok", ttl: 3000, title: () => t("已在浏览器里打开发布页") });
 }
 
 // ---- 弹窗层：焦点、Esc、Tab ----

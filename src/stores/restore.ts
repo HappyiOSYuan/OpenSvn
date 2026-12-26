@@ -137,7 +137,7 @@ export const useRestoreStore = defineStore("restore", () => {
     const rev = dlg.revision;
     const file = name.value;
     const id = `restore-rev:${p}`;
-    pod.task({ id, wcPath: p, title: t("正在恢复 {file}", { file }), sub: t("时光机正在存一份"), sideText: t("正在恢复 {file}…", { file }), progress: null, buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("restore_rev").catch(() => undefined) }] });
+    pod.task({ id, wcPath: p, title: () => t("正在恢复 {file}", { file }), sub: () => t("时光机正在存一份"), sideText: () => t("正在恢复 {file}…", { file }), progress: null, buttons: [{ label: () => t("取消"), kind: "secondary", run: () => void svnCancel("restore_rev").catch(() => undefined) }] });
     try {
       const r = await runWithAuth((c) => svnRestoreToRevision(p, target, rev, renamed.value ? dlg.mode : undefined, c));
       pod.clear(id);
@@ -161,14 +161,14 @@ export const useRestoreStore = defineStore("restore", () => {
       await new Promise<void>((res) => window.setTimeout(res, 60));
       const conflicts = r.conflicts.length;
       const snapId = r.snapshot_id;
-      const done = deleted.value || r.action === "copy" ? t("已恢复 {file}", { file }) : t("已把 {file} 恢复成 r{rev} 的样子", { file, rev });
+      const done = deleted.value || r.action === "copy" ? () => t("已恢复 {file}", { file }) : () => t("已把 {file} 恢复成 r{rev} 的样子", { file, rev });
       if (conflicts) {
-        pod.result({ wcPath: p, tone: "warn", persistent: true, title: clauses([done, t("{n} 个文件有冲突", { n: conflicts })]), sub: t("解决冲突后才能提交"), buttons: [{ label: t("去解决"), kind: "primary", run: () => goto("/conflict") }] });
+        pod.result({ wcPath: p, tone: "warn", persistent: true, title: () => clauses([done(), t("{n} 个文件有冲突", { n: conflicts })]), sub: () => t("解决冲突后才能提交"), buttons: [{ label: () => t("去解决"), kind: "primary", run: () => goto("/conflict") }] });
         return;
       }
       if (snapId) {
-        pod.undo({ wcPath: p, title: done, sub: t("是本地改动，还没提交"), label: t("撤销"), viewLabel: t("在时光机里看"), onUndo: () => void undo(p, snapId), onView: () => void tm.openDrawer({ snapId }) });
-      } else pod.result({ wcPath: p, tone: "ok", ttl: 6000, title: done, sub: t("是本地改动，还没提交") });
+        pod.undo({ wcPath: p, title: done, sub: () => t("是本地改动，还没提交"), label: () => t("撤销"), viewLabel: () => t("在时光机里看"), onUndo: () => void undo(p, snapId), onView: () => void tm.openDrawer({ snapId }) });
+      } else pod.result({ wcPath: p, tone: "ok", ttl: 6000, title: done, sub: () => t("是本地改动，还没提交") });
     } catch (e) {
       pod.clear(id);
       dlg.busy = false;
@@ -180,7 +180,7 @@ export const useRestoreStore = defineStore("restore", () => {
         return;
       }
       dlg.open = false;
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("没能恢复 {file}", { file }), sub: t("工作副本没有变化"), buttons: [{ label: t("查看原因"), kind: "link", run: () => br.showFail(t("恢复失败"), err.message) }] });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: () => t("没能恢复 {file}", { file }), sub: () => t("工作副本没有变化"), buttons: [{ label: () => t("查看原因"), kind: "link", run: () => br.showFail(t("恢复失败"), err.message) }] });
     }
   }
 
@@ -192,9 +192,9 @@ export const useRestoreStore = defineStore("restore", () => {
       useWsViewStore().stamp++;
       void tm.reload({ quiet: true });
       const bad = r.failed.length;
-      pod.result({ wcPath: p, tone: bad ? "warn" : "ok", persistent: bad > 0, ttl: 3000, title: bad ? t("退回到恢复之前没有完全完成，{bad} 个文件没有处理", { bad }) : t("已退回到恢复之前"), sub: bad ? r.failed[0] : undefined });
+      pod.result({ wcPath: p, tone: bad ? "warn" : "ok", persistent: bad > 0, ttl: 3000, title: bad ? () => t("退回到恢复之前没有完全完成，{bad} 个文件没有处理", { bad }) : () => t("已退回到恢复之前"), sub: bad ? r.failed[0] : undefined });
     } catch (e) {
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("没能退回到恢复之前"), sub: toCommandError(e).message.split("\n")[0] });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: () => t("没能退回到恢复之前"), sub: toCommandError(e).message.split("\n")[0] });
     }
   }
 

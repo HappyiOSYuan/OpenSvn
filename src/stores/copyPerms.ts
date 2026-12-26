@@ -108,7 +108,7 @@ export const useCopyPermsStore = defineStore("copyPerms", () => {
       saving.value = false;
       close();
       if (sv.nodeId === node.value) await sv.loadAuthz().catch(() => {});
-      usePodStore().result({ id: "srv-copy-perms", wcPath: null, title: t("已把 {source} 的权限复制到 {n} 个仓库", { source: p.source, n }), sub: r.backup ? t("保存前的 authz 备份在 {backup}", { backup: r.backup }) : "", ttl: 6000 });
+      usePodStore().result({ id: "srv-copy-perms", wcPath: null, title: () => t("已把 {source} 的权限复制到 {n} 个仓库", { source: p.source ?? "", n }), sub: r.backup ? () => t("保存前的 authz 备份在 {backup}", { backup: r.backup ?? "" }) : "", ttl: 6000 });
     } catch (e) {
       if (mine !== seq) return;
       saving.value = false;

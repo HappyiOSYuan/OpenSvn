@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { T } from "../i18n/T";
-import { t, clauses } from "../i18n";
+import { t, clauses, readText, type LiveText } from "../i18n";
 import { ExternalLink, ArrowDownToLine, Calendar, Check, CircleAlert, Copy, Ellipsis, FileClock, FileDown, FileX, File as FileIcon, Folder, FolderOpen, GitBranch, GitBranchPlus, GitCompare, GitCompareArrows, Hash, History, Merge, Pin, RefreshCw, RotateCcw, Search, Undo2, User, X, Database } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -211,7 +211,7 @@ async function jumpRoot(rev: number) {
       hs.selected = rev;
       hs.file = null;
       hs.mode = "diff";
-    } else showNote(t("仓库里没有 r{rev}", { rev }));
+    } else showNote(() => t("仓库里没有 r{rev}", { rev }));
   } catch (e) {
     showNote(toCommandError(e).message.split("\n")[0]);
   }
@@ -250,9 +250,9 @@ let incToken = 0;
 let autoPickedIncoming = false;
 /** A revision opened from a blame block that is not in the loaded pages. */
 const pinned = ref<SvnLogEntry | null>(null);
-const note = ref("");
+const note = ref<LiveText>("");
 let noteTimer = 0;
-function showNote(text: string) {
+function showNote(text: LiveText) {
   note.value = text;
   window.clearTimeout(noteTimer);
   noteTimer = window.setTimeout(() => (note.value = ""), 4000);
@@ -563,7 +563,7 @@ async function pickPath(directory: boolean) {
   const root = norm(path.value);
   const p = norm(abs);
   if (p === root) return setTarget("");
-  if (!p.startsWith(`${root}/`)) return showNote(t("所选路径不在当前工作副本里"));
+  if (!p.startsWith(`${root}/`)) return showNote(() => t("所选路径不在当前工作副本里"));
   setTarget(p.slice(root.length + 1));
 }
 function onPathPick(v: string | number) {
@@ -700,7 +700,7 @@ const copiedFrom = computed(() => {
 function onFileMenu(e: MouseEvent, file: string, action?: string) {
   if (hs.file !== file && files.value.some((f) => f.path === file)) hs.file = file;
   if (file === ".") return;
-  openContextMenu(e, fileMenuItems({ path: file, action: action ?? "M" }));
+  openContextMenu(e, () => fileMenuItems({ path: file, action: action ?? "M" }));
 }
 const badgeOf = (action: string) => (["A", "M", "D", "C"].includes(action) ? action : "M");
 const ACTION_NAME: Record<string, string> = { get A() { return t("新增"); }, get M() { return t("修改"); }, get D() { return t("删除"); }, get C() { return t("冲突"); } };
@@ -840,18 +840,22 @@ function revertMenuItem(rev: number): ContextMenuItem {
 function rowMenu(e: MouseEvent, rev: number) {
   if (!canMulti.value) return;
   if (chosen.value.length > 1 && chosen.value.includes(rev)) {
-    const items: ContextMenuItem[] = [];
-    if (!fileMode.value) items.push({ label: t("撤销这 {n} 个提交…", { n: chosen.value.length }), icon: Undo2, sub: chosenWhy.value || t("反着改一遍，结果先留在本地"), disabled: !!chosenWhy.value, run: revertChosen });
-    if (chosen.value.length === 2) items.push({ label: t("比较 r{a} 和 r{b}", { a: chosen.value[1], b: chosen.value[0] }), icon: GitCompareArrows, run: compareChosen });
-    openContextMenu(e, items);
+    openContextMenu(e, () => {
+      const items: ContextMenuItem[] = [];
+      if (!fileMode.value) items.push({ label: t("撤销这 {n} 个提交…", { n: chosen.value.length }), icon: Undo2, sub: chosenWhy.value || t("反着改一遍，结果先留在本地"), disabled: !!chosenWhy.value, run: revertChosen });
+      if (chosen.value.length === 2) items.push({ label: t("比较 r{a} 和 r{b}", { a: chosen.value[1], b: chosen.value[0] }), icon: GitCompareArrows, run: compareChosen });
+      return items;
+    });
     return;
   }
-  const items: ContextMenuItem[] = [];
-  if (!fileMode.value) items.push(revertMenuItem(rev));
-  items.push({ label: t("和工作副本比较"), icon: GitCompareArrows, disabled: notLocal(rev), sepBefore: items.length > 0, run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) });
-  items.push(updateMenuItem(rev));
-  items.push(exportRevItem(rev));
-  openContextMenu(e, items);
+  openContextMenu(e, () => {
+    const items: ContextMenuItem[] = [];
+    if (!fileMode.value) items.push(revertMenuItem(rev));
+    items.push({ label: t("和工作副本比较"), icon: GitCompareArrows, disabled: notLocal(rev), sepBefore: items.length > 0, run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) });
+    items.push(updateMenuItem(rev));
+    items.push(exportRevItem(rev));
+    return items;
+  });
 }
 function updateMenuItem(rev: number): ContextMenuItem {
   const here = wcRev.value === rev;
@@ -887,12 +891,12 @@ async function openAt(file: string, rev: number) {
     const url = file.startsWith("/") ? urlOf(info!.repository_root, file.slice(1)) : urlOf(baseUrl.value ?? info!.url, file);
     await openStore.open([{ name, url, rev }]);
   } catch (e) {
-    pod.result({ wcPath: null, tone: "err", title: t("没能打开 {name}", { name }), sub: toCommandError(e).message.split("\n")[0], persistent: true });
+    pod.result({ wcPath: null, tone: "err", title: () => t("没能打开 {name}", { name }), sub: toCommandError(e).message.split("\n")[0], persistent: true });
   }
 }
 function onFileAct(e: MouseEvent, f: { path: string; action: string }) {
   hs.file = f.path;
-  openContextMenuAt(e.currentTarget as HTMLElement, fileMenuItems(f));
+  openContextMenuAt(e.currentTarget as HTMLElement, () => fileMenuItems(f));
 }
 function savePatchItem(rev: number): ContextMenuItem {
   const e = current.value;
@@ -934,11 +938,13 @@ function exportRevItem(rev: number): ContextMenuItem {
 function detailMore(e: MouseEvent) {
   const rev = current.value?.revision;
   if (rev == null) return;
-  const items: ContextMenuItem[] = [updateMenuItem(rev), savePatchItem(rev), exportRevItem(rev), { label: t("和工作副本比较"), icon: GitCompareArrows, disabled: notLocal(rev), run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) }];
-  if (targetKind.value === "dir" && target.value) {
-    items.splice(1, 0, { label: t("把 {name} 恢复成 r{rev} 的样子…", { name: splitPath(target.value).name, rev }), icon: FileClock, disabled: notLocal(rev), sepBefore: true, run: () => void rs.open(target.value, rev, whoOf(rev)) });
-  }
-  openContextMenuAt(e.currentTarget as HTMLElement, items);
+  openContextMenuAt(e.currentTarget as HTMLElement, () => {
+    const items: ContextMenuItem[] = [updateMenuItem(rev), savePatchItem(rev), exportRevItem(rev), { label: t("和工作副本比较"), icon: GitCompareArrows, disabled: notLocal(rev), run: () => openCompare(rev, "WORKING", fileMode.value ? { file: target.value } : {}) }];
+    if (targetKind.value === "dir" && target.value) {
+      items.splice(1, 0, { label: t("把 {name} 恢复成 r{rev} 的样子…", { name: splitPath(target.value).name, rev }), icon: FileClock, disabled: notLocal(rev), sepBefore: true, run: () => void rs.open(target.value, rev, whoOf(rev)) });
+    }
+    return items;
+  });
 }
 function restoreFileVersion() {
   const rev = current.value?.revision;
@@ -1063,7 +1069,7 @@ const skeletonRows = [[92, 64], [84, 58], [88, 70], [80, 52], [92, 66], [86, 60]
             <span class="t" :title="target"><T k="只看 {name} 的历史"><template #name><b class="mono">{{ splitPath(target).name }}</b></template></T></span>
             <Btn variant="ghost" size="xs" icon :title="t('看整个工作副本')" :aria-label="t('看整个工作副本')" @click="setTarget('')"><X class="ic" /></Btn>
           </div>
-          <div v-if="note" class="h2-note" role="status">{{ note }}</div>
+          <div v-if="note" class="h2-note" role="status">{{ readText(note) }}</div>
 
           <template v-if="search.active">
             <div class="ah-sh">

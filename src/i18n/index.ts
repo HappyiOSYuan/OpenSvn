@@ -1,11 +1,11 @@
 // The page side of i18n: makes `t()` reactive and follows the language of the main process
 // (or of the demo). Import `t` from here in the page; electron/ imports core.ts.
 import { ref } from "vue";
-import { getLang, onLangChange, setLang, setTracker, t, type LangSetting } from "./core.ts";
+import { getLang, onLangChange, readText, setLang, setTracker, t, type LangSetting } from "./core.ts";
 import type { LangState } from "../api/langTypes";
 
-export { t, getLang };
-export type { Lang, LangSetting } from "./core.ts";
+export { t, getLang, readText };
+export type { Lang, LangSetting, LiveText } from "./core.ts";
 export * from "./format.ts";
 
 const version = ref(0);

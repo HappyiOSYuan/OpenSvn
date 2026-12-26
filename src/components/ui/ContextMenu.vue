@@ -3,6 +3,7 @@ import { Check, ChevronDown } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { closeContextMenu, contextMenu } from "../../composables/useContextMenu";
 import { useMoreBelow } from "../../composables/useMoreBelow";
+import { getLang } from "../../i18n";
 
 const root = ref<HTMLElement | null>(null);
 const pos = ref({ x: 0, y: 0 });
@@ -27,19 +28,32 @@ watch(
       window.addEventListener("resize", onResize);
       window.addEventListener("blur", closeContextMenu);
       await nextTick();
-      const el = root.value;
-      if (el) {
-        // Not getBoundingClientRect: the entering menu is still scaled down.
-        pos.value = {
-          x: Math.max(4, Math.min(contextMenu.x, window.innerWidth - el.offsetWidth - 4)),
-          y: Math.max(4, Math.min(contextMenu.y, window.innerHeight - el.offsetHeight - 4)),
-        };
-        el.scrollTop = 0;
+      if (clamp()) {
+        root.value!.scrollTop = 0;
         measure();
       }
     } else {
       unlisten();
     }
+  },
+);
+/** From the original anchor, so a longer text after a language change still fits in the window. */
+function clamp(): boolean {
+  const el = root.value;
+  if (!el) return false;
+  // Not getBoundingClientRect: the entering menu is still scaled down.
+  pos.value = {
+    x: Math.max(4, Math.min(contextMenu.x, window.innerWidth - el.offsetWidth - 4)),
+    y: Math.max(4, Math.min(contextMenu.y, window.innerHeight - el.offsetHeight - 4)),
+  };
+  return true;
+}
+watch(
+  () => getLang(),
+  async () => {
+    if (!contextMenu.open) return;
+    await nextTick();
+    if (contextMenu.open && clamp()) measure();
   },
 );
 function onDoc(e: MouseEvent) {
@@ -71,7 +85,7 @@ function run(i: number) {
 <template>
   <Transition name="pop">
     <div v-if="contextMenu.open" ref="root" class="menu-pop ctx-menu cm" role="menu" :style="style" @scroll="measure" @contextmenu.prevent>
-      <template v-for="(it, i) in contextMenu.items" :key="it.label">
+      <template v-for="(it, i) in contextMenu.items" :key="i">
         <div v-if="it.sepBefore" class="m-sep" />
         <div v-if="it.head" class="m-h">{{ it.label }}</div>
         <button v-else type="button" class="side-menu-item" :class="{ red: it.danger }" :role="it.checked !== undefined ? 'menuitemradio' : 'menuitem'" :aria-checked="it.checked" :disabled="it.disabled" :aria-disabled="it.disabled" @click="!it.disabled && run(i)">

@@ -3,7 +3,7 @@
 import { computed, watch, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useDumpStore, type Job } from "../stores/dump";
-import { LEVEL, usePodStore, type PodEntry } from "../stores/pod";
+import { LEVEL, usePodStore, type EntryInput } from "../stores/pod";
 import { useScheduleStore } from "../stores/schedule";
 import { useServerStore } from "../stores/server";
 import { jobPct, jobText } from "../utils/dump";
@@ -30,7 +30,7 @@ export function useDumpPod() {
   const anyDialog = computed(() => !!(dumps.dlg || sched.dlg || sv.dlg));
   const running = computed(() => dumps.jobs.filter((j) => j.running));
 
-  function show(id: string, fields: (Partial<PodEntry> & { title: string }) | null) {
+  function show(id: string, fields: EntryInput | null) {
     if (!fields) return pod.clear(id);
     const cur = pod.entries.find((e) => e.id === id);
     // Changed in place, like the repository check: progress must not cover newer results.
@@ -46,12 +46,12 @@ export function useDumpPod() {
       "srv-dump",
       j
         ? {
-            title: j.cancelling ? t("正在取消 {repo}", { repo: j.repo }) : j.op === "dump" ? t("正在导出 {repo}", { repo: j.repo }) : t("正在导入 {repo}", { repo: j.repo }),
-            sub: rest ? clauses([jobText(j), t("另有 {n} 个", { n: rest })]) : jobText(j),
+            title: () => (j.cancelling ? t("正在取消 {repo}", { repo: j.repo }) : j.op === "dump" ? t("正在导出 {repo}", { repo: j.repo }) : t("正在导入 {repo}", { repo: j.repo })),
+            sub: () => (rest ? clauses([jobText(j), t("另有 {n} 个", { n: rest })]) : jobText(j)),
             progress: jobPct(j),
             buttons: [
-              { label: t("查看"), kind: "secondary", run: () => dumps.view(j) },
-              { label: t("取消"), kind: "secondary", run: () => void dumps.cancel(j.node, j.repo), disabled: j.cancelling },
+              { label: () => t("查看"), kind: "secondary", run: () => dumps.view(j) },
+              { label: () => t("取消"), kind: "secondary", run: () => void dumps.cancel(j.node, j.repo), disabled: j.cancelling },
             ],
           }
         : null,
@@ -68,19 +68,19 @@ export function useDumpPod() {
       "srv-testrun",
       node && run && !anyDialog.value
         ? {
-            title: run.cancelling ? t("正在取消试跑") : t("正在试跑服务器备份"),
-            sub: run.total ? t("{done} / {total} 个仓库", { done: run.done, total: run.total }) : (run.repo ?? undefined),
+            title: () => (run.cancelling ? t("正在取消试跑") : t("正在试跑服务器备份")),
+            sub: run.total ? () => t("{done} / {total} 个仓库", { done: run.done, total: run.total }) : (run.repo ?? undefined),
             progress: run.total ? Math.min(100, Math.floor((run.done / run.total) * 100)) : null,
             buttons: [
               {
-                label: t("查看"),
+                label: () => t("查看"),
                 kind: "secondary",
                 run: () => {
                   sv.tab = "bak";
                   void router.push(`/server/${encodeURIComponent(node)}/repo/${encodeURIComponent(run.from)}`);
                 },
               },
-              { label: t("取消"), kind: "secondary", run: () => void sched.cancel(node), disabled: run.cancelling },
+              { label: () => t("取消"), kind: "secondary", run: () => void sched.cancel(node), disabled: run.cancelling },
             ],
           }
         : null,

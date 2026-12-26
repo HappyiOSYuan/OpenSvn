@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { T } from "../i18n/T";
-import { t, clauses, monthDay } from "../i18n";
+import { t, clauses, monthDay, type LiveText } from "../i18n";
 import {
   Ban, CircleAlert, CircleCheck, Binary, Copy, FileDown, FolderGit2, Info, ListFilter, LockKeyhole, NotebookPen, RefreshCw, ScrollText, Search, Settings, X, Ellipsis,
 } from "lucide-vue-next";
@@ -246,12 +246,12 @@ const outLines = computed(() => (detail.value?.stdout ? detail.value.stdout.repl
 const errLines = computed(() => (detail.value?.stderr ? detail.value.stderr.replace(/\n$/, "").split("\n") : []));
 const curTab = computed<"out" | "err">(() => tab.value || (detail.value?.result === "failed" && errLines.value.length ? "err" : "out"));
 const lines = computed(() => (curTab.value === "err" ? errLines.value : outLines.value));
-async function copyText(text: string, what: string) {
+async function copyText(text: string, what: LiveText) {
   try {
     await navigator.clipboard.writeText(text);
     pod.result({ wcPath: null, tone: "ok", title: what, ttl: 2200 });
   } catch {
-    pod.result({ wcPath: null, tone: "err", title: t("没能复制"), persistent: true });
+    pod.result({ wcPath: null, tone: "err", title: () => t("没能复制"), persistent: true });
   }
 }
 const cmdPlain = () => detail.value ? `svn ${detail.value.args.join(" ")}` : "";
@@ -268,8 +268,8 @@ async function stop() {
 function moreMenu(e: MouseEvent) {
   const d = detail.value;
   if (!d) return;
-  openContextMenuAt(e.currentTarget as HTMLElement, [
-    { label: t("复制完整命令"), icon: Copy, run: () => void copyText(cmdPlain(), t("已复制命令")) },
+  openContextMenuAt(e.currentTarget as HTMLElement, () => [
+    { label: t("复制完整命令"), icon: Copy, run: () => void copyText(cmdPlain(), () => t("已复制命令")) },
     { label: t("只看这个工作副本"), icon: FolderGit2, disabled: !d.wc, run: () => (st.wc = d.wc ?? "") },
     { label: t("加一条备注"), icon: NotebookPen, run: () => startNote() },
   ]);
@@ -298,7 +298,7 @@ async function saveNote() {
     if (it) it.has_note = d.has_note;
     editing.value = false;
   } catch (e) {
-    pod.result({ wcPath: null, tone: "err", title: t("没能保存备注"), sub: String((e as { message?: string }).message ?? e), persistent: true });
+    pod.result({ wcPath: null, tone: "err", title: () => t("没能保存备注"), sub: String((e as { message?: string }).message ?? e), persistent: true });
   }
 }
 function onNoteKey(e: KeyboardEvent) {
@@ -325,9 +325,9 @@ async function doExport() {
     const name = `${t("opensvn-命令记录")}-${stamp.getFullYear()}${p2(stamp.getMonth() + 1)}${p2(stamp.getDate())}.${exportFmt.value === "json" ? "json" : "log"}`;
     const where = await saveTextFile({ text, defaultName: name, title: t("导出命令记录") });
     exportOpen.value = false;
-    if (where) pod.result({ wcPath: null, tone: "ok", title: t("命令记录已导出"), sub: where, ttl: 4000 });
+    if (where) pod.result({ wcPath: null, tone: "ok", title: () => t("命令记录已导出"), sub: where, ttl: 4000 });
   } catch (e) {
-    pod.result({ wcPath: null, tone: "err", title: t("没能导出"), sub: String((e as { message?: string }).message ?? e), persistent: true });
+    pod.result({ wcPath: null, tone: "err", title: () => t("没能导出"), sub: String((e as { message?: string }).message ?? e), persistent: true });
   } finally {
     exportBusy.value = false;
   }
@@ -436,7 +436,7 @@ const empty = computed(() => !loading.value && !err.value && items.value.length 
           </div>
           <Btn v-if="detail.result === 'running'" size="sm" variant="out" @click="stop"><X class="ic sm" />{{ t("停止") }}</Btn>
           <Btn v-if="xfSession" size="sm" variant="out" @click="tfs.openPanel(xfSession.id); router.push('/workspace')">{{ t("传输清单") }}</Btn>
-          <Btn size="sm" variant="out" @click="copyText(cmdPlain(), t('已复制命令'))"><Copy class="ic sm" />{{ t("复制命令") }}</Btn>
+          <Btn size="sm" variant="out" @click="copyText(cmdPlain(), () => t('已复制命令'))"><Copy class="ic sm" />{{ t("复制命令") }}</Btn>
           <Btn size="sm" variant="ghost" icon :title="t('更多')" :aria-label="t('更多')" @click="moreMenu"><Ellipsis class="ic" /></Btn>
         </div>
         <div class="cl-cmd mono">
@@ -456,7 +456,7 @@ const empty = computed(() => !loading.value && !err.value && items.value.length 
         <div class="cl-tabs">
           <Seg :model-value="curTab" :options="[{ value: 'out', label: t('输出') + (outLines.length ? ' ' + outLines.length : '') }, { value: 'err', label: t('错误') + (errLines.length ? ' ' + errLines.length : '') }]" @update:model-value="tab = $event as 'out' | 'err'" />
           <span class="sp"></span>
-          <Btn size="xs" variant="ghost" icon :title="t('复制输出')" :aria-label="t('复制输出')" :disabled="!lines.length" @click="copyText(lines.join('\n'), t('已复制输出'))"><Copy class="ic" /></Btn>
+          <Btn size="xs" variant="ghost" icon :title="t('复制输出')" :aria-label="t('复制输出')" :disabled="!lines.length" @click="copyText(lines.join('\n'), () => t('已复制输出'))"><Copy class="ic" /></Btn>
         </div>
         <div class="cl-ob">
           <div v-if="detail.binary_size && curTab === 'out'" class="cl-bin"><Binary class="ic" /><span>{{ t("二进制输出，{size}，没有存", { size: sizeText(detail.binary_size) }) }}</span></div>

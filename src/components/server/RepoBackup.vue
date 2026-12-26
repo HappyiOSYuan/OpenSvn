@@ -139,7 +139,7 @@ async function saveDir() {
     try {
       await sv.setBackupDir(v);
     } catch (e) {
-      sv.failPod("srv-err", t("没能更改备份目录"), e);
+      sv.failPod("srv-err", () => t("没能更改备份目录"), e);
     }
   }
 }

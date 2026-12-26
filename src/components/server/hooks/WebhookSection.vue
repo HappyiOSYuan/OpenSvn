@@ -55,7 +55,7 @@ async function test() {
   }
   if (key !== `${sv.nodeId}\n${sv.curRepo}`) return;
   tested.value = { url: notify.value.url, error: error === null ? null : hideUrl(error, url) };
-  if (error === null) pod.result({ id: "srv-hook-notify", wcPath: null, title: t("测试消息已发送"), ttl: 4000 });
+  if (error === null) pod.result({ id: "srv-hook-notify", wcPath: null, title: () => t("测试消息已发送"), ttl: 4000 });
 }
 const valid = computed(() => /^https?:\/\/\S+$/i.test(notify.value.url.trim()));
 </script>

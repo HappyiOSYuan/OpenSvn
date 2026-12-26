@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { t, listText } from "../i18n";
+import { t, listText, getLang } from "../i18n";
 import { useMoreBelow } from "../composables/useMoreBelow";
 import {
   ExternalLink,
@@ -475,10 +475,10 @@ async function confirmRun(skipSnapshot = false) {
   working.value = c.kind;
   snapErr.value = "";
   const spec = {
-    revert: { task: t("正在还原 {n} 个文件", { n }), side: t("正在还原…"), ok: t("已还原 {n} 个文件", { n }), fail: t("还原失败") },
-    delete: { task: t("正在删除 {n} 个文件", { n }), side: t("正在删除…"), ok: t("已将 {n} 个文件移到{trash}", { n, trash: trashName() }), fail: t("删除失败") },
-    add: { task: t("正在加入 {n} 个文件", { n }), side: t("正在加入…"), ok: t("已加入 {n} 个文件", { n }), fail: t("加入失败") },
-    cleanup: { task: t("正在清理工作副本"), side: t("正在清理…"), ok: t("清理完成"), fail: t("清理失败") },
+    revert: { task: () => t("正在还原 {n} 个文件", { n }), side: () => t("正在还原…"), ok: () => t("已还原 {n} 个文件", { n }), fail: () => t("还原失败") },
+    delete: { task: () => t("正在删除 {n} 个文件", { n }), side: () => t("正在删除…"), ok: () => t("已将 {n} 个文件移到{trash}", { n, trash: trashName() }), fail: () => t("删除失败") },
+    add: { task: () => t("正在加入 {n} 个文件", { n }), side: () => t("正在加入…"), ok: () => t("已加入 {n} 个文件", { n }), fail: () => t("加入失败") },
+    cleanup: { task: () => t("正在清理工作副本"), side: () => t("正在清理…"), ok: () => t("清理完成"), fail: () => t("清理失败") },
   }[c.kind];
   const id = `ws-${c.kind}:${wcPath}`;
   pod.task({ id, wcPath, title: spec.task, sub: c.kind === "cleanup" ? "svn cleanup" : undefined, sideText: spec.side });
@@ -508,9 +508,9 @@ async function confirmRun(skipSnapshot = false) {
     let offered = false;
     if (kept && snapshotId) {
       const unsaved = c.kind === "delete" ? await tm.unsavedOf(wcPath, snapshotId) : 0;
-      offered = tm.offerUndo(wcPath, snapshotId, spec.ok, unsaved ? t("{n} 个超过 50 MB，没有存快照", { n: unsaved }) : undefined);
+      offered = tm.offerUndo(wcPath, snapshotId, spec.ok, unsaved ? () => t("{n} 个超过 50 MB，没有存快照", { n: unsaved }) : undefined);
     }
-    if (!offered) pod.result({ wcPath, tone: "ok", title: spec.ok, sub: c.kind === "add" ? t("提交时会一起上传") : c.kind === "cleanup" ? t("工作副本的锁已解除") : undefined });
+    if (!offered) pod.result({ wcPath, tone: "ok", title: spec.ok, sub: c.kind === "add" ? () => t("提交时会一起上传") : c.kind === "cleanup" ? () => t("工作副本的锁已解除") : undefined });
     if (kept) {
       await foldAway(c.files);
       view.selected = [];
@@ -573,7 +573,11 @@ interface MenuItem {
   sep?: boolean;
   run?: (at: { x: number; y: number }) => void;
 }
-const menu = ref<{ x: number; y: number; right: boolean; w?: number; items: MenuItem[] } | null>(null);
+/** `ax, ay` is where it was opened; `items` is worked out again when the language changes, so the open menu follows it. */
+const menu = ref<{ ax: number; ay: number; right: boolean; w?: number; items: () => MenuItem[] } | null>(null);
+const menuItems = computed(() => (menu.value ? menu.value.items() : []));
+/** Where the menu is drawn: the anchor, moved back inside the window once it is measured. */
+const menuPos = ref({ x: 0, y: 0 });
 const menuEl = ref<HTMLElement | null>(null);
 const { more: menuMore, measure: measureMenu } = useMoreBelow(menuEl);
 function closeMenu() {
@@ -588,18 +592,33 @@ function onMenuKey(e: KeyboardEvent) {
     closeMenu();
   }
 }
+/** Keep it inside the window, from the anchor it was opened at. */
+function placeMenu(): HTMLElement | null {
+  const el = menuEl.value;
+  const m = menu.value;
+  if (!el || !m) return null;
+  // not getBoundingClientRect: the entering menu is still scaled down
+  menuPos.value = { x: Math.max(8, Math.min(m.ax, window.innerWidth - el.offsetWidth - 8)), y: Math.max(8, Math.min(m.ay, window.innerHeight - el.offsetHeight - 8)) };
+  return el;
+}
+watch(
+  () => getLang(),
+  async () => {
+    if (!menu.value) return;
+    await nextTick();
+    if (placeMenu()) measureMenu();
+  },
+);
 watch(menu, async (m, old) => {
+  if (m) menuPos.value = { x: m.ax, y: m.ay };
   if (m && !old) {
     pod.pushOverlay();
     document.addEventListener("mousedown", onDocDown, true);
     document.addEventListener("keydown", onMenuKey, true);
     window.addEventListener("blur", closeMenu);
     await nextTick();
-    // keep it inside the window
-    const el = menuEl.value;
-    if (el && menu.value) {
-      // not getBoundingClientRect: the entering menu is still scaled down
-      menu.value = { ...menu.value, x: Math.max(8, Math.min(menu.value.x, window.innerWidth - el.offsetWidth - 8)), y: Math.max(8, Math.min(menu.value.y, window.innerHeight - el.offsetHeight - 8)) };
+    const el = placeMenu();
+    if (el) {
       el.scrollTop = 0;
       measureMenu();
     }
@@ -618,7 +637,7 @@ onBeforeUnmount(() => {
 });
 function runMenu(it: MenuItem) {
   if (it.disabled || it.head || it.sep) return;
-  const at = { x: menu.value?.x ?? 0, y: menu.value?.y ?? 0 };
+  const at = { x: menuPos.value.x, y: menuPos.value.y };
   closeMenu();
   it.run?.(at);
 }
@@ -750,8 +769,7 @@ function menuFor(item: Item): MenuItem[] {
 }
 function openRowMenu(item: Item, x: number, y: number) {
   if (locked.value) return;
-  const items = menuFor(item);
-  if (items.length) menu.value = { x, y, right: false, items };
+  if (menuFor(item).length) menu.value = { ax: x, ay: y, right: false, items: () => menuFor(item) };
 }
 function onRowMenu(e: MouseEvent, item: Item) {
   if (locked.value) return;
@@ -785,10 +803,10 @@ function openMore(e: MouseEvent) {
   const r = anchor.getBoundingClientRect();
   if (menu.value) return closeMenu();
   menu.value = {
-    x: r.right - 244,
-    y: r.bottom + 6,
+    ax: r.right - 244,
+    ay: r.bottom + 6,
     right: true,
-    items: [
+    items: () => [
       { label: t("在仓库里浏览"), sub: t("打开 {wc}，停在 {branch}", { wc: ws.list.find((x) => x.path === path.value)?.name ?? "", branch: br.cur.name }), icon: FolderTree, run: () => void browseInRepo() },
       SEP,
       { label: t("切换分支或标签…"), sub: "⌘B", icon: GitBranch, run: () => br.openMenu(anchor) },
@@ -839,7 +857,7 @@ watch(
   [firstLoad, path],
   ([first, p], [, oldP]) => {
     if (oldP) pod.clear(`ws-status:${oldP}`);
-    if (first && p) pod.task({ id: `ws-status:${p}`, wcPath: p, title: t("正在读取工作副本状态"), sub: "svn status" });
+    if (first && p) pod.task({ id: `ws-status:${p}`, wcPath: p, title: () => t("正在读取工作副本状态"), sub: "svn status" });
     else if (p) pod.clear(`ws-status:${p}`);
   },
   { immediate: true },
@@ -1115,8 +1133,8 @@ async function fixAllPairs() {
   <!-- 菜单 -->
   <Teleport to="body">
     <Transition name="pop">
-      <div v-if="menu" ref="menuEl" :class="['menu-pop', 'ctx-menu', 'ws-menu', 'cm', { right: menu.right }]" role="menu" @scroll="measureMenu" :style="{ left: menu.x + 'px', top: menu.y + 'px', ...(menu.w ? { width: menu.w + 'px' } : {}) }" @contextmenu.prevent>
-        <template v-for="(it, i) in menu.items" :key="i">
+      <div v-if="menu" ref="menuEl" :class="['menu-pop', 'ctx-menu', 'ws-menu', 'cm', { right: menu.right }]" role="menu" @scroll="measureMenu" :style="{ left: menuPos.x + 'px', top: menuPos.y + 'px', ...(menu.w ? { width: menu.w + 'px' } : {}) }" @contextmenu.prevent>
+        <template v-for="(it, i) in menuItems" :key="i">
           <div v-if="it.sep" class="m-sep" role="separator" />
           <button v-else type="button" :class="['side-menu-item', { red: it.danger }]" role="menuitem" :disabled="it.disabled" @click="runMenu(it)">
             <component :is="it.icon" v-if="it.icon" class="ic" />

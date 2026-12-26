@@ -55,6 +55,16 @@ export function fill(text: string, params?: Params): string {
   });
 }
 
+/** Text that can be worked out again when the language changes: a plain string (stays as it is), or a function. */
+export type LiveText = string | (() => string);
+
+/** The text in the current language. A plain string stays unchanged; a function tracks the language and is called now. */
+export function readText(src: LiveText): string {
+  if (typeof src !== "function") return src;
+  track();
+  return src();
+}
+
 /**
  * `t("已选 {n} 个", { n })`. `ctx` tells two uses of one Chinese text apart: `t("关", { ctx: "switch" })`
  * is looked up as `关##switch` and shows as `关` in Chinese. A text without a translation shows in Chinese.

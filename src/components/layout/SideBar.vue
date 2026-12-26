@@ -109,15 +109,15 @@ async function removeFromList(w: { path: string; name: string }) {
   try {
     await ws.remove(w.path);
   } catch (e) {
-    pod.result({ wcPath: null, tone: "err", title: t("没能从列表移除 {name}", { name: w.name }), sub: toCommandError(e).message.split("\n")[0] });
+    pod.result({ wcPath: null, tone: "err", title: () => t("没能从列表移除 {name}", { name: w.name }), sub: toCommandError(e).message.split("\n")[0] });
     return;
   }
   // Before the pod: a change of view takes an undo away.
   await afterGone(w.path, previous === w.path, next);
   pod.undo({
     wcPath: null,
-    title: t("已从列表移除 {name}", { name: w.name }),
-    sub: t("电脑上的文件没有动"),
+    title: () => t("已从列表移除 {name}", { name: w.name }),
+    sub: () => t("电脑上的文件没有动"),
     seconds: 10,
     onUndo: () => void restore(w, previous),
   });
@@ -128,7 +128,7 @@ async function restore(w: { path: string; name: string }, previous: string | nul
     ws.select(previous ?? w.path);
     if (route.name === "welcome") void router.push("/workspace");
   } catch (e) {
-    pod.result({ wcPath: null, tone: "err", title: t("没能把 {name} 加回列表", { name: w.name }), sub: toCommandError(e).message.split("\n")[0] });
+    pod.result({ wcPath: null, tone: "err", title: () => t("没能把 {name} 加回列表", { name: w.name }), sub: toCommandError(e).message.split("\n")[0] });
   }
 }
 async function onTrashed(path: string) {
@@ -138,13 +138,14 @@ async function onTrashed(path: string) {
   trashing.value = null;
   await ws.load();
   await afterGone(path, wasCurrent, next);
-  pod.result({ wcPath: null, tone: "ok", ttl: 6000, title: t("已把 {name} 移到{trash}", { name, trash: trashName() }), sub: t("服务器上的仓库不受影响。") });
+  pod.result({ wcPath: null, tone: "ok", ttl: 6000, title: () => t("已把 {name} 移到{trash}", { name, trash: trashName() }), sub: () => t("服务器上的仓库不受影响。") });
 }
 
 /** Right-click on a working copy card: terminal, folder, path, address, log, and taking it away. */
 function wcMenu(e: MouseEvent, w: WorkspaceEntry) {
-  const busy = busyReason(w.path);
-  openContextMenu(e, [
+  openContextMenu(e, () => {
+    const busy = busyReason(w.path);
+    return [
     { label: w.name, head: true, run: () => undefined },
     { label: t("在终端中打开"), icon: Terminal, run: () => void extras.openInTerminal(w.path, w.path) },
     { label: t("在{app}中显示", { app: fileManagerName() }), icon: FolderOpen, run: () => void revealInFolder(w.path) },
@@ -161,7 +162,8 @@ function wcMenu(e: MouseEvent, w: WorkspaceEntry) {
       sub: busy || (w.missing ? t("文件夹已经不在了") : undefined),
       run: () => (trashing.value = w),
     },
-  ]);
+    ];
+  });
 }
 
 const hasWc = computed(() => ws.list.length > 0);

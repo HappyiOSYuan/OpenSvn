@@ -302,11 +302,11 @@ export const useWcStore = defineStore("wc", () => {
           wcPath: path,
           tone: "err",
           persistent: true,
-          title: t("更新没有执行：快照没存好"),
+          title: () => t("更新没有执行：快照没存好"),
           sub: err.message.split("\n")[0],
           buttons: [
-            { label: t("不存快照，仍要更新"), kind: "secondary", run: () => { usePodStore().clear(id); void runUpdate(path, true, opts); } },
-            { label: t("重试"), kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
+            { label: () => t("不存快照，仍要更新"), kind: "secondary", run: () => { usePodStore().clear(id); void runUpdate(path, true, opts); } },
+            { label: () => t("重试"), kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
           ],
         });
         return null;
@@ -319,11 +319,11 @@ export const useWcStore = defineStore("wc", () => {
           wcPath: path,
           tone: "err",
           persistent: true,
-          title: t("更新失败：{error}", { error: sshShort(err) }),
-          sub: t("工作副本没有变化"),
+          title: () => t("更新失败：{error}", { error: sshShort(err) }),
+          sub: () => t("工作副本没有变化"),
           buttons: [
-            { label: t("看原因"), kind: "link", run: () => useAccessStore().showSsh(err, () => { usePodStore().clear(id); void runUpdate(path, skipSnapshot, opts); }) },
-            { label: t("重试"), kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
+            { label: () => t("看原因"), kind: "link", run: () => useAccessStore().showSsh(err, () => { usePodStore().clear(id); void runUpdate(path, skipSnapshot, opts); }) },
+            { label: () => t("重试"), kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
           ],
         });
         return null;
@@ -337,11 +337,11 @@ export const useWcStore = defineStore("wc", () => {
           wcPath: path,
           tone: "err",
           persistent: true,
-          title: net ? t("更新失败：没能连接服务器") : t("更新失败"),
-          sub: net ? t("工作副本没有变化") : t("查看原因了解详情"),
+          title: net ? () => t("更新失败：没能连接服务器") : () => t("更新失败"),
+          sub: net ? () => t("工作副本没有变化") : () => t("查看原因了解详情"),
           buttons: [
-            { label: t("查看原因"), kind: "link", run: () => { if (updateFail.value) updateFail.value.open = true; } },
-            { label: t("重试"), kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
+            { label: () => t("查看原因"), kind: "link", run: () => { if (updateFail.value) updateFail.value.open = true; } },
+            { label: () => t("重试"), kind: "primary", run: () => { usePodStore().clear(id); void runUpdate(path, false, opts); } },
           ],
         });
       }

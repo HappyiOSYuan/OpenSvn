@@ -13,7 +13,7 @@ import Seg from "../ui/Seg.vue";
 import AclCell from "./AclCell.vue";
 import SvSkeleton from "./SvSkeleton.vue";
 import PopMenu, { type PopItem } from "./PopMenu.vue";
-import { listText, t } from "../../i18n";
+import { listText, t, type LiveText } from "../../i18n";
 
 const sv = useServerStore();
 const copyPerms = useCopyPermsStore();
@@ -35,19 +35,19 @@ const sharedNote = computed(() => {
   return parts.length ? sentences(...parts, g ? sentences(t("改它们会影响共用的仓库；"), scoped) : t("改它们会影响共用的仓库。")) : "";
 });
 
-async function guard(fn: () => Promise<unknown>, title: string) {
+async function guard(fn: () => Promise<unknown>, title: LiveText) {
   try {
     await fn();
   } catch (e) {
     sv.failPod("srv-err", title, e);
   }
 }
-const leave = (user: string, g: string) => guard(() => sv.setMembers(g, (u.value?.groups.find((x) => x.name === g)?.members ?? []).filter((m) => m !== user)), t("没能移出组"));
+const leave = (user: string, g: string) => guard(() => sv.setMembers(g, (u.value?.groups.find((x) => x.name === g)?.members ?? []).filter((m) => m !== user)), () => t("没能移出组"));
 const joinItems = (user: string): PopItem[] => (u.value?.groups ?? []).filter((g) => !g.members.includes(user)).map((g) => ({ key: g.name, label: `@${g.name}`, icon: Users }));
-const join = (user: string, g: string) => guard(() => sv.setMembers(g, [...(u.value?.groups.find((x) => x.name === g)?.members ?? []), user]), t("没能加入组"));
+const join = (user: string, g: string) => guard(() => sv.setMembers(g, [...(u.value?.groups.find((x) => x.name === g)?.members ?? []), user]), () => t("没能加入组"));
 const addMemberItems = (g: string): PopItem[] => (u.value?.users ?? []).filter((x) => !(u.value?.groups.find((y) => y.name === g)?.members ?? []).includes(x.name)).map((x) => ({ key: x.name, label: x.name, icon: User }));
-const dropMember = (g: string, m: string) => guard(() => sv.setMembers(g, (u.value?.groups.find((x) => x.name === g)?.members ?? []).filter((x) => x !== m)), t("没能移出成员"));
-const delGroup = (g: string) => guard(() => sv.removeGroup(g), t("没能删除组"));
+const dropMember = (g: string, m: string) => guard(() => sv.setMembers(g, (u.value?.groups.find((x) => x.name === g)?.members ?? []).filter((x) => x !== m)), () => t("没能移出成员"));
+const delGroup = (g: string) => guard(() => sv.removeGroup(g), () => t("没能删除组"));
 
 // ---- 权限表 ----
 const selUser = computed(() => (sv.selPerson && !sv.selPerson.startsWith("@") && u.value?.users.some((x) => x.name === sv.selPerson) ? sv.selPerson : null));
@@ -89,7 +89,7 @@ const usedBy = computed(() => {
 });
 const hasGlobal = (p: string) => p !== "/" && !!sv.workParsed?.sections.some((s) => s.repo === null && s.path === p && s.rules.length);
 const rowItems = computed<PopItem[]>(() => [{ key: "move", label: t("改成只对 {repo} 生效", { repo: sv.curRepo ?? "" }), sub: t("其他仓库不再用这一段的规则") }]);
-const moveRow = (p: string) => guard(() => sv.moveToRepo(p), t("没能改成只对这个仓库生效"));
+const moveRow = (p: string) => guard(() => sv.moveToRepo(p), () => t("没能改成只对这个仓库生效"));
 const tableEl = ref<HTMLElement | null>(null);
 async function ownColumn(name: string) {
   sv.addPrincipal(name);
@@ -119,7 +119,7 @@ function cellItems(p: string, c: string): PopItem[] {
 async function pickCell(p: string, c: string, k: string) {
   morph.value = `${p}\u0000${c}`;
   window.setTimeout(() => (morph.value = ""), 400);
-  await guard(() => sv.setCell(p, c, k === "inh" ? null : k === "no" ? "" : (k as "rw" | "r")), t("没能改这一格"));
+  await guard(() => sv.setCell(p, c, k === "inh" ? null : k === "no" ? "" : (k as "rw" | "r")), () => t("没能改这一格"));
 }
 const effCell = (p: string): Cell => sv.effective[p] ?? { v: "", inh: true, from: null };
 

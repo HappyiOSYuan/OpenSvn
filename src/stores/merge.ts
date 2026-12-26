@@ -337,11 +337,11 @@ export const useMergeStore = defineStore("merge", () => {
     pod.task({
       id,
       wcPath: p,
-      title: t("正在合并 {full}", { full: s.full }),
-      sub: t("正在存快照"),
-      sideText: t("正在合并 {name}…", { name: s.name }),
+      title: () => t("正在合并 {full}", { full: s.full }),
+      sub: () => t("正在存快照"),
+      sideText: () => t("正在合并 {name}…", { name: s.name }),
       progress: null,
-      buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("merge").catch(() => undefined) }],
+      buttons: [{ label: () => t("取消"), kind: "secondary", run: () => void svnCancel("merge").catch(() => undefined) }],
     });
     let off: (() => void) | null = null;
     let seen = 0;
@@ -351,8 +351,8 @@ export const useMergeStore = defineStore("merge", () => {
         const m = /Merging r(\d+)/.exec(e.line);
         if (m) {
           seen++;
-          pod.progress(id, total ? Math.min(95, Math.round((seen / total) * 90)) : null, t("r{rev}，第 {seen} / {total} 个版本", { rev: m[1], seen: Math.min(seen, total), total }));
-        } else if (seen === 0) pod.progress(id, null, t("正在合并"));
+          pod.progress(id, total ? Math.min(95, Math.round((seen / total) * 90)) : null, () => t("r{rev}，第 {seen} / {total} 个版本", { rev: m[1], seen: Math.min(seen, total), total }));
+        } else if (seen === 0) pod.progress(id, null, () => t("正在合并"));
       });
       const r = await runWithAuth((c) => svnMerge(p, url, revs, c));
       off?.();
@@ -381,16 +381,16 @@ export const useMergeStore = defineStore("merge", () => {
       await wc.refresh(p);
       useWsViewStore().stamp++;
       const n = r.conflicts.length;
-      const undoBtn = { label: t("撤销合并"), kind: "secondary" as const, run: () => askUndo(rec.snapshotId) };
+      const undoBtn = { label: () => t("撤销合并"), kind: "secondary" as const, run: () => askUndo(rec.snapshotId) };
       if (n) {
         pod.result({
           id: `merge-done:${p}`,
           wcPath: p,
           tone: "warn",
           persistent: true,
-          title: t("已合并 {count} 个版本，{n} 个文件有冲突", { count: rec.count, n }),
-          sub: t("{file} 要先解决才能提交", { file: r.conflicts[0].split("/").pop() ?? "" }),
-          buttons: [undoBtn, { label: t("去解决"), kind: "primary", run: () => goto("/conflict") }],
+          title: () => t("已合并 {count} 个版本，{n} 个文件有冲突", { count: rec.count, n }),
+          sub: () => t("{file} 要先解决才能提交", { file: r.conflicts[0].split("/").pop() ?? "" }),
+          buttons: [undoBtn, { label: () => t("去解决"), kind: "primary", run: () => goto("/conflict") }],
         });
       } else {
         pod.result({
@@ -398,9 +398,9 @@ export const useMergeStore = defineStore("merge", () => {
           wcPath: p,
           tone: "ok",
           ttl: 6000,
-          title: t("已合并 {count} 个版本", { count: rec.count }),
-          sub: t("结果在工作副本里，还没提交"),
-          buttons: [undoBtn, { label: t("去提交"), kind: "primary", run: () => goto("/commit") }],
+          title: () => t("已合并 {count} 个版本", { count: rec.count }),
+          sub: () => t("结果在工作副本里，还没提交"),
+          buttons: [undoBtn, { label: () => t("去提交"), kind: "primary", run: () => goto("/commit") }],
         });
       }
     } catch (e) {
@@ -439,11 +439,11 @@ export const useMergeStore = defineStore("merge", () => {
           wcPath: p,
           tone: "err",
           persistent: true,
-          title: err.kind === "cancelled" ? t("已取消合并，没有做完") : net ? t("合并中断了：没能连接服务器") : t("合并中断了"),
-          sub: t("工作副本里留下了已合并的部分"),
+          title: err.kind === "cancelled" ? () => t("已取消合并，没有做完") : net ? () => t("合并中断了：没能连接服务器") : () => t("合并中断了"),
+          sub: () => t("工作副本里留下了已合并的部分"),
           buttons: [
-            { label: t("查看原因"), kind: "link", run: () => br.showFail(t("合并中断了"), err.message) },
-            { label: t("撤销合并"), kind: "primary", run: () => askUndo(rec.snapshotId) },
+            { label: () => t("查看原因"), kind: "link", run: () => br.showFail(t("合并中断了"), err.message) },
+            { label: () => t("撤销合并"), kind: "primary", run: () => askUndo(rec.snapshotId) },
           ],
         });
         return;
@@ -453,9 +453,9 @@ export const useMergeStore = defineStore("merge", () => {
         wcPath: p,
         tone: "err",
         persistent: true,
-        title: t("合并失败"),
-        sub: t("工作副本没有变化"),
-        buttons: [{ label: t("查看原因"), kind: "link", run: () => br.showFail(t("合并失败"), err.message) }],
+        title: () => t("合并失败"),
+        sub: () => t("工作副本没有变化"),
+        buttons: [{ label: () => t("查看原因"), kind: "link", run: () => br.showFail(t("合并失败"), err.message) }],
       });
     } finally {
       running.value = false;
@@ -510,10 +510,10 @@ export const useMergeStore = defineStore("merge", () => {
         persistent: bad > 0,
         ttl: 5000,
         title: bad
-          ? undo.revert ? t("退回操作前没有完全完成，{n} 个文件没有处理", { n: bad }) : t("撤销合并没有完全完成，{n} 个文件没有处理", { n: bad })
-          : undo.revert ? t("已退回到撤销之前") : t("已撤销合并"),
-        sub: bad ? r.failed[0] : t("工作副本回到 r{baseRev}，没有本地改动", { baseRev: undo.baseRev ?? br.curRev ?? "" }),
-        buttons: snapId ? [{ label: t("在时光机里看"), kind: "link", run: () => void tm.openDrawer({ snapId }) }] : [],
+          ? undo.revert ? () => t("退回操作前没有完全完成，{n} 个文件没有处理", { n: bad }) : () => t("撤销合并没有完全完成，{n} 个文件没有处理", { n: bad })
+          : undo.revert ? () => t("已退回到撤销之前") : () => t("已撤销合并"),
+        sub: bad ? r.failed[0] : (() => { const baseRev = undo.baseRev ?? br.curRev ?? ""; return () => t("工作副本回到 r{baseRev}，没有本地改动", { baseRev }); })(),
+        buttons: snapId ? [{ label: () => t("在时光机里看"), kind: "link", run: () => void tm.openDrawer({ snapId }) }] : [],
       });
     } catch (e) {
       undo.busy = false;
@@ -523,9 +523,9 @@ export const useMergeStore = defineStore("merge", () => {
         wcPath: p,
         tone: "err",
         persistent: true,
-        title: undo.revert ? t("退回操作前失败") : t("撤销合并失败"),
+        title: undo.revert ? () => t("退回操作前失败") : () => t("撤销合并失败"),
         sub: err.message.split("\n")[0],
-        buttons: [{ label: t("查看原因"), kind: "link", run: () => br.showFail(t("撤销合并失败"), err.message, () => askUndo(id)) }],
+        buttons: [{ label: () => t("查看原因"), kind: "link", run: () => br.showFail(t("撤销合并失败"), err.message, () => askUndo(id)) }],
       });
     }
   }
@@ -595,7 +595,7 @@ export const useMergeStore = defineStore("merge", () => {
     const p = path.value;
     const rj = rejectionOf(p);
     await copyText(rj ? rj.hook || rj.message : "");
-    pod.result({ wcPath: p, tone: "ok", ttl: 4000, title: t("已复制钩子输出"), sub: t("可以直接粘贴给发布负责人") });
+    pod.result({ wcPath: p, tone: "ok", ttl: 4000, title: () => t("已复制钩子输出"), sub: () => t("可以直接粘贴给发布负责人") });
     rejDlg.open = false;
   }
   async function copyAdminNote() {
@@ -605,9 +605,9 @@ export const useMergeStore = defineStore("merge", () => {
       wcPath: p,
       tone: "ok",
       ttl: 6000,
-      title: t("已复制给管理员的说明"),
-      sub: t("可以直接粘贴到聊天或邮件里"),
-      buttons: recordOf(p) ? [{ label: t("撤销这次合并"), kind: "link", run: () => askUndo(recordOf(p)?.snapshotId) }] : [],
+      title: () => t("已复制给管理员的说明"),
+      sub: () => t("可以直接粘贴到聊天或邮件里"),
+      buttons: recordOf(p) ? [{ label: () => t("撤销这次合并"), kind: "link", run: () => askUndo(recordOf(p)?.snapshotId) }] : [],
     });
     rejDlg.open = false;
   }

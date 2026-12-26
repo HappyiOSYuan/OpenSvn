@@ -166,8 +166,9 @@ const showFollow = computed(() => !follow.value && running.value && filter.value
 const done = computed(() => c.value.done);
 async function copyRev() {
   if (!s.value?.revision) return;
-  await copyText(`r${s.value.revision}`);
-  toast.success(t("已复制 r{revision}", { revision: s.value.revision }));
+  const revision = s.value.revision;
+  await copyText(`r${revision}`);
+  toast.success(() => t("已复制 r{revision}", { revision }));
 }
 function toHistory() {
   tf.closePanel();
@@ -189,7 +190,7 @@ async function undoUpdate() {
     }
   }
   if (!id) {
-    toast.error(t("没有找到这次更新的快照"));
+    toast.error(() => t("没有找到这次更新的快照"));
     return;
   }
   tf.closePanel();

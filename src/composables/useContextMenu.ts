@@ -1,4 +1,4 @@
-import { reactive } from "vue";
+import { computed, reactive, shallowRef } from "vue";
 import type { Component } from "vue";
 
 export interface ContextMenuItem {
@@ -18,19 +18,28 @@ export interface ContextMenuItem {
   run: () => void;
 }
 
+/** The items, or a function that makes them: a function is worked out again when the language changes, so an open menu follows it. */
+export type ContextMenuSource = ContextMenuItem[] | (() => ContextMenuItem[]);
+
+const source = shallowRef<ContextMenuSource>([]);
+const current = computed<ContextMenuItem[]>(() => (typeof source.value === "function" ? source.value() : source.value));
+const makeItems = (src: ContextMenuSource): ContextMenuItem[] => (typeof src === "function" ? src() : src);
+
 /** One shared context menu for the whole app (rendered by ContextMenu.vue). */
 export const contextMenu = reactive({
   open: false,
   x: 0,
   y: 0,
-  items: [] as ContextMenuItem[],
+  get items(): ContextMenuItem[] {
+    return current.value;
+  },
 });
 
-export function openContextMenu(e: MouseEvent, items: ContextMenuItem[]) {
-  if (!items.length) return;
+export function openContextMenu(e: MouseEvent, items: ContextMenuSource) {
+  if (!makeItems(items).length) return;
   e.preventDefault();
   e.stopPropagation();
-  contextMenu.items = items;
+  source.value = items;
   contextMenu.x = e.clientX;
   contextMenu.y = e.clientY;
   contextMenu.open = true;
@@ -41,10 +50,10 @@ export function closeContextMenu() {
 }
 
 /** Open the menu under a button (right edge aligned), for a "…" or "更多" button. */
-export function openContextMenuAt(el: HTMLElement, items: ContextMenuItem[]) {
-  if (!items.length) return;
+export function openContextMenuAt(el: HTMLElement, items: ContextMenuSource) {
+  if (!makeItems(items).length) return;
   const r = el.getBoundingClientRect();
-  contextMenu.items = items;
+  source.value = items;
   contextMenu.x = Math.max(8, r.right - 248);
   contextMenu.y = r.bottom + 6;
   contextMenu.open = true;

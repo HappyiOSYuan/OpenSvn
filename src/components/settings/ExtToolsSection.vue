@@ -97,7 +97,7 @@ async function tryIt() {
   tried.value = true;
   try {
     await extToolTry(cmd, "diff");
-    pod.result({ wcPath: null, tone: "ok", title: t("已用自定义命令打开一对示例文件"), sub: t("看到两个文件并排就说明命令能用"), ttl: 4000 });
+    pod.result({ wcPath: null, tone: "ok", title: () => t("已用自定义命令打开一对示例文件"), sub: () => t("看到两个文件并排就说明命令能用"), ttl: 4000 });
   } catch (e) {
     errDiff.value = toCommandError(e).message;
   } finally {

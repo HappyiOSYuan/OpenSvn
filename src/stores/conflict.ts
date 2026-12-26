@@ -17,7 +17,7 @@ import { useTmStore } from "./timemachine";
 import { useToastStore } from "./toast";
 import { useWcStore } from "./wc";
 import { useWsViewStore } from "./wsView";
-import { t } from "../i18n";
+import { t, type LiveText } from "../i18n";
 
 export interface BlockSel {
   mode: BlockMode;
@@ -280,7 +280,7 @@ export const useConflictStore = defineStore("conflict", () => {
     st: FileState,
     job: () => Promise<{ trashed?: boolean; snapshot_id?: string | null } | void>,
     tag: string,
-    undoTitle?: string,
+    undoTitle?: LiveText,
   ) {
     st.save = "saving";
     st.saveError = "";
@@ -291,7 +291,7 @@ export const useConflictStore = defineStore("conflict", () => {
       await afterResolved(wc, file, tag);
       // 处理前的版本存了快照：状态舱进入撤销形态；没有快照时才提示「移到回收站」
       const offered = !!(r && undoTitle && useTmStore().offerUndo(wc, r.snapshot_id, undoTitle));
-      if (r && r.trashed && !offered) toast.success(plat(t("你的版本已移到回收站")));
+      if (r && r.trashed && !offered) toast.success(() => plat(t("你的版本已移到回收站")));
       return true;
     } catch (e) {
       const err = toCommandError(e);
@@ -317,14 +317,14 @@ export const useConflictStore = defineStore("conflict", () => {
       choice: s.mode as BlockChoice["choice"],
       ...(s.mode === "manual" ? { text: s.text } : {}),
     }));
-    return run(wc, file, st, () => svnResolveBlocks(wc, file, st.detail!.fingerprint, choices, skip), t("已解决"), t("已保存 {name} 并标记已解决", { name: nameOf(file) }));
+    return run(wc, file, st, () => svnResolveBlocks(wc, file, st.detail!.fingerprint, choices, skip), t("已解决"), () => t("已保存 {name} 并标记已解决", { name: nameOf(file) }));
   }
 
   function resolveWhole(wc: string, file: string, accept: ResolveAccept, skip = false) {
     const st = get(wc, file);
     if (!st || st.save === "saving") return Promise.resolve(false);
-    const title =
-      accept === "theirs-full" ? t("已用服务器的版本覆盖 {name}", { name: nameOf(file) }) : accept === "mine-full" ? t("已用我的版本覆盖 {name}", { name: nameOf(file) }) : accept === "base" ? t("已把 {name} 回到基础版本", { name: nameOf(file) }) : undefined;
+    const title: LiveText | undefined =
+      accept === "theirs-full" ? () => t("已用服务器的版本覆盖 {name}", { name: nameOf(file) }) : accept === "mine-full" ? () => t("已用我的版本覆盖 {name}", { name: nameOf(file) }) : accept === "base" ? () => t("已把 {name} 回到基础版本", { name: nameOf(file) }) : undefined;
     return run(wc, file, st, () => svnResolve(wc, [file], accept, skip), t("已解决"), title);
   }
 
@@ -348,7 +348,7 @@ export const useConflictStore = defineStore("conflict", () => {
     const st = get(wc, file);
     if (!st || !st.treeChoice || st.save === "saving") return Promise.resolve(false);
     const choice = st.treeChoice;
-    return run(wc, file, st, () => svnResolveTree(wc, file, choice, skip), t("已解决"), choice === "accept_delete" ? t("已接受服务器的删除，{name} 已移除", { name: nameOf(file) }) : undefined);
+    return run(wc, file, st, () => svnResolveTree(wc, file, choice, skip), t("已解决"), choice === "accept_delete" ? () => t("已接受服务器的删除，{name} 已移除", { name: nameOf(file) }) : undefined);
   }
 
   function saveBinary(wc: string, file: string, skip = false) {

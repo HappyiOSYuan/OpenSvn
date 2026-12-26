@@ -121,14 +121,14 @@ async function submit() {
     ws.select(dest);
     void repo.loadBookmarks();
     c.phase = "form";
-    toast.success(t("检出完成"));
+    toast.success(() => t("检出完成"));
     await router.push("/workspace");
   } catch (e) {
     const err = toCommandError(e);
     if ((c.phase as string) === "cancelling" || err.kind === "cancelled") {
       c.open = false;
       c.phase = "form";
-      pod.result({ id: "checkout-cancelled", wcPath: null, tone: "ok", title: t("已取消检出"), sub: t("已下载的文件已删除") });
+      pod.result({ id: "checkout-cancelled", wcPath: null, tone: "ok", title: () => t("已取消检出"), sub: () => t("已下载的文件已删除") });
     } else {
       c.phase = "form";
       c.error =

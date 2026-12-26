@@ -14,7 +14,7 @@ export async function openWorkspaceDialog(router: Router): Promise<boolean> {
     await useWorkspaceStore().add(picked);
   } catch (e) {
     const err = toCommandError(e);
-    toast.error(err.kind === "not_working_copy" ? t("该目录不是有效的工作副本") : err.message);
+    toast.error(err.kind === "not_working_copy" ? () => t("该目录不是有效的工作副本") : err.message);
     return false;
   }
   await router.push("/workspace");

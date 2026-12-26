@@ -43,8 +43,8 @@ export const useDpStore = defineStore("diffplus", () => {
       const line = place.new_count > 0 || place.new_start > 0 ? place.new_start : place.old_start;
       const id = r.snapshot_id;
       const base = o.rev != null ? `r${o.rev}` : t("基准版本");
-      const title = o.last ? t("{name} 已经没有改动了", { name }) : t("已还原这一处改动");
-      const sub = o.last ? t("最后一处改回了 {base} 的样子，从列表里移走了", { base }) : t("{name} 第 {line} 行", { name, line });
+      const title = o.last ? () => t("{name} 已经没有改动了", { name }) : () => t("已还原这一处改动");
+      const sub = o.last ? () => t("最后一处改回了 {base} 的样子，从列表里移走了", { base }) : () => t("{name} 第 {line} 行", { name, line });
       if (id) {
         pod.undo({
           wcPath,
@@ -52,7 +52,7 @@ export const useDpStore = defineStore("diffplus", () => {
           sub,
           onUndo: () => void undoHunk(wcPath, file, id),
           onView: () => void tm.openDrawer({ snapId: id }),
-          viewLabel: t("在时光机里看"),
+          viewLabel: () => t("在时光机里看"),
         });
       } else pod.result({ wcPath, tone: "ok", title, sub });
       await wc.refresh(wcPath);
@@ -63,8 +63,8 @@ export const useDpStore = defineStore("diffplus", () => {
       pod.result({
         wcPath,
         tone: "warn",
-        title: t("没能还原这一处"),
-        sub: err.kind === "stale_diff" || err.kind === "patch_failed" ? t("{name} 在显示差异之后又改过，差异已刷新，再点一次", { name }) : err.message,
+        title: () => t("没能还原这一处"),
+        sub: err.kind === "stale_diff" || err.kind === "patch_failed" ? () => t("{name} 在显示差异之后又改过，差异已刷新，再点一次", { name }) : err.message,
         persistent: true,
       });
       view.stamp++;
@@ -77,10 +77,10 @@ export const useDpStore = defineStore("diffplus", () => {
     try {
       const r = await snapshotRestore(wcPath, snapshotId, [file], {});
       if (r.files[0]?.status === "kept") {
-        pod.result({ wcPath, tone: "warn", title: t("没有退回"), sub: t("{name} 在还原之后又改过，到时光机里选择怎么处理", { name: nameOf(file) }), persistent: true });
-      } else pod.result({ wcPath, tone: "ok", title: t("已退回到还原之前"), sub: t("这一处改动回来了"), ttl: 3000 });
+        pod.result({ wcPath, tone: "warn", title: () => t("没有退回"), sub: () => t("{name} 在还原之后又改过，到时光机里选择怎么处理", { name: nameOf(file) }), persistent: true });
+      } else pod.result({ wcPath, tone: "ok", title: () => t("已退回到还原之前"), sub: () => t("这一处改动回来了"), ttl: 3000 });
     } catch (e) {
-      pod.result({ wcPath, tone: "err", title: t("没能退回"), sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath, tone: "err", title: () => t("没能退回"), sub: toCommandError(e).message, persistent: true });
     }
     await wc.refresh(wcPath);
     useWsViewStore().stamp++;
@@ -140,10 +140,10 @@ export const useDpStore = defineStore("diffplus", () => {
       pod.result({
         wcPath: ctx.wcPath,
         tone: "err",
-        title: t("没能打开 {name}", { name }),
+        title: () => t("没能打开 {name}", { name }),
         sub: err.message,
         persistent: true,
-        buttons: [{ label: t("去设置"), kind: "secondary", run: () => void goSettings() }],
+        buttons: [{ label: () => t("去设置"), kind: "secondary", run: () => void goSettings() }],
       });
       return false;
     }
@@ -151,8 +151,8 @@ export const useDpStore = defineStore("diffplus", () => {
     pod.result({
       wcPath: ctx.wcPath,
       tone: "ok",
-      title: t("已在 {name} 打开 {name2}", { name, name2: nameOf(ctx.file) }),
-      sub: inWc ? t("右边就是工作副本里的文件，在 {name} 里改了会直接保存", { name }) : t("两边都是只读的临时文件，标题里有修订号"),
+      title: () => t("已在 {name} 打开 {name2}", { name, name2: nameOf(ctx.file) }),
+      sub: inWc ? () => t("右边就是工作副本里的文件，在 {name} 里改了会直接保存", { name }) : () => t("两边都是只读的临时文件，标题里有修订号"),
       ttl: 6000,
     });
     if (inWc) {
@@ -174,7 +174,7 @@ export const useDpStore = defineStore("diffplus", () => {
       const d = await svnDiff(w.ctx.wcPath, w.ctx.file);
       if (statOf(d) === w.stat) return;
       watching.value = { ...w, stat: statOf(d) };
-      pod.result({ wcPath: w.ctx.wcPath, tone: "ok", title: t("{name} 在 {tool} 里改过", { name: nameOf(w.ctx.file), tool: w.tool }), sub: t("差异已刷新"), ttl: 4000 });
+      pod.result({ wcPath: w.ctx.wcPath, tone: "ok", title: () => t("{name} 在 {tool} 里改过", { name: nameOf(w.ctx.file), tool: w.tool }), sub: () => t("差异已刷新"), ttl: 4000 });
       await wc.refresh(w.ctx.wcPath);
       useWsViewStore().stamp++;
     } catch {
@@ -213,7 +213,7 @@ export const useDpStore = defineStore("diffplus", () => {
     const name = id === "custom" ? t("自定义命令") : (toolById(id)?.name ?? t("外部工具"));
     const k = mergeKey(wcPath, file);
     merges[k] = { phase: "waiting", tool: name, wcPath, file, left: revs.left, right: revs.right, remaining: 0, markers: [], changed: false };
-    pod.conflict({ id: POD(file), tone: "spin", title: t("等 {name} 关闭", { name }), sub: t("改好后保存并关闭，回到这里标记已解决"), progress: null });
+    pod.conflict({ id: POD(file), tone: "spin", title: () => t("等 {name} 关闭", { name }), sub: () => t("改好后保存并关闭，回到这里标记已解决"), progress: null });
     try {
       const r = await extToolMerge(wcPath, file, tool ?? null);
       pod.clear(POD(file));
@@ -222,7 +222,7 @@ export const useDpStore = defineStore("diffplus", () => {
       pod.clear(POD(file));
       delete merges[k];
       const err = toCommandError(e);
-      pod.result({ wcPath, tone: "err", title: t("没能打开 {name}", { name }), sub: err.message, persistent: true, buttons: [{ label: t("去设置"), kind: "secondary", run: () => void goSettings() }] });
+      pod.result({ wcPath, tone: "err", title: () => t("没能打开 {name}", { name }), sub: err.message, persistent: true, buttons: [{ label: () => t("去设置"), kind: "secondary", run: () => void goSettings() }] });
     }
   }
   /** "回到 OpenSvn 里解决": the card goes away, the conflict starts from the file as svn left it. */
@@ -235,12 +235,12 @@ export const useDpStore = defineStore("diffplus", () => {
     try {
       await svnResolveWorking(wcPath, [file]);
     } catch (e) {
-      pod.result({ wcPath, tone: "err", title: t("没能标记已解决"), sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath, tone: "err", title: () => t("没能标记已解决"), sub: toCommandError(e).message, persistent: true });
       return;
     }
     pod.clear(POD(file));
     delete merges[mergeKey(wcPath, file)];
-    pod.result({ wcPath, tone: "ok", title: t("已标记解决 {name}", { name: nameOf(file) }), sub: "svn resolve --accept working", ttl: 4000 });
+    pod.result({ wcPath, tone: "ok", title: () => t("已标记解决 {name}", { name: nameOf(file) }), sub: "svn resolve --accept working", ttl: 4000 });
     await cf.afterResolved(wcPath, file, t("已解决"));
   }
 
