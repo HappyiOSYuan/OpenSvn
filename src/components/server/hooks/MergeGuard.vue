@@ -57,7 +57,7 @@ async function update() {
     sv.hook = await api.hookInstall(sv.nodeId, sv.curRepo, plain(config));
     await sv.selftest();
   } catch (e) {
-    sv.failPod("srv-hook", t("没能更新脚本"), e);
+    sv.failPod("srv-hook", () => t("没能更新脚本"), e);
   } finally {
     updating.value = false;
   }

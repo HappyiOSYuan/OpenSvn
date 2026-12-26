@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
-import { computed, ref, watch, type Component } from "vue";
+import { computed, reactive, ref, shallowRef, watch, type Component } from "vue";
+import { readText, type LiveText } from "../i18n";
 
 /**
  * 状态舱（handoff 3.2）的数据层。
@@ -65,7 +66,43 @@ export interface PodEntry {
   onClose?: () => void;
 }
 
-type EntryInput = Partial<Omit<PodEntry, "level" | "seq" | "undo">> & { title: string };
+/** 传进来的按钮：label 可以是 `() => t(...)`，读出来是当前语言的字符串。 */
+export type PodButtonInput = Omit<PodButton, "label"> & { label: LiveText };
+
+export type EntryInput = Partial<Omit<PodEntry, "level" | "seq" | "undo" | "title" | "sub" | "line2" | "sideText" | "buttons">> & {
+  title: LiveText;
+  sub?: LiveText;
+  line2?: LiveText;
+  sideText?: LiveText;
+  buttons?: PodButtonInput[];
+};
+
+/**
+ * 文案字段改成「读的时候再翻译」：传 `() => t(...)` 就存函数，读出来是当前语言的字符串，
+ * 所以切换语言时已弹出的提示会跟着变；传纯字符串（用户的字、后端原文）就原样保留。
+ * 写入（含 Object.assign）同样接受 LiveText。不动 ttl / undo.remaining，倒计时不会重来。
+ */
+function liveFields<T extends object>(obj: T, names: readonly string[]): T {
+  const slots = reactive<Record<string, LiveText | undefined>>({});
+  const keep = (v: unknown): LiveText | undefined => (typeof v === "string" || typeof v === "function" ? (v as LiveText) : undefined);
+  for (const name of names) {
+    slots[name] = keep((obj as Record<string, unknown>)[name]);
+    Object.defineProperty(obj, name, {
+      enumerable: true,
+      configurable: true,
+      get: () => (slots[name] === undefined ? undefined : readText(slots[name] as LiveText)),
+      set: (v: LiveText | undefined) => {
+        slots[name] = keep(v);
+      },
+    });
+  }
+  return obj;
+}
+const isLive = (o: object, name: string) => !!Object.getOwnPropertyDescriptor(o, name)?.get;
+function liveButtons(list: PodButtonInput[]): PodButton[] {
+  for (const b of list) if (!isLive(b, "label")) liveFields(b, ["label"]);
+  return list as unknown as PodButton[];
+}
 
 export const usePodStore = defineStore("pod", () => {
   const entries = ref<PodEntry[]>([]);
@@ -166,18 +203,28 @@ export const usePodStore = defineStore("pod", () => {
       level,
       tone,
       icon: o.icon,
-      title: o.title,
-      sub: o.sub,
-      line2: o.line2,
-      buttons: o.buttons ?? [],
+      title: o.title as string,
+      sub: o.sub as string | undefined,
+      line2: o.line2 as string | undefined,
+      buttons: [],
       closable: o.closable ?? false,
       progress: o.progress,
       wcPath: o.wcPath === undefined ? wcPath.value : o.wcPath,
-      sideText: o.sideText,
+      sideText: o.sideText as string | undefined,
       ttl: o.ttl,
       seq: ++seq,
       onClose: o.onClose,
     };
+    liveFields(entry, ["title", "sub", "line2", "sideText"]);
+    const held = shallowRef<PodButton[]>(liveButtons(o.buttons ?? []));
+    Object.defineProperty(entry, "buttons", {
+      enumerable: true,
+      configurable: true,
+      get: () => held.value,
+      set: (list: PodButtonInput[]) => {
+        held.value = liveButtons(list ?? []);
+      },
+    });
     if (prev >= 0) entries.value.splice(prev, 1, entry);
     else entries.value.push(entry);
     return id;
@@ -192,11 +239,11 @@ export const usePodStore = defineStore("pod", () => {
     endUndo();
     return add(LEVEL.task, "spin", { progress: null, ...o });
   }
-  function progress(id: string, value: number | null, sub?: string) {
+  function progress(id: string, value: number | null, sub?: LiveText) {
     const e = entries.value.find((x) => x.id === id);
     if (!e) return;
     e.progress = value;
-    if (sub !== undefined) e.sub = sub;
+    if (sub !== undefined) (e as unknown as { sub: LiveText }).sub = sub;
   }
 
   /** 结果。persistent（失败、部分失败、更新后有冲突）不自动消失，带 x；其余 4 秒后回到空闲。 */
@@ -212,12 +259,12 @@ export const usePodStore = defineStore("pod", () => {
     });
   }
 
-  function undo(o: EntryInput & { seconds?: number; label?: string; viewLabel?: string; onUndo: () => void; onView?: () => void; onDetail?: () => void }): string {
+  function undo(o: EntryInput & { seconds?: number; label?: LiveText; viewLabel?: LiveText; onUndo: () => void; onView?: () => void; onDetail?: () => void }): string {
     endUndo();
     const total = (o.seconds ?? 10) * 1000;
     const id = add(LEVEL.undo, "ok", { closable: true, ...o });
     const e = entries.value.find((x) => x.id === id);
-    if (e) e.undo = { total, remaining: total, onUndo: o.onUndo, onView: o.onView, onDetail: o.onDetail, label: o.label, viewLabel: o.viewLabel };
+    if (e) e.undo = liveFields({ total, remaining: total, onUndo: o.onUndo, onView: o.onView, onDetail: o.onDetail, label: o.label as string | undefined, viewLabel: o.viewLabel as string | undefined }, ["label", "viewLabel"]);
     return id;
   }
 

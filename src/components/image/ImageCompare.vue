@@ -184,7 +184,7 @@ function resetPan() {
   pan.x = pan.y = 0;
 }
 function zoomMenu(e: MouseEvent) {
-  openContextMenuAt(e.currentTarget as HTMLElement, [
+  openContextMenuAt(e.currentTarget as HTMLElement, () => [
     { label: t("适合窗口"), checked: zoom.value === "fit", run: () => (ex.setImg({ zoom: "fit" }), resetPan()) },
     { label: "100%", checked: zoom.value === 1, run: () => ex.setImg({ zoom: 1 }) },
     { label: "200%", checked: zoom.value === 2, run: () => ex.setImg({ zoom: 2 }) },
@@ -194,7 +194,7 @@ function zoomMenu(e: MouseEvent) {
 const BG_NAME = { get check() { return t("棋盘格"); }, get light() { return t("白色"); }, get dark() { return t("黑色"); } } as const;
 function bgMenu(e: MouseEvent) {
   const set = (bg: "check" | "light" | "dark") => () => ex.setImg({ bg });
-  openContextMenuAt(e.currentTarget as HTMLElement, [
+  openContextMenuAt(e.currentTarget as HTMLElement, () => [
     { label: t("棋盘格"), checked: ex.img.bg === "check", run: set("check") },
     { label: t("白色"), checked: ex.img.bg === "light", run: set("light") },
     { label: t("黑色"), checked: ex.img.bg === "dark", run: set("dark") },
@@ -202,7 +202,7 @@ function bgMenu(e: MouseEvent) {
 }
 function alignMenu(e: MouseEvent) {
   const set = (align: Align) => () => ex.setImg({ align });
-  openContextMenuAt(e.currentTarget as HTMLElement, [
+  openContextMenuAt(e.currentTarget as HTMLElement, () => [
     { label: t("居中对齐"), checked: ex.img.align === "c", run: set("c") },
     { label: t("左上对齐"), checked: ex.img.align === "tl", run: set("tl") },
     { label: t("缩放到一样大"), checked: ex.img.align === "fit", run: set("fit") },
@@ -376,7 +376,7 @@ async function openDefault() {
     const info = await svnInfo(props.path);
     await open([{ name: props.name, url: repoUrl(info.url, props.target), rev: side }]);
   } catch (e) {
-    pod.result({ wcPath: null, tone: "err", title: t("没能打开"), sub: toCommandError(e).message.split("\n")[0], persistent: true });
+    pod.result({ wcPath: null, tone: "err", title: () => t("没能打开"), sub: toCommandError(e).message.split("\n")[0], persistent: true });
   }
 }
 async function setExternal() {

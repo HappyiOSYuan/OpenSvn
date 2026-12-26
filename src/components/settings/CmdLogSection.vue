@@ -37,7 +37,7 @@ async function clearAll() {
     const n = await cmdlogClear();
     confirm.value = false;
     await loadStats();
-    pod.result({ wcPath: null, tone: "ok", title: t("已清空 {n} 条命令记录", { n }), ttl: 3000 });
+    pod.result({ wcPath: null, tone: "ok", title: () => t("已清空 {n} 条命令记录", { n }), ttl: 3000 });
   } finally {
     busy.value = false;
   }

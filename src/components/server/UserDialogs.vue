@@ -177,7 +177,7 @@ async function addGroup() {
     const done = await sv.addGroup(name, [...gpicked.value]);
     close();
     // 账号与权限页不列组：不提示的话，建完看不出变化。
-    if (done && !inRepo.value) pod.result({ id: "srv-group-add", wcPath: null, title: t("已新建组 @{name}", { name }), sub: n ? t("{n} 位成员", { n }) : t("还没有成员") });
+    if (done && !inRepo.value) pod.result({ id: "srv-group-add", wcPath: null, title: () => t("已新建组 @{name}", { name }), sub: n ? () => t("{n} 位成员", { n }) : () => t("还没有成员") });
   } catch (e) {
     err.value = sv.noteErr(e);
   } finally {

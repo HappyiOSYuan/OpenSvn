@@ -139,7 +139,7 @@ export const useStashStore = defineStore("stash", () => {
       details[id] = d;
       return d;
     } catch (e) {
-      pod.result({ tone: "err", title: t("读取贮藏失败"), sub: toCommandError(e).message, wcPath: null });
+      pod.result({ tone: "err", title: () => t("读取贮藏失败"), sub: toCommandError(e).message, wcPath: null });
       return null;
     }
   }
@@ -252,7 +252,7 @@ export const useStashStore = defineStore("stash", () => {
   watch(
     () => (previewing.value && current.value ? current.value : null),
     (s) => {
-      if (s) pod.view({ id: POD_VIEW, wcPath: null, title: t("正在看贮藏「{name}」", { name: s.name }), sub: t("工作副本没有变化") });
+      if (s) pod.view({ id: POD_VIEW, wcPath: null, title: () => t("正在看贮藏「{name}」", { name: s.name }), sub: () => t("工作副本没有变化") });
       else pod.clear(POD_VIEW);
     },
     { immediate: true },
@@ -340,10 +340,10 @@ export const useStashStore = defineStore("stash", () => {
     await fly;
     pod.undo({
       wcPath: p,
-      title: t("已贮藏 {stashed} 个文件「{name}」", { stashed: r.stashed, name: r.name }),
-      sub: t("挪开了，在顶栏「贮藏」里拿回来"),
-      label: t("撤销"),
-      viewLabel: t("查看贮藏"),
+      title: () => t("已贮藏 {stashed} 个文件「{name}」", { stashed: r.stashed, name: r.name }),
+      sub: () => t("挪开了，在顶栏「贮藏」里拿回来"),
+      label: () => t("撤销"),
+      viewLabel: () => t("查看贮藏"),
       onUndo: () => void undoSave(r.id, done, r.name),
       onView: () => void openTab("stash", r.id),
     });
@@ -361,9 +361,9 @@ export const useStashStore = defineStore("stash", () => {
       await Promise.all([reload({ quiet: true }), cl.load(p)]);
       await nextTick();
       void flyChips(captureRows(done.length ? done : paths), document.getElementById("st-btn"), true);
-      pod.result({ wcPath: p, tone: "ok", title: t("已撤销贮藏，{restored} 个文件的改动已写回", { restored: r.restored }), sub: r.failed ? t("{failed} 个文件没有写回，它们还在贮藏「{name}」里", { failed: r.failed, name }) : undefined });
+      pod.result({ wcPath: p, tone: "ok", title: () => t("已撤销贮藏，{restored} 个文件的改动已写回", { restored: r.restored }), sub: r.failed ? t("{failed} 个文件没有写回，它们还在贮藏「{name}」里", { failed: r.failed, name }) : undefined });
     } catch (e) {
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("撤销贮藏没有完成"), sub: toCommandError(e).message });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: () => t("撤销贮藏没有完成"), sub: toCommandError(e).message });
     }
   }
 
@@ -417,9 +417,9 @@ export const useStashStore = defineStore("stash", () => {
     pod.task({
       id: POD_RUN,
       wcPath: p,
-      title: t("正在取回「{name}」", { name: d.name }),
-      sideText: t("正在取回…"),
-      buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("stash").catch(() => undefined) }],
+      title: () => t("正在取回「{name}」", { name: d.name }),
+      sideText: () => t("正在取回…"),
+      buttons: [{ label: () => t("取消"), kind: "secondary", run: () => void svnCancel("stash").catch(() => undefined) }],
     });
     let r;
     try {
@@ -453,7 +453,7 @@ export const useStashStore = defineStore("stash", () => {
     wsView.stamp++;
     await Promise.all([reload({ quiet: true }), cl.load(p)]);
     if (r.cancelled) {
-      pod.result({ wcPath: p, tone: "warn", title: t("已取消取回，写回了 {n} 个文件", { n: done.length }), sub: failed.length ? t("{n} 个没有完成", { n: failed.length }) : undefined });
+      pod.result({ wcPath: p, tone: "warn", title: () => t("已取消取回，写回了 {n} 个文件", { n: done.length }), sub: failed.length ? () => t("{n} 个没有完成", { n: failed.length }) : undefined });
       return;
     }
     if (failed.length) {
@@ -475,17 +475,22 @@ export const useStashStore = defineStore("stash", () => {
     tm.close();
     await nextTick();
     void flyChips(captureRows(done.map((f) => f.path)), document.getElementById("st-btn"), true);
-    const keptName = !kept.length ? "" : kept.length > 1 ? t("{name} 等 {n} 个文件", { name: baseName(kept[0].path), n: kept.length }) : baseName(kept[0].path);
-    const keptText = drop.value ? t("保留了 {name} 的当前内容，贮藏里留着它", { name: keptName }) : t("保留了 {name} 的当前内容", { name: keptName });
-    const sub = kept.length ? keptText : r.new_snapshot_id ? t("覆盖前的内容已另存快照") : r.dropped ? t("贮藏已删除") : t("贮藏仍保留");
+    const wasDrop = drop.value;
+    const keptCount = kept.length;
+    const firstKept = kept.length ? baseName(kept[0].path) : "";
+    const wasDropped = r.dropped;
+    const keptName = () => keptCount > 1 ? t("{name} 等 {n} 个文件", { name: firstKept, n: keptCount }) : firstKept;
+    const sub = () => keptCount
+      ? (wasDrop ? t("保留了 {name} 的当前内容，贮藏里留着它", { name: keptName() }) : t("保留了 {name} 的当前内容", { name: keptName() }))
+      : r.new_snapshot_id ? t("覆盖前的内容已另存快照") : wasDropped ? t("贮藏已删除") : t("贮藏仍保留");
     const snapId = r.new_snapshot_id;
     pod.result({
       wcPath: p,
       tone: "ok",
       ttl: 5000,
-      title: t("已取回 {n} 个文件「{name}」", { n: done.length, name }),
+      title: () => t("已取回 {n} 个文件「{name}」", { n: done.length, name }),
       sub,
-      buttons: [snapId ? { label: t("在时光机里看"), kind: "link", run: () => void tm.openDrawer({ snapId }) } : { label: t("查看贮藏"), kind: "link", run: () => void openTab("stash") }],
+      buttons: [snapId ? { label: () => t("在时光机里看"), kind: "link", run: () => void tm.openDrawer({ snapId }) } : { label: () => t("查看贮藏"), kind: "link", run: () => void openTab("stash") }],
     });
   }
 
@@ -521,11 +526,11 @@ export const useStashStore = defineStore("stash", () => {
       deleting.value = null;
       if (expanded.value === s.id) collapse();
       list.value = list.value.filter((x) => x.id !== s.id);
-      pod.result({ wcPath: p, tone: "ok", title: t("已删除贮藏「{name}」", { name: s.name }) });
+      pod.result({ wcPath: p, tone: "ok", title: () => t("已删除贮藏「{name}」", { name: s.name }) });
       await Promise.all([reload({ quiet: true }), tm.refreshUsage()]);
     } catch (e) {
       deleting.value = null;
-      pod.result({ wcPath: p, tone: "err", title: t("删除贮藏失败"), sub: toCommandError(e).message });
+      pod.result({ wcPath: p, tone: "err", title: () => t("删除贮藏失败"), sub: toCommandError(e).message });
     } finally {
       deleteBusy.value = false;
     }

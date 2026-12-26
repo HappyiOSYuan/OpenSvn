@@ -299,7 +299,7 @@ const tagCls = (k: string) => (k === "conflicted" ? "conf" : k === "modified" ||
 const tagText = (k: string) => (k === "prop" ? t("属性改动") : k === "clean" ? t("没有本地改动") : STATUS[k]?.long ?? k);
 
 const showInsp = computed(() => props.open && props.items.length > 0);
-const copyUrl = () => url.value && props.actions.copyText(url.value, t("已复制 URL"));
+const copyUrl = () => url.value && props.actions.copyText(url.value, () => t("已复制 URL"));
 </script>
 
 <template>

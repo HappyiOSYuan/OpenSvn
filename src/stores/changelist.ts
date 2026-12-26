@@ -183,7 +183,7 @@ export const useClStore = defineStore("changelist", () => {
     edit.value = null;
     order.value = { ...order.value, [p]: (order.value[p] ?? names.value).map((n) => (n === old ? v : n)) };
     await after();
-    pod.result({ wcPath: p, tone: "ok", title: t("已改名为「{name}」", { name: v }), sub: t("原来叫「{old}」", { old }) });
+    pod.result({ wcPath: p, tone: "ok", title: () => t("已改名为「{name}」", { name: v }), sub: () => t("原来叫「{old}」", { old }) });
     return true;
   }
 
@@ -203,7 +203,7 @@ export const useClStore = defineStore("changelist", () => {
     }
     promote(name);
     await load(p);
-    pod.result({ wcPath: p, tone: "ok", title: t("已新建分组「{name}」", { name }), sub: t("把文件拖进去，或右键文件选「移到分组…」") });
+    pod.result({ wcPath: p, tone: "ok", title: () => t("已新建分组「{name}」", { name }), sub: () => t("把文件拖进去，或右键文件选「移到分组…」") });
     return true;
   }
 
@@ -216,7 +216,7 @@ export const useClStore = defineStore("changelist", () => {
       await after();
       flashPaths(r.added);
       const skipped = r.skipped.length + skippedBefore;
-      pod.result({ wcPath: p, tone: "ok", title: t("已新建分组「{name}」", { name }), sub: skipped ? clauses([t("放进 {n} 个文件", { n: r.added.length }), t("跳过 {n} 个不能放的", { n: skipped })]) : t("放进 {n} 个文件", { n: r.added.length }) });
+      pod.result({ wcPath: p, tone: "ok", title: () => t("已新建分组「{name}」", { name }), sub: skipped ? () => clauses([t("放进 {n} 个文件", { n: r.added.length }), t("跳过 {n} 个不能放的", { n: skipped })]) : () => t("放进 {n} 个文件", { n: r.added.length }) });
       return true;
     } catch (err) {
       const e = toCommandError(err);
@@ -235,7 +235,7 @@ export const useClStore = defineStore("changelist", () => {
         const r = await changelistRemove(p, [...files]);
         await after();
         flashPaths(r.removed);
-        pod.result({ wcPath: p, tone: "ok", title: t("已移出分组"), sub: t("{n} 个文件", { n: r.removed.length }) });
+        pod.result({ wcPath: p, tone: "ok", title: () => t("已移出分组"), sub: () => t("{n} 个文件", { n: r.removed.length }) });
         return r.removed;
       }
       const r = await changelistAdd(p, name, [...files]);
@@ -243,15 +243,15 @@ export const useClStore = defineStore("changelist", () => {
       flashPaths(r.added);
       const why = r.skipped.map((s: ChangelistSkipped) => s.reason);
       if (!r.added.length) {
-        pod.result({ wcPath: p, tone: "warn", persistent: false, ttl: 5000, title: t("没有文件放进分组"), sub: t("{what}不能放进分组：{why}", { what: skipText(why), why: whyLine(why) }) });
+        pod.result({ wcPath: p, tone: "warn", persistent: false, ttl: 5000, title: () => t("没有文件放进分组"), sub: () => t("{what}不能放进分组：{why}", { what: skipText(why), why: whyLine(why) }) });
       } else if (why.length) {
-        pod.result({ wcPath: p, tone: "warn", persistent: false, ttl: 5000, title: t("已放进「{name}」", { name: r.name }), sub: t("{n} 个文件，跳过 {what}：{why}", { n: r.added.length, what: skipText(why), why: whyLine(why) }) });
+        pod.result({ wcPath: p, tone: "warn", persistent: false, ttl: 5000, title: () => t("已放进「{name}」", { name: r.name }), sub: () => t("{n} 个文件，跳过 {what}：{why}", { n: r.added.length, what: skipText(why), why: whyLine(why) }) });
       } else {
-        pod.result({ wcPath: p, tone: "ok", title: t("已放进「{name}」", { name: r.name }), sub: t("{n} 个文件", { n: r.added.length }) });
+        pod.result({ wcPath: p, tone: "ok", title: () => t("已放进「{name}」", { name: r.name }), sub: () => t("{n} 个文件", { n: r.added.length }) });
       }
       return r.added;
     } catch (err) {
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: name === null ? t("没能移出分组") : t("没能放进分组"), sub: toCommandError(err).message });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: name === null ? () => t("没能移出分组") : () => t("没能放进分组"), sub: toCommandError(err).message });
       return [];
     }
   }
@@ -263,7 +263,7 @@ export const useClStore = defineStore("changelist", () => {
     try {
       await changelistDelete(p, name);
     } catch (err) {
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("没能删除分组"), sub: toCommandError(err).message });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: () => t("没能删除分组"), sub: toCommandError(err).message });
       return;
     }
     const was = order.value[p] ?? names.value;
@@ -271,8 +271,8 @@ export const useClStore = defineStore("changelist", () => {
     flashPaths(files);
     pod.undo({
       wcPath: p,
-      title: t("已删除分组「{name}」", { name }),
-      sub: files.length ? t("{n} 个文件回到未分组", { n: files.length }) : undefined,
+      title: () => t("已删除分组「{name}」", { name }),
+      sub: files.length ? () => t("{n} 个文件回到未分组", { n: files.length }) : undefined,
       onUndo: () => void undoDelete(p, name, files, was),
     });
   }
@@ -281,13 +281,13 @@ export const useClStore = defineStore("changelist", () => {
       if (files.length) await changelistAdd(p, name, [...files]);
       else await changelistCreate(p, name);
     } catch (err) {
-      pod.result({ wcPath: p, tone: "err", persistent: true, title: t("没能恢复分组"), sub: toCommandError(err).message });
+      pod.result({ wcPath: p, tone: "err", persistent: true, title: () => t("没能恢复分组"), sub: toCommandError(err).message });
       return;
     }
     order.value = { ...order.value, [p]: was };
     await after();
     flashPaths(files);
-    pod.result({ wcPath: p, tone: "ok", title: t("已恢复分组「{name}」", { name }) });
+    pod.result({ wcPath: p, tone: "ok", title: () => t("已恢复分组「{name}」", { name }) });
   }
 
   return {

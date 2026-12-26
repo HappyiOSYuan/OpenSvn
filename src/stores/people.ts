@@ -165,7 +165,7 @@ export const usePeopleStore = defineStore("people", () => {
     }
     await sv.loadUsers();
     if (selected.value === name) await loadAccess(name);
-    pod.result({ id: "srv-user-state", wcPath: null, title: disabled ? t("已停用账号 {name}", { name }) : t("已恢复账号 {name}", { name }), sub: t("conf/passwd 已先备份") });
+    pod.result({ id: "srv-user-state", wcPath: null, title: disabled ? () => t("已停用账号 {name}", { name }) : () => t("已恢复账号 {name}", { name }), sub: () => t("conf/passwd 已先备份") });
   }
 
   // ---- jump to a repository's permission table with the account picked ----

@@ -41,7 +41,7 @@ import { useTransferStore, isActive } from "../../stores/transfer";
 import TransferPod from "../transfer/TransferPod.vue";
 import { podForm, podTall } from "../transfer/podForm";
 import "../../styles/transfer.css";
-import { clauses, getLang, t } from "../../i18n";
+import { clauses, t } from "../../i18n";
 import { categoryOf, checkoutPodName, incomingTitle, isCommitable } from "../../utils/wc";
 
 /**
@@ -75,16 +75,25 @@ const fmtPods = computed(() =>
     const i = access.issueOf(w.path);
     const up = access.upgradeOf(w.path);
     const quiet = !i || up?.phase === "running" || up?.phase === "done";
-    return [w.path, quiet ? "" : i.kind === "new" ? t("格式 {format}，本机 svn 打不开", { format: i.format ?? "?" }) : t("格式 {format}，升级后才能用", { format: i.format ?? "?" })];
+    return [w.path, quiet ? "" : `${i.kind === "new" ? "new" : "old"}:${i.format ?? "?"}`];
   }),
 );
+/** What each working copy's format line says now (kind:format), so the line is only put in again when that changes. */
+const fmtShown = new Map<string, string>();
 watch(
   fmtPods,
   (list) => {
-    for (const [p, title] of list) {
+    for (const [p, sig] of list) {
       const id = `fmt:${p}`;
-      if (!title) pod.clear(id);
-      else if (pod.entries.find((e) => e.id === id)?.title !== title) pod.add(LEVEL.attention, "info", { id, wcPath: p, title });
+      if (!sig) {
+        pod.clear(id);
+        fmtShown.delete(p);
+      } else if (fmtShown.get(p) !== sig || !pod.entries.some((e) => e.id === id)) {
+        fmtShown.set(p, sig);
+        const kind = sig.slice(0, sig.indexOf(":"));
+        const format = sig.slice(sig.indexOf(":") + 1);
+        pod.add(LEVEL.attention, "info", { id, wcPath: p, title: kind === "new" ? () => t("格式 {format}，本机 svn 打不开", { format }) : () => t("格式 {format}，升级后才能用", { format }) });
+      }
     }
   },
   { immediate: true, deep: true },
@@ -113,19 +122,17 @@ watchEffect(() => {
 });
 
 // ---- 把已有的进行中任务接进来：更新、检出 ----
-// The language is watched too, so the text of a running task follows a switch.
 watch(
-  () => [wc.updating, getLang()] as const,
-  ([u], old) => {
-    const prev = old?.[0];
+  () => wc.updating,
+  (u, prev) => {
     if (u) {
       const head = u.target ?? wc.snap(u.path)?.incoming?.head;
       pod.task({
         id: `update:${u.path}`,
         wcPath: u.path,
-        title: head ? t("正在更新到 r{rev}", { rev: head }) : t("正在更新"),
-        sub: u.filesDone ? t("已更新 {n} 个文件", { n: u.filesDone }) : undefined,
-        sideText: head ? t("正在更新到 r{rev}", { rev: head }) : t("正在更新…"),
+        title: head ? () => t("正在更新到 r{rev}", { rev: head }) : () => t("正在更新"),
+        sub: u.filesDone ? () => t("已更新 {n} 个文件", { n: u.filesDone }) : undefined,
+        sideText: head ? () => t("正在更新到 r{rev}", { rev: head }) : () => t("正在更新…"),
       });
     } else if (prev) pod.clear(`update:${prev.path}`);
   },
@@ -138,41 +145,43 @@ watch(
     const n = r.result.conflicts.length;
     const snapId = r.result.snapshot_id;
     const xs = tf.latestOf(r.path);
-    const detail = xs && xs.rows.length ? { label: t("详情"), kind: "link" as const, run: () => tf.openPanel(xs.id) } : null;
+    const detail = xs && xs.rows.length ? { label: () => t("详情"), kind: "link" as const, run: () => tf.openPanel(xs.id) } : null;
     if (r.kind === "upto" && !n) {
       void upto.refreshPinned(r.path);
-      if (tm.offerUpdateUndo(r.path, r.result, t("工作副本停在这个版本"), detail?.run)) return;
-      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 10000, title: t("已更新到 r{rev}", { rev: r.result.revision }), sub: t("工作副本停在这个版本"), buttons: [...(detail ? [detail] : [])] });
+      if (tm.offerUpdateUndo(r.path, r.result, () => t("工作副本停在这个版本"), detail?.run)) return;
+      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 10000, title: () => t("已更新到 r{rev}", { rev: r.result.revision }), sub: () => t("工作副本停在这个版本"), buttons: [...(detail ? [detail] : [])] });
       return;
     }
     if (r.kind === "choices" && r.choices) {
       void upto.refreshPinned(r.path);
       const run = upf.finish(r.path, r.choices);
-      const parts: string[] = [];
-      if (r.choices.kept_local.length) parts.push(t("以本地为准 {n} 个", { n: r.choices.kept_local.length }));
-      if (r.choices.took_server.length) parts.push(t("以服务器为准 {n} 个", { n: r.choices.took_server.length }));
-      const sum = clauses(parts);
-      const view = { label: t("查看结果"), kind: "link" as const, run: () => upf.openResult(r.path) };
+      const keptLocal = r.choices.kept_local.length;
+      const tookServer = r.choices.took_server.length;
+      const parts: (() => string)[] = [];
+      if (keptLocal) parts.push(() => t("以本地为准 {n} 个", { n: keptLocal }));
+      if (tookServer) parts.push(() => t("以服务器为准 {n} 个", { n: tookServer }));
+      const sum = parts.length ? () => clauses(parts.map((part) => part())) : undefined;
+      const view = { label: () => t("查看结果"), kind: "link" as const, run: () => upf.openResult(r.path) };
       if (n) {
-        pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "warn", persistent: true, title: t("已更新到 r{rev}，还有 {n} 个冲突", { rev: r.result.revision, n }), sub: sum || undefined, buttons: [...(run ? [view] : []), ...(detail ? [detail] : []), { label: t("去解决"), kind: "primary" as const, run: () => void router.push("/conflict") }] });
+        pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "warn", persistent: true, title: () => t("已更新到 r{rev}，还有 {n} 个冲突", { rev: r.result.revision, n }), sub: sum, buttons: [...(run ? [view] : []), ...(detail ? [detail] : []), { label: () => t("去解决"), kind: "primary" as const, run: () => void router.push("/conflict") }] });
       } else if (snapId) {
         pod.undo({
           id: `update-result:${r.path}`,
           wcPath: r.path,
-          title: t("已更新到 r{rev}", { rev: r.result.revision }),
-          sub: sum || t("没有冲突"),
-          label: t("撤销更新"),
-          viewLabel: run ? t("查看结果") : undefined,
+          title: () => t("已更新到 r{rev}", { rev: r.result.revision }),
+          sub: sum ?? (() => t("没有冲突")),
+          label: () => t("撤销更新"),
+          viewLabel: run ? () => t("查看结果") : undefined,
           onUndo: () => void tm.openDrawer({ snapId, step: "undo" }),
           onView: () => (run ? upf.openResult(r.path) : void tm.openDrawer({ snapId })),
           onDetail: detail ? detail.run : undefined,
         });
-      } else pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 6000, title: t("已更新到 r{rev}", { rev: r.result.revision }), sub: sum || t("没有冲突"), buttons: [...(run ? [view] : []), ...(detail ? [detail] : [])] });
+      } else pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: "ok", ttl: 6000, title: () => t("已更新到 r{rev}", { rev: r.result.revision }), sub: sum ?? (() => t("没有冲突")), buttons: [...(run ? [view] : []), ...(detail ? [detail] : [])] });
       return;
     }
     if (r.kind === "latest") {
       void upto.refreshPinned(r.path);
-      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: n ? "warn" : "ok", persistent: n > 0, ttl: 4000, title: n ? t("已回到最新，r{rev}，{n} 个文件有冲突", { rev: r.result.revision, n }) : t("已回到最新，r{rev}", { rev: r.result.revision }), sub: n ? undefined : t("没有冲突"), buttons: n ? [...(detail ? [detail] : []), { label: t("去解决"), kind: "primary" as const, run: () => void router.push("/conflict") }] : [...(detail ? [detail] : [])] });
+      pod.result({ id: `update-result:${r.path}`, wcPath: r.path, tone: n ? "warn" : "ok", persistent: n > 0, ttl: 4000, title: n ? () => t("已回到最新，r{rev}，{n} 个文件有冲突", { rev: r.result.revision, n }) : () => t("已回到最新，r{rev}", { rev: r.result.revision }), sub: n ? undefined : () => t("没有冲突"), buttons: n ? [...(detail ? [detail] : []), { label: () => t("去解决"), kind: "primary" as const, run: () => void router.push("/conflict") }] : [...(detail ? [detail] : [])] });
       return;
     }
     void upto.refreshPinned(r.path);
@@ -183,13 +192,13 @@ watch(
       wcPath: r.path,
       tone: n ? "warn" : "ok",
       persistent: n > 0,
-      title: n ? t("已更新到 r{rev}，{n} 个文件有冲突", { rev: r.result.revision, n }) : t("已更新到 r{rev}", { rev: r.result.revision }),
-      sub: n ? (snapId ? t("更新前的本地改动已存快照") : undefined) : t("{n} 个文件", { n: r.result.changed }),
+      title: n ? () => t("已更新到 r{rev}，{n} 个文件有冲突", { rev: r.result.revision, n }) : () => t("已更新到 r{rev}", { rev: r.result.revision }),
+      sub: n ? (snapId ? () => t("更新前的本地改动已存快照") : undefined) : () => t("{n} 个文件", { n: r.result.changed }),
       buttons: n
         ? [
-            ...(snapId ? [{ label: t("在时光机里看"), kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
+            ...(snapId ? [{ label: () => t("在时光机里看"), kind: "link" as const, run: () => void tm.openDrawer({ snapId }) }] : []),
             ...(detail ? [detail] : []),
-            { label: t("去解决"), kind: "primary" as const, run: () => void router.push("/conflict") },
+            { label: () => t("去解决"), kind: "primary" as const, run: () => void router.push("/conflict") },
           ]
         : [...(detail ? [detail] : [])],
     });
@@ -201,11 +210,12 @@ watch(
   () => pod.endUndo(),
 );
 watch(
-  () => [ui.checkout.phase, ui.checkout.filesDone, ui.checkout.currentFile, getLang()] as const,
+  () => [ui.checkout.phase, ui.checkout.filesDone, ui.checkout.currentFile] as const,
   ([phase, done, file]) => {
     const id = "checkout";
     if (phase === "running" || phase === "cancelling") {
       const cancelling = phase === "cancelling";
+      const podName = checkoutPodName(ui.checkout.url, ui.checkout.dest);
       const live = tf.latestOf(null);
       const xid = live && live.op === "checkout" && isActive(live) ? live.id : tf.begin({ op: "checkout", wcPath: null, podId: id });
       const xs = tf.get(xid);
@@ -214,10 +224,10 @@ watch(
       pod.task({
         id,
         wcPath: null,
-        title: cancelling ? t("正在取消检出") : t("正在检出 {name}", { name: checkoutPodName(ui.checkout.url, ui.checkout.dest) }),
-        sub: cancelling ? t("等 svn 结束当前文件") : file || t("已下载 {n} 个文件", { n: done }),
-        sideText: cancelling ? t("正在取消…") : t("正在检出…"),
-        buttons: cancelling ? [] : [{ label: t("取消"), kind: "secondary", run: () => void cancelCheckout() }],
+        title: cancelling ? () => t("正在取消检出") : () => t("正在检出 {name}", { name: podName }),
+        sub: cancelling ? () => t("等 svn 结束当前文件") : file || (() => t("已下载 {n} 个文件", { n: done })),
+        sideText: cancelling ? () => t("正在取消…") : () => t("正在检出…"),
+        buttons: cancelling ? [] : [{ label: () => t("取消"), kind: "secondary", run: () => void cancelCheckout() }],
       });
     } else {
       pod.clear(id);
@@ -475,7 +485,7 @@ const inset = computed(() => (page.value === "repo" ? (repoStore.wide ? "inset-r
               </template>
               <template v-if="entry.buttons.length">
                 <span class="sep" />
-                <button v-for="b in entry.buttons" :key="b.label" type="button" :class="['btn', btnClass(b)]" :disabled="b.disabled" @click="b.run()">
+                <button v-for="(b, i) in entry.buttons" :key="i" type="button" :class="['btn', btnClass(b)]" :disabled="b.disabled" @click="b.run()">
                   <component :is="b.icon" v-if="b.icon" class="ic" />{{ b.label }}
                 </button>
               </template>

@@ -43,3 +43,28 @@ test("UI-277 上次停在远程节点：这次第一次进「服务端」停在�
   await expect(card(page, "运营内网").locator(".nd-st")).toHaveText("未连接");
   expect(await asked(page)).toEqual([]);
 });
+
+test("UI-296 重连后切换到另一台服务器，状态舱提示内容不变且能跟着切语言", async ({ openScenario }) => {
+  const page = await openScenario("srv-remote");
+  const setLang = (lang: "zh" | "en") => page.evaluate((l) => window.opensvn!.lang!.set(l), lang);
+  await page.evaluate(() => {
+    type Root = { __vue_app__: { config: { globalProperties: { $pinia: { _s: Map<string, { reconnect: () => Promise<void> }> } } } } };
+    const root = document.querySelector("#app") as unknown as Root;
+    void root.__vue_app__.config.globalProperties.$pinia._s.get("server")!.reconnect();
+  });
+  const pod = page.locator(".pod");
+  await expect(pod).toContainText("已连接运营内网");
+  await expect(pod).toContainText("10.20.8.14");
+
+  await card(page, "这台电脑").locator(".wc-row").click();
+  await expect(card(page, "这台电脑")).toHaveClass(/cur/);
+  await expect(pod).toContainText("已连接运营内网");
+  await expect(pod).toContainText("10.20.8.14");
+  await expect(pod).not.toContainText("这台电脑");
+
+  await setLang("en");
+  await expect(pod).toContainText("运营内网");
+  await expect(pod).not.toContainText("This computer");
+  await setLang("zh");
+  await expect(pod).toContainText("已连接运营内网");
+});

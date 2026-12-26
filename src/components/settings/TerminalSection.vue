@@ -28,10 +28,9 @@ const missing = computed(() => {
 const none = computed(() => !!list.value && !list.value.terminals.some((x) => x.available));
 
 function pick(e: MouseEvent) {
-  const l = list.value;
-  openContextMenuAt(e.currentTarget as HTMLElement, [
+  openContextMenuAt(e.currentTarget as HTMLElement, () => [
     { label: defaultName.value ? t("系统默认（{name}）", { name: defaultName.value }) : t("系统默认"), checked: !chosen.value, run: () => void ex.setTerminal(null) },
-    ...(l?.terminals ?? []).map((x) => ({ label: x.name, sub: x.available ? undefined : t("没有安装"), checked: chosen.value === x.id, disabled: !x.available, run: () => void ex.setTerminal(x.id) })),
+    ...(list.value?.terminals ?? []).map((x) => ({ label: x.name, sub: x.available ? undefined : t("没有安装"), checked: chosen.value === x.id, disabled: !x.available, run: () => void ex.setTerminal(x.id) })),
   ]);
 }
 </script>

@@ -105,9 +105,9 @@ export const usePatchStore = defineStore("patch", () => {
       pod.result({
         wcPath: path.value,
         tone: "ok",
-        title: t("已保存补丁 {name}", { name: nameOf(to) }),
-        sub: t("{n} 个文件，{size}", { n: d.files.length, size: formatSize(new Blob([d.text]).size) }),
-        buttons: [{ label: t("在{name}中显示", { name: fileManagerName() }), kind: "secondary", run: () => void revealInFolder(to) }],
+        title: () => t("已保存补丁 {name}", { name: nameOf(to) }),
+        sub: () => t("{n} 个文件，{size}", { n: d.files.length, size: formatSize(new Blob([d.text]).size) }),
+        buttons: [{ label: () => t("在{name}中显示", { name: fileManagerName() }), kind: "secondary", run: () => void revealInFolder(to) }],
         ttl: 6000,
       });
     } catch (e) {
@@ -194,7 +194,7 @@ export const usePatchStore = defineStore("patch", () => {
     const id = `patch-run:${wcPath}`;
     await sleep(reduced() ? 0 : 200);
     apply.open = false;
-    pod.task({ id, wcPath, title: t("正在应用补丁"), sub: t("时光机正在存一份"), sideText: t("正在应用补丁…") });
+    pod.task({ id, wcPath, title: () => t("正在应用补丁"), sub: () => t("时光机正在存一份"), sideText: () => t("正在应用补丁…") });
     try {
       const r = await svnPatchApply(wcPath, apply.file, apply.strip, apply.reverse);
       pod.clear(id);
@@ -205,10 +205,10 @@ export const usePatchStore = defineStore("patch", () => {
       }
       const touched = r.files.filter((f) => !f.missing).map((f) => f.path);
       results[wcPath] = { wc: wcPath, name, rejects: rej, snapshotId: r.snapshot_id, touched };
-      const sub = r.rejected_hunks ? t("改了 {changed} 个文件，{rejected_hunks} 处没打上", { changed: r.changed, rejected_hunks: r.rejected_hunks }) : t("改了 {changed} 个文件", { changed: r.changed });
+      const sub = r.rejected_hunks ? () => t("改了 {changed} 个文件，{rejected_hunks} 处没打上", { changed: r.changed, rejected_hunks: r.rejected_hunks }) : () => t("改了 {changed} 个文件", { changed: r.changed });
       if (r.snapshot_id) {
-        pod.undo({ wcPath, title: t("已应用补丁 {name}", { name }), sub, onUndo: () => void undoApply(wcPath, r.snapshot_id!), onView: () => void tm.openDrawer({ snapId: r.snapshot_id! }), viewLabel: t("在时光机里看") });
-      } else pod.result({ wcPath, tone: r.rejected_hunks ? "warn" : "ok", title: t("已应用补丁 {name}", { name }), sub });
+        pod.undo({ wcPath, title: () => t("已应用补丁 {name}", { name }), sub, onUndo: () => void undoApply(wcPath, r.snapshot_id!), onView: () => void tm.openDrawer({ snapId: r.snapshot_id! }), viewLabel: () => t("在时光机里看") });
+      } else pod.result({ wcPath, tone: r.rejected_hunks ? "warn" : "ok", title: () => t("已应用补丁 {name}", { name }), sub });
       await wc.refresh(wcPath);
       const view = useWsViewStore();
       const first = Object.keys(rej)[0] ?? touched[0];
@@ -222,7 +222,7 @@ export const usePatchStore = defineStore("patch", () => {
       view.stamp++;
     } catch (e) {
       pod.clear(id);
-      pod.result({ wcPath, tone: "err", title: t("没能应用补丁"), sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath, tone: "err", title: () => t("没能应用补丁"), sub: toCommandError(e).message, persistent: true });
     } finally {
       apply.running = false;
       apply.leaving = false;
@@ -234,9 +234,9 @@ export const usePatchStore = defineStore("patch", () => {
     try {
       await svnPatchUndo(wcPath, snapshotId);
       delete results[wcPath];
-      pod.result({ wcPath, tone: "ok", title: t("已退回到打补丁之前"), sub: t("{n} 个文件回到了原来的样子", { n }), ttl: 3000 });
+      pod.result({ wcPath, tone: "ok", title: () => t("已退回到打补丁之前"), sub: () => t("{n} 个文件回到了原来的样子", { n }), ttl: 3000 });
     } catch (e) {
-      pod.result({ wcPath, tone: "err", title: t("没能退回"), sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath, tone: "err", title: () => t("没能退回"), sub: toCommandError(e).message, persistent: true });
     }
     await wc.refresh(wcPath);
     useWsViewStore().stamp++;
@@ -249,9 +249,9 @@ export const usePatchStore = defineStore("patch", () => {
     try {
       await svnPatchCleanRejects(wcPath, [r.rej]);
       delete results[wcPath].rejects[file];
-      pod.result({ wcPath, tone: "ok", title: t("已把 {name} 移到{name2}", { name: nameOf(r.rej), name2: trashName() }), ttl: 4000 });
+      pod.result({ wcPath, tone: "ok", title: () => t("已把 {name} 移到{name2}", { name: nameOf(r.rej), name2: trashName() }), ttl: 4000 });
     } catch (e) {
-      pod.result({ wcPath, tone: "err", title: t("没能删除"), sub: toCommandError(e).message, persistent: true });
+      pod.result({ wcPath, tone: "err", title: () => t("没能删除"), sub: toCommandError(e).message, persistent: true });
     }
   }
 
@@ -262,7 +262,7 @@ export const usePatchStore = defineStore("patch", () => {
     dropping.value = false;
     if (!path.value) return;
     if (!/\.(patch|diff)$/i.test(file)) {
-      pod.result({ wcPath: path.value, tone: "warn", title: t("只能拖入补丁文件"), sub: t("{name} 不是 .patch 或 .diff 文件", { name: nameOf(file) }), persistent: true });
+      pod.result({ wcPath: path.value, tone: "warn", title: () => t("只能拖入补丁文件"), sub: () => t("{name} 不是 .patch 或 .diff 文件", { name: nameOf(file) }), persistent: true });
       return;
     }
     if (apply.open) {

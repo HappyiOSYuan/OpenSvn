@@ -183,7 +183,7 @@ async function change() {
     const d = await svnSetCustomPath(picked);
     detection.value = d;
     svn.apply(d);
-    toast.success(t("已更新 svn 路径"));
+    toast.success(() => t("已更新 svn 路径"));
     await refresh();
   } catch (e) {
     toast.error(toCommandError(e).message);

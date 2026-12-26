@@ -21,7 +21,9 @@ const ws = useWorkspaceStore();
 const pod = usePodStore();
 const ui = useUiStore();
 
-const menu = ref<{ x: number; y: number; items: FMenuItem[] } | null>(null);
+const menu = ref<{ x: number; y: number; items: () => FMenuItem[] } | null>(null);
+/** Worked out again when the language changes, so the open menu follows it. */
+const menuItems = computed(() => (menu.value ? menu.value.items() : []));
 const renameVal = ref("");
 const showHidden = ref(false);
 
@@ -61,7 +63,7 @@ function checkout(b: RepoBookmark) {
 }
 function menuFor(e: MouseEvent, b: RepoBookmark) {
   e.preventDefault();
-  const items: FMenuItem[] = [
+  const items = (): FMenuItem[] => [
     { label: t("打开"), run: () => void open(b) },
     { label: t("改名"), icon: Pencil, run: () => startRename(b) },
     { label: t("修改地址…"), icon: Waypoints, run: () => (repo.dlg = { kind: "bm-url", id: b.id }) },
@@ -140,6 +142,6 @@ void pod;
         <Btn variant="link" size="xs" @click="repo.unhideBookmark(b.id)">{{ t('恢复') }}</Btn>
       </div>
     </template>
-    <FilesMenu v-if="menu" :x="menu.x" :y="menu.y" :items="menu.items" @close="menu = null" />
+    <FilesMenu v-if="menu" :x="menu.x" :y="menu.y" :items="menuItems" @close="menu = null" />
   </section>
 </template>

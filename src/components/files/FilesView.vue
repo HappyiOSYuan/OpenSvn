@@ -723,7 +723,9 @@ function locateFromInsp(path: string) {
 }
 
 // ---- context menu ----
-const menu = ref<{ x: number; y: number; items: FMenuItem[] } | null>(null);
+const menu = ref<{ x: number; y: number; items: () => FMenuItem[] } | null>(null);
+/** Worked out again when the language changes, so the open menu follows it. */
+const menuItems = computed(() => (menu.value ? menu.value.items() : []));
 const SEP: FMenuItem = { sep: true };
 const kb = (m: string, w: string) => (mac.value ? m : w);
 function lockGroup(i: DirItem): FMenuItem[] {
@@ -748,9 +750,9 @@ const EyeOffIcon = EyeOff;
 async function copyUrl(i: DirItem) {
   try {
     const d = await files.readDetail(wc.value, i.path);
-    if (d.url) await actions.copyText(d.url, t("已复制 URL"));
+    if (d.url) await actions.copyText(d.url, () => t("已复制 URL"));
   } catch {
-    pod.result({ wcPath: wc.value, tone: "err", title: t("没能取得 URL"), persistent: true });
+    pod.result({ wcPath: wc.value, tone: "err", title: () => t("没能取得 URL"), persistent: true });
   }
 }
 /** "用默认程序打开": none for folders; disabled, with the reason, for a file that is not on disk. */
@@ -871,7 +873,7 @@ function menuFor(r: ItemRow): FMenuItem[] {
   return out;
 }
 function openMenuFor(r: ItemRow, x: number, y: number) {
-  menu.value = { x, y, items: menuFor(r) };
+  menu.value = { x, y, items: () => menuFor(r) };
 }
 function rowMenu(e: MouseEvent, r: ItemRow) {
   e.preventDefault();
@@ -889,6 +891,7 @@ function headMenu(e: MouseEvent) {
 const colBtn = ref<HTMLElement | null>(null);
 function openColMenu(x?: number, y?: number) {
   const r = colBtn.value?.getBoundingClientRect();
+  const build = (): FMenuItem[] => {
   const items: FMenuItem[] = [{ head: t("显示的列"), ui: true }, { label: t("名称"), check: true, checked: true, disabled: true }];
   for (const c of COLS.filter((c) => !c.optional)) {
     const on = !prefs.value.hidden[c.key] && !(narrow.value && c.narrow && !prefs.value.forceNarrow[c.key]);
@@ -905,7 +908,9 @@ function openColMenu(x?: number, y?: number) {
     items.push({ label: c.label, check: true, checked: !!prefs.value.shown[c.key], run: () => files.setColShown(wc.value, c.key, !colShown(c), narrow.value) });
   }
   items.push(SEP, { label: t("恢复默认的列和列宽"), run: () => files.resetCols(wc.value) });
-  menu.value = { x: x ?? (r ? r.right - 232 : 200), y: y ?? (r ? r.bottom + 6 : 100), items };
+  return items;
+  };
+  menu.value = { x: x ?? (r ? r.right - 232 : 200), y: y ?? (r ? r.bottom + 6 : 100), items: build };
 }
 
 // ---- look of a row ----
@@ -1126,6 +1131,6 @@ defineExpose({ focusTable: () => scroller.value?.focus() });
     </Teleport>
   </section>
 
-  <FilesMenu v-if="menu" :key="`${menu.x}:${menu.y}`" :x="menu.x" :y="menu.y" :items="menu.items" @close="menu = null" />
+  <FilesMenu v-if="menu" :key="`${menu.x}:${menu.y}`" :x="menu.x" :y="menu.y" :items="menuItems" @close="menu = null" />
   <FileDialogs :wc="wc" />
 </template>

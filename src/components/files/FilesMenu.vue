@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Check, ChevronRight } from "lucide-vue-next";
-import { nextTick, onBeforeUnmount, onMounted, ref, type Component } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
+import { getLang } from "../../i18n";
 import { usePodStore } from "../../stores/pod";
 
 export interface FMenuItem {
@@ -98,20 +99,37 @@ onBeforeUnmount(() => {
   window.removeEventListener("blur", onBlur);
 });
 
+// The texts change length with the language: place the menu again from its anchor, and the open submenu from its row.
+watch(
+  () => getLang(),
+  async () => {
+    await nextTick();
+    place();
+    const open = subAt.value;
+    if (!open) return;
+    await nextTick();
+    const row = root.value?.querySelector<HTMLElement>(`.mi[data-idx="${open.index}"]`);
+    if (row) placeSub(row.getBoundingClientRect());
+  },
+);
+
+function placeSub(r: DOMRect) {
+  const el = subEl.value;
+  if (!el) return;
+  const s = el.getBoundingClientRect();
+  let x = r.right - 4;
+  if (x + s.width > window.innerWidth - 8) x = Math.max(8, r.left - s.width + 4);
+  subPos.value = { x, y: Math.max(8, Math.min(r.top - 6, window.innerHeight - s.height - 8)) };
+}
+
 async function openSub(i: number, ev?: Event) {
-  const rowEl = (ev?.currentTarget as HTMLElement | undefined) ?? root.value?.querySelectorAll<HTMLElement>(".mi")[i];
+  const rowEl = (ev?.currentTarget as HTMLElement | undefined) ?? root.value?.querySelector<HTMLElement>(`.mi[data-idx="${i}"]`);
   const r = rowEl?.getBoundingClientRect();
   if (!r) return;
   subAt.value = { index: i, x: r.right - 4, y: r.top - 6 };
   subPos.value = { x: r.right - 4, y: r.top - 6 };
   await nextTick();
-  const el = subEl.value;
-  if (el) {
-    const s = el.getBoundingClientRect();
-    let x = r.right - 4;
-    if (x + s.width > window.innerWidth - 8) x = Math.max(8, r.left - s.width + 4);
-    subPos.value = { x, y: Math.max(8, Math.min(r.top - 6, window.innerHeight - s.height - 8)) };
-  }
+  placeSub(r);
 }
 
 function click(it: FMenuItem, i: number) {
@@ -139,6 +157,7 @@ const isChecked = (it: FMenuItem, i: number) => flips.value[i] ?? !!it.checked;
           type="button"
           :class="['mi', { red: it.danger, hot: hot === i || subAt?.index === i }]"
           role="menuitem"
+          :data-idx="i"
           :disabled="it.disabled"
           :title="it.disabled ? it.why : undefined"
           @mouseenter="hot = i; it.children && !it.disabled ? openSub(i, $event) : (subAt = null)"

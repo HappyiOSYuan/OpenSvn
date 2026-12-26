@@ -75,7 +75,7 @@ function goConflicts() {
 /** macOS 的废纸篓是 ~/.Trash，直接打开；Windows 的回收站没有普通路径，不给这个按钮。 */
 const canTrash = computed(() => platformName.value === "macos");
 async function showTrash() {
-  const failed = (sub: string) => pod.result({ wcPath: null, tone: "err", title: t("没能打开{trashName}", { trashName: trashName() }), sub, persistent: true });
+  const failed = (sub: string) => pod.result({ wcPath: null, tone: "err", title: () => t("没能打开{trashName}", { trashName: trashName() }), sub, persistent: true });
   try {
     const home = await appPath("home");
     const msg = home ? await openPath(`${home}/.Trash`) : t("找不到个人文件夹");

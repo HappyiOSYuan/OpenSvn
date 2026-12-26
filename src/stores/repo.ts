@@ -38,11 +38,11 @@ import { copyText } from "../utils/clipboard";
 import { checkName, nameOf, parentOf, joinPath } from "../utils/files";
 import { copyMessage, firstLine, groupKeyOf, groupLabelOf, isRejection, isStale, sortEntries, urlOf } from "../utils/repo";
 import { useOpenFileStore } from "./openFile";
-import { usePodStore } from "./pod";
+import { usePodStore, type PodButtonInput } from "./pod";
 import { useSettingsStore } from "./settings";
 import { useUiStore } from "./ui";
 import { useWorkspaceStore } from "./workspace";
-import { t, monthDay } from "../i18n";
+import { t, monthDay, readText, type LiveText } from "../i18n";
 import { listText } from "../i18n";
 
 const FOLD_KEY = "opensvn.repoFold";
@@ -203,7 +203,7 @@ export const useRepoStore = defineStore("repo", () => {
       await repoBookmarkRename(id, n);
       await loadBookmarks();
     } catch (e) {
-      pod.result({ wcPath: null, tone: "err", title: t("没能改名"), sub: firstLine(toCommandError(e).message) });
+      pod.result({ wcPath: null, tone: "err", title: () => t("没能改名"), sub: firstLine(toCommandError(e).message) });
     }
   }
   /** Change only the bookmark's address (verified first). Its colour and, if open, the view follow it. */
@@ -215,16 +215,16 @@ export const useRepoStore = defineStore("repo", () => {
     const now = bookmarks.value.find((b) => b.id === after.id) ?? after;
     if (hue && !now.workspaces.length) settings.setHue(bmKey(now), hue);
     if (currentId.value === id || currentId.value === null) await openBookmark(now.id);
-    pod.result({ wcPath: null, title: t("已修改书签 {name} 的地址", { name: nameOfBm(now) }), sub: now.url, ttl: 4000 });
+    pod.result({ wcPath: null, title: () => t("已修改书签 {name} 的地址", { name: nameOfBm(now) }), sub: now.url, ttl: 4000 });
   }
   async function removeBookmark(id: string) {
     try {
       await repoBookmarkRemove(id);
       if (currentId.value === id) currentId.value = null;
       await loadBookmarks();
-      pod.result({ wcPath: null, title: t("已删除书签"), sub: t("服务器上不变"), ttl: 4000 });
+      pod.result({ wcPath: null, title: () => t("已删除书签"), sub: () => t("服务器上不变"), ttl: 4000 });
     } catch (e) {
-      pod.result({ wcPath: null, tone: "err", title: t("没能删除书签"), sub: firstLine(toCommandError(e).message) });
+      pod.result({ wcPath: null, tone: "err", title: () => t("没能删除书签"), sub: firstLine(toCommandError(e).message) });
     }
   }
   async function hideBookmark(id: string) {
@@ -234,13 +234,13 @@ export const useRepoStore = defineStore("repo", () => {
       await loadBookmarks();
       pod.undo({
         wcPath: null,
-        title: b ? t("已隐藏 {name}", { name: nameOfBm(b) }) : t("已隐藏书签"),
-        sub: b?.workspaces.length ? t("删掉工作副本「{name}」前不会再出现", { name: b.workspaces[0].name }) : undefined,
+        title: b ? () => t("已隐藏 {name}", { name: nameOfBm(b) }) : () => t("已隐藏书签"),
+        sub: b?.workspaces.length ? () => t("删掉工作副本「{name}」前不会再出现", { name: b.workspaces[0].name }) : undefined,
         seconds: 5,
         onUndo: () => void unhideBookmark(id),
       });
     } catch (e) {
-      pod.result({ wcPath: null, tone: "err", title: t("没能隐藏书签"), sub: firstLine(toCommandError(e).message) });
+      pod.result({ wcPath: null, tone: "err", title: () => t("没能隐藏书签"), sub: firstLine(toCommandError(e).message) });
     }
   }
   async function unhideBookmark(id: string) {
@@ -260,8 +260,8 @@ export const useRepoStore = defineStore("repo", () => {
     await loadBookmarks();
     freshBm.value = added.bookmark.id;
     window.setTimeout(() => (freshBm.value = null), 900);
-    if (added.existed) pod.result({ wcPath: null, title: t("已经有这个仓库的书签"), sub: nameOfBm(added.bookmark), ttl: 4000 });
-    else pod.result({ wcPath: null, title: t("已添加书签 {name}", { name: nameOfBm(added.bookmark) }), ttl: 4000 });
+    if (added.existed) pod.result({ wcPath: null, title: () => t("已经有这个仓库的书签"), sub: nameOfBm(added.bookmark), ttl: 4000 });
+    else pod.result({ wcPath: null, title: () => t("已添加书签 {name}", { name: nameOfBm(added.bookmark) }), ttl: 4000 });
     return bookmarks.value.find((b) => b.id === added.bookmark.id) ?? added.bookmark;
   }
   async function checkAddress(url: string) {
@@ -435,7 +435,10 @@ export const useRepoStore = defineStore("repo", () => {
         // The layer is gone (a past revision before it was made, or someone deleted it): go up.
         delete dirs[p];
         void cd(parentOf(p), { silent: true });
-        pod.result({ wcPath: null, tone: "info", title: past.value ? t("{name} 在 r{rev} 不存在", { name: nameOf(p), rev: rev.value ?? "" }) : t("{name} 在服务器上不存在", { name: nameOf(p) }), sub: t("回到上一层"), ttl: 4000 });
+        const itemName = nameOf(p);
+        const atRev = rev.value ?? "";
+        const isPast = past.value;
+        pod.result({ wcPath: null, tone: "info", title: isPast ? () => t("{name} 在 r{rev} 不存在", { name: itemName, rev: atRev }) : () => t("{name} 在服务器上不存在", { name: itemName }), sub: () => t("回到上一层"), ttl: 4000 });
       }
     } finally {
       window.clearTimeout(timer);
@@ -706,11 +709,13 @@ export const useRepoStore = defineStore("repo", () => {
   }
   function announcePast() {
     if (rev.value === null) return;
+    const atRev = rev.value;
+    const date = pastDate.value;
     pod.past({
       id: "repo-past",
-      title: t("正在看 r{value} 的样子", { value: rev.value }),
-      sub: t("{date}，只读", { date: dayText(pastDate.value) }),
-      buttons: [{ label: t("回到最新"), kind: "primary", run: () => void setRev(null) }],
+      title: () => t("正在看 r{value} 的样子", { value: atRev }),
+      sub: () => t("{date}，只读", { date: dayText(date) }),
+      buttons: [{ label: () => t("回到最新"), kind: "primary", run: () => void setRev(null) }],
     });
   }
   const backToLatest = () => void setRev(null);
@@ -758,18 +763,18 @@ export const useRepoStore = defineStore("repo", () => {
 
   /** Run one change as a commit: the pod shows it running, the result, or why not. */
   async function runEdit(spec: {
-    running: string;
+    running: LiveText;
     cmd: string;
     what: string;
     msg: string;
     target: string;
     call: (cred?: Parameters<Parameters<typeof runWithAuth>[0]>[0]) => Promise<RepoEditResult>;
-    done: (r: RepoEditResult) => { title: string; sub?: string; buttons?: { label: string; kind?: "primary" | "link" | "secondary"; run: () => void }[] };
+    done: (r: RepoEditResult) => { title: LiveText; sub?: LiveText; buttons?: PodButtonInput[] };
     after?: AfterOpts | ((r: RepoEditResult) => AfterOpts);
     onFail?: (err: CommandError) => void;
     retry?: () => void;
     /** 「没能…」, the start of the three failure titles. */
-    failed: string;
+    failed: LiveText;
   }): Promise<RepoEditResult | null> {
     const id = pod.task({ id: "repo-run", wcPath: null, title: spec.running, sub: spec.cmd });
     try {
@@ -778,7 +783,7 @@ export const useRepoStore = defineStore("repo", () => {
       const after = typeof spec.after === "function" ? spec.after(res) : spec.after;
       await afterChange(res, after);
       const d = spec.done(res);
-      pod.result({ id: "repo-done", wcPath: null, tone: "ok", title: d.title, sub: d.sub ?? t("r{revision}，已提交到服务器", { revision: res.revision }), buttons: d.buttons ?? [], ttl: 6000, ...postCommitPod(res, t("{title}，r{revision}", { title: d.title, revision: res.revision }), d.buttons) });
+      pod.result({ id: "repo-done", wcPath: null, tone: "ok", title: d.title, sub: d.sub ?? (() => t("r{revision}，已提交到服务器", { revision: res.revision })), buttons: d.buttons ?? [], ttl: 6000, ...postCommitPod(res, () => t("{title}，r{revision}", { title: readText(d.title), revision: res.revision }), d.buttons) });
       return res;
     } catch (e) {
       pod.clear(id);
@@ -800,9 +805,9 @@ export const useRepoStore = defineStore("repo", () => {
           wcPath: null,
           tone: "err",
           persistent: true,
-          title: t("{failed}：服务器拒绝了", { failed: spec.failed }),
-          sub: t("服务器上什么都没有改"),
-          buttons: [{ label: t("查看原因"), kind: "secondary", run: () => (dlg.value = { kind: "reject" }) }],
+          title: () => t("{failed}：服务器拒绝了", { failed: readText(spec.failed) }),
+          sub: () => t("服务器上什么都没有改"),
+          buttons: [{ label: () => t("查看原因"), kind: "secondary", run: () => (dlg.value = { kind: "reject" }) }],
         });
       } else if (isStale(err)) {
         await refresh();
@@ -811,9 +816,9 @@ export const useRepoStore = defineStore("repo", () => {
           wcPath: null,
           tone: "warn",
           persistent: true,
-          title: t("{failed}：这一层刚被别人改过", { failed: spec.failed }),
-          sub: t("已刷新。确认后再提交一次"),
-          buttons: spec.retry ? [{ label: t("再提交一次"), kind: "secondary", run: spec.retry }] : [],
+          title: () => t("{failed}：这一层刚被别人改过", { failed: readText(spec.failed) }),
+          sub: () => t("已刷新。确认后再提交一次"),
+          buttons: spec.retry ? [{ label: () => t("再提交一次"), kind: "secondary", run: spec.retry }] : [],
         });
       } else {
         pod.result({
@@ -823,7 +828,7 @@ export const useRepoStore = defineStore("repo", () => {
           persistent: true,
           title: spec.failed,
           sub: firstLine(err.message),
-          buttons: spec.retry ? [{ label: t("重试"), kind: "secondary", run: spec.retry }] : [],
+          buttons: spec.retry ? [{ label: () => t("重试"), kind: "secondary", run: spec.retry }] : [],
         });
       }
       return null;
@@ -889,15 +894,15 @@ export const useRepoStore = defineStore("repo", () => {
     const run = () => {
       if (E.kind === "mkdir") {
         return runEdit({
-          running: t("正在新建目录 {val}", { val: E.val }),
+          running: () => t("正在新建目录 {val}", { val: E.val }),
           cmd: "svn mkdir URL -m",
           what: t("新建目录 {full}", { full }),
           msg,
           target: E.parent,
-          failed: t("没能新建目录"),
+          failed: () => t("没能新建目录"),
           call: (c) => repoMkdir(urlFor(full), msg, false, c),
           after: { select: full },
-          done: (r) => ({ title: t("已新建目录 {val}", { val: E.val }), sub: t("r{revision}，已提交到服务器", { revision: r.revision }), buttons: [{ label: t("复制地址"), kind: "link", run: () => void copyUrl(full) }] }),
+          done: (r) => ({ title: () => t("已新建目录 {val}", { val: E.val }), sub: () => t("r{revision}，已提交到服务器", { revision: r.revision }), buttons: [{ label: () => t("复制地址"), kind: "link", run: () => void copyUrl(full) }] }),
           retry: () => {
             if (C) C.busy = false;
             commitEdit();
@@ -909,15 +914,15 @@ export const useRepoStore = defineStore("repo", () => {
         });
       }
       return runEdit({
-        running: t("正在改名为 {val}", { val: E.val }),
+        running: () => t("正在改名为 {val}", { val: E.val }),
         cmd: "svn move URL URL -m",
         what: t("改名 {name} → {val}", { name: nameOf(oldPath), val: E.val }),
         msg,
         target: E.parent,
-        failed: t("没能改名"),
+        failed: () => t("没能改名"),
         call: (c) => repoMove([urlFor(oldPath)], urlFor(full), msg, false, c),
         after: { select: full },
-        done: (r) => ({ title: t("已改名为 {val}", { val: E.val }), sub: t("r{revision}，已提交到服务器", { revision: r.revision }), buttons: [{ label: t("复制地址"), kind: "link", run: () => void copyUrl(full) }] }),
+        done: (r) => ({ title: () => t("已改名为 {val}", { val: E.val }), sub: () => t("r{revision}，已提交到服务器", { revision: r.revision }), buttons: [{ label: () => t("复制地址"), kind: "link", run: () => void copyUrl(full) }] }),
         retry: () => {
           C.busy = false;
           void commitEdit();
@@ -945,18 +950,18 @@ export const useRepoStore = defineStore("repo", () => {
     dlg.value = null;
     const prev = head.value ?? 0;
     const res = await runEdit({
-      running: list.length === 1 ? t("正在删除 {name}", { name: nameOf(list[0]) }) : t("正在删除 {n} 项", { n: list.length }),
+      running: list.length === 1 ? () => t("正在删除 {name}", { name: nameOf(list[0]) }) : () => t("正在删除 {n} 项", { n: list.length }),
       cmd: "svn delete URL… -m",
       what: list.length === 1 ? t("删除 {name}", { name: list[0] }) : t("删除 {n} 项", { n: list.length }),
       msg,
       target: parentOf(list[0]),
-      failed: t("没能删除"),
+      failed: () => t("没能删除"),
       call: (c) => repoDelete(list.map(urlFor), msg, c),
       after: { select: null },
       done: (r) => ({
-        title: list.length === 1 ? t("已删除 {name}", { name: nameOf(list[0]) }) : t("已删除 {n} 项", { n: list.length }),
-        sub: t("r{revision}，还在历史里", { revision: r.revision }),
-        buttons: [{ label: t("恢复"), kind: "secondary", run: () => void restoreDeleted() }],
+        title: list.length === 1 ? () => t("已删除 {name}", { name: nameOf(list[0]) }) : () => t("已删除 {n} 项", { n: list.length }),
+        sub: () => t("r{revision}，还在历史里", { revision: r.revision }),
+        buttons: [{ label: () => t("恢复"), kind: "secondary", run: () => void restoreDeleted() }],
       }),
       retry: () => void doDelete(list, msg),
     });
@@ -971,15 +976,15 @@ export const useRepoStore = defineStore("repo", () => {
     for (const [parent, list] of byParent) {
       const msg = t("恢复 {name}", { name: list.length === 1 ? nameOf(list[0]) : listText(list.map(nameOf)) });
       const res = await runEdit({
-        running: list.length === 1 ? t("正在恢复 {name}", { name: nameOf(list[0]) }) : t("正在恢复 {n} 项", { n: list.length }),
+        running: list.length === 1 ? () => t("正在恢复 {name}", { name: nameOf(list[0]) }) : () => t("正在恢复 {n} 项", { n: list.length }),
         cmd: `svn copy URL@${L.revision - 1} URL -m`,
         what: msg,
         msg,
         target: parent,
-        failed: t("没能恢复"),
+        failed: () => t("没能恢复"),
         call: (c) => repoCopy({ sources: list.map(urlFor), dest: urlFor(parent), intoDir: true, rev: L.revision - 1, message: msg, credentials: c }),
         after: { select: list[0], reload: [parent] },
-        done: (r) => ({ title: list.length === 1 ? t("已恢复 {name}", { name: nameOf(list[0]) }) : t("已恢复 {n} 项", { n: list.length }), sub: t("r{revision}，从 r{revision2} 复制回来", { revision: r.revision, revision2: L.revision - 1 }) }),
+        done: (r) => ({ title: list.length === 1 ? () => t("已恢复 {name}", { name: nameOf(list[0]) }) : () => t("已恢复 {n} 项", { n: list.length }), sub: () => t("r{revision}，从 r{revision2} 复制回来", { revision: r.revision, revision2: L.revision - 1 }) }),
         retry: () => void restoreDeleted(),
       });
       if (res) lastDel.value = null;
@@ -994,21 +999,21 @@ export const useRepoStore = defineStore("repo", () => {
     const to = joinPath(destDir, nameOf(first));
     await runEdit({
       running: copy
-        ? list.length === 1 ? t("正在复制 {name}", { name: nameOf(first) }) : t("正在复制 {n} 项", { n: list.length })
-        : list.length === 1 ? t("正在移动 {name}", { name: nameOf(first) }) : t("正在移动 {n} 项", { n: list.length }),
+        ? list.length === 1 ? () => t("正在复制 {name}", { name: nameOf(first) }) : () => t("正在复制 {n} 项", { n: list.length })
+        : list.length === 1 ? () => t("正在移动 {name}", { name: nameOf(first) }) : () => t("正在移动 {n} 项", { n: list.length }),
       cmd: copy ? "svn copy URL… URL -m" : "svn move URL… URL -m",
       what: copy
         ? list.length === 1 ? t("复制 {name} 到 {dest}", { name: first, dest: destDir || t("根目录") }) : t("复制 {n} 项 到 {dest}", { n: list.length, dest: destDir || t("根目录") })
         : list.length === 1 ? t("移动 {name} 到 {dest}", { name: first, dest: destDir || t("根目录") }) : t("移动 {n} 项 到 {dest}", { n: list.length, dest: destDir || t("根目录") }),
       msg,
       target: destDir,
-      failed: copy ? t("没能复制") : t("没能移动"),
+      failed: copy ? () => t("没能复制") : () => t("没能移动"),
       call: (c) =>
         copy
           ? repoCopy({ sources: list.map(urlFor), dest: urlFor(destDir), intoDir: true, rev: at.value, message: msg, credentials: c })
           : repoMove(list.map(urlFor), urlFor(destDir), msg, true, c),
       after: { select: to, reload: [destDir] },
-      done: (r) => ({ title: copy ? t("已复制到 {dest}", { dest: nameOf(destDir) || t("根目录") }) : t("已移动到 {dest}", { dest: nameOf(destDir) || t("根目录") }), sub: t("r{revision}，已提交到服务器", { revision: r.revision }) }),
+      done: (r) => ({ title: copy ? () => t("已复制到 {dest}", { dest: nameOf(destDir) || t("根目录") }) : () => t("已移动到 {dest}", { dest: nameOf(destDir) || t("根目录") }), sub: () => t("r{revision}，已提交到服务器", { revision: r.revision }) }),
       retry: () => void doMove(list, destDir, msg, copy),
     });
   }
@@ -1018,24 +1023,24 @@ export const useRepoStore = defineStore("repo", () => {
     const by = <T,>(branch: T, tag: T, copy: T): T => (o.as === "branch" ? branch : o.as === "tag" ? tag : copy);
     const srcRev = rev.value ?? head.value;
     await runEdit({
-      running: by(t("正在创建分支 {name}", { name: o.name }), t("正在创建标签 {name}", { name: o.name }), t("正在复制 {name}", { name: o.name })),
+      running: () => by(t("正在创建分支 {name}", { name: o.name }), t("正在创建标签 {name}", { name: o.name }), t("正在复制 {name}", { name: o.name })),
       cmd: `svn copy URL@${srcRev ?? "HEAD"} URL -m`,
       what: by(t("创建分支 {name}", { name: to }), t("创建标签 {name}", { name: to }), t("复制 {name}", { name: to })),
       msg: o.msg,
       target: o.dir,
-      failed: by(t("没能创建分支"), t("没能创建标签"), t("没能复制")),
+      failed: () => by(t("没能创建分支"), t("没能创建标签"), t("没能复制")),
       call: (c) => repoCopy({ sources: [urlFor(o.path)], dest: urlFor(to), rev: at.value, kind: o.as, message: o.msg, parents: o.as !== "copy", credentials: c }),
       after: () => ({ goto: parentOf(to), select: to, reload: [parentOf(to)] }),
       done: (r) => ({
-        title: by(t("已创建分支 {name}", { name: o.name }), t("已创建标签 {name}", { name: o.name }), t("已复制为 {name}", { name: o.name })),
-        sub: t("r{revision}，从 /{path} r{srcRev} 复制", { revision: r.revision, path: o.path, srcRev: srcRev ?? "" }),
+        title: () => by(t("已创建分支 {name}", { name: o.name }), t("已创建标签 {name}", { name: o.name }), t("已复制为 {name}", { name: o.name })),
+        sub: () => t("r{revision}，从 /{path} r{srcRev} 复制", { revision: r.revision, path: o.path, srcRev: srcRev ?? "" }),
         buttons:
           o.as !== "copy"
             ? [
-                { label: t("检出…"), kind: "secondary", run: () => openCheckout(to) },
-                { label: t("复制地址"), kind: "link", run: () => void copyUrl(to) },
+                { label: () => t("检出…"), kind: "secondary", run: () => openCheckout(to) },
+                { label: () => t("复制地址"), kind: "link", run: () => void copyUrl(to) },
               ]
-            : [{ label: t("复制地址"), kind: "link", run: () => void copyUrl(to) }],
+            : [{ label: () => t("复制地址"), kind: "link", run: () => void copyUrl(to) }],
       }),
       retry: () => void doCopy(o),
     });
@@ -1046,13 +1051,13 @@ export const useRepoStore = defineStore("repo", () => {
   // -- lock --
   async function doLock(path: string, comment: string, steal: boolean) {
     dlg.value = null;
-    const id = pod.task({ id: "repo-run", wcPath: null, title: t("正在给 {name} 加锁", { name: nameOf(path) }), sub: "svn lock URL" });
+    const id = pod.task({ id: "repo-run", wcPath: null, title: () => t("正在给 {name} 加锁", { name: nameOf(path) }), sub: "svn lock URL" });
     try {
       await net((c) => repoLock(urlFor(path), comment, steal, c));
       pod.clear(id);
       await readDir(parentOf(path), { force: true, quiet: true });
       void loadDetail(path, true);
-      pod.result({ wcPath: null, title: steal ? t("已抢到 {name} 的锁", { name: nameOf(path) }) : t("已给 {name} 加锁", { name: nameOf(path) }), ttl: 4000 });
+      pod.result({ wcPath: null, title: steal ? () => t("已抢到 {name} 的锁", { name: nameOf(path) }) : () => t("已给 {name} 加锁", { name: nameOf(path) }), ttl: 4000 });
     } catch (e) {
       pod.clear(id);
       const err = netErr(e);
@@ -1060,18 +1065,18 @@ export const useRepoStore = defineStore("repo", () => {
         dlg.value = { kind: "break", path, owner: err.owner ?? t("别人"), comment: err.comment ?? "" };
         return;
       }
-      pod.result({ wcPath: null, tone: "err", persistent: true, title: t("没能给 {name} 加锁", { name: nameOf(path) }), sub: firstLine(err.message) });
+      pod.result({ wcPath: null, tone: "err", persistent: true, title: () => t("没能给 {name} 加锁", { name: nameOf(path) }), sub: firstLine(err.message) });
     }
   }
   async function doUnlock(path: string, force: boolean) {
     dlg.value = null;
-    const id = pod.task({ id: "repo-run", wcPath: null, title: t("正在给 {name} 解锁", { name: nameOf(path) }), sub: force ? "svn unlock --force URL" : "svn unlock URL" });
+    const id = pod.task({ id: "repo-run", wcPath: null, title: () => t("正在给 {name} 解锁", { name: nameOf(path) }), sub: force ? "svn unlock --force URL" : "svn unlock URL" });
     try {
       await net((c) => repoUnlock(urlFor(path), force, c));
       pod.clear(id);
       await readDir(parentOf(path), { force: true, quiet: true });
       void loadDetail(path, true);
-      pod.result({ wcPath: null, title: t("已给 {name} 解锁", { name: nameOf(path) }), ttl: 4000 });
+      pod.result({ wcPath: null, title: () => t("已给 {name} 解锁", { name: nameOf(path) }), ttl: 4000 });
     } catch (e) {
       pod.clear(id);
       const err = netErr(e);
@@ -1079,7 +1084,7 @@ export const useRepoStore = defineStore("repo", () => {
         dlg.value = { kind: "break", path, owner: err.owner ?? t("别人"), comment: err.comment ?? "" };
         return;
       }
-      pod.result({ wcPath: null, tone: "err", persistent: true, title: t("没能给 {name} 解锁", { name: nameOf(path) }), sub: firstLine(err.message) });
+      pod.result({ wcPath: null, tone: "err", persistent: true, title: () => t("没能给 {name} 解锁", { name: nameOf(path) }), sub: firstLine(err.message) });
     }
   }
 
@@ -1100,17 +1105,17 @@ export const useRepoStore = defineStore("repo", () => {
     const id = pod.task({
       id: "repo-run",
       wcPath: null,
-      title: t("正在导入 {name}", { name: o.name }),
+      title: () => t("正在导入 {name}", { name: o.name }),
       sub: `0 / ${o.files}`,
       progress: 0,
-      buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("import").catch(() => undefined) }],
+      buttons: [{ label: () => t("取消"), kind: "secondary", run: () => void svnCancel("import").catch(() => undefined) }],
     });
     let off: (() => void) | null = null;
     off = await onSvnProgress((p) => {
       if (p.op !== "import") return;
       const n = p.files_done ?? 0;
       const file = p.line.replace(/^\S+\s+/, "").split("/").pop() ?? "";
-      pod.progress(id, o.files ? Math.min(99, Math.round((n / o.files) * 100)) : null, t("{file}　{n} / {files}", { file, n, files: o.files }));
+      pod.progress(id, o.files ? Math.min(99, Math.round((n / o.files) * 100)) : null, () => t("{file}　{n} / {files}", { file, n, files: o.files }));
     });
     try {
       const res = await net((c) => svnImport(o.local, urlFor(to), o.msg, o.noIgnore, c));
@@ -1120,29 +1125,29 @@ export const useRepoStore = defineStore("repo", () => {
       pod.result({
         id: "repo-done",
         wcPath: null,
-        title: t("已导入 {files} 个文件到 {dest}", { files: res.files, dest: `${o.dest ? `${nameOf(o.dest)}/` : ""}${o.name}` }),
+        title: () => t("已导入 {files} 个文件到 {dest}", { files: res.files, dest: `${o.dest ? `${nameOf(o.dest)}/` : ""}${o.name}` }),
         sub: `r${res.revision}`,
         buttons: [
-          { label: t("检出…"), kind: "secondary", run: () => openCheckout(to) },
-          { label: t("复制地址"), kind: "link", run: () => void copyUrl(to) },
+          { label: () => t("检出…"), kind: "secondary", run: () => openCheckout(to) },
+          { label: () => t("复制地址"), kind: "link", run: () => void copyUrl(to) },
         ],
         ttl: 6000,
-        ...postCommitPod(res, t("已导入 {files} 个文件，r{revision}", { files: res.files, revision: res.revision })),
+        ...postCommitPod(res, () => t("已导入 {files} 个文件，r{revision}", { files: res.files, revision: res.revision })),
       });
     } catch (e) {
       off?.();
       pod.clear(id);
       const err = netErr(e);
       if (err.kind === "cancelled") {
-        pod.result({ wcPath: null, title: t("已取消导入"), sub: t("服务器上什么都没有改"), ttl: 4000 });
+        pod.result({ wcPath: null, title: () => t("已取消导入"), sub: () => t("服务器上什么都没有改"), ttl: 4000 });
         return;
       }
       if (isRejection(err)) {
         rejection.value = { kind: err.kind === "authz_denied" ? "authz" : "hook", message: err.message, hook: err.hook_output ?? "", hookName: err.hook_name ?? null, fault: err.hook_fault ?? null, what: t("导入 {name} 到 {dest}", { name: o.name, dest: o.dest || t("根目录") }), msg: o.msg, target: `/${o.dest}`, user: await userFor(), retry: null };
-        pod.result({ id: "repo-rej", wcPath: null, tone: "err", persistent: true, title: t("没能导入：服务器拒绝了"), sub: t("服务器上什么都没有改"), buttons: [{ label: t("查看原因"), kind: "secondary", run: () => (dlg.value = { kind: "reject" }) }] });
+        pod.result({ id: "repo-rej", wcPath: null, tone: "err", persistent: true, title: () => t("没能导入：服务器拒绝了"), sub: () => t("服务器上什么都没有改"), buttons: [{ label: () => t("查看原因"), kind: "secondary", run: () => (dlg.value = { kind: "reject" }) }] });
         return;
       }
-      pod.result({ wcPath: null, tone: "err", persistent: true, title: t("没能导入"), sub: firstLine(err.message) });
+      pod.result({ wcPath: null, tone: "err", persistent: true, title: () => t("没能导入"), sub: firstLine(err.message) });
     }
   }
   async function doExport(o: { url: string; rev: number | null; dest: string; ignoreExternals: boolean; file: boolean; name: string }) {
@@ -1150,13 +1155,13 @@ export const useRepoStore = defineStore("repo", () => {
     const id = pod.task({
       id: "repo-run",
       wcPath: null,
-      title: t("正在导出 {name}", { name: o.name }),
+      title: () => t("正在导出 {name}", { name: o.name }),
       sub: "svn export",
-      buttons: [{ label: t("取消"), kind: "secondary", run: () => void svnCancel("export").catch(() => undefined) }],
+      buttons: [{ label: () => t("取消"), kind: "secondary", run: () => void svnCancel("export").catch(() => undefined) }],
     });
     const off = await onSvnProgress((p) => {
       if (p.op !== "export") return;
-      pod.progress(id, null, t("{name}　{files_done} 个文件", { name: p.line.replace(/^\S+\s+/, "").split("/").pop() ?? "", files_done: p.files_done ?? 0 }));
+      pod.progress(id, null, () => t("{name}　{files_done} 个文件", { name: p.line.replace(/^\S+\s+/, "").split("/").pop() ?? "", files_done: p.files_done ?? 0 }));
     });
     try {
       const res = await net((c) => svnExport(o.url, o.dest, { rev: o.rev, ignoreExternals: o.ignoreExternals, credentials: c }));
@@ -1165,17 +1170,17 @@ export const useRepoStore = defineStore("repo", () => {
       pod.result({
         id: "repo-done",
         wcPath: null,
-        title: t("已导出到 {dest}", { dest: o.dest }),
-        sub: o.file ? undefined : res.revision ? t("r{revision}，{files} 个文件", { revision: res.revision, files: res.files }) : t("{files} 个文件", { files: res.files }),
-        buttons: [{ label: t("在{app}中显示", { app: fileManagerWord() }), kind: "secondary", run: () => void revealInFolder(o.dest) }],
+        title: () => t("已导出到 {dest}", { dest: o.dest }),
+        sub: o.file ? undefined : res.revision ? () => t("r{revision}，{files} 个文件", { revision: res.revision ?? "", files: res.files }) : () => t("{files} 个文件", { files: res.files }),
+        buttons: [{ label: () => t("在{app}中显示", { app: fileManagerWord() }), kind: "secondary", run: () => void revealInFolder(o.dest) }],
         ttl: 6000,
       });
     } catch (e) {
       off();
       pod.clear(id);
       const err = netErr(e);
-      if (err.kind === "cancelled") pod.result({ wcPath: null, title: t("已取消导出"), sub: t("已写出的文件已删除"), ttl: 4000 });
-      else pod.result({ wcPath: null, tone: "err", persistent: true, title: t("没能导出"), sub: firstLine(err.message) });
+      if (err.kind === "cancelled") pod.result({ wcPath: null, title: () => t("已取消导出"), sub: () => t("已写出的文件已删除"), ttl: 4000 });
+      else pod.result({ wcPath: null, tone: "err", persistent: true, title: () => t("没能导出"), sub: firstLine(err.message) });
     }
   }
   const fileManagerWord = () => (navigator.userAgent.includes("Windows") ? t("资源管理器") : t("访达"));
@@ -1210,7 +1215,7 @@ export const useRepoStore = defineStore("repo", () => {
   // ---- small things ----
   async function copyUrl(p: string) {
     await copyText(copyUrlOf(p));
-    pod.result({ wcPath: null, title: t("已复制地址"), sub: copyUrlOf(p), ttl: 2200 });
+    pod.result({ wcPath: null, title: () => t("已复制地址"), sub: copyUrlOf(p), ttl: 2200 });
   }
   function openDialog(d: Dlg) {
     dlg.value = d;
@@ -1224,7 +1229,7 @@ export const useRepoStore = defineStore("repo", () => {
     if (!loaded.value) await loadBookmarks();
     const b = bookmarks.value.find((x) => x.workspaces.some((w) => w.path === path));
     if (!b) {
-      pod.result({ wcPath: null, tone: "info", title: t("这个工作副本的仓库还没有书签"), ttl: 4000 });
+      pod.result({ wcPath: null, tone: "info", title: () => t("这个工作副本的仓库还没有书签"), ttl: 4000 });
       return null;
     }
     const w = ws.list.find((x) => x.path === path);

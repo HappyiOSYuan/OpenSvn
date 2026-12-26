@@ -334,7 +334,7 @@ const adminNote = computed(() => {
 async function copyAdmin() {
   await copyText(adminNote.value);
   close();
-  pod.result({ wcPath: null, tone: "ok", ttl: 6000, title: t("已复制给管理员的说明"), sub: t("可以直接粘贴到聊天或邮件里") });
+  pod.result({ wcPath: null, tone: "ok", ttl: 6000, title: () => t("已复制给管理员的说明"), sub: () => t("可以直接粘贴到聊天或邮件里") });
 }
 function retry() {
   const r = rej.value;

@@ -35,7 +35,7 @@ export const useOpenFileStore = defineStore("openFile", () => {
     if (!base) throw new Error(t("找不到临时文件夹"));
     const n = ++seq;
     const dest = copyDest(base, `${Date.now().toString(36)}-${n}-${Math.random().toString(36).slice(2, 6)}`, item.name, item.rev);
-    const id = pod.task({ id: `open-copy-${n}`, wcPath: null, title: t("正在下载 {name}", { name: item.name }), sub: `svn export${item.rev != null ? ` -r ${item.rev}` : ""}` });
+    const id = pod.task({ id: `open-copy-${n}`, wcPath: null, title: () => t("正在下载 {name}", { name: item.name }), sub: `svn export${item.rev != null ? ` -r ${item.rev}` : ""}` });
     try {
       await (item.net ?? runWithAuth)((c) => svnExport(item.url, dest, { rev: item.rev, credentials: c }));
       return dest;
@@ -63,12 +63,16 @@ export const useOpenFileStore = defineStore("openFile", () => {
       }
     }
     if (failed.length) {
-      const title = failed.length > 1 ? t("{n} 个文件没能打开", { n: failed.length }) : t("没能打开 {name}", { name: failed[0].name });
-      const sub = failed.length > 1 ? t("{names}：{why}", { names: listText(failed.map((f) => f.name)), why: failed[0].why }) : failed[0].why;
+      const names = failed.map((f) => f.name);
+      const first = failed[0];
+      const title = failed.length > 1 ? () => t("{n} 个文件没能打开", { n: names.length }) : () => t("没能打开 {name}", { name: first.name });
+      const sub = failed.length > 1 ? () => t("{names}：{why}", { names: listText(names), why: first.why }) : first.why;
       pod.result({ id: "open-failed", wcPath: null, tone: "err", persistent: true, title, sub });
     } else if (revs.length) {
-      const what = revs.every((r) => r === revs[0]) && revs[0] != null ? t("r{rev} 的临时副本", { rev: revs[0] }) : t("临时副本");
-      pod.result({ id: "open-copy-done", wcPath: null, tone: "info", persistent: false, title: t("打开的是 {what}，修改它不会影响仓库", { what }), ttl: 6000 });
+      const same = revs.every((r) => r === revs[0]) && revs[0] != null;
+      const rev0 = revs[0] ?? "";
+      const what = () => (same ? t("r{rev} 的临时副本", { rev: rev0 }) : t("临时副本"));
+      pod.result({ id: "open-copy-done", wcPath: null, tone: "info", persistent: false, title: () => t("打开的是 {what}，修改它不会影响仓库", { what: what() }), ttl: 6000 });
     }
   }
 
@@ -81,10 +85,10 @@ export const useOpenFileStore = defineStore("openFile", () => {
       wcPath: null,
       tone: "warn",
       persistent: true,
-      title: t("选了 {n} 个文件，一次最多打开 {MAX_OPEN} 个", { n: list.length, MAX_OPEN }),
+      title: () => t("选了 {n} 个文件，一次最多打开 {MAX_OPEN} 个", { n: list.length, MAX_OPEN }),
       buttons: [
         {
-          label: t("打开前 {MAX_OPEN} 个", { MAX_OPEN }),
+          label: () => t("打开前 {MAX_OPEN} 个", { MAX_OPEN }),
           kind: "primary",
           run: () => {
             pod.clear("open-many");

@@ -63,7 +63,8 @@ const placeOfRow = computed(() => {
 });
 const hoverG = ref(-1);
 const curG = ref(-1);
-const tip = ref<{ g: number; text: string } | null>(null);
+/** The group whose disabled revert button was pressed; the text is read from `revert.why` so it follows the language. */
+const tip = ref<number | null>(null);
 let tipTimer = 0;
 const activeG = computed(() => (curG.value >= 0 ? curG.value : hoverG.value));
 function onOver(e: MouseEvent) {
@@ -76,7 +77,7 @@ function leaveBody() {
 }
 function pressRevert(g: number) {
   if (props.revert?.why) {
-    tip.value = { g, text: props.revert.why };
+    tip.value = g;
     window.clearTimeout(tipTimer);
     tipTimer = window.setTimeout(() => (tip.value = null), 4000);
     return;
@@ -295,7 +296,7 @@ onBeforeUnmount(() => window.clearTimeout(tipTimer));
         >
           <Undo2 class="ic xs" />{{ t('还原这一处') }}<kbd v-if="g === curG" class="dp-kbd">Enter</kbd>
         </button>
-        <div v-if="tip" class="dp-hk-tip" role="status" :style="{ top: `${offsets[places[tip.g][0]] + 32}px` }">{{ tip.text }}</div>
+        <div v-if="tip !== null && revert?.why" class="dp-hk-tip" role="status" :style="{ top: `${offsets[places[tip][0]] + 32}px` }">{{ revert.why }}</div>
       </template>
     </div>
   </div>
