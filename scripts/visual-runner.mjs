@@ -12,6 +12,35 @@ app.disableHardwareAcceleration();
 
 let win = null;
 
+// Offscreen frames per second; VISUAL_FRAME_RATE=1 imitates a machine that draws very slowly (CI).
+const FRAME_RATE = Number(process.env.VISUAL_FRAME_RATE) || 10;
+const SETTLE_TIMEOUT = 10000;
+
+// Vue <Transition> removes the old content only two animation frames after the change. On a slow
+// machine a fixed delay ends before that, and two captures of the same stale frame look "stable".
+// So wait in the page until no element is in transition, and it stays so for two more frames.
+// The limit is a timer because requestAnimationFrame may never fire. Resolves false on timeout.
+const settled = () =>
+  win.webContents.executeJavaScript(`new Promise((resolve) => {
+    const moving = /-(enter-from|enter-active|leave-from|leave-active|move)$/;
+    let clean = 0;
+    let done = false;
+    const finish = (ok) => {
+      done = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), ${SETTLE_TIMEOUT});
+    const tick = () => {
+      if (done) return;
+      const busy = [...document.querySelectorAll("[class]")].some((el) => [...el.classList].some((c) => moving.test(c)));
+      clean = busy ? 0 : clean + 1;
+      if (clean >= 3) finish(true);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  })`);
+
 async function capture(shot) {
   if (!win) {
     win = new BrowserWindow({
@@ -23,7 +52,7 @@ async function capture(shot) {
       // A partition without the "persist:" prefix lives in memory only: no state from earlier runs.
       webPreferences: { offscreen: true, backgroundThrottling: false, contextIsolation: true, partition: "visual" },
     });
-    win.webContents.setFrameRate(10);
+    win.webContents.setFrameRate(FRAME_RATE);
   }
   win.setContentSize(shot.width, shot.height);
   // Every scenario starts from a clean slate (the app keeps view state in localStorage).
@@ -44,13 +73,16 @@ async function capture(shot) {
   await win.webContents.insertCSS("*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}");
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline && !(await win.webContents.executeJavaScript("document.documentElement.dataset.mockReady === '1'"))) await sleep(100);
-  await sleep(700);
+  await sleep(700); // scenarios drive themselves with timers
+  let ready = await settled();
   // Take frames until two in a row are identical (async fonts, late layout).
   let prev = null;
   let stable = false;
   let image = null;
   for (let i = 0; i < 8; i++) {
+    win.webContents.invalidate();
     image = await win.webContents.capturePage();
+    if (!ready) break; // never settled: keep this frame and report it as unstable
     const bmp = image.toBitmap();
     if (prev && prev.equals(bmp)) {
       stable = true;
@@ -58,6 +90,7 @@ async function capture(shot) {
     }
     prev = bmp;
     await sleep(300);
+    ready = await settled(); // also makes sure the next capture is not the same frame again
   }
   return { image, stable };
 }
